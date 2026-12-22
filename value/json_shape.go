@@ -14,37 +14,64 @@ import (
 type jsonContent interface{ jsonContentType() reflect.Type }
 type jsonNullable interface{ jsonNullableType() reflect.Type }
 type jsonOptional interface{ jsonOptionalType() reflect.Type }
+type jsonList interface{ jsonListElement() reflect.Type }
 
 func isJSONDocument(v any) bool { _, ok := v.(jsonContent); return ok }
 
+// maxJSONWrappers bounds the pointers and wrappers around one JSON value. Only a
+// type that names itself has more.
+const maxJSONWrappers = 64
+
+// unwrapJSONShape removes the pointers and value wrappers around typ. done reports
+// a null that one of them accepts.
+func unwrapJSONShape(node any, typ reflect.Type) (_ reflect.Type, done bool, _ error) {
+	// One more step than wrappers looks at the type inside the last one.
+	for range maxJSONWrappers + 1 {
+		// Unwrap pointers before inspecting value-receiver markers: their promoted
+		// methods cannot be called on reflect.Zero's nil pointer.
+		if typ.Kind() == reflect.Pointer {
+			if node == nil {
+				return nil, true, nil
+			}
+			typ = typ.Elem()
+			continue
+		}
+		switch wrapper := reflect.Zero(typ).Interface().(type) {
+		case jsonNullable:
+			if node == nil {
+				return nil, true, nil
+			}
+			typ = wrapper.jsonNullableType()
+		case jsonOptional:
+			typ = wrapper.jsonOptionalType()
+			if inner := reflect.Zero(typ).Interface(); node == nil && !isNullable(inner) && !isJSONDocument(inner) {
+				return nil, false, invalidJSON()
+			}
+		case jsonContent:
+			typ = wrapper.jsonContentType()
+		default:
+			return typ, false, nil
+		}
+	}
+	return nil, false, invalidJSON()
+}
+
+// validateJSONShape checks a parsed node against typ. depth counts JSON levels.
 func validateJSONShape(node any, typ reflect.Type, depth int) error {
 	if depth > JSONMaxDepth {
 		return invalidJSON()
 	}
-	// Unwrap pointers before inspecting value-receiver markers: their promoted
-	// methods cannot be called on reflect.Zero's nil pointer.
-	if typ.Kind() == reflect.Pointer {
-		if node == nil {
-			return nil
-		}
-		return validateJSONShape(node, typ.Elem(), depth+1)
+	typ, done, err := unwrapJSONShape(node, typ)
+	if done || err != nil {
+		return err
 	}
-	zero := reflect.Zero(typ).Interface()
-	if wrapper, ok := zero.(jsonNullable); ok {
+	// A List has its own decoder but the shape of a slice that is never null.
+	// A struct that embeds one only promotes the marker.
+	if list, ok := reflect.Zero(typ).Interface().(jsonList); ok && typ.Kind() == reflect.Slice {
 		if node == nil {
-			return nil
-		}
-		return validateJSONShape(node, wrapper.jsonNullableType(), depth+1)
-	}
-	if wrapper, ok := zero.(jsonOptional); ok {
-		inner := wrapper.jsonOptionalType()
-		if node == nil && !isNullable(reflect.Zero(inner).Interface()) && !isJSONDocument(reflect.Zero(inner).Interface()) {
 			return invalidJSON()
 		}
-		return validateJSONShape(node, inner, depth+1)
-	}
-	if wrapper, ok := zero.(jsonContent); ok {
-		return validateJSONShape(node, wrapper.jsonContentType(), depth+1)
+		return validateJSONShape(node, reflect.SliceOf(list.jsonListElement()), depth)
 	}
 	if node == nil {
 		switch typ.Kind() {

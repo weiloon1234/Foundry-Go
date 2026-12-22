@@ -16,16 +16,13 @@ import (
 
 // EntryTable binds the declared fields of Entry.
 type EntryTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Entries.Query()).
+	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
 	//
 	// ID binds Entry.ID.
 	// Example: orm.Set(Entries.ID, id).
 	//
 	// See [Entry.ID].
 	orm.Table[Entry, model.ID[Entry]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Entries.Query()).
 	//
 	// ID binds Entry.ID.
 	// Example: orm.Set(Entries.ID, id).
@@ -34,7 +31,7 @@ type EntryTable struct {
 	ID orm.Key[Entry, model.ID[Entry]]
 	//
 	// Sequence binds Entry.Sequence. Omission retains the database default.
-	// Example: orm.Set(Entries.Sequence, sequence).
+	// Example: orm.Lt(Entries.Sequence, before).
 	//
 	// See [Entry.Sequence].
 	Sequence orm.Number[Entry, int64]
@@ -70,7 +67,7 @@ type EntryTable struct {
 	Subject orm.NullableJSON[Entry, model.Identity]
 	//
 	// SubjectKey binds Entry.SubjectKey. Omission retains the database default.
-	// Example: orm.SetNull(Entries.SubjectKey).
+	// Example: orm.Eq(Entries.SubjectKey, key).
 	//
 	// See [Entry.SubjectKey].
 	SubjectKey orm.NullableText[Entry, string]
@@ -100,7 +97,7 @@ type EntryTable struct {
 	Origin orm.JSON[Entry, attribution.Origin]
 	//
 	// ActorKey binds Entry.ActorKey. Omission retains the database default.
-	// Example: orm.SetNull(Entries.ActorKey).
+	// Example: orm.Eq(Entries.ActorKey, key).
 	//
 	// See [Entry.ActorKey].
 	ActorKey orm.NullableText[Entry, string]

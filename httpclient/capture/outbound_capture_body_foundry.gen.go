@@ -56,10 +56,14 @@ type OutboundCaptureBodyValidationFieldSet struct {
 	//
 	// Complete means the end of the body was observed: the transport sent
 	// the whole request body, or the caller read the whole response. An
-	// in-memory request body is stored whole even when it is false.
+	// in-memory request body within the capture limit is stored whole even
+	// when it is false.
 	//
 	Complete foundryvalidation.Field[OutboundCaptureBody, bool]
 	// Content validates the declared JSON property "content".
+	//
+	// Content is the stored body in the form State names; it has no bytes when State is empty or omitted.
+	//
 	Content foundryvalidation.Field[OutboundCaptureBody, []byte]
 	// DeclaredBytes validates the declared JSON property "declared_bytes".
 	//
@@ -72,6 +76,9 @@ type OutboundCaptureBodyValidationFieldSet struct {
 	//
 	Omission foundryvalidation.Field[OutboundCaptureBody, foundryvalue.Nullable[OutboundBodyOmission]]
 	// State validates the declared JSON property "state".
+	//
+	// State says what Content holds: exact bytes, redacted JSON, or nothing.
+	//
 	State foundryvalidation.Field[OutboundCaptureBody, OutboundBodyState]
 	// TransferredBytes validates the declared JSON property "transferred_bytes".
 	//

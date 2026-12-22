@@ -41,6 +41,10 @@ func DefineSemaphore[K any](name Name, codec keyspace.Codec[K], slots int) Semap
 		if err != nil {
 			return "", err
 		}
+		// The suffix below would hide an empty key from the address check.
+		if logical == "" {
+			return "", safeerror.NewFault(fault.Invalid, "invalid family or logical key")
+		}
 		// The numeric suffix is always last, so distinct (key, slot) pairs
 		// never produce the same logical key within this family.
 		return logical + "#" + strconv.Itoa(s.slot), nil
@@ -102,7 +106,8 @@ func (s Semaphore[K]) Acquire(ctx context.Context, key K, ttl, wait time.Duratio
 }
 
 // With runs fn while holding a slot, renewing it like Leases.With. It reports
-// whether fn ran. Contention within wait is (false, nil).
+// whether fn ran. A zero wait that finds every slot held returns (false, nil); a
+// positive wait that expires returns context.DeadlineExceeded.
 func (s Semaphore[K]) With(ctx context.Context, key K, ttl, wait time.Duration, fn func(context.Context) error) (bool, error) {
 	if fn == nil {
 		return false, safeerror.NewFault(fault.Invalid, "semaphore callback is required")

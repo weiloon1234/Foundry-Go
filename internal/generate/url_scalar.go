@@ -6,8 +6,9 @@ import (
 	"go/types"
 )
 
-// URL scalar discovery is shared by path and query declarations. Cardinality,
-// name grammar and escaping remain owned by their respective transport boundary.
+// URL scalar discovery is shared by path, query, form, header and multipart text
+// fields. Cardinality, name grammar and escaping remain owned by their respective
+// transport boundary.
 type urlScalar struct {
 	kind  string
 	owner types.Type

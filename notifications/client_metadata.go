@@ -11,8 +11,10 @@ import (
 // ClientRealtimeInfo links a notification to its actual registered outgoing
 // WebSocket event. The WebSocket registry still owns room/access/replay metadata.
 type ClientRealtimeInfo struct {
+	// Channel is the registered WebSocket channel the client subscribes to, in the recipient's own room.
 	Channel websocket.ChannelID `json:"channel"`
-	Event   websocket.EventID   `json:"event"`
+	// Event is the outgoing event on that channel that carries the RealtimeMessage.
+	Event websocket.EventID `json:"event"`
 }
 
 // ClientChannelInfo describes a client-visible notification channel and payload schema.

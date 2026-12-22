@@ -52,7 +52,7 @@ func (s CorrelatedScalar[O, I, V]) Exists() expr.Predicate[O] {
 	return expr.FoundryPredicateValue[O](ormcore.CorrelatedExists(s.core), sqlowner.Expressions())
 }
 
-// CorrelatedScalarRowQuery exposes a correlated scalar in row expressions. Example: expr.GreaterNullable(age,rows.CorrelatedScalarRowQuery(selected)).
+// CorrelatedScalarRowQuery exposes a correlated scalar in row expressions. Example: expr.GreaterNullable(expr.NullableRow(age),rows.CorrelatedScalarRowQuery(selected)).
 func CorrelatedScalarRowQuery[O, I, V any](s CorrelatedScalar[O, I, V]) expr.RowExpression[O, value.Nullable[V]] {
 	v := expr.Nullable(expr.FoundrySelectedValue[O](ormcore.CorrelatedScalarExpression(s.core), s.column, sqlowner.Expressions()))
 	return expr.FoundryRowExpression[O](expr.FoundrySelected(v, sqlowner.Expressions()), expr.FoundrySelectedColumn(v, sqlowner.Expressions()), sqlowner.Expressions())

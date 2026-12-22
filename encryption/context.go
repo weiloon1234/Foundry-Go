@@ -12,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+// MaxBindingBytes is the longest record binding NewContext accepts; a longer one fails with fault.Invalid.
 const MaxBindingBytes = 8192
 
 // Purpose separates uses of encryption, for example auth.mfa.totp.v1.

@@ -42,8 +42,12 @@ type DeliveryID string
 type Protocol string
 
 const (
+	// Standard verifies Standard Webhooks: the webhook-id, webhook-timestamp and
+	// webhook-signature headers, with whsec_ HMAC-SHA256 or whpk_ Ed25519 keys.
 	Standard Protocol = "standard_webhooks"
-	Stripe   Protocol = "stripe"
+	// Stripe verifies the Stripe-Signature header and takes the delivery ID from
+	// the id field of the signed JSON body.
+	Stripe Protocol = "stripe"
 	// HMAC is a configurable single-header HMAC signature (Config.HMAC); see
 	// the GitHub, Shopify and Slack presets.
 	HMAC Protocol = "hmac"
@@ -58,16 +62,29 @@ const (
 )
 
 var (
+	// InvalidSignature is returned when a request's signature, required headers,
+	// timestamp, method, content encoding or Stripe body ID is not acceptable;
+	// the HTTP adapter answers 401.
 	InvalidSignature = safeerror.New("webhook signature or freshness is invalid")
-	BodyTooLarge     = safeerror.New("webhook body exceeds its configured limit")
+	// BodyTooLarge is returned when the body exceeds Config.MaxBodyBytes, or when a lower
+	// http.MaxBytesReader limit stops the read in VerifyRequest; the HTTP adapter answers 413.
+	BodyTooLarge = safeerror.New("webhook body exceeds its configured limit")
 )
 
 // Config selects the provider, signature protocol and verification bounds.
 type Config struct {
-	Provider     Provider
-	Protocol     Protocol
+	// Provider names the source and is reported by Delivery.Provider; it must be a
+	// semantic identifier.
+	Provider Provider
+	// Protocol is Standard, Stripe or HMAC; any other value is refused.
+	Protocol Protocol
+	// MaxBodyBytes is the largest body accepted, from 1 byte to 16 MiB. Zero is
+	// refused; DefaultConfig sets 1 MiB.
 	MaxBodyBytes int64
-	Tolerance    time.Duration
+	// Tolerance is how far a signed timestamp may differ from the clock in either
+	// direction, from one second to one hour. It is required even for an HMAC
+	// scheme without a timestamp; DefaultConfig sets five minutes.
+	Tolerance time.Duration
 	// HMAC configures the HMAC protocol and must be zero for the others.
 	HMAC HMACScheme
 }
@@ -101,12 +118,18 @@ type HMACAlgorithm string
 type SignatureEncoding string
 
 const (
+	// SHA256 expects an HMAC-SHA256 digest; the GitHub, Shopify and Slack presets
+	// use it.
 	SHA256 HMACAlgorithm = "sha256"
+	// SHA512 expects a 64-byte HMAC-SHA512 digest.
 	SHA512 HMACAlgorithm = "sha512"
 	// SHA1 exists only for legacy providers; prefer SHA256 when offered.
 	SHA1 HMACAlgorithm = "sha1"
 
-	Hex    SignatureEncoding = "hex"
+	// Hex reads the signature after Prefix as hexadecimal text.
+	Hex SignatureEncoding = "hex"
+	// Base64 reads the signature after Prefix as padded standard base64; the
+	// URL-safe alphabet and unpadded text are refused.
 	Base64 SignatureEncoding = "base64"
 )
 
@@ -119,18 +142,37 @@ const (
 // digest of the verified signed content, because these schemes sign no ID:
 // durable idempotency then rejects replays of identical signed content, but a
 // provider that legitimately resends an identical body without a signed
-// timestamp is indistinguishable from a replay. DeliveryHeader names an
+// timestamp is indistinguishable from a replay. With a signed timestamp the ID
+// covers it: a retry that the provider signs with another timestamp has a new
+// ID and is not deduplicated, so deduplicate it by the event ID in the verified
+// body. DeliveryHeader names an
 // optional provider delivery header exposed only as
-// Delivery.UnverifiedProviderID. Endpoint secrets are used verbatim as HMAC keys.
+// Delivery.UnverifiedProviderID; when it is set, a request without exactly one
+// valid value of that header is refused. Endpoint secrets are used verbatim as
+// HMAC keys.
 type HMACScheme struct {
+	// SignatureHeader is the required header holding exactly one signature; its name
+	// may use ASCII letters, digits and hyphens, up to 128 bytes.
 	SignatureHeader string
-	Prefix          string
-	Algorithm       HMACAlgorithm
-	Encoding        SignatureEncoding
+	// Prefix is literal text before the digest in the signature header, at most 32
+	// bytes; a value without it is refused.
+	Prefix string
+	// Algorithm is SHA256, SHA512 or SHA1; it is required.
+	Algorithm HMACAlgorithm
+	// Encoding is Hex or Base64; it is required.
+	Encoding SignatureEncoding
+	// TimestampHeader names the header of a signed Unix-seconds timestamp that must
+	// be within Config.Tolerance. Empty means no freshness check.
 	TimestampHeader string
-	PayloadPrefix   string
-	Separator       string
-	DeliveryHeader  string
+	// PayloadPrefix comes before the timestamp in the signed content, at most 32
+	// bytes; it requires TimestampHeader.
+	PayloadPrefix string
+	// Separator sits between the timestamp and the body in the signed content, at
+	// most 8 bytes; it requires TimestampHeader.
+	Separator string
+	// DeliveryHeader fills Delivery.UnverifiedProviderID; leave it empty to ignore
+	// the provider's ID header.
+	DeliveryHeader string
 }
 
 func (h HMACScheme) validate() error {
@@ -188,7 +230,9 @@ func ShopifyConfig(provider Provider) Config {
 
 // SlackConfig verifies X-Slack-Signature ("v0=" hex HMAC-SHA256 of
 // "v0:{X-Slack-Request-Timestamp}:{body}") with freshness checking. Slack
-// sends no delivery header; the delivery ID digests the signed timestamp and body.
+// sends no delivery header; the delivery ID digests the signed timestamp and body,
+// so a retry signed with another timestamp has a new delivery ID. Deduplicate
+// effects by the event ID in the verified body.
 func SlackConfig(provider Provider) Config {
 	c := DefaultConfig(provider, HMAC)
 	c.HMAC = HMACScheme{SignatureHeader: "X-Slack-Signature", Prefix: "v0=", Algorithm: SHA256, Encoding: Hex, TimestampHeader: "X-Slack-Request-Timestamp", PayloadPrefix: "v0:", Separator: ":"}
@@ -273,8 +317,9 @@ func (v *Verifier[A]) Validate() error {
 // Format writes a verifier label without exposing keys or account data.
 func (Verifier[A]) Format(state fmt.State, _ rune) { _, _ = state.Write([]byte("webhook verifier")) }
 
-// Delivery contains only signature-authenticated metadata and the configured
-// account. Its unexported proof prevents construction of a verified zero value.
+// Delivery contains signature-authenticated metadata, the configured account
+// and, for an HMAC scheme, the unverified provider delivery header. Only a
+// verifier can construct a verified one.
 type Delivery[A any] struct {
 	verifier   *Verifier[A]
 	id         DeliveryID
@@ -293,7 +338,8 @@ func (d Delivery[A]) UnverifiedProviderID() (string, bool) {
 	return d.unverified, d.unverified != ""
 }
 
-// Timestamp returns the verified delivery timestamp.
+// Timestamp returns the verified delivery timestamp. It is the zero time for an
+// HMAC scheme without TimestampHeader.
 func (d Delivery[A]) Timestamp() time.Time { return d.timestamp }
 
 // Provider returns the verifier's provider, or an empty provider for an uninitialized
@@ -356,6 +402,11 @@ func (v *Verifier[A]) VerifyRequest(r *http.Request) (Delivery[A], error) {
 	original := r.Body
 	data, err := io.ReadAll(io.LimitReader(original, v.config.MaxBodyBytes+1))
 	closed := original.Close()
+	// A transport limit below MaxBodyBytes is a body limit too. The direct type
+	// check runs no error methods of an arbitrary reader.
+	if _, large := err.(*http.MaxBytesError); large {
+		return Delivery[A]{}, BodyTooLarge
+	}
 	if err != nil || closed != nil {
 		return Delivery[A]{}, safeerror.NewFault(fault.Invalid, "webhook body could not be read")
 	}

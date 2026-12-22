@@ -10,18 +10,28 @@ import (
 // Keys are local to one SELECT. Reusing their emitted SQL also reuses parameter
 // identities, as required for PostgreSQL grouping and DISTINCT ON matching.
 type CompiledKey struct {
-	Node        ValueExpression
-	Grouped     bool
-	Sql         string
+	// Node is the expression that first registered this key; it is the one rendered.
+	Node ValueExpression
+	// Grouped is true once the expression is registered as a GROUP BY key.
+	Grouped bool
+	// Sql is the rendered text reused by later matches, empty until rendered or after its arguments are discarded.
+	Sql string
+	// ArgumentEnd is the number of bound arguments once Sql was rendered; discarding below it clears Sql.
 	ArgumentEnd int
-	Rendering   bool
+	// Rendering is true while Sql is being rendered; a key that reaches itself is refused.
+	Rendering bool
 }
 
 type SelectKeys struct {
-	Index      ValueIndex
-	Entries    []*CompiledKey
-	Fields     map[FieldRef]*CompiledKey
-	Kinds      map[reflect.Type]bool
+	// Index finds a key by its planned SQL text and bound values.
+	Index ValueIndex
+	// Entries holds the distinct keys, at the positions Index reports.
+	Entries []*CompiledKey
+	// Fields finds the key of a plain column without planning it.
+	Fields map[FieldRef]*CompiledKey
+	// Kinds records the expression node types that have a key, so other types are not planned for matching.
+	Kinds map[reflect.Type]bool
+	// GroupCount is the number of entries that are GROUP BY keys.
 	GroupCount int
 }
 

@@ -62,14 +62,32 @@ var foundryRequestJSON = sync.OnceValue(func() foundrycontract.JSON[Request] {
 // Example: RequestValidationFields()
 type RequestValidationFieldSet struct {
 	// Filters validates the declared JSON property "filters".
+	//
+	// Filters must all hold; they narrow the rows of the table's source and cannot widen it.
+	//
 	Filters foundryvalidation.Field[Request, []Filter]
 	// Page validates the declared JSON property "page".
+	//
+	// Page is the 1-based page number, 1 when zero. A negative number, or a page that skips more than
+	// Config.MaxOffset rows, is refused.
+	//
 	Page foundryvalidation.Field[Request, int]
 	// Search validates the declared JSON property "search".
+	//
+	// Search keeps rows where any searchable column matches it. Empty means no search, and a table
+	// without searchable columns refuses any other.
+	//
 	Search foundryvalidation.Field[Request, string]
 	// Size validates the declared JSON property "size".
+	//
+	// Size is the number of rows per page, DefaultPageSize when zero, at most Config.MaxPageSize.
+	//
 	Size foundryvalidation.Field[Request, int]
 	// Sort validates the declared JSON property "sort".
+	//
+	// Sort orders by sortable columns, each at most once. Empty uses the table's DefaultSort, and
+	// Spec.Stable is appended either way.
+	//
 	Sort foundryvalidation.Field[Request, []Sort]
 }
 

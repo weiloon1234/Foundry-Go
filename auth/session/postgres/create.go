@@ -81,9 +81,9 @@ func (b *Backend) create(ctx context.Context, address session.Address, creation 
 
 // enforceCapacity runs under the subject lock. Expired rows are removed first
 // so they never count. Full, pending-MFA and impersonation sessions are three
-// separate classes: a new pending or impersonation session replaces the oldest
-// of its class (PendingMaximum); a full session evicts the oldest full ones or
-// fails with auth.CredentialLimit under RejectNew.
+// separate classes. A new pending or impersonation session in a full class
+// (PendingMaximum) replaces its oldest; a new full session at Maximum evicts the
+// oldest full ones or fails with auth.CredentialLimit under RejectNew.
 func (b *Backend) enforceCapacity(ctx context.Context, tx *database.Tx, subject sessionstore.Subject, creation session.Creation, now time.Time) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM `+b.sessions()+` WHERE scope = $1 AND subject_key = $2 AND (idle_expires_at <= $3 OR expires_at <= $3)`, subject.Scope, subject.Key, now); err != nil {
 		return err

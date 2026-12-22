@@ -15,7 +15,9 @@ import (
 )
 
 type Record struct {
-	Data    []byte
+	// Data is the stored payload. A driver leaves it nil when the caller asked for no payload.
+	Data []byte
+	// Expires is the expiry instant on the storage authority's clock; the zero time never expires.
 	Expires time.Time
 }
 
@@ -27,8 +29,9 @@ func (r *Record) Live(now time.Time) bool {
 type Mode uint8
 
 const (
-	// Metadata supplies only the previous record's expiry. Replacement needs
-	// nothing else, so drivers skip reading and verifying the old payload.
+	// Metadata is for replacement, which needs nothing from the old payload, so
+	// drivers skip reading and verifying it. previous may then be nil or carry
+	// only the expiry.
 	Metadata Mode = iota
 	// Payload supplies the previous record's verified bytes.
 	Payload

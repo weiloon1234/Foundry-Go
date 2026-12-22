@@ -88,7 +88,8 @@ func (d *Dispatcher) runInline(ctx context.Context, key Key) {
 // RunPending executes jobs of queue that are available now, synchronously in
 // the caller, when the backend is an inline authority (the sync driver). Jobs
 // released with a delay (admission, rate limits, retries) run in a later call
-// once due. It returns the number of attempts processed.
+// once due. It returns the number of reservations processed, including ones
+// released or failed without running the handler.
 func (d *Dispatcher) RunPending(ctx context.Context, queue Queue) (int, error) {
 	if d == nil || ctx == nil {
 		return 0, safeerror.NewFault(fault.Invalid, "inline execution requires a dispatcher and context")

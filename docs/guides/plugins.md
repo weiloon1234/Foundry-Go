@@ -41,7 +41,7 @@ Use the existing feature declarations with these registrar helpers:
 | --- | --- | --- |
 | Typed service | `foundation.Provide` / `Factory` | Existing typed service graph |
 | HTTP route or endpoint | `http.RegisterRoute` with its concrete descriptor and handler factory | `http.RegisterRouter`, resolved by the existing HTTP module |
-| HTTP middleware | `http.RegisterMiddleware` | Applied outside each contributed route's own middleware |
+| HTTP middleware | `http.RegisterMiddleware` | Applied outside the own middleware of every route in that router, application routes included |
 | Job | `jobs.RegisterJob` with `Definition[P]` | Existing `jobs.ConnectionModule` |
 | Guard or policy | `auth.RegisterAuthorization` with the exact typed declaration | `auth.RegisterRegistry` |
 | Event topic/listener | `events.RegisterTopic` / `RegisterListener` | Existing `events.Module` |
@@ -111,7 +111,9 @@ later publication refuses to overwrite those edits.
 
 The selected root is canonicalized. Paths within it are relative and portable:
 no traversal, hidden files, symlinks, device names, case aliases or file/directory collisions. Bounds are 1,024 files, 8 MiB
-per file, 32 MiB total, 256 parent directories and 16 path components. Nil bytes
+per file, 32 MiB total, 256 parent directories, 16 path components and 512 bytes
+per path. Each component uses ASCII letters, digits, `_`, `.` or `-`, starts with
+a letter, digit or `_`, and does not end with a dot. Nil bytes
 create an empty file. Nested parents are created after staging; empty directories
 can remain after failure or recovery because cleanup never recursively removes
 directories that might contain user data.

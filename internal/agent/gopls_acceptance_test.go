@@ -384,7 +384,7 @@ func consumerEditorProbes() []consumerEditorInspection {
 		{"datatable-column-export", "reporting/members.go", "datatable.", "ExportAs", []string{"SortBy", "FilterBy", "Searchable", "ExportAs"}, []string{"Selected[", "Cell[", "ColumnOption["}, "/datatable/column.go"},
 		{"datatable-generated-row", "reporting/members.go", "", "MemberRowColumns", []string{"MemberRowColumns", "MemberRowJSON"}, []string{"MemberRowColumnSet"}, "/reporting/member_row_foundry.gen.go"},
 
-		// Handwritten reporting coverage supplements the legacy scope and inference probes.
+		// Handwritten reporting coverage supplements the scope and inference probes.
 		{"datatable-row-schema", "reporting/members.go", "datatable.Column(wire.", "Name", []string{"ID", "Name", "Nickname", "State", "Balance"}, []string{"Binding[", "MemberRow", "string"}, "/reporting/member_row_foundry.gen.go"},
 		{"orm-projection-select", "projectionqueries/projections_postgres_test.go", "rows.", "Select", []string{"Select", "Map", "MapSelected", "Define"}, []string{"SelectionSource[", "Schema[", "Mapping[", "Query["}, "/database/orm/rows/projection.go"},
 		{"orm-projection-mapping", "joinqueries/joins_postgres_test.go", "rows.", "MapSelected", []string{"MapSelected", "Map", "Select"}, []string{"Field[", "Selected[", "Mapping["}, "/database/orm/rows/projection.go"},

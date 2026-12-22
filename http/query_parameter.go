@@ -33,11 +33,17 @@ const (
 // Repeated query fields use repeated keys, never implicit comma or bracket
 // expansion. Request headers are single-valued and have no DefaultURL.
 type QueryParameterInfo struct {
+	// Presentation holds the public display hints set with WithPresentation; zero without.
 	Presentation contract.Presentation `json:"presentation,omitzero"`
-	Scalar       *URLScalarInfo        `json:"scalar,omitempty"`
-	Name         string                `json:"name"`
-	Required     bool                  `json:"required"`
-	Repeated     bool                  `json:"repeated"`
+	// Scalar describes the value and its URL syntax; nil for file and JSON parts and for an
+	// undescribed custom codec.
+	Scalar *URLScalarInfo `json:"scalar,omitempty"`
+	// Name is the wire name: a query key, canonical header name or form field name.
+	Name string `json:"name"`
+	// Required reports that a request without this name is refused.
+	Required bool `json:"required"`
+	// Repeated reports that the name may occur several times and binds a slice.
+	Repeated bool `json:"repeated"`
 	// DefaultURL is an unescaped URL scalar spelling, not a JSON default value.
 	// Absence differs from a present empty-string default.
 	DefaultURL value.Optional[string] `json:"default_url,omitzero"`

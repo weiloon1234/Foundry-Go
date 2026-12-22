@@ -116,7 +116,8 @@ func (b *Bus) enqueueListener(ctx context.Context, key topicKey, name ListenerID
 
 // Interceptor observes a dispatch before its listeners run; returning true
 // suppresses them. testkit/events.NewFake installs one. It runs as an owned
-// callback, must return promptly and must not retain the payload text.
+// callback, must return promptly and must not keep the payload text after its
+// restore function has run.
 type Interceptor func(ctx context.Context, name Name, version Version, payloadJSON string) bool
 
 // Intercept installs interceptor on this bus until the returned restore runs.

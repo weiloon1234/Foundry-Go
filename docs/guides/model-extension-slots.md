@@ -21,7 +21,7 @@ store data in shared framework tables, not columns in the model's own table.
 The [articles consumer](../../tests/fixtures/consumer/articles/tables.go) contains
 the full declaration and HTTP workflow.
 
-`Article` and its generated `Articles` table are the application's own model. Two `Article` declarations appear below. The declaration, owner and `ArticleSlots` blocks use the minimal one: an `int64` key and the slots `Title`, `Cover`, `Gallery` and `SEO`. The blocks from `ArticleSlotHandles` onward use the application's `Article`: a `model.ID[Article]` key and the slots `Title`, `Summary`, `Logo`, `Galleries` and `SEO`, for assembly, reads and writes. Framework imports from `github.com/weiloon1234/Foundry-Go`: `attachments`, `contract`, `database`, `database/orm`, `extensions`, `extensions/slots`, `i18n`, `metadata`, `storage`, `translations`, `validation`, `value`; the framework's `http` package is imported as `foundryhttp`.
+`Article` and its generated `Articles` table are the application's own model. Two `Article` declarations appear below. The blocks for the model, its owner, `ArticleSlots` (a `Descriptors`), `ArticleDeclaration`, `LoadArticles` and `SaveArticle` use the minimal one: an `int64` key and the slots `Title`, `Cover`, `Gallery` and `SEO`. The other blocks use the `Article` of the articles consumer: a `model.ID[Article]` key and the slots `Title`, `Summary`, `Logo`, `Galleries` and `SEO`; there `ArticleSlots` is an `ArticleSlotHandles`. Framework imports from `github.com/weiloon1234/Foundry-Go`: `attachments`, `contract`, `database`, `database/orm`, `extensions`, `extensions/slots`, `i18n`, `metadata`, `storage`, `translations`, `validation`, `value`; the framework's `http` package is imported as `foundryhttp`.
 
 <a id="recipe-declare-slots"></a>
 ## Declare slots on the model
@@ -88,17 +88,18 @@ The articles consumer groups its concrete handles in `ArticleSlotHandles`, one f
 
 <!-- compiled-source: tests/fixtures/consumer/articles/tables.go#article-slot-handles -->
 ```go
-// ArticleSlotHandles groups the thin external-store handles. Example: ArticleSlots.From(runtime).
+// ArticleSlotHandles groups the thin external-store handles. The field examples use
+// bound := ArticleSlots.From(runtime); ArticleSlots itself is not bound to any manager.
 type ArticleSlotHandles struct {
-	// Title is the localized article heading shown to readers; it keeps its locale input and owner. Example: ArticleSlots.Title.Rule().
+	// Title is the localized article heading shown to readers; it keeps its locale input and owner. Example: bound.Title.Rule(); the unbound ArticleSlots.Title.Rule() always fails validation.
 	Title translations.TextHandle[Article, model.ID[Article]]
-	// Summary keeps its optional locale input. Example: ArticleSlots.Summary.MergeRule().
+	// Summary keeps its optional locale input. Example: bound.Summary.MergeRule().
 	Summary translations.TextHandle[Article, model.ID[Article]]
-	// Logo keeps single-file capability. Example: ArticleSlots.Logo.Accepts(ctx,file).
+	// Logo keeps single-file capability. Example: bound.Logo.Accepts(ctx,file).
 	Logo attachments.OneHandle[Article, model.ID[Article]]
-	// Galleries keeps multi-file capability. Example: ArticleSlots.Galleries.Accepts(ctx,file).
+	// Galleries keeps multi-file capability. Example: bound.Galleries.Accepts(ctx,file).
 	Galleries attachments.ManyHandle[Article, model.ID[Article]]
-	// SEO keeps its concrete value type. Example: ArticleSlots.SEO.Save(ctx,article,SEO{}).
+	// SEO keeps its concrete value type. Example: bound.SEO.Save(ctx,article,SEO{}).
 	SEO metadata.ValueHandle[Article, model.ID[Article], SEO]
 }
 ```
@@ -129,7 +130,7 @@ func (d ArticleSlotHandles) All() []orm.Relation[Article] {
 | Field | Shared storage | Policy |
 | --- | --- | --- |
 | `translations.Text` | `foundry_model_translations` | `translations.Options`; default 64 KiB per value and no required locale |
-| `attachments.One[M]`, `attachments.Many[M]` | `foundry_attachments` and a disk | `attachments.Policy`; a disk and accepted media types or an image plan are required |
+| `attachments.One[M]`, `attachments.Many[M]` | `foundry_attachments` and a disk | `attachments.Policy`; a disk is required, plus accepted media types, `AnyMedia` or an image plan |
 | `metadata.Value[V]` | `foundry_model_metadata` | `metadata.Spec[V]` and an explicit JSON descriptor; default version 1 |
 
 The example accepts PNG files; configure the named disk before assembly. Cardinality
@@ -151,8 +152,11 @@ Keep these literals stable when renaming a Go field or table. A Go field rename
 alone does not move slot data. Changing `"title"` to a different stored name hides
 its old rows until you restore the name or migrate the data.
 
-Stored names use lowercase letters, digits, `_`, `.` or `-`, and are unique across
-the owner's slots. See [owner renames and recovery](model-extensions.md#owner-identity-and-table-renames)
+Stored names use lowercase letters, digits, `_`, `.` or `-`, start with a letter
+or digit and hold at most 128 bytes. Each name is unique among the owner's text
+slots, among its attachment slots (`One` and `Many` together) and among its
+metadata slots; assembly rejects a duplicate. See
+[owner renames and recovery](model-extensions.md#owner-identity-and-table-renames)
 for `StorageModel`, `PreviousModels` and maintenance commands. Attachment object
 paths embed the scope, so declare the stable storage model before renaming a table.
 
@@ -302,7 +306,7 @@ Slots refuse implicit JSON serialization. Map loaded values into explicit DTOs.
 <a id="recipe-write-slots"></a>
 ## Writing slots
 
-`SaveArticle` writes a title slot in the caller's transaction:
+`SaveArticle` writes the title and SEO slots in the caller's transaction:
 
 <!-- compiled-source: tests/fixtures/goway/models/extensions/slot_recipes.go#model-extension-slots-save-article -->
 ```go
@@ -419,9 +423,10 @@ attachments undeclared --owner articles
 
 `translations.InspectUndeclared`, `metadata.InspectUndeclared` and
 `attachments.InspectUndeclared` provide the same report. They read distinct names
-with one query returning at most 256 names; PostgreSQL still scans the owner's
-rows, so run them as maintenance. Beyond 256 stored names the report is marked
-truncated (`(truncated)` in text output) and can omit undeclared names. They never
+with one query returning at most 257 names, and the report lists at most 256.
+PostgreSQL still scans the owner's rows, so run them as maintenance. Beyond 256
+stored names the report is marked truncated (`(truncated)` in text output) and
+can omit undeclared names. They never
 load stored text, values or files, and modify nothing. Restore the name
 in the handle declaration, or remove the data deliberately through the explicit
 APIs.
@@ -449,7 +454,9 @@ attachment files; what the new owner itself writes is kept. Give new owners fres
 keys.
 A rolled-back deletion schedules nothing. By default cross-pool cleanup is process-local after-commit
 work: a failure is returned as the committed deletion's after-commit error, and a
-crash before it runs leaves orphans for the inspection and pruning commands below.
+crash before it runs leaves orphans for
+[orphan inspection](model-extensions.md#cleanup-and-orphan-inspection) and
+`PruneOrphans`.
 The other connection must reach the model's table in the same database, as every
 extension read and owner check already requires.
 
@@ -492,8 +499,9 @@ producer per pool with `ToOutbox`, and sets `Runtime.CleanupQueue` for the delet
 observers only, since descriptors never need it.
 
 Remove any hand-written cleanup hook when adopting slots; a duplicate cleanup
-after deletion is harmless. Bulk model deletes skip observers, so the existing
-orphan inspection and pruning commands still apply.
+after deletion is harmless. Bulk model deletes skip observers, so
+[orphan inspection](model-extensions.md#cleanup-and-orphan-inspection) and
+`PruneOrphans` still apply.
 
 ### Explicit reads from ORM handles
 

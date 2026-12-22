@@ -15,8 +15,12 @@ const DefaultDepthInterval = 15 * time.Second
 
 // DepthTarget selects one queue of one connection to sample.
 type DepthTarget struct {
+	// Connection is the label copied into the readings of this target.
 	Connection ConnectionName
-	Queue      Queue
+	// Queue is the queue to sample; it must be a valid queue name.
+	Queue Queue
+	// Dispatcher reads the statistics and is required. Without a StatsBackend the reading stays
+	// unavailable.
 	Dispatcher *Dispatcher
 }
 

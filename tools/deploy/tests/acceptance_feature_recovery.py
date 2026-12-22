@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Feature recovery phases for the disposable host harness after integration.
+"""Feature recovery phases for the disposable host harness.
 
 run_acceptance.sh --feature-preview runs these phases. The source retains its age identity;
 only the decrypted configuration archive and exact release cross to the target.

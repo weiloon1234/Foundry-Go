@@ -24,19 +24,25 @@ import (
 // selects every channel declared for that guard; the guard must occur in the
 // manifest, but need not have a channel yet.
 type Selection struct {
-	Routes   []foundryhttp.RouteID
+	// Routes lists route IDs, or dotted prefixes of them, to keep among HTTP operations and raw routes.
+	Routes []foundryhttp.RouteID
+	// Channels lists channel IDs, or dotted prefixes of them, to keep.
 	Channels []websocket.ChannelID
 	// Paths lists literal path prefixes; each selects the routes whose path equals it or continues it after a slash.
-	Paths  []string
+	Paths []string
+	// Guards lists authentication guards whose channels are all kept; it selects no HTTP route.
 	Guards []auth.GuardName
 }
 
 // Project returns the manifest restricted to selection: the selected operations,
 // raw routes and channels, the types they reach, the tables and notifications
-// that belong to them, and application-wide locales, enums and permissions.
-// Errors retain built-ins plus the application definitions referenced by selected
-// operations, so a projected client's ErrorCode set can shrink. Every entry must
-// select something. The projection is validated like any decoded manifest.
+// that belong to them, the public schema roots, and application-wide locales,
+// enums, permissions and public browser settings. Errors retain built-ins plus
+// the application definitions referenced by selected operations, so a projected
+// client's ErrorCode set can shrink. Every Routes, Channels and Paths entry must
+// select something, a Guards entry must name a guard the manifest uses, and the
+// result must keep an operation or a channel. The projection is validated like
+// any decoded manifest.
 func (m *Manifest) Project(selection Selection) (*Manifest, error) {
 	document, err := m.Snapshot()
 	if err != nil {
@@ -82,7 +88,7 @@ func (m *Manifest) Project(selection Selection) (*Manifest, error) {
 		byID, byPath := routes.selects(string(route.ID)), paths.selects(route.Path)
 		return byID || byPath
 	}
-	result := Document{Version: document.Version, Roots: document.Roots, ErrorType: document.ErrorType, Locales: document.Locales, Enums: document.Enums, Permissions: document.Permissions}
+	result := Document{Version: document.Version, Roots: document.Roots, ErrorType: document.ErrorType, Locales: document.Locales, Enums: document.Enums, Permissions: document.Permissions, PublicConfig: document.PublicConfig}
 	selectedErrors := make(map[foundryhttp.ErrorCode]bool)
 	for _, definition := range foundryhttp.ErrorDefinitions() {
 		selectedErrors[definition.Code] = true

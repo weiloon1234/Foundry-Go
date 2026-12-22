@@ -10,7 +10,9 @@ func (n ConnectionName) Validate() error { return namedservice.Validate(string(n
 
 // Connection binds a typed name to an existing borrowed instance.
 type Connection struct {
-	Name  ConnectionName
+	// Name selects this client in lookups. It must be a valid service name and unique in its set.
+	Name ConnectionName
+	// Value is the client registered under Name. Nil is refused; Connections never starts or closes it.
 	Value *Client
 }
 

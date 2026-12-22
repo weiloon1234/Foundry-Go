@@ -42,7 +42,7 @@ func (ModelRecord[M, K]) Format(state fmt.State, _ rune) {
 	_, _ = state.Write([]byte("model audit record"))
 }
 
-// RecordModel implements the generated observer boundary. Captured stored
+// RecordModel implements record.Writer for the audit observers. Captured stored
 // changes are validated before any SQL. Values above the configured
 // MaxValueBytes are stored as digest markers; a large payload never fails the
 // write. Other failures roll back the model write.

@@ -31,14 +31,26 @@ func (n Name) Validate() error { return namedservice.Validate(string(n)) }
 type Mode string
 
 const (
-	Chain  Mode = "chain"
+	// Chain selects the AWS SDK default chain (environment, shared config files, container or
+	// instance role). Application configuration refuses it for R2 and S3-compatible disks.
+	Chain Mode = "chain"
+	// Static selects the AccessKey and SecretKey written in Settings, with an optional
+	// SessionToken.
 	Static Mode = "static"
 )
 
 // Value supports temporary, rotating credentials and explicit expiration.
 type Value struct {
-	AccessKey, SecretKey, SessionToken secret.String
-	Expires                            time.Time
+	// AccessKey is the access key ID; Validate refuses a Value without it.
+	AccessKey secret.String
+	// SecretKey is the secret access key; Validate refuses a Value without it.
+	SecretKey secret.String
+	// SessionToken is the token of temporary credentials; leave it zero for long-lived keys.
+	SessionToken secret.String
+	// Expires is when these credentials stop working; it also caps the lifetime of signed S3 URLs.
+	// Zero means unknown: the S3 and SES adapters ask the Provider again after at most five
+	// minutes.
+	Expires time.Time
 }
 
 // Format writes a fixed label without exposing credentials.
@@ -75,13 +87,21 @@ func (f ProviderFunc) Retrieve(ctx context.Context) (Value, error) {
 }
 
 // Settings selects a reusable source. Chain preserves standard AWS discovery;
-// R2 configuration requires an explicitly selected non-chain source.
+// R2 and S3-compatible disks require an explicitly selected non-chain source.
 //
 //foundry:config
 type Settings struct {
-	Mode                               Mode
-	Profile                            string
-	AccessKey, SecretKey, SessionToken secret.String
+	// Mode is Chain or Static. The empty value is refused; DefaultSettings sets Chain.
+	Mode Mode
+	// Profile names an AWS shared config profile for Chain; empty uses the standard selection. At
+	// most 128 bytes without control characters; Static refuses it.
+	Profile string
+	// AccessKey is the access key ID of Static, where it is required; Chain refuses it.
+	AccessKey secret.String
+	// SecretKey is the secret access key of Static, where it is required; Chain refuses it.
+	SecretKey secret.String
+	// SessionToken is the optional token of temporary Static credentials; Chain refuses it.
+	SessionToken secret.String
 }
 
 // DefaultSettings returns credential settings using the AWS provider chain.

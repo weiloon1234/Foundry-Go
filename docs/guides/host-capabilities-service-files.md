@@ -61,6 +61,8 @@ Placeholders have these forms:
 | `{{binding.tool.path}}` | Resolved executable path |
 
 Names come from the role's existing `secret_files` and `bindings` declarations.
+`address`, `port` and `url` need a TCP or HTTP endpoint binding; `path` needs an
+executable binding. A Unix endpoint cannot be used in a template.
 There are no expressions, loops, conditions, or arbitrary file reads. Unknown
 placeholders, undeclared secrets, mismatched binding kinds, and unresolved bindings
 fail preparation before the workload runs. Inserted values are never interpreted

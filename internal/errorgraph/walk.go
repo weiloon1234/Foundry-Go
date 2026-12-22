@@ -46,9 +46,6 @@ func walk(err error, visit func(error) bool, prune func(error) bool, visitLeaf f
 		if current.err == nil || prune != nil && prune(current.err) {
 			continue
 		}
-		if prune != nil && prune(current.err) {
-			continue
-		}
 		if visitLeaf == nil && !visit(current.err) {
 			return true
 		}

@@ -40,7 +40,8 @@ const footprintFailureAdvice = "a method or field on a model or endpoint type pr
 // dto_validated           376 fn,  2,744 syms, 1.80 MB   433 fn,  3,156 syms, 2,172,424 B (~2.07 MB)
 // error_details (2026-11-04, two distinct struct shapes, Go 1.27.1 darwin/arm64):
 // measured 241 fn, 1,621 syms, 985,098 B; ceilings are ceil(measured * 1.15).
-// Datatable, job and channel probes (2026-12-22, Go 1.27.5 darwin/arm64), same ceiling rule:
+// Datatable, job and channel probes (2026-12-22, Go 1.27.5 darwin/arm64). Several of their
+// committed ceilings are higher than the rule gives for these figures:
 // datatable_one 2,357 fn, 14,187 syms, 7,586,748 B; datatable_many 4,333 fn, 24,023 syms, 15,183,468 B;
 // job_one 683 fn, 4,049 syms, 2,252,062 B; websocket_one 885 fn, 5,501 syms, 2,891,026 B.
 var footprintBudgets = map[string]footprintBudget{

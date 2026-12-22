@@ -59,7 +59,7 @@ func connectionConfig(config Config) (*pgx.ConnConfig, error) {
 	// template masks every environment setting that can affect parsing. TLS and
 	// password files are disabled; all real fields are assigned below. servicefile
 	// stays empty so a concurrent change to PGSERVICE fails without reading a file.
-	const template = "host=127.0.0.1 port=5432 user=foundry database=foundry password=unused passfile='' servicefile='' sslmode=disable sslrootcert='' sslcert='' sslkey='' sslpassword='' sslsni=1 sslnegotiation=postgres connect_timeout=0 target_session_attrs=any min_protocol_version=3.0 max_protocol_version=3.0 channel_binding=prefer require_auth=''"
+	const template = "host=127.0.0.1 port=5432 user=foundry database=foundry password=unused passfile='' servicefile='' sslmode=disable sslrootcert='' sslcert='' sslkey='' sslpassword='' sslcertmode=allow sslsni=1 sslnegotiation=postgres connect_timeout=0 target_session_attrs=any min_protocol_version=3.0 max_protocol_version=3.0 channel_binding=prefer require_auth=''"
 	parsed, err := pgx.ParseConfig(template)
 	if err != nil {
 		return nil, safeerror.WrapFault(fault.Invalid, "cannot construct explicit PostgreSQL driver configuration", err)

@@ -67,10 +67,12 @@ chain; nested scopes compose parent, child and route chains in that order.
 
 The first middleware is outermost: request execution follows declaration order
 and response execution unwinds in reverse. There is no hidden priority sorting.
-Factories run once, inside-out, during assembly and may return configuration
-errors. They must not start I/O or background goroutines. Duplicate IDs in one
-composed chain, invalid declarations, constructor failures and empty handlers
-fail assembly before a router is returned.
+Factories run inside-out during assembly, once for each chain that holds the
+middleware: a scope's factory runs once per route, so create shared state outside
+it. They may return configuration errors and must not start I/O or background
+goroutines. Duplicate IDs in one composed chain, invalid declarations,
+constructor failures and empty handlers fail assembly before a router is
+returned.
 
 Route middleware executes after native route matching and before parameter/body
 decoding. `MatchedRoute` is available even when middleware short-circuits. It
@@ -92,7 +94,7 @@ cover redirects, missing routes and method errors. Global wrappers run before
 route matching, so they do not yet have `MatchedRoute`. Route inspection lists
 route/scope middleware; it does not infer arbitrary wrappers outside the router.
 
-Assembly rejects two ordering hazards with an actionable error:
+Assembly rejects these ordering and coverage faults with an actionable error:
 
 - A policy that reads [trusted proxy](http-trusted-proxy.md) results — rate
   limits, CSRF, `PublicURLs`, browser sessions and credential-request checks —
@@ -101,6 +103,7 @@ Assembly rejects two ordering hazards with an actionable error:
 - A router whose signed routes, `PublicLinks` pagination or `RequirePublicURLs()`
   routes are not covered by [`PublicURLs`](http-public-urls.md) in the same
   `ApplyMiddleware` call or on the route itself.
+- `PublicURLs` declared after `RequirePublicURLs()` in one chain.
 
 The ordering checks inspect the chain applied directly around a router and each
 route's own chain. Wrap the router once with the complete global chain. The

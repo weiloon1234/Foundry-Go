@@ -82,14 +82,17 @@ outcomes through the framework's typed errors.
 Methodless column handles use one generic function per operation, such as
 `orm.Eq(column, value)` and `orm.Gt(column, value)`. A type constraint on the
 column's kind decides which columns each function accepts, so a wrong pairing
-fails to compile. Concrete column types are kept; values are not boxed and
-nothing is dispatched at run time. Each family preserves its declared equality/membership,
-NULL checks, ordered comparisons or text patterns. Enums remain equality-only;
-model IDs retain their model owner. Empty membership is false. NULL comparisons
-follow SQL three-valued logic; use explicit NULL checks for absence. Empty
-`orm.And` is true and empty `orm.Or` is false. Empty `NotIn` matches everything;
-nonempty `NotIn` does not include NULL operands. Combine it with `IsNull` when
-NULL rows should match.
+fails to compile. Concrete column and value types are kept, so a wrong value
+type also fails to compile, and no column is looked up by name. Each family
+preserves its declared equality/membership, NULL checks, ordered comparisons or
+text patterns. Enums remain equality-only; model IDs retain their model owner.
+Empty membership is false. NULL comparisons follow SQL three-valued logic; use
+explicit NULL checks for absence. `orm.And` and `orm.Or` need at least one
+predicate: an empty call names no table and fails the query. Pass a dynamic
+filter list to `Where(filters...)`, which accepts an empty one. Empty `expr.And`
+is true and empty `expr.Or` is false. Empty `NotIn` matches everything; nonempty
+`NotIn` does not include NULL operands. Combine it with `IsNull` when NULL rows
+should match.
 
 `Contains`, `StartsWith` and `EndsWith` escape pattern metacharacters for literal
 search. `Like`/`ILike` accept SQL patterns. Values are bound, never interpolated.
@@ -102,8 +105,9 @@ are preserved.
 Use `expr.TextRowValue(v)` or `expr.TextNullableRowValue(v)` to compare a
 computed `RowValue`, including a correlated scalar, as text. These lifts preserve
 the exact string type, scope, codec and SQL NULL semantics without applying
-`lower()`. Stored column metadata must grant text capability; string enums are
-rejected. Use `TextRow` or `TextNullableRow` for stored text columns.
+`lower()`. Stored column metadata must grant text capability; a model's string
+enum column is rejected. Use `TextRow` or `TextNullableRow` for stored text
+columns.
 
 `Sample` is the application's model with a nullable text `Note` and an integer `ID`, `Samples` its generated table and `Label` its string-backed text type. `NoteSide` is an empty tag type naming the aliased source. `NoteSearch` finds samples whose note, read through a correlated scalar, contains the term:
 

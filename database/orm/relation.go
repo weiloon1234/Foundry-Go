@@ -116,10 +116,10 @@ type relationPlan struct {
 	load   func(context.Context, database.Executor, *relationPlan, unsafe.Pointer, int, *relationBudget, int, bool) error
 }
 
-// Relation is a model-owned, immutable eager-loading descriptor. Example: q.With(OrderRelations.Buyer).
+// Relation is a model-owned, immutable eager-loading descriptor. Example: q.With(OrderLinks.Buyer).
 type Relation[M any] interface{ relationPlan(*M) *relationPlan }
 
-// BelongsTo loads a singular target using a local FK. Example: OrderRelations.Buyer.
+// BelongsTo loads a singular target using a local FK. Example: OrderLinks.Buyer.
 type BelongsTo[M, N any] struct {
 	belongsToPhase [0]struct{}
 	_              [0]*M
@@ -127,7 +127,7 @@ type BelongsTo[M, N any] struct {
 	plan           *relationPlan
 }
 
-// HasOne loads at most one target by its FK. Example: UserRelations.Profile.
+// HasOne loads at most one target by its FK. Example: UserLinks.Profile.
 type HasOne[M, N any] struct {
 	hasOnePhase [0]struct{}
 	_           [0]*M
@@ -135,7 +135,7 @@ type HasOne[M, N any] struct {
 	plan        *relationPlan
 }
 
-// HasMany loads target collections by their FK. Example: UserRelations.Orders.
+// HasMany loads target collections by their FK. Example: UserLinks.Orders.
 type HasMany[M, N any] struct {
 	hasManyPhase [0]struct{}
 	_            [0]*M

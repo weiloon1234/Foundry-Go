@@ -15,8 +15,6 @@ type Writer struct{}
 
 //foundry:model table=foundry_attachments var=Files key=ID identity=false
 type File struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Files.Query()).
-	//
 	// ID binds File.ID.
 	// Example: orm.Set(Files.ID, id).
 	ID model.ID[File] `foundry:"member=ID"`

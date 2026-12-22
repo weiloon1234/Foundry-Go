@@ -57,7 +57,9 @@ func validateListLimit(limit int) error {
 // QuarantineOptions scans quarantined execution IDs in ascending order.
 // Zero After begins a scan. An empty page can still have a continuation cursor.
 type QuarantineOptions struct {
+	// After is the execution ID the scan continues after; zero begins the scan.
 	After ExecutionID
+	// Limit is the most records one page returns, from 1 to MaxListLimit. It is required.
 	Limit int
 }
 
@@ -67,15 +69,19 @@ func (o QuarantineOptions) Validate() error { return validateListLimit(o.Limit) 
 // QuarantinedRecord identifies independent corrupt work without exposing its data.
 // QuarantinedAt is the first observation time, not the job's completion time.
 type QuarantinedRecord struct {
-	ID            ExecutionID `json:"id"`
-	QuarantinedAt time.Time   `json:"quarantined_at"`
+	// ID is the execution ID of the quarantined job.
+	ID ExecutionID `json:"id"`
+	// QuarantinedAt is when the queue first observed the damage, not when the job finished.
+	QuarantinedAt time.Time `json:"quarantined_at"`
 }
 
 // QuarantinePage contains safe metadata and a continuation identity, which may
 // be nonzero even when Records is empty. Pagination is weakly consistent.
 type QuarantinePage struct {
+	// Records holds the quarantined jobs found by this scan. The memory backend never has any.
 	Records []QuarantinedRecord `json:"records"`
-	Next    ExecutionID         `json:"next,omitzero"`
+	// Next is the value to pass as QuarantineOptions.After; zero means the scan reached the end.
+	Next ExecutionID `json:"next,omitzero"`
 }
 
 // QuarantineBackend is an optional inspection capability. Quarantine preserves
@@ -113,8 +119,11 @@ func (o ListOptions) Matches(r Record) bool {
 
 // Page contains owned record snapshots and the cursor for a further bounded scan.
 type Page struct {
+	// Records holds the matching records of this scan in ascending execution ID order; it can be empty
+	// while Next is set.
 	Records []Record
-	Next    ExecutionID
+	// Next is the value to pass as ListOptions.After; zero means the scan reached the end.
+	Next ExecutionID
 }
 
 // Summary is safe operational metadata: no payload, origin, lease owner or raw

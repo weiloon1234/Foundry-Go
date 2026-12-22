@@ -71,17 +71,17 @@ func (Assignment[M]) GoString() string { return "orm assignment" }
 // Format writes the assignment label without exposing pending values.
 func (a Assignment[M]) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, a.String()) }
 
-func bindModel[M, V any](d *declaration, ptr *V, c codec.Codec[V], nullable bool, opts ...ColumnOption[V]) *columnData[V] {
-	field := bindTyped(d, ptr, c, nullable, opts...)
+func bindModel[M, V any](d *declaration, ptr *V, c codec.Codec[V], nullable bool) *columnData[V] {
+	field := bindTyped(d, ptr, c, nullable)
 	bindNamedMutator[M, V, V](field.core)
 	return &field
 }
-func bindNullableModel[M, V any](d *declaration, ptr *value.Nullable[V], c codec.Codec[V], opts ...ColumnOption[V]) *columnData[V] {
-	field := bindNullable(d, ptr, c, opts...)
+func bindNullableModel[M, V any](d *declaration, ptr *value.Nullable[V], c codec.Codec[V]) *columnData[V] {
+	field := bindNullable(d, ptr, c)
 	bindNamedMutator[M, V, V](field.base.core)
 	return &field.base
 }
-func bindTyped[V any](d *declaration, ptr *V, c codec.Codec[V], nullable bool, opts ...ColumnOption[V]) columnData[V] {
+func bindTyped[V any](d *declaration, ptr *V, c codec.Codec[V], nullable bool) columnData[V] {
 	core := bindField(d, unsafe.Pointer(ptr), reflect.TypeFor[V](), nullable, c.ParameterType())
 	if d != nil && !d.sealed && c.Validate() != nil {
 		d.fail(core.field.Name, "unsupported type or invalid codec; use orm.Codec(c)")
@@ -189,7 +189,7 @@ type NullableTime[M any, V TimeValue] = ColumnHandle[M, V, V, value.Nullable[V],
 // NullableText exposes nullable text. Example: orm.SetNull(Users.Nickname).
 type NullableText[M any, V ~string] = ColumnHandle[M, V, V, value.Nullable[V], NullableTextKind, OrdinaryRole]
 
-// NullableEnum exposes nullable enums. Example: orm.SetNull(records.Status).
+// NullableEnum exposes nullable enums. Example: orm.SetNull(Records.Status).
 type NullableEnum[M any, E enum.Scalar] = ColumnHandle[M, E, E, value.Nullable[E], NullableEnumKind, OrdinaryRole]
 
 // CreatedAt is an explicitly managed creation instant. Example: CreatedAtOf(b,&o.CreatedAt).
@@ -214,32 +214,32 @@ func nullAssignment[M, V any, K NullableColumnKind](c *columnData[V]) Assignment
 
 // ColumnOf binds an ordinary field or explicit custom codec. Example: ColumnOf(b,&o.BuyerID).
 func ColumnOf[M, V any](b Builder[M], ptr *V, opts ...ColumnOption[V]) Column[M, V] {
-	c := bindModel[M](b.state, ptr, selectedCodec(opts), false, opts...)
+	c := bindModel[M](b.state, ptr, selectedCodec(opts), false)
 	return Column[M, V]{stored: c, input: c.assign}
 }
 
 // BoolOf binds a Boolean field, including defined Boolean types.
 // Example: BoolOf(b, &u.Enabled).
 func BoolOf[M any, V ~bool](b Builder[M], ptr *V, opts ...ColumnOption[V]) Column[M, V] {
-	c := bindModel[M](b.state, ptr, optionCodec(codec.Bool[V](), opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(codec.Bool[V](), opts), false)
 	return Column[M, V]{stored: c, input: c.assign}
 }
 
 // NumberOf selects a numeric codec at startup. Example: NumberOf(b,&o.TotalCents).
 func NumberOf[M any, V NumberValue](b Builder[M], ptr *V, opts ...ColumnOption[V]) Number[M, V] {
-	c := bindModel[M](b.state, ptr, optionCodec(ormcore.NumberCodec[V](), opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(ormcore.NumberCodec[V](), opts), false)
 	return Number[M, V]{stored: c, input: c.assign}
 }
 
 // TextOf binds text. Example: TextOf(b,&o.Email).
 func TextOf[M any, V ~string](b Builder[M], ptr *V, opts ...ColumnOption[V]) Text[M, V] {
-	c := bindModel[M](b.state, ptr, optionCodec(codec.String[V](), opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(codec.String[V](), opts), false)
 	return Text[M, V]{stored: c, input: c.assign}
 }
 
 // TimeOf binds a temporal field. Example: TimeOf(b,&o.OccurredAt).
 func TimeOf[M any, V TimeValue](b Builder[M], ptr *V, opts ...ColumnOption[V]) Time[M, V] {
-	c := bindModel[M](b.state, ptr, optionCodec(ormcore.TimeCodec[V](), opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(ormcore.TimeCodec[V](), opts), false)
 	return Time[M, V]{stored: c, input: c.assign}
 }
 
@@ -249,7 +249,7 @@ func EnumOf[M any, E interface {
 	EnumDescriptor() enum.Descriptor[E]
 }](b Builder[M], ptr *E, opts ...ColumnOption[E]) Enum[M, E] {
 	codec, check := enumCodec[E]()
-	c := bindModel[M](b.state, ptr, optionCodec(codec, opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(codec, opts), false)
 	c.core.check = check
 	checkEnumOptions(b.state, c.core, opts)
 	return Enum[M, E]{stored: c, input: c.assign}
@@ -263,7 +263,7 @@ func enumCodec[E interface {
 
 // BytesOf binds owned byte buffers. Example: BytesOf(b,&o.Payload).
 func BytesOf[M any, V ~[]byte](b Builder[M], ptr *V, opts ...ColumnOption[V]) Column[M, V] {
-	c := bindModel[M](b.state, ptr, optionCodec(codec.Bytes[V](), opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(codec.Bytes[V](), opts), false)
 	return Column[M, V]{stored: c, input: c.assign}
 }
 
@@ -272,7 +272,7 @@ type nullableFieldPolicy[V any] struct {
 	decode func(any) (value.Nullable[V], error)
 }
 
-func bindNullable[V any](d *declaration, ptr *value.Nullable[V], c codec.Codec[V], opts ...ColumnOption[V]) nullableColumnData[V] {
+func bindNullable[V any](d *declaration, ptr *value.Nullable[V], c codec.Codec[V]) nullableColumnData[V] {
 	var nullable codec.Codec[value.Nullable[V]]
 	if c.Validate() == nil {
 		nullable = codec.Nullable(c)
@@ -297,25 +297,25 @@ func bindNullable[V any](d *declaration, ptr *value.Nullable[V], c codec.Codec[V
 
 // NullableColumnOf binds nullable scalar values. Example: NullableColumnOf(b,&o.IntroducerID).
 func NullableColumnOf[M, V any](b Builder[M], ptr *value.Nullable[V], opts ...ColumnOption[V]) NullableColumn[M, V] {
-	c := bindNullableModel[M](b.state, ptr, selectedCodec(opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, selectedCodec(opts))
 	return NullableColumn[M, V]{stored: c, input: c.assign}
 }
 
 // NullableTextOf binds nullable text. Example: NullableTextOf(b,&o.Nickname).
 func NullableTextOf[M any, V ~string](b Builder[M], ptr *value.Nullable[V], opts ...ColumnOption[V]) NullableText[M, V] {
-	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.String[V](), opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.String[V](), opts))
 	return NullableText[M, V]{stored: c, input: c.assign}
 }
 
 // NullableNumberOf binds nullable numeric values. Example: NullableNumberOf(b,&o.Balance).
 func NullableNumberOf[M any, V NumberValue](b Builder[M], ptr *value.Nullable[V], opts ...ColumnOption[V]) NullableNumber[M, V] {
-	c := bindNullableModel[M](b.state, ptr, optionCodec(ormcore.NumberCodec[V](), opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, optionCodec(ormcore.NumberCodec[V](), opts))
 	return NullableNumber[M, V]{stored: c, input: c.assign}
 }
 
 // NullableTimeOf binds nullable temporal values. Example: NullableTimeOf(b,&o.Birthday).
 func NullableTimeOf[M any, V TimeValue](b Builder[M], ptr *value.Nullable[V], opts ...ColumnOption[V]) NullableTime[M, V] {
-	c := bindNullableModel[M](b.state, ptr, optionCodec(ormcore.TimeCodec[V](), opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, optionCodec(ormcore.TimeCodec[V](), opts))
 	return NullableTime[M, V]{stored: c, input: c.assign}
 }
 
@@ -325,7 +325,7 @@ func NullableEnumOf[M any, E interface {
 	EnumDescriptor() enum.Descriptor[E]
 }](b Builder[M], ptr *value.Nullable[E], opts ...ColumnOption[E]) NullableEnum[M, E] {
 	codec, check := enumCodec[E]()
-	c := bindNullableModel[M](b.state, ptr, optionCodec(codec, opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, optionCodec(codec, opts))
 	c.core.check = check
 	checkEnumOptions(b.state, c.core, opts)
 	return NullableEnum[M, E]{stored: c, input: c.assign}
@@ -333,7 +333,7 @@ func NullableEnumOf[M any, E interface {
 
 // NullableBytesOf binds nullable binary values. Example: NullableBytesOf(b,&o.Payload).
 func NullableBytesOf[M any, V ~[]byte](b Builder[M], ptr *value.Nullable[V], opts ...ColumnOption[V]) NullableColumn[M, V] {
-	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.Bytes[V](), opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.Bytes[V](), opts))
 	return NullableColumn[M, V]{stored: c, input: c.assign}
 }
 
@@ -361,10 +361,10 @@ func SoftDeleteOf[M any, V InstantValue](b Builder[M], ptr *value.Nullable[V]) S
 // And combines model-owned conditions. Example: orm.And(orm.Eq(Orders.ID, id), orm.Gt(Orders.TotalCents, 0)).
 func And[M any](ps ...Predicate[M]) Predicate[M] { return junction(false, ps) }
 
-// Or matches any supplied condition. Example: orm.Or(orm.Lt(users.Age, 18), orm.Gt(users.Age, 65)).
+// Or matches any supplied condition. Example: orm.Or(orm.Lt(Users.Age, 18), orm.Gt(Users.Age, 65)).
 func Or[M any](ps ...Predicate[M]) Predicate[M] { return junction(true, ps) }
 
-// Not negates a condition. Example: orm.Not(orm.Like(users.Email, "%@example.com")).
+// Not negates a condition. Example: orm.Not(orm.Like(Users.Email, "%@example.com")).
 func Not[M any](p Predicate[M]) Predicate[M] {
 	if p.owner == nil && p.rawScope != reflect.TypeFor[M]() {
 		p.err = safeerror.Join("operation failed", p.err, invalid("predicate has no table declaration"))

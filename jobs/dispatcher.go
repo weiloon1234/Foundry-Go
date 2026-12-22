@@ -20,9 +20,15 @@ import (
 // DispatchConfig bounds simultaneous payload capture/adapter operations. A
 // burst beyond MaxInFlight queues briefly (bounded by the caller's context and
 // the shared admission wait) and then fails with fault.Overloaded, which HTTP
-// maps to a retryable 503. No dispatch waits on another dispatch's completion.
+// maps to a retryable 503.
 type DispatchConfig struct {
-	Namespace   keyspace.Namespace
+	// Namespace scopes queue addresses to one application and environment, and workers must use the
+	// same one. It is required; in application settings zero takes the application namespace with a
+	// ".jobs.<connection>" suffix.
+	Namespace keyspace.Namespace
+	// MaxInFlight is the most dispatcher operations that run at once, from 1 to 65536;
+	// DefaultDispatchConfig sets 256. Further callers wait up to 5 seconds, or until their context
+	// ends, and then get fault.Overloaded.
 	MaxInFlight int
 }
 
@@ -95,7 +101,7 @@ func (d *Dispatcher) begin(ctx context.Context) (func(), error) {
 type Options[P any] struct {
 	// ID is the dispatch identity. Zero generates a new one with NewID; a nonzero value is used as given, so a retry of an ambiguous dispatch can supply the same ID again.
 	ID ID[P]
-	// At is the earliest time the job becomes eligible to run. Zero means immediately eligible; a nonzero time must fall between years 1970 and 9999 (UTC) or the dispatch is refused as an invalid scheduled time.
+	// At is the earliest time the job becomes eligible to run. Zero means immediately eligible; a nonzero time must fall between years 1970 and 9999 (UTC) or the dispatch is refused as an invalid scheduled time. The built-in queues, and an Outbox whose dispatcher has a durable backend, also refuse a time more than MaxDelay ahead.
 	At time.Time
 	// Queue sends this job to a different queue than its declared policy names; empty keeps the declared queue.
 	Queue Queue

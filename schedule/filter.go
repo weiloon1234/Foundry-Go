@@ -15,8 +15,13 @@ import (
 // 22:00 to 06:00. Unless inverts the window: occurrences inside it are skipped.
 // The zero Window allows every time.
 type Window struct {
-	From, To temporal.Time
-	Unless   bool
+	// From is the first local time of day inside the window.
+	From temporal.Time
+	// To is the local time of day where the window ends; To itself is outside. An earlier To than From wraps
+	// midnight, and an enabled window with equal ends is refused.
+	To temporal.Time
+	// Unless inverts the window: occurrences inside it are skipped and all others run.
+	Unless bool
 }
 
 // Between returns a window admitting local times in [from, to).

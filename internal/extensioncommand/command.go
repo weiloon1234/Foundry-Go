@@ -33,7 +33,7 @@ func (o Options) Rescope() bool { return o.rescope }
 // Undeclared reports whether the parsed command lists undeclared stored names.
 func (o Options) Undeclared() bool { return o.undeclared }
 
-// Parse accepts only the read-only orphan inspection form.
+// Parse accepts only the read-only orphan and undeclared-name inspection forms.
 func Parse(name string, args []string, help io.Writer) (Options, error) {
 	return parse(name, args, help, false)
 }

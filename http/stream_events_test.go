@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -202,6 +203,21 @@ func TestServeEventsFailuresEndTheStream(t *testing.T) {
 	}
 }
 
+// A retry below one millisecond would be written as "retry: 0", which tells the
+// client to reconnect without waiting.
+func TestEventRetryNeedsAWholeMillisecond(t *testing.T) {
+	t.Parallel()
+	for retry, accepted := range map[time.Duration]bool{0: true, time.Nanosecond: false, 3000: false, time.Millisecond: true, maxEventRetry: true, maxEventRetry + 1: false, -time.Second: false} {
+		response := httptest.NewRecorder()
+		err := serveEventRoute(t, DefaultEventStreamConfig(), func(ctx context.Context, sink *EventSink[StreamEventPayload]) error {
+			return sink.Send(ctx, Event[StreamEventPayload]{Retry: retry})
+		}, response, httptest.NewRequest("GET", "/events", nil))
+		if accepted != (err == nil) || !accepted && !errors.Is(err, fault.Invalid) || strings.Contains(response.Body.String(), "retry: 0") {
+			t.Error(retry, err, response.Body.String())
+		}
+	}
+}
+
 func TestEventStreamConfigValidation(t *testing.T) {
 	t.Parallel()
 	for _, config := range []EventStreamConfig{
@@ -328,6 +344,48 @@ func TestCanceledTypedEventsContainProducerErrorInspection(t *testing.T) {
 		})
 	}
 }
+
+// net/http ends the request when a write to its connection fails, so a stream
+// that meets the closed connection first still ends as a client that left.
+func TestEventStreamEndsNormallyWhenItsConnectionFails(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	router, err := NewRouter(eventsEndpoint().Handle(func(context.Context, Input[NoPath, NoQuery, NoBody]) (Events[StreamEventPayload], error) {
+		return EventsFrom(func(ctx context.Context, sink *EventSink[StreamEventPayload]) error {
+			_ = sink.Send(ctx, Event[StreamEventPayload]{Data: StreamEventPayload{Name: "unsent"}})
+			<-ctx.Done()
+			return ctx.Err()
+		}), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.ServeHTTP(&closedConnectionWriter{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}, httptest.NewRequest("GET", "/events", nil).WithContext(ctx))
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	err = serveEventRoute(t, DefaultEventStreamConfig(), func(ctx context.Context, sink *EventSink[StreamEventPayload]) error {
+		return sink.Send(ctx, Event[StreamEventPayload]{})
+	}, &closedConnectionWriter{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}, httptest.NewRequest("GET", "/events", nil).WithContext(ctx))
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, syscall.EPIPE) {
+		t.Fatal("a write failure hid the request's end or its cause", err)
+	}
+	// A failure while the request lives stays a failure.
+	err = serveEventRoute(t, DefaultEventStreamConfig(), func(ctx context.Context, sink *EventSink[StreamEventPayload]) error {
+		return sink.Send(ctx, Event[StreamEventPayload]{})
+	}, &closedConnectionWriter{ResponseRecorder: httptest.NewRecorder(), cancel: func() {}}, httptest.NewRequest("GET", "/events", nil))
+	if !errors.Is(err, syscall.EPIPE) || errors.Is(err, context.Canceled) {
+		t.Fatal("a write failure was not reported as one", err)
+	}
+}
+
+type closedConnectionWriter struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w *closedConnectionWriter) Write([]byte) (int, error) { w.cancel(); return 0, syscall.EPIPE }
 
 type cancelingEventWriter struct {
 	*httptest.ResponseRecorder

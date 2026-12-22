@@ -14,8 +14,10 @@ import (
 type Disposition string
 
 const (
+	// DispositionAttachment asks the browser to save the file; Download and Stream use it unless told otherwise.
 	DispositionAttachment Disposition = "attachment"
-	DispositionInline     Disposition = "inline"
+	// DispositionInline asks the browser to display the file when it can, as static assets are served.
+	DispositionInline Disposition = "inline"
 )
 
 // Validate accepts only attachment or inline disposition.

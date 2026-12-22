@@ -158,8 +158,11 @@ release version, or `build`. Interactive operations request confirmation after
 showing their plan. `CONFIRM=yes` supplies that confirmation in automation.
 Tool upgrades require the reviewed `PLAN_TOKEN` and a stable UUIDv4 in `OPERATION`.
 An interrupted `make bootstrap` has already registered its tool bundle on the host.
-To resume it with a newer Foundry-Go pin, run `tools-plan` and `tools-apply` first.
-Otherwise the bootstrap plan stops with `host_upgrade_required`.
+If it stopped while installing the host's first bundle, run it again with the
+same Foundry-Go pin: a newer bundle cannot replace an unfinished first install.
+Once the bundle is installed, to resume with a newer pin, run `tools-plan` and
+`tools-apply` first. Otherwise the bootstrap plan stops with
+`host_upgrade_required`.
 
 Put a deployed instance into maintenance mode and resume it with:
 
@@ -170,7 +173,8 @@ ENVIRONMENT=production ACTION=up CONFIRM=yes make deploy
 
 Both actions show status and require confirmation. Register
 `application.MaintenanceCommands()` in the active application's CLI registry
-and configure a shared non-null `maintenance.store`.
+and configure a shared `maintenance.store` that uses neither the `null` nor the
+`memory` driver.
 The commands publish to that store, so other applications sharing the same
 maintenance namespace also pause or resume. The tools read the live shared
 record through `maintenance:status`, including changes made directly with artisan.
@@ -182,7 +186,8 @@ admission through the shared `maintenance.store` (HTTP returns 503, workers
 stop reserving new jobs, and the scheduler stops admitting new occurrences while
 already-admitted work finishes). On a feature instance, `ACTION=down`
 additionally stops and holds roles declared `maintenance: "stop"`, and
-`ACTION=up` restores only eligible copies that were running and remain enabled;
+`ACTION=up` restores only eligible copies that remain enabled and either were
+running before `down` or were added or enabled during maintenance;
 a plain `ACTION=restart` while maintenance is active keeps applicable holds. To
 stop every application process for data maintenance, run
 `ACTION=stop CONFIRM=yes make deploy` without `ROLE`, then start declared roles
@@ -268,9 +273,10 @@ record full health after every declared role is enabled and ready. Their interna
 stops never disable units, so interruption cannot silently change reboot behavior.
 A web-only instance does not prepare or validate a disabled worker's connection.
 
-A named restart enables and verifies only its selected role. Plain restart and
-deploy are the deliberate ways to start everything. Plain restart enables every
-role; deploy enables every role after readiness succeeds. Failed deploy recovery
+A named restart enables and verifies only its selected role. Plain restart, and a
+deploy on a standard instance, are the deliberate ways to start everything. Plain
+restart enables every role; a standard deploy enables every role after readiness
+succeeds. A feature deploy keeps disabled roles disabled. Failed deploy recovery
 starts only the roles enabled before deployment, preserving disabled backgrounds
 for later configuration changes or rollback. If final enablement or completion
 fails after a deploy starts enabling previously disabled roles, the deploy stays
@@ -287,8 +293,9 @@ all roles. Replaying a completed rollback or key rotation with the same
 operation ID returns its recorded result without starting disabled roles.
 
 The local tooling uses Python 3.11 or later, Git, Bash, OpenSSH, and Docker with
-Buildx for release builds. The inherited builder resolves Go from the app's
-`go.mod` and Node from `web/package.json`. It builds `cmd/artisan`, packages
+Buildx for release builds. The builder resolves Go from the app's `go.mod` and
+Node from `engines.node` in `web/package.json`. The build reads that file even
+when the app has no frontend. It builds `cmd/artisan`, packages
 `config/deploy.toml`, and includes public assets and private source maps when
 present. Existing `client` and `web` packages use their declared build scripts.
 The module's build tools are mounted read-only separately from the app source.
@@ -397,10 +404,11 @@ within the action's 90-second timeout but would exceed the host report's 5-secon
 limit; the client still exits zero because the status is available. When it is not
 readable, it prints JSON with `available: false`, a closed `reason`, the tool's
 `code` and `detail`, rounded `seconds`, `report_limit_seconds`, `exit_code` when the
-command ran, bounded 8 KiB tails of `stderr` and invalid `stdout` (decoded leniently
-with control characters other than newline and tab removed), and bounded per-target
-`problems` and unexpected-state `migrations` when history needs reconciliation (at
-most 64 entries total across both, each at most 1 KiB), then exits non-zero. The
+command ran, bounded 8 KiB tails of `stderr` and, after a non-zero exit or invalid
+output, of `stdout` (decoded leniently with control characters other than newline
+and tab removed), and bounded per-target `problems` and unexpected-state
+`migrations` when history needs reconciliation (at most 64 entries total across
+both, each at most 1 KiB), then exits non-zero. The
 failure text is the application's own console output and goes only to the operator
 who ran the action; the host report never includes application output or logs.
 
@@ -447,10 +455,10 @@ values are `null`, never zero or false.
 | `host.resources` | Memory and disk | `memory_low` under 10% available; `disk_low` under 10% or 2 GiB available |
 | root report, selected instance `boot_admission.boot`, `boot_admission.open` | Exact units’ `active_state`, `result`, `invocation_id` and `exec_main_start_timestamp_monotonic` (microseconds as a decimal string). Each phase’s `last_failure` is null or contains `error_code`, UTC `failed_at` and `boot_id`. | `boot_coordinator_failed`, `boot_opener_failed` while that unit is failed |
 | root report, selected instance `boot_admission.closure` | Private closure’s `state`, `recorded_boot_id` and UTC `observed_at`. An unavailable observer can return only `boot_admission.state=unknown`. | `boot_closure_missing`, `boot_closure_stale` when the coordinator has a recorded start this boot |
-| instance `certificate` | TLS handshake on 443 | `certificate_expiring` under 14 days; `certificate_invalid`, `certificate_renewal_unverified` |
-| instance `backup` | Backup receipts | `backup_missing`, `backup_stale`, `backup_failed` |
+| instance `certificate` | TLS handshake on 443 | `certificate_expiring` under 14 days; `certificate_invalid`, `certificate_check_unavailable`, `certificate_renewal_unverified`, `certificate_effective_renewal_unverified` |
+| instance `backup` | Backup receipts | `backup_missing`, `backup_stale`, `backup_failed`, `backup_state_invalid` |
 | instance `migrations` | Live application `migrate:status`, root only (5-second limit, capped by remaining report budget) | `migration_status_unavailable` (detail: `The probe exceeded its 5-second limit. Run ACTION=migrate-status to see how long the command takes.` on probe timeout; `Run ACTION=migrate-status to see why.` for every other failure) |
-| instance `maintenance` | Live application `maintenance:status`, root only (5-second limit, capped by remaining report budget) | `maintenance_probe_unavailable` |
+| instance `maintenance` | Live application `maintenance:status`, root only (5-second limit, capped by remaining report budget) | `maintenance_probe_unavailable`; `maintenance_still_admitting` while a role that maintenance stops still runs under a down record |
 
 The root-only fields are `null` for a nonroot reader. Only maintenance adds a
 problem, and only when readiness is false, asking the operator to run the report

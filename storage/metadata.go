@@ -9,11 +9,13 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// MaxContentTypeBytes is the longest MediaType accepted, in bytes.
 const MaxContentTypeBytes = 512
 
 // MediaType is stored object metadata, not proof of a validated file format.
 type MediaType string
 
+// Binary is the media type the built-in adapters store when PutOptions.ContentType is empty.
 const Binary MediaType = "application/octet-stream"
 
 // Validate rejects empty, excessive, wildcard or malformed media types and control
@@ -92,13 +94,25 @@ func (s SHA256) String() string { return hex.EncodeToString(s[:]) }
 // ObjectInfo describes a complete object. Checksum is a full-object SHA-256
 // when available; do not compare it to the bytes of a partial ranged read.
 type ObjectInfo struct {
-	Key         ObjectKey
-	Size        int64
+	// Key is the object's key on its disk, without any adapter namespace.
+	Key ObjectKey
+	// Size is the byte length of the complete object, also when only a range is read.
+	Size int64
+	// ContentType is the stored media type; it is empty only in listings that do not report it
+	// (S3).
 	ContentType MediaType
-	Modified    temporal.DateTime
-	ETag        ETag
-	Version     VersionID
-	Checksum    value.Optional[SHA256]
+	// Modified is when the stored content was published, in UTC.
+	Modified temporal.DateTime
+	// ETag is the quoted validator of this content; pass it as IfMatch to act only while the object
+	// is unchanged.
+	ETag ETag
+	// Version identifies a retained provider version; it is empty on disks without Versions and in
+	// listings.
+	Version VersionID
+	// Checksum is the SHA-256 of the complete object when known. The local store always has it; S3
+	// lacks it in listings and for objects stored without it, such as a multipart upload with no
+	// declared Checksum.
+	Checksum value.Optional[SHA256]
 }
 
 // Validate checks object metadata, requiring a nonnegative size and nonzero
@@ -132,8 +146,13 @@ type StoredObject struct {
 
 // ReadInfo separates the complete object's metadata from the returned byte span.
 type ReadInfo struct {
-	Object         ObjectInfo
-	Offset, Length int64
+	// Object is the metadata of the complete object, not of the returned span.
+	Object ObjectInfo
+	// Offset is where the returned bytes start within the object; zero without a range.
+	Offset int64
+	// Length is how many bytes the reader yields; it is less than the requested Range.Length when
+	// the range was clipped at the end.
+	Length int64
 }
 
 // StorageClass is a provider storage tier such as STANDARD or STANDARD_IA.
@@ -141,6 +160,7 @@ type ReadInfo struct {
 type StorageClass string
 
 const (
+	// MaxCustomMetadataBytes caps the total bytes of all ObjectMetadata.Custom names and values.
 	MaxCustomMetadataBytes = 2 << 10
 	maxMetadataValueBytes  = 1024
 )
@@ -152,12 +172,24 @@ const (
 // SSE-KMS key identifier; it is an identifier, never key material. Metadata is
 // written with the object; listings and Stat do not echo it back.
 type ObjectMetadata struct {
-	CacheControl       string
+	// CacheControl is stored as the object's Cache-Control header, at most 1024 bytes; empty sends
+	// none.
+	CacheControl string
+	// ContentDisposition is stored as the object's Content-Disposition header, at most 1024 bytes;
+	// empty sends none.
 	ContentDisposition string
-	ContentEncoding    string
-	StorageClass       StorageClass
-	EncryptionKey      string
-	Custom             map[string]string
+	// ContentEncoding is stored as the Content-Encoding header, at most 1024 bytes. The bytes are
+	// not encoded for you; supply them already encoded.
+	ContentEncoding string
+	// StorageClass selects the provider storage tier (uppercase letters, digits and '_', at most 64
+	// bytes); empty is the bucket default.
+	StorageClass StorageClass
+	// EncryptionKey, when set, requests SSE-KMS encryption with this key ID; R2 refuses it as
+	// Unsupported.
+	EncryptionKey string
+	// Custom is user metadata of at most 64 entries and MaxCustomMetadataBytes in total; Disk
+	// copies the map when a write starts.
+	Custom map[string]string
 }
 
 // IsZero reports whether all optional metadata fields are empty.

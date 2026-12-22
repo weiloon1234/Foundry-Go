@@ -55,7 +55,8 @@ func TestTypedServiceReceivesResolvedClientAttributionOverHTTP(t *testing.T) {
 	}
 	for _, headers := range []http.Header{
 		{"X-Forwarded-For": {"1.1.1.1,198.51.100.8,127.0.0.2"}},
-		{"Forwarded": {"for=1.1.1.1,for=198.51.100.8;proto=https,for=127.0.0.2"}, "X-Forwarded-For": {"203.0.113.1"}},
+		// The proxy does not write Forwarded, so a client's value is not read.
+		{"Forwarded": {"for=203.0.113.1"}, "X-Forwarded-For": {"1.1.1.1,198.51.100.8,127.0.0.2"}},
 	} {
 		request, err := http.NewRequestWithContext(t.Context(), "PATCH", server.URL+location, strings.NewReader(`{"email":"member@example.test"}`))
 		if err != nil {

@@ -14,6 +14,7 @@ import (
 
 // AccountTable binds the declared fields of Account.
 type AccountTable struct {
+	// Table provides Account queries and writes. Example: Accounts.Query().Limit(10).
 	// See [Account.ID].
 	orm.Table[Account, model.ID[Account]]
 	//
@@ -82,6 +83,7 @@ var _ func(Account, string) (string, error) = (Account).MutateEmail
 
 // LabelTable binds the declared fields of Label.
 type LabelTable struct {
+	// Table provides Label queries and writes. Example: Labels.Query().Limit(10).
 	// See [Label.Code].
 	orm.Table[Label, LabelCode]
 	// See [Label.Name].

@@ -12,6 +12,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
+// MaxRevocationTargets is the most credential stores NewRevocations groups for one provider. More, or
+// none, is refused with fault.Invalid.
 const MaxRevocationTargets = 32
 
 // RevocationName identifies one stable credential-store contribution.

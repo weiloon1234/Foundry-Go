@@ -34,8 +34,8 @@ func (s *session[S]) builtins() []entry {
 	}
 	if app.Contracts != nil {
 		entries = append(entries,
-			command("contracts:export", "Export the registered manifest, OpenAPI and TypeScript without starting services", settingsOnly, contractFlags(), s.contracts(false)),
-			command("contracts:check", "Check registered client contracts without writing or starting services", settingsOnly, contractFlags(), s.contracts(true)))
+			command(contractsExport, "Export the registered manifest, OpenAPI and TypeScript without starting services", settingsOnly, contractFlags(contractsExport), s.contracts(contractsExport)),
+			command(contractsCheck, "Check registered client contracts without writing or starting services", settingsOnly, contractFlags(contractsCheck), s.contracts(contractsCheck)))
 	}
 	if len(app.Setup.Directories) != 0 || len(app.Setup.Files) != 0 {
 		entries = append(entries, command("setup", "Create missing local configuration and runtime directories", filesOnly, emptyFlags(), s.setup))

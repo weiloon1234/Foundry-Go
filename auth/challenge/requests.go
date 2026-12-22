@@ -36,16 +36,20 @@ type Issuer[M model.Identifiable, K any, P Purpose] interface {
 // request. Deliver's result is not crash durable: an email/outbox adapter owns
 // durable dispatch (for example enqueue a job carrying the issued link).
 type RequestCallbacks[M model.Identifiable, K, I any, P Purpose] struct {
-	Lookup  func(context.Context, I) (value.Optional[model.Reference[M, K]], error)
+	// Lookup maps the submitted identifier to a model reference, in the background. An unset result means no
+	// account: nothing is issued or delivered. It is required; its error is only logged.
+	Lookup func(context.Context, I) (value.Optional[model.Reference[M, K]], error)
+	// Deliver sends the committed link to the issued Subject's stored address, in the background, at most
+	// once per request. It is required; its error is only logged and is not retried.
 	Deliver func(context.Context, Issued[M, P]) error
 }
 
 // Requests owns public recovery-request orchestration and bounds all callbacks.
-// It returns no token/model/existence flag. Request performs only the
-// identifier's rate-limit admission synchronously, identical for existing and
-// missing accounts, then hands lookup, issuance and delivery to a bounded
-// background dispatch owned by the requester, so response latency does not
-// depend on whether the account exists. Operational failures are logged
+// It returns no token/model/existence flag. Request performs only admission
+// (the identifier's rate limit and a dispatch slot) synchronously, identical for
+// existing and missing accounts, then hands lookup, issuance and delivery to a
+// bounded background dispatch owned by the requester, so response latency does
+// not depend on whether the account exists. Operational failures are logged
 // safely. Close drains the owned dispatches at shutdown.
 type Requests[M model.Identifiable, K, I any, P Purpose] struct {
 	issuer    Issuer[M, K, P]
@@ -145,7 +149,7 @@ func (r *Requests[M, K, I, P]) finish() {
 	}
 }
 
-// Wait blocks until every dispatch admitted so far has finished, or ctx ends.
+// Wait blocks until no admitted dispatch is running, or ctx ends.
 // It does not stop new requests; tests and maintenance tools use it to observe
 // completed delivery. A callback ignoring cancellation keeps Wait blocked.
 func (r *Requests[M, K, I, P]) Wait(ctx context.Context) error {

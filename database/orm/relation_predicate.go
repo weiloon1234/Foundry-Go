@@ -9,14 +9,14 @@ import (
 )
 
 // ExistenceRelation retains both source and target owners for predicate inference.
-// Example: orm.Has(UserRelations.Orders, orm.Gt(Orders.TotalCents, 100)).
+// Example: orm.Has(UserLinks.Orders, orm.Gt(Orders.TotalCents, 100)).
 type ExistenceRelation[M, N any] interface {
 	Relation[M]
 	relationTarget(*N)
 }
 
 // Has matches parents with related rows satisfying the target predicates and
-// related scopes, without eager loading. Example: Users.Query().Where(orm.Has(UserRelations.Orders)).
+// related scopes, without eager loading. Example: Users.Query().Where(orm.Has(UserLinks.Orders)).
 func Has[M, N any](r ExistenceRelation[M, N], ps ...Predicate[N]) Predicate[M] {
 	if nilInterface(r) {
 		return Predicate[M]{err: invalid("nil relation descriptor")}

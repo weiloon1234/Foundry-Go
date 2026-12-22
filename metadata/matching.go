@@ -12,7 +12,7 @@ import (
 // The declaration must have an ORM owner. No match produces a false predicate;
 // the subsequent owner query retains its own fresh visibility and authorization.
 // This is a snapshot of matching keys, not a live subquery.
-// Example: predicate, err := metadata.Matching(ctx, manager, Preferences, input); then Owners.Query().Where(predicate).
+// Example: predicate, err := metadata.Matching(ctx, manager, PreferencesKey, input); then Profiles.Query().Where(predicate).
 func Matching[M any, K comparable, V any](ctx context.Context, manager *Manager, key Key[M, K, V], input V) (orm.Predicate[M], error) {
 	if err := key.Validate(); err != nil {
 		return orm.Predicate[M]{}, err

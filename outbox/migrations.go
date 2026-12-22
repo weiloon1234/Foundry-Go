@@ -3,16 +3,24 @@ package outbox
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
 const (
-	MigrationOrigin migrate.Origin  = "foundry.outbox"
-	CreateMessages  migrate.ID      = "000001_create_messages"
-	AddPublication  migrate.ID      = "000002_add_publication"
-	AddClaimIndexes migrate.ID      = "000003_add_claim_indexes"
-	Introduced      migrate.Version = "v0.1.0"
+	// MigrationOrigin is the origin under which the outbox table migrations appear in the migration history.
+	MigrationOrigin migrate.Origin = "foundry.outbox"
+	// CreateMessages is the migration that creates the foundry_outbox table.
+	CreateMessages migrate.ID = "000001_create_messages"
+	// AddPublication is the migration that adds the publication state, attempt and schedule columns.
+	AddPublication migrate.ID = "000002_add_publication"
+	// AddClaimIndexes is the migration that indexes pending rows for claiming and published rows for pruning.
+	// On a very large table, build the two indexes concurrently beforehand to avoid blocking writes.
+	AddClaimIndexes migrate.ID = "000003_add_claim_indexes"
+	// Introduced is the framework release recorded as the Version of every outbox migration. It is part of their
+	// historical identity, not the installed framework version.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations returns owned historical definitions for the shared outbox table.
 // Register them once with application/plugin definitions and run the ordinary
-// migration command explicitly. Calling this function performs no I/O. The
+// migration command explicitly; a configured application with the outbox feature
+// enabled registers them itself. Calling this function performs no I/O. The
 // table follows the connection's selected schema, as ordinary model tables do;
 // producers and the migration runner must use the same intended database/schema.
 // Later delivery capabilities add new migrations without rewriting this history.

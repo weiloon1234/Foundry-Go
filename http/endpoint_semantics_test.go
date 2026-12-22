@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	stdhttp "net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/validation"
 )
 
@@ -448,6 +450,93 @@ func TestLocalDownloadReachesNativeReaderFrom(t *testing.T) {
 		if _, ok := limited.R.(*os.File); !ok {
 			t.Fatalf("native ReaderFrom did not receive the local file: %T", limited.R)
 		}
+	}
+}
+
+// readerFromListener reports the file handed to each accepted connection's
+// ReaderFrom.
+type readerFromListener struct {
+	net.Listener
+	files chan io.Reader
+}
+
+func (l readerFromListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return readerFromConn{Conn: conn, files: l.files}, nil
+}
+
+type readerFromConn struct {
+	net.Conn
+	files chan io.Reader
+}
+
+func (c readerFromConn) ReadFrom(source io.Reader) (int64, error) {
+	if limited, ok := source.(*io.LimitedReader); ok {
+		select {
+		case c.files <- limited.R:
+		default:
+		}
+	}
+	return io.Copy(c.Conn, source)
+}
+
+// A running server keeps the accepted connection's ReaderFrom, so a local file
+// reaches the kernel's sendfile path.
+func TestServerDownloadReachesTheConnectionReaderFrom(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	payload := strings.Repeat("0123456789", 5000)
+	if err := os.WriteFile(filepath.Join(directory, "report.bin"), []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	route := DefineRoute(RouteSpec{ID: "report", Method: GET, Access: Public}, StaticPath("/report"))
+	router, err := NewRouter(DefineEndpoint(route, EmptyQuery(), EmptyBody(), DownloadResponse("application/octet-stream")).Handle(func(context.Context, Input[NoPath, NoQuery, NoBody]) (Download, error) {
+		return LocalDownload(root, "report.bin"), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := Prepare(router, DefaultServerConfig(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(chan io.Reader, 1)
+	ctx, cancel := context.WithCancel(httplisten.WithListener(t.Context(), readerFromListener{Listener: listener, files: files}))
+	t.Cleanup(func() { cancel(); <-server.Done() })
+	go func() { _ = server.Run(ctx) }()
+	address, err := server.Ready(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &stdhttp.Client{Transport: &stdhttp.Transport{DisableKeepAlives: true}, Timeout: 5 * time.Second}
+	response, err := client.Get("http://" + address + "/report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil || response.StatusCode != 200 || string(body) != payload {
+		t.Fatal("download changed", response.StatusCode, len(body), err)
+	}
+	select {
+	case source := <-files:
+		if _, ok := source.(*os.File); !ok {
+			t.Fatalf("connection ReaderFrom did not receive the local file: %T", source)
+		}
+	default:
+		t.Fatal("the server never used the connection's ReaderFrom")
 	}
 }
 

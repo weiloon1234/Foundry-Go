@@ -94,7 +94,7 @@ const presenceConcurrency = 4
 
 // startPresenceWorker owns authority refreshes outside the receive loop. It
 // refreshes queued scopes after a short debounce and reconciles every active
-// scope once per heartbeat period, covering missed changes and expired leases.
+// scope once per lease renewal period, covering missed changes and expired leases.
 func (h *Hub) startPresenceWorker(ctx context.Context) {
 	h.mu.Lock()
 	if h.closing {

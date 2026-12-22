@@ -15,8 +15,6 @@ import (
 
 type UserTokenInfo = token.Info[models.User, model.ID[models.User]]
 
-// APITokens borrows the consumer's existing pool and stored-model provider.
-// Apply tokenpg.Migrations explicitly before running token operations.
 // doc-example:begin user-token-types
 type UserTokens = token.Tokens[models.User, model.ID[models.User]]
 type IssuedUserToken = token.Issued[models.User, model.ID[models.User]]
@@ -24,6 +22,8 @@ type IssuedUserToken = token.Issued[models.User, model.ID[models.User]]
 // doc-example:end user-token-types
 
 // doc-example:begin token-store
+// APITokens borrows the consumer's existing pool and stored-model provider.
+// Apply tokenpg.Migrations() explicitly before running token operations.
 func APITokens(db *database.DB, provider auth.Provider[models.User, model.ID[models.User]], persistence tokenpg.Config, config token.Config, declared auth.AccessScopes[models.User]) (*UserTokens, error) {
 	backend, err := tokenpg.New(db, persistence)
 	if err != nil {

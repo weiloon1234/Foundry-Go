@@ -84,8 +84,15 @@ type CapturedRequestValidationFieldSet struct {
 	//
 	BodyOmission foundryvalidation.Field[CapturedRequest, foundryvalue.Nullable[CaptureBodyOmission]]
 	// BodyState validates the declared JSON property "body_state".
+	//
+	// BodyState says what CapturedRequestDetail.Body holds.
+	//
 	BodyState foundryvalidation.Field[CapturedRequest, CaptureBodyState]
 	// ClientIP validates the declared JSON property "client_ip".
+	//
+	// ClientIP is the caller's address as resolved by the trusted-proxy settings,
+	// else the connection peer; null when it could not be determined.
+	//
 	ClientIP foundryvalidation.Field[CapturedRequest, foundryvalue.Nullable[string]]
 	// DeclaredBytes validates the declared JSON property "declared_bytes".
 	//
@@ -99,6 +106,10 @@ type CapturedRequestValidationFieldSet struct {
 	//
 	DroppedBefore foundryvalidation.Field[CapturedRequest, int64]
 	// DurationMS validates the declared JSON property "duration_ms".
+	//
+	// DurationMS is the time from receipt until the request finished, in whole
+	// milliseconds.
+	//
 	DurationMS foundryvalidation.Field[CapturedRequest, int64]
 	// MeasuredBytes validates the declared JSON property "measured_bytes".
 	//
@@ -106,8 +117,15 @@ type CapturedRequestValidationFieldSet struct {
 	//
 	MeasuredBytes foundryvalidation.Field[CapturedRequest, foundryvalue.Nullable[int64]]
 	// Method validates the declared JSON property "method".
+	//
+	// Method is the request method as sent, cut at 32 bytes.
+	//
 	Method foundryvalidation.Field[CapturedRequest, string]
 	// Mode validates the declared JSON property "mode".
+	//
+	// Mode is the disclosure mode this capture was stored under; the force_redacted
+	// setting stores Redacted even for a full-body prefix.
+	//
 	Mode foundryvalidation.Field[CapturedRequest, CaptureMode]
 	// ObservedBytes validates the declared JSON property "observed_bytes".
 	//
@@ -115,6 +133,10 @@ type CapturedRequestValidationFieldSet struct {
 	//
 	ObservedBytes foundryvalidation.Field[CapturedRequest, int64]
 	// Outcome validates the declared JSON property "outcome".
+	//
+	// Outcome classifies how the request ended, for example succeeded, rejected
+	// (a 4xx status), failed (a 5xx status), timed_out or panicked.
+	//
 	Outcome foundryvalidation.Field[CapturedRequest, observability.Outcome]
 	// Path validates the declared JSON property "path".
 	//
@@ -122,10 +144,22 @@ type CapturedRequestValidationFieldSet struct {
 	//
 	Path foundryvalidation.Field[CapturedRequest, string]
 	// ReceivedAt validates the declared JSON property "received_at".
+	//
+	// ReceivedAt is when the HTTP server began handling the request; the list
+	// filters and orders by it.
+	//
 	ReceivedAt foundryvalidation.Field[CapturedRequest, temporal.DateTime]
 	// RequestID validates the declared JSON property "request_id".
+	//
+	// RequestID is the server-generated ID also sent in the X-Request-ID response
+	// header; the show route takes it.
+	//
 	RequestID foundryvalidation.Field[CapturedRequest, attribution.RequestID]
 	// ResponseState validates the declared JSON property "response_state".
+	//
+	// ResponseState says whether the response completed, failed to write, was
+	// aborted or had its connection taken over by the handler.
+	//
 	ResponseState foundryvalidation.Field[CapturedRequest, CaptureResponseState]
 	// Route validates the declared JSON property "route".
 	//

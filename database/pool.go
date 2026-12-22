@@ -24,14 +24,18 @@ import (
 // call runtime.Goexit. Classify must be safe to share; Foundry owns its invocation.
 // Its input may be safely wrapped; errors.Is/As retain the original driver cause.
 type Adapter struct {
+	// Connector opens the connections of the pool and of its readiness probe; Prepare refuses nil.
 	Connector driver.Connector
-	Classify  func(error) Detail
+	// Classify turns a driver error into a Detail. With nil, a failure is QueryFailed unless the error itself
+	// identifies another code, such as context cancellation.
+	Classify func(error) Detail
 }
 
 // PoolConfig bounds connection ownership. Use DefaultPoolConfig as a starting
 // point, then change fields explicitly. Zero idle/lifetime settings disable idle
-// retention/expiry respectively; maximum open connections and timeouts must be
-// positive. Query execution uses its caller's context, not AcquireTimeout.
+// retention/expiry respectively; maximum open connections and the connect,
+// acquire and commit timeouts must be positive. Query execution uses its
+// caller's context, not AcquireTimeout.
 //
 // CommitTimeout bounds COMMIT and ROLLBACK after a transaction callback returns.
 // Completion is detached from caller cancellation, so a client disconnect
@@ -42,13 +46,26 @@ type Adapter struct {
 // overrun it. Zero makes one attempt. Authentication and other non-transient
 // failures are never retried.
 type PoolConfig struct {
-	MaxOpen        int
-	MaxIdle        int
-	MaxLifetime    time.Duration
-	MaxIdleTime    time.Duration
+	// MaxOpen is the most connections the pool opens, not counting its one readiness probe; it must be positive
+	// and fit any combined connection limit.
+	MaxOpen int
+	// MaxIdle is how many idle connections are kept, from zero (none) to MaxOpen.
+	MaxIdle int
+	// MaxLifetime closes a connection that reaches this age; zero never does, and a negative value is refused.
+	MaxLifetime time.Duration
+	// MaxIdleTime closes a connection left idle this long; zero never does, and a negative value is refused.
+	MaxIdleTime time.Duration
+	// ConnectTimeout bounds each connectivity attempt of Start, and with the PostgreSQL adapter also each dial;
+	// it must be positive.
 	ConnectTimeout time.Duration
+	// AcquireTimeout bounds the wait for a pool connection, including opening one; it must be positive. Expiry
+	// fails with DeadlineExceeded and fault.Overloaded before the operation starts.
 	AcquireTimeout time.Duration
-	CommitTimeout  time.Duration
+	// CommitTimeout bounds COMMIT and ROLLBACK after a transaction callback returns; it must be positive and
+	// DefaultPoolConfig sets 30 seconds. A COMMIT cut off by it has an Unknown outcome.
+	CommitTimeout time.Duration
+	// StartupTimeout is the retry budget of Start for each endpoint; zero means a single attempt, a negative
+	// value is refused, and DefaultPoolConfig sets 15 seconds.
 	StartupTimeout time.Duration
 }
 

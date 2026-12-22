@@ -268,6 +268,40 @@ func TestConfiguredMaintenanceAllowsMatchTheTrustedProxyClient(t *testing.T) {
 	<-done
 }
 
+// A memory cache store lives in one process, so a command process could neither
+// pause the serving processes nor read their state through it.
+func TestMaintenanceCommandsRefuseAMemoryStore(t *testing.T) {
+	declarations, err := application.MaintenanceCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := cli.New(declarations...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := settings()
+	s.HTTP.Enabled = false
+	s.Maintenance.Store = "default"
+	if s.Services.Cache.Stores["default"].Driver != infrastructure.MemoryCache {
+		t.Fatal("fixture store is not a memory store")
+	}
+	for _, action := range []string{"down", "up", "maintenance:status"} {
+		var output, diagnostics strings.Builder
+		invocation, err := registry.Parse([]string{action}, &diagnostics)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands := cli.Module("fixture.cli", foundation.NewKey[*cli.Registry]("fixture.commands"), registry, invocation, cli.Streams{In: strings.NewReader(""), Out: &output, Err: &diagnostics}, application.MaintenanceProvider)
+		app, err := application.New(s, quiet()).Register(commands).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Run(t.Context(), foundation.CLI); !errors.Is(err, fault.Invalid) || output.Len() != 0 {
+			t.Fatalf("%s accepted a memory store: output=%q err=%v", action, output.String(), err)
+		}
+	}
+}
+
 func TestMaintenanceCommandFormats(t *testing.T) {
 	for _, format := range []string{"", "text", "json"} {
 		t.Run(format, func(t *testing.T) {

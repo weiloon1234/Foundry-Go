@@ -12,6 +12,7 @@ import (
 
 // ArchivedMemberTable binds the declared fields of ArchivedMember.
 type ArchivedMemberTable struct {
+	// Table provides ArchivedMember queries and writes. Example: Archives.Query().Limit(10).
 	// See [ArchivedMember.ID].
 	orm.Table[ArchivedMember, int64]
 	// See [ArchivedMember.ID].

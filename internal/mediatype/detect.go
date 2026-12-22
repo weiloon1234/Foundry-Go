@@ -32,8 +32,9 @@ func DetectUpload(data []byte) string {
 
 // Detect returns the media type of data. It extends net/http sniffing with
 // types whose generic signature hides the specific format: OOXML documents and
-// ODF/EPUB packages (ZIP containers), SVG (XML or text), and ISO base media
-// brands (AVIF, HEIC/HEIF, MP4, QuickTime, 3GPP, M4A). declared is a client
+// ODF/EPUB packages (ZIP containers), SVG (sniffed as XML, text or, after a
+// leading comment, HTML) and ISO base media brands (AVIF, HEIC/HEIF, MP4,
+// QuickTime, 3GPP, M4A). declared is a client
 // hint that may only specialize generic plain text to a compatible textual
 // subtype (CSV, TSV, Markdown, calendar, or JSON that parses); it never
 // overrides a binary detection or chooses a type for bytes alone.
@@ -47,7 +48,9 @@ func Detect(data []byte, declared string) string {
 	if err != nil {
 		return Binary
 	}
-	if (sniffed == "text/xml" || sniffed == "text/plain") && svg(data) {
+	// net/http reports a document that opens with a comment as HTML.
+	commented := sniffed == "text/html" && bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte("<!--"))
+	if (sniffed == "text/xml" || sniffed == "text/plain" || commented) && svg(data) {
 		return SVG
 	}
 	if sniffed == "text/plain" {

@@ -55,8 +55,8 @@ func (h *expiryHeap) Pop() any {
 }
 
 // Backend owns a bounded set of leases using Go's monotonic clock. No background
-// goroutine is needed: an operation checks only its own key, and a new key
-// reclaims expired owners in deadline order before checking capacity.
+// goroutine is needed: an operation checks only its own key, and a new key that
+// finds the table full first reclaims expired owners in deadline order.
 type Backend struct {
 	mu      sync.Mutex
 	limit   int

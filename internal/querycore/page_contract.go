@@ -34,9 +34,14 @@ type Page[M any] struct {
 // an extra row existed after this page in the read's snapshot. Number > 1 permits
 // backward navigation; neither direction guarantees rows survive a later request.
 type SimplePage[R any] struct {
-	Items        []R
-	Number, Size int
-	HasMore      bool
+	// Items are the rows of the requested page, at most Size; empty beyond the last page.
+	Items []R
+	// Number is the one-based page number that was requested.
+	Number int
+	// Size is the page size that was requested.
+	Size int
+	// HasMore is true when at least one row followed this page at the time of the read.
+	HasMore bool
 }
 
 func ValidPageSize(size int) bool { return size > 0 && size <= MaxPageSize }

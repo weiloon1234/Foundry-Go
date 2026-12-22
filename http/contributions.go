@@ -67,9 +67,10 @@ func registerRoute[D any](r *foundation.Registrar, key foundation.Key[*Router], 
 	})
 }
 
-// RegisterMiddleware adds outer middleware to each contributed route in this
-// router, retaining its identity in route/endpoint inspection. Native unmatched
-// redirects and 404/405 responses do not acquire a fabricated route identity.
+// RegisterMiddleware adds outer middleware to every route of this router, both
+// contributed routes and those of RegisterRouterWithRoutes' constructor,
+// retaining its identity in route/endpoint inspection. SPAs, fallbacks, native
+// redirects and 404/405 responses do not get it.
 func RegisterMiddleware(r *foundation.Registrar, key foundation.Key[*Router], middleware Middleware) error {
 	if key.Name() == "" {
 		return safeerror.NewFault(fault.Invalid, "middleware contribution requires a router")

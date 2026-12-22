@@ -44,10 +44,12 @@ type Collector struct {
 	started temporal.DateTime
 	// Capture owns callbacks until exit, without holding the admission mutex.
 	captureAt                   temporal.DateTime // Nondecreasing watermark, owned by captureMu.
+	recent                      []capturedTraffic // Less than a minute old, owned by captureMu.
 	captureMu                   sync.Mutex
 	mu                          sync.Mutex
 	routesSet, admitted, sealed bool
 	paths                       map[http.RouteID]string
+	catchAll                    map[http.RouteID]bool // Fallback and asset routes; immutable after admission.
 	issues                      []observedIssue
 	issueCounts                 map[Source]int
 	buckets                     map[string]bucket
@@ -89,6 +91,8 @@ func (c *Collector) RunID() model.ID[Run] { return c.runID }
 // SetRoutes snapshots declared route templates once before any observation or
 // capture. Duplicate IDs fail atomically. Without an inventory, metric paths
 // remain empty; observations still use validated declared route identities.
+// The inventory also identifies the fallback and asset routes, whose 404 answers
+// ObserveSecurityRequest records.
 func (c *Collector) SetRoutes(routes []http.RouteInfo) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -96,6 +100,7 @@ func (c *Collector) SetRoutes(routes []http.RouteInfo) error {
 		return safeerror.NewFault(fault.Conflict, "telemetry route registration is closed")
 	}
 	paths := make(map[http.RouteID]string, len(routes))
+	catchAll := make(map[http.RouteID]bool)
 	for _, route := range routes {
 		if !identifier.Semantic(string(route.ID)) || !strings.HasPrefix(route.Path, "/") || strings.ContainsAny(route.Path, "?\x00\r\n\t#") {
 			return invalid("invalid telemetry route metadata")
@@ -104,8 +109,11 @@ func (c *Collector) SetRoutes(routes []http.RouteInfo) error {
 			return invalid("duplicate telemetry route")
 		}
 		paths[route.ID] = strings.Clone(route.Path)
+		if route.Fallback || route.Assets != nil {
+			catchAll[route.ID] = true
+		}
 	}
-	c.paths, c.routesSet = paths, true
+	c.paths, c.catchAll, c.routesSet = paths, catchAll, true
 	return nil
 }
 
@@ -129,13 +137,19 @@ func (c *Collector) ObserveRequest(ctx context.Context, e http.RequestEvent) {
 
 // ObserveSecurityRequest classifies before discarding the raw path. Only a
 // structural category, declared route, correlation ID and trusted-proxy address
-// survive; paths, queries and credentials never enter retained detail.
+// survive; paths, queries and credentials never enter retained detail. A 404 is
+// an unmatched_path only for a request without a declared route or one that a
+// fallback or asset route answered; other routes use it for their own resources.
 func (c *Collector) ObserveSecurityRequest(_ context.Context, e http.SecurityRequestEvent) {
 	if !c.beginObservation() {
 		return
 	}
 	code, probe := classifySecurityPath(e.Path)
 	redacted := "/[redacted]"
+	route := e.Request.Route
+	if route != "" && !identifier.Semantic(string(route)) {
+		route = ""
+	}
 	if probe {
 		redacted = "/[" + code + "]"
 	} else {
@@ -147,6 +161,9 @@ func (c *Collector) ObserveSecurityRequest(_ context.Context, e http.SecurityReq
 		case 429:
 			code = "rate_limited"
 		case 404:
+			if route != "" && !c.catchAll[route] {
+				return
+			}
 			code = "unmatched_path"
 		default:
 			return
@@ -156,10 +173,6 @@ func (c *Collector) ObserveSecurityRequest(_ context.Context, e http.SecurityReq
 	if err != nil {
 		c.drop(1)
 		return
-	}
-	route := e.Request.Route
-	if route != "" && !identifier.Semantic(string(route)) {
-		route = ""
 	}
 	detail := Detail{Path: redacted, RequestID: attribution.RequestID(safeIdentifier(string(e.Request.RequestID), attribution.MaxRequestIDBytes))}
 	if e.ClientIP.IsValid() {
@@ -189,8 +202,17 @@ func (c *Collector) Report(_ context.Context, r observability.ErrorReport) error
 		return err
 	}
 	code := string(r.Entry.Operation.Name)
+	var errorType string
 	if len(r.Diagnostic.Types) > 0 {
-		code = safeIdentifier(r.Diagnostic.Types[0], maxIdentityBytes)
+		errorType = safeIdentifier(r.Diagnostic.Types[0], maxIdentityBytes)
+	}
+	switch {
+	case r.Entry.Operation.Kind != observability.HTTP:
+		// Jobs and schedules have no route, so the code names the operation that
+		// separates their issue groups. The name leads, so the bound keeps it whole.
+		code = safeIdentifier(strings.TrimSpace(code+" "+string(r.Entry.Operation.Kind)+" "+errorType), maxIdentityBytes)
+	case len(r.Diagnostic.Types) > 0:
+		code = errorType
 	}
 	detail := Detail{RequestID: attribution.RequestID(safeIdentifier(string(r.Entry.RequestID), attribution.MaxRequestIDBytes)), TraceID: r.Entry.TraceID}
 	for _, frame := range r.Diagnostic.Frames[:min(maxFrames, len(r.Diagnostic.Frames))] {

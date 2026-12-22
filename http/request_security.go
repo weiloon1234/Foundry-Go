@@ -12,9 +12,14 @@ import (
 // private path values: observers must classify/redact it before retaining it.
 // ClientIP uses the same trusted-proxy policy as admission, including early rejects.
 type SecurityRequestEvent struct {
-	Request       RequestEvent
-	ClientIP      netip.Addr
-	Path          string
+	// Request is the same event that ObserveRequest receives for this request.
+	Request RequestEvent
+	// ClientIP is the client address as resolved by the WithAdmissionProxy policy, or else the socket peer.
+	// It is invalid when the peer has no IP address.
+	ClientIP netip.Addr
+	// Path is the escaped request path without the query. It is untrusted and may contain private values.
+	Path string
+	// PathTruncated is true when Path was cut to MaxSecurityPathBytes.
 	PathTruncated bool
 }
 
@@ -26,6 +31,7 @@ type SecurityRequestObserver interface {
 	ObserveSecurityRequest(context.Context, SecurityRequestEvent)
 }
 
+// MaxSecurityPathBytes is the longest SecurityRequestEvent.Path; a longer request path is cut to it.
 const MaxSecurityPathBytes = 512
 
 func boundedSecurityPath(path string) (string, bool) {

@@ -20,7 +20,7 @@ import (
 // recorder's configured value limit can replace smaller values the same way.
 const MaxCapturedValueBytes = jsonwire.MaxBytes / 4
 
-// Field is an opaque, model-owned captured field for generated audit adapters.
+// Field is an opaque, model-owned captured field for audit adapters.
 // Its constructor is a declaration boundary; normal callers use model Changes.
 type Field[M any] struct {
 	_             [0]*M
@@ -143,7 +143,7 @@ func captureStoredField(field FoundryStoredField, disclosure Disclosure) (captur
 	return result, nil
 }
 
-// Capture adds one generated field to builder. Updates, soft deletes and
+// Capture adds one model field to builder. Updates, soft deletes and
 // restorations record only assigned or changed fields plus the subject key, so
 // unchanged columns never invoke their codec or enlarge the stored row. Create
 // and delete operations retain complete snapshots.

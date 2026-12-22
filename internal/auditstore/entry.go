@@ -22,13 +22,11 @@ import (
 //
 //foundry:model table=foundry_audit var=Entries key=ID identity=false
 type Entry struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Entries.Query()).
-	//
 	// ID binds Entry.ID.
 	// Example: orm.Set(Entries.ID, id).
 	ID model.ID[Entry] `foundry:"member=ID"`
 	// Sequence binds Entry.Sequence. Omission retains the database default.
-	// Example: orm.Set(Entries.Sequence, sequence).
+	// Example: orm.Lt(Entries.Sequence, before).
 	Sequence int64 `foundry:"default=database"`
 	// Area binds Entry.Area.
 	// Example: orm.Set(Entries.Area, area).
@@ -46,7 +44,7 @@ type Entry struct {
 	// Example: orm.SetNull(Entries.Subject).
 	Subject value.Nullable[value.JSON[model.Identity]]
 	// SubjectKey binds Entry.SubjectKey. Omission retains the database default.
-	// Example: orm.SetNull(Entries.SubjectKey).
+	// Example: orm.Eq(Entries.SubjectKey, key).
 	SubjectKey value.Nullable[string] `foundry:"default=database"`
 	// Payload binds Entry.Payload.
 	// Example: encoded, err := value.NewJSON(payload); if err == nil { _ = orm.Set(Entries.Payload, encoded) }.
@@ -61,7 +59,7 @@ type Entry struct {
 	// Example: encoded, err := value.NewJSON(origin); if err == nil { _ = orm.Set(Entries.Origin, encoded) }.
 	Origin value.JSON[attribution.Origin]
 	// ActorKey binds Entry.ActorKey. Omission retains the database default.
-	// Example: orm.SetNull(Entries.ActorKey).
+	// Example: orm.Eq(Entries.ActorKey, key).
 	ActorKey value.Nullable[string] `foundry:"default=database"`
 	// Correlation binds Entry.Correlation.
 	// Example: orm.SetNull(Entries.Correlation).

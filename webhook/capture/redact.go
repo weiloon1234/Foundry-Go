@@ -36,9 +36,10 @@ func noCredential(string) bool { return false }
 
 // redact turns one kernel snapshot into the stored row without I/O, through
 // the shared disclosure owner. Input it cannot represent safely is omitted
-// with a reason, never stored raw. Request header, query and body masking use
-// the shared credential rule in both modes, including the query of a URL-valued
-// request header such as Referer; response headers stay whole.
+// with a reason, never stored raw. Request header and query masking use the
+// shared credential rule in both modes, including the query of a URL-valued
+// request header such as Referer. Redacted mode applies it to body fields too;
+// full mode stores the body exactly. Response headers stay whole.
 // The writer sets DroppedBefore from the record that carried the snapshot.
 func redact(s httpcapture.Snapshot, p policy) (store.Capture, error) {
 	m, c := s.Metadata, s.Completion

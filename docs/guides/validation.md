@@ -131,8 +131,10 @@ rules use their corresponding source prefixes. Request-level checks can report
 at the root. Business transactions remain explicit domain operations.
 
 Rejected rules produce HTTP 422 with the shared `contract.Issue` fields `path`,
-`code` and optional `message`/`label`. Messages and labels are approved static
-declaration text.
+`code` and optional `message`/`label`/`label_key`. Messages and labels are
+public text declared or chosen by the framework or the application; do not put
+submitted values in them. A submitted map key can appear in `path`, and the
+message for an unsupported locale key names that key.
 `issues_truncated` reports when the issue cap stopped further checks. Decoding
 errors remain 400; validation work/value bounds return 400, a cancelled or expired request
 during validation returns 503 `unavailable`, and rule infrastructure or panic failures return 500 without field
@@ -158,7 +160,8 @@ Inspect handles with `validation.FieldName`, `validation.DescribeRule` and
 validate declarations; `validation.CheckProhibitions` runs the prohibition phase.
 
 Use `validation.Rules[Request, string]` or `validation.Check[Request]` as
-function values. To replace a bound method value, capture the descriptor once:
+function values. The handles have no methods, so there is no bound method value
+to pass; capture the rule once in a function instead:
 
 <!-- compiled-source: tests/fixtures/consumer/validationrules/rules.go#registration-input -->
 ```go
@@ -189,7 +192,7 @@ check := func(ctx context.Context, input Registration, limits validation.Limits)
 }
 ```
 
-Interfaces that require these methods need an explicit application adapter.
+An interface that requires a method needs an explicit application adapter type.
 
 <a id="recipe-check-values"></a>
 ## Using rules outside HTTP
@@ -362,11 +365,13 @@ a client never limits what someone may type to sign in.
 
 A client marks a field required when Go rejects an empty value on the required
 path — either because its framework wire codec rejects empty text (`model.ID`,
-`decimal.Decimal`, `temporal.*`) or because an enum, upload, or rule rejects
-empty (see [field facts](client-forms.md#recipe-field-facts)). Where an empty
-plain string or password must be refused, declare it: a password that is
+`decimal.Decimal`, `temporal.*`, `password.Plaintext` and the others under
+[non-empty wire codecs](#non-empty-wire-codecs)) or because an enum, upload, or
+rule rejects empty (see [field facts](client-forms.md#recipe-field-facts)).
+Where an empty plain string must be refused, declare it. A password that is
 verified rather than set takes no strength policy and must not be trimmed (a
-password may consist of spaces), so
+password may consist of spaces). A decoded `password.Plaintext` field already
+refuses empty text; for a value checked outside decoding,
 `validation.PasswordValue[password.Plaintext](validation.PasswordOptions{MinLength: 1, MaxLength: password.MaxPasswordBytes})`
 refuses only an empty one.
 
@@ -403,9 +408,9 @@ requires a non-nil pointer. Ordinary pointers do not distinguish JSON omission
 from null.
 
 `OneOf` and `NotOneOf` retain native scalar types and exact integer values.
+They own their membership lists and reject duplicate or invalid declarations.
 `DistinctIgnoringCase` compares text elements after Unicode case folding and is
 server-only.
-They own their membership lists and reject duplicate or invalid declarations.
 `Enum` uses the existing generated descriptor, including its actual JSON cases.
 `MinItems` and `MaxItems` accept ordinary or named slices; nil and empty slices
 have length zero. `Distinct` checks scalar elements with native equality and
@@ -436,8 +441,9 @@ these distinctions and the exact numeric metadata.
 ## Text formats and temporal comparisons
 
 Use the optional [phone validation adapter](phone.md) for selected-region phone
-checks and E.164 normalization. It shares `phone.Parse` with service code and
-keeps phone numbering metadata out of the base validation package.
+checks. It leaves the input unchanged; use `phone.Parse` for E.164
+normalization. The adapter shares that parser with service code and keeps phone
+numbering metadata out of the base validation package.
 
 `StartsWith` and `EndsWith` preserve exact case and the input's named string type.
 `Alpha` follows Unicode Alphabetic characters; `AlphaNumeric` also accepts
@@ -769,9 +775,10 @@ avatar := validation.Bail(
 
 The rule reads at most `Limits.InputBytes` of the captured file and uses
 `imaging.Inspect`; pixels are not decoded. Orientations that rotate by 90 degrees
-swap width and height. Absent, oversized, unsupported or malformed files reject;
-open/read failures are execution failures. `validation.Dimensions` accepts any
-`ImageMeasurer` for other file sources.
+swap width and height. An AVIF is measured before its clean-aperture crop.
+Absent, oversized, unsupported or malformed files reject; open/read failures are
+execution failures. `validation.Dimensions` accepts any `ImageMeasurer` for
+other file sources.
 
 Inputs: `engine *imaging.Engine`.
 
@@ -897,8 +904,8 @@ func enabledAccounts(db database.Executor, enabled func(context.Context) (bool, 
 
 The returned scope must satisfy the ordinary lookup restrictions; an invalid
 scope or scope error fails execution and is never treated as a missing or
-available value. A scoped lookup also serves `ExistsAll`, `UniqueAll`,
-`ExistsEach` and `UniqueEach`.
+available value. A scoped lookup also serves the base `validation.ExistsAll`,
+`validation.UniqueAll`, `validation.ExistsEach` and `validation.UniqueEach`.
 
 ## Transport and integrations
 

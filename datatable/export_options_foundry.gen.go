@@ -49,10 +49,21 @@ type ExportOptionsValidationFieldSet struct {
 	//
 	ByteOrderMark foundryvalidation.Field[ExportOptions, bool]
 	// Format validates the declared JSON property "format".
+	//
+	// Format is required: any value but CSV or XLSX, including empty, is refused.
+	//
 	Format foundryvalidation.Field[ExportOptions, ExportFormat]
 	// Name validates the declared JSON property "name".
+	//
+	// Name is the download filename, the table ID when empty. It is sanitized, a .csv or .xlsx ending
+	// is replaced by the format's, and a name over 255 bytes is refused.
+	//
 	Name foundryvalidation.Field[ExportOptions, string]
 	// Presentation validates the declared JSON property "presentation".
+	//
+	// Presentation selects the headings' locale and the time zone of XLSX date-time cells; its zero
+	// value uses the defaults.
+	//
 	Presentation foundryvalidation.Field[ExportOptions, Presentation]
 }
 

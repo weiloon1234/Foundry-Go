@@ -22,8 +22,12 @@ import (
 // Increment Version for incompatible changes: strict decoding rejects stored
 // values with removed or renamed fields.
 type Spec[V any] struct {
+	// Version is the stored schema version, 1 when zero. Loading a value stored under another version fails with
+	// fault.Conflict; saving overwrites it with this version.
 	Version Version
-	JSON    contract.JSON[V]
+	// JSON encodes and strictly decodes the value. Zero selects the contract inferred from V; when there is none,
+	// manager registration fails with fault.Invalid.
+	JSON contract.JSON[V]
 }
 
 // Value is a model slot holding one typed metadata value. The zero value is
@@ -53,9 +57,10 @@ func (Value[V]) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("metadata va
 // MarshalJSON returns fault.Invalid to prevent implicit metadata disclosure.
 func (Value[V]) MarshalJSON() ([]byte, error) { return nil, invalid() }
 
-// valueSlot binds one model's Value field to its typed metadata key.
-// Generated <Model>Extensions() constructs it; applications bind a manager once
-// with From. A bound slot is an eager-loading relation for With and Load.
+// valueSlot binds one model's Value field to its typed metadata key. ValueOf
+// wraps it in a ValueHandle, usually held in the application's <Model>Extensions
+// variable; applications bind a manager once with From. A bound handle's
+// Relation is an eager-loading relation for With and Load.
 type valueSlot[M any, K comparable, V any] struct {
 	loader  extensionslot.Slot[M]
 	key     Key[M, K, V]
@@ -64,9 +69,9 @@ type valueSlot[M any, K comparable, V any] struct {
 	err     error
 }
 
-// defineValue is the generated declaration boundary for a Value slot. The
-// inferred contract applies only when spec.JSON is zero; without either the
-// slot is invalid and its registration fails at assembly.
+// defineValue builds the slot behind ValueOf. The inferred contract applies only
+// when spec.JSON is zero; without either the slot is invalid and its
+// registration fails at assembly.
 func defineValue[M any, K comparable, V any](owner extensions.Owner[M, K], name Name, spec Spec[V], inferred contract.JSON[V], binding extensions.SlotBinding[M, K, Value[V]]) valueSlot[M, K, V] {
 	if spec.Version == 0 {
 		spec.Version = 1
@@ -74,7 +79,7 @@ func defineValue[M any, K comparable, V any](owner extensions.Owner[M, K], name 
 	var err error
 	if spec.JSON.IsZero() {
 		if inferred.IsZero() {
-			err = safeerror.NewFault(fault.Invalid, "metadata slot "+binding.Field+" requires an explicit JSON contract in define<Model>Extensions")
+			err = safeerror.NewFault(fault.Invalid, "metadata slot "+binding.Field+" requires a JSON contract; set metadata.Spec.JSON in <Model>Extensions")
 		}
 		spec.JSON = inferred
 	}
@@ -141,7 +146,7 @@ func (s valueSlot[M, K, V]) bound() (*Manager, error) {
 	return s.manager, nil
 }
 func (s valueSlot[M, K, V]) unbound() error {
-	return safeerror.NewFault(fault.Missing, "metadata slot "+s.binding.Field+" is not bound to a metadata manager; bind it with <Model>Extensions().From(runtime)")
+	return safeerror.NewFault(fault.Missing, "metadata slot "+s.binding.Field+" is not bound to a metadata manager; bind it with <Model>Extensions.From(runtime)")
 }
 
 // fetch loads one relation batch of parents, halving it when it exceeds the

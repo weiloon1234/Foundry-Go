@@ -11,8 +11,8 @@ default is needed. Retrieval registrations use `orm.NewRetrievalObserver`.
 The application setup registers only the ORM family. Registration rejects a
 foreign hook family without constructing either factory.
 
-`Trace.ORMChanges` contains persisted changes. Ordering, rollback, cancellation,
-concurrent-operation and row-lifetime assertions now exercise ORM operations.
+`Trace.ORMChanges` contains persisted changes. Tests cover ordering, rollback,
+cancellation, concurrent operations and row lifetime.
 `lifecycle.CountObservers[Record](rows.Observers())` checks registration counts after
 row closure without accessing private adapters or constructing factories.
 Model directives generate the typed tables; event integration

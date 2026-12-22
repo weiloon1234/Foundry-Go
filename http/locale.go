@@ -35,8 +35,14 @@ const maxLocaleSelectorBytes = 64
 // operations Preferred receives independent request metadata and verified
 // attribution, including actor identity when authentication has run.
 type LocaleNegotiation struct {
+	// QueryParameter names a query parameter that selects the locale, such as
+	// "lang"; empty disables it. A repeated, unusable or over 64 byte value is
+	// skipped. Signed URL checks ignore the parameter, as does typed query
+	// decoding unless the query declares it.
 	QueryParameter string
-	Cookie         CookieName
+	// Cookie names a cookie that selects the locale when the query parameter does
+	// not; empty disables it. An unusable value is skipped.
+	Cookie CookieName
 	// Preferred returns an application-chosen locale for the request, such as a stored user preference; it reports false for none. It is consulted after the query parameter and cookie, when set, and before the context locale and Accept-Language.
 	Preferred func(*stdhttp.Request) (i18n.LocaleID, bool, error)
 }

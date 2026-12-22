@@ -58,9 +58,12 @@ func (m *Manager) InspectOrphans(ctx context.Context, owner extensions.OwnerName
 	return result, nil
 }
 
-// PruneOrphans only retires ready/stored orphan rows selected explicitly. It
-// preserves soft-deleted owners, and refuses unsettled writers instead of
-// treating owner absence as permission to delete a possibly in-flight upload.
+// PruneOrphans retires the selected ready or stored orphan rows, and schedules
+// cleanup again for selected rows already in cleanup. It preserves soft-deleted
+// owners, and refuses unsettled writers instead of treating owner absence as
+// permission to delete a possibly in-flight upload. Beside an error, Affected is
+// nonzero only after a confirmed commit, and Publication is PublicationUnknown
+// when the commit may have happened but is not confirmed.
 func (m *Manager) PruneOrphans(ctx context.Context, owner extensions.OwnerName, ids []OperationID, queue *Queue) (ChangeResult, error) {
 	if err := m.Validate(); err != nil {
 		return ChangeResult{}, err

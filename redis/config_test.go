@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	driver "github.com/redis/go-redis/v9"
 	"github.com/weiloon1234/Foundry-Go/cache"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -60,7 +61,9 @@ func TestConfigHasNoAmbientSettingsAndSnapshotsTLS(t *testing.T) {
 func TestInvalidRedisConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"host": func(c *Config) { c.Host = "" }, "port": func(c *Config) { c.Port = 0 }, "database": func(c *Config) { c.Database = -1 },
-		"connections": func(c *Config) { c.MaxConnections = 0 }, "operations": func(c *Config) { c.MaxOperations = 0 },
+		"host-with-port": func(c *Config) { c.Host = "localhost:6379" }, "host-in-brackets": func(c *Config) { c.Host = "[::1]" },
+		"user-without-password": func(c *Config) { c.User = "app" },
+		"connections":           func(c *Config) { c.MaxConnections = 0 }, "operations": func(c *Config) { c.MaxOperations = 0 },
 		"timeout": func(c *Config) { c.OperationTimeout = 0 }, "payload": func(c *Config) { c.MaxValueBytes = 0 },
 		"tls":         func(c *Config) { c.TLS = VerifyTLS; c.TLSConfig = &tls.Config{InsecureSkipVerify: true} },
 		"tls-version": func(c *Config) { c.TLS = VerifyTLS; c.TLSConfig = &tls.Config{MaxVersion: tls.VersionTLS11} },
@@ -74,6 +77,29 @@ func TestInvalidRedisConfig(t *testing.T) {
 		})
 	}
 }
+func TestRedisHostAndUserForms(t *testing.T) {
+	for name, change := range map[string]func(*Config){
+		"name": func(c *Config) { c.Host = "redis.internal" }, "ipv6": func(c *Config) { c.Host = "::1" }, "zone": func(c *Config) { c.Host = "fe80::1%lo0" },
+		"default-user": func(c *Config) { c.User = "default" },
+		"user":         func(c *Config) { c.User, c.Password = "app", secret.New("private-password") },
+	} {
+		c := explicitConfig()
+		change(&c)
+		if err := c.Validate(); err != nil {
+			t.Error(name, err)
+		}
+	}
+}
+
+// A command that never got a connection did not run, so it is safe to retry.
+func TestExhaustedPoolIsOverload(t *testing.T) {
+	for _, cause := range []error{driver.ErrPoolTimeout, driver.ErrPoolExhausted} {
+		if err := classify(t.Context(), cause); !errors.Is(err, fault.Overloaded) || !errors.Is(err, cause) {
+			t.Error(cause, err)
+		}
+	}
+}
+
 func TestTTLConversionRoundsUpWithoutOverflow(t *testing.T) {
 	for _, tc := range []struct {
 		ttl  cache.TTL

@@ -69,10 +69,11 @@ type connectionState struct {
 	rate           tokenBucket
 	authFreshUntil atomic.Int64
 	authTimer      *time.Timer
-	// Byte accounting is atomic so writers and readers never take hub.mu.
+	// Byte accounting is atomic: the write loop never takes hub.mu, and the read
+	// loop only when the hub budget is exhausted.
 	queuedBytes atomic.Int64
 	closeStatus atomic.Int32
-	// The fields below are protected by hub.mu.
+	// drainTimer through subscriptions are protected by hub.mu.
 	drainTimer      *time.Timer
 	seen            map[MessageID]bool
 	seenOrder       []MessageID
@@ -133,6 +134,12 @@ func (c *connectionState) read() {
 		if err != nil {
 			return
 		}
+		if c.ctx.Err() != nil {
+			// The connection is draining or closed, so nothing handles the frame.
+			// Reading continues for the queued output and the close handshake;
+			// the drain deadline ends it by cancelling the transport.
+			continue
+		}
 		if kind != transport.MessageText || !c.reserve(len(data)) {
 			c.hub.counters.slowConsumers.Add(1)
 			_ = c.socket.CloseNow()
@@ -142,7 +149,6 @@ func (c *connectionState) read() {
 		case c.inbound <- data:
 		case <-c.ctx.Done():
 			c.release(len(data))
-			return
 		default:
 			// The client exceeded the exported inbound queue.
 			c.release(len(data))
@@ -201,9 +207,31 @@ const (
 	hubBudgetFull
 )
 
-// reserve admits bytes against both the connection and hub budgets. Frames
+// reserve admits the bytes of a received frame. It takes hub.mu only when the
+// hub budget is exhausted, to disconnect the connections holding it.
+func (c *connectionState) reserve(bytes int) bool {
+	result := c.tryReserve(bytes)
+	if result != hubBudgetFull {
+		return result == reserved
+	}
+	c.hub.mu.Lock()
+	defer c.hub.mu.Unlock()
+	return c.reserveLocked(bytes)
+}
+
+// reserveLocked admits queued bytes under hub.mu. An exhausted hub budget
+// disconnects the connections actually holding it (the largest queues) before
+// this one, unless this one holds the most.
+func (c *connectionState) reserveLocked(bytes int) bool {
+	result := c.tryReserve(bytes)
+	for result == hubBudgetFull && c.ctx.Err() == nil && c.hub.evictLargestLocked(c) {
+		result = c.tryReserve(bytes)
+	}
+	return result == reserved
+}
+
+// tryReserve admits bytes against both the connection and hub budgets. Frames
 // shared by several connections count once per connection.
-func (c *connectionState) reserve(bytes int) bool { return c.tryReserve(bytes) == reserved }
 func (c *connectionState) tryReserve(bytes int) reserveResult {
 	n := int64(bytes)
 	if c.queuedBytes.Add(n) > int64(c.hub.config.MaxQueuedBytes) {
@@ -226,13 +254,7 @@ func (c *connectionState) enqueueLocked(data []byte) bool {
 	if c.ctx.Err() != nil || c.hub.closing {
 		return false
 	}
-	result := c.tryReserve(len(data))
-	// An exhausted hub budget disconnects the connections actually holding it
-	// (the largest queues) before this one, unless this one holds the most.
-	for result == hubBudgetFull && c.hub.evictLargestLocked(c) {
-		result = c.tryReserve(len(data))
-	}
-	if result == reserved {
+	if c.reserveLocked(len(data)) {
 		select {
 		case c.outbound <- data:
 			return true
@@ -264,11 +286,16 @@ func (h *Hub) evictLargestLocked(current *connectionState) bool {
 	// The victim's loops exit on cancellation; frames taken here are simply
 	// never written. Receiving from its channels is safe concurrently.
 	victim.releaseQueues()
+	for _, pending := range victim.pending {
+		victim.release(pending.bytes)
+		pending.frames, pending.bytes = nil, 0
+	}
 	return true
 }
 
-// releaseQueues returns bytes still queued after every loop exited and the
-// connection left all hub indexes, so no producer can reach it any more.
+// releaseQueues returns the bytes of queued frames. It runs after every loop
+// exited and the connection left all hub indexes, and also at once for a
+// connection evicted to recover the hub budget.
 func (c *connectionState) releaseQueues() {
 	for {
 		select {
@@ -309,15 +336,21 @@ func (c *connectionState) cleanup() {
 	}
 	c.credentials = auth.Credentials{}
 }
-func (c *connectionState) leave(subscription *subscriptionState) (confirmed bool, err error) {
+
+// leave releases a removed subscription: its cluster membership and its Left
+// hook. It counts a failure for the hub and returns it unless the authority
+// confirmed the leave.
+func (c *connectionState) leave(subscription *subscriptionState) error {
 	ctx, cancel := context.WithTimeout(context.Background(), c.hub.config.OperationTimeout)
 	defer cancel()
-	ctx, err = attribution.WithContext(ctx, subscription.origin)
+	ctx, err := attribution.WithContext(ctx, subscription.origin)
 	if err != nil {
-		return false, err
+		c.hub.counters.failures.Add(1)
+		return err
 	}
 	ctx, finish := ownedContext(ctx, c.hub)
 	defer finish()
+	confirmed := false
 	err = callback.Isolated("WebSocket leave hook", func() error {
 		var remote error
 		confirmed, remote = c.leaveCluster(ctx, subscription)
@@ -334,7 +367,7 @@ func (c *connectionState) leave(subscription *subscriptionState) (confirmed bool
 		c.hub.counters.failures.Add(1)
 	}
 	if confirmed {
-		return true, nil
+		return nil
 	}
-	return false, err
+	return err
 }

@@ -116,3 +116,24 @@ func TestFakerIsDeterministicAndBounded(t *testing.T) {
 		t.Fatalf("Words returned %d words", got)
 	}
 }
+
+func TestFakerTimeBetweenStaysInsideARangeFinerThanAMicrosecond(t *testing.T) {
+	faker := NewFaker(7)
+	from := time.Date(2026, 1, 1, 0, 0, 0, 500, time.UTC)
+	for _, span := range []time.Duration{time.Nanosecond, 501 * time.Nanosecond, 2 * time.Microsecond} {
+		to := from.Add(span)
+		for range 32 {
+			at := faker.TimeBetween(from, to)
+			if at.Before(from) || !at.Before(to) {
+				t.Fatalf("TimeBetween over %v = %v", span, at)
+			}
+			// Only a range without a whole microsecond returns a finer instant.
+			if span > 500*time.Nanosecond && at.Nanosecond()%1000 != 0 {
+				t.Fatalf("TimeBetween over %v is not on a microsecond: %v", span, at)
+			}
+		}
+	}
+	if at := faker.TimeBetween(from, from); at.Before(from) || at.Nanosecond()%1000 != 0 {
+		t.Fatalf("TimeBetween over an empty range = %v", at)
+	}
+}

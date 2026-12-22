@@ -20,6 +20,7 @@ const (
 	maxEventRows             = 100000
 	minStorageRows           = 100
 	maxCaptures              = 60
+	maxRecentCaptures        = 60 // One minute of captures at the shortest FlushInterval.
 	maxMinimumRequests       = 1000000
 	maxMinuteRetention       = 7 * 24 * time.Hour
 	maxRetention             = 30 * 24 * time.Hour

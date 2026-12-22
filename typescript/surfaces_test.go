@@ -175,6 +175,35 @@ func TestSurfacesPublishPortalEntriesBesideSharedRuntimeModules(t *testing.T) {
 	}
 }
 
+func TestSurfaceEntriesDeclarePublicSettings(t *testing.T) {
+	document, err := portalManifest(t).Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	document.PublicConfig = []manifest.PublicSetting{{Name: "appName", Env: "VITE_APP_NAME", Fallback: "Portal"}}
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := manifest.Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := typescript.Options{Dir: t.TempDir(), Prefix: "api", OpenAPI: openapi.Options{Title: "Portals", APIVersion: "1"}, Surfaces: portalSurfaces}
+	if _, err := typescript.Generate(t.Context(), source, options); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"api_foundry.gen.ts", "api_admin_foundry.gen.ts", "api_web_foundry.gen.ts"} {
+		entry, err := os.ReadFile(filepath.Join(options.Dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(entry, []byte("export function decodePublicEnv(")) {
+			t.Fatal(name, "does not declare the public settings")
+		}
+	}
+}
+
 func TestSurfaceDeclarationsAreValidated(t *testing.T) {
 	source := portalManifest(t)
 	tooMany := make([]typescript.Surface, typescript.MaxSurfaces+1)

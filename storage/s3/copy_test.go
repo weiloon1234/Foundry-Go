@@ -117,6 +117,26 @@ func TestCompatibleProfileDeclaresCapabilitiesAndOptInPlainHTTP(t *testing.T) {
 	}
 }
 
+func TestServerCopyReportsASourceAboveTheAdapterLimit(t *testing.T) {
+	disk, _ := wireDisk(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			wireError(w, 400, "UnexpectedFixtureOperation")
+			return
+		}
+		wireHeaders(w, 64, `"one"`)
+	}), func(c *s3.Config) { c.MaxObjectBytes = 32 })
+	source, _ := storage.ParseKey("from/large.bin")
+	target, _ := storage.ParseKey("to/large.bin")
+	_, err := disk.CopyTo(t.Context(), source, disk, target, storage.CopyOptions{})
+	var failure *storage.Error
+	if !errors.As(err, &failure) || failure.Code() != storage.LimitExceeded || failure.Outcome() != storage.Unchanged {
+		t.Fatal("a copy of an oversized source did not name the limit", err)
+	}
+	if _, err := disk.Stat(t.Context(), source, storage.ReadOptions{}); !errors.Is(err, storage.IntegrityFailed) {
+		t.Fatal("an oversized object could be read", err)
+	}
+}
+
 func TestServerCopyEnforcesDiskObjectLimitsBeforePublishing(t *testing.T) {
 	var copies atomic.Int32
 	disk, backend := wireDisk(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

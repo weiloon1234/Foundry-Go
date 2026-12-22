@@ -15,6 +15,7 @@ import (
 
 // OperatorTable binds the declared fields of Operator.
 type OperatorTable struct {
+	// Table provides Operator queries and writes. Example: OperatorModels.Query().Limit(10).
 	// See [Operator.ID].
 	orm.Table[Operator, model.ID[Operator]]
 	// See [Operator.TenantID].
@@ -55,6 +56,7 @@ var _ = foundryOperatorFields(Operator{}) // Struct changed: run foundry generat
 
 // MemberTable binds the declared fields of Member.
 type MemberTable struct {
+	// Table provides Member queries and writes. Example: MemberModels.Query().Limit(10).
 	// See [Member.ID].
 	orm.Table[Member, model.ID[Member]]
 	// See [Member.ID].
@@ -117,6 +119,7 @@ var _ = foundryMemberFields(Member{}) // Struct changed: run foundry generate.
 
 // OrderTable binds the declared fields of Order.
 type OrderTable struct {
+	// Table provides Order queries and writes. Example: OrderModels.Query().Limit(10).
 	// See [Order.ID].
 	orm.Table[Order, model.ID[Order]]
 	// See [Order.ID].

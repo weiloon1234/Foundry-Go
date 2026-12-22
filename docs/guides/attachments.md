@@ -29,7 +29,7 @@ still AVIF and explicit animation plans without an OS codec installation.
 <a id="recipe-declare-collection"></a>
 ## Declare collection policy once
 
-`Profile` and `Article` are the application's own models, with their generated `ProfileIdentity`, `ArticleIdentity` and `Articles` table. `Owners` is the profile model's `extensions.Owner` and `Files` an application `storage.Disk`. `Services` is the application's struct whose `Attachments` field is the `*attachments.Manager`. The article `Service` has an extension `store` (`*extensions.Store`) and `handles`, its bound `ArticleSlotHandles` from [model extension slots](model-extension-slots.md#recipe-slot-policies).
+`Profile` and `Article` are the application's own models, with their generated `ProfileIdentity`, `ArticleIdentity` and `Articles` table. `Owners` is the profile model's `extensions.Owner` and `Files` a disk declaration from `storage.DefineDisk`. `Services` is the application's struct whose `Attachments` field is the `*attachments.Manager`. The article `Service` has an extension `store` (`*extensions.Store`) and `handles`, its bound `ArticleSlotHandles` from [model extension slots](model-extension-slots.md#recipe-slot-policies).
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `attachments`, `database`, `database/orm`, `imaging`, `jobs`, `model`, `storage`, `value`; the framework's `http` package is imported as `foundryhttp` and `storage/http` as `storagehttp`.
 
@@ -112,8 +112,10 @@ func (s *Service) AddPreparedGallery(ctx context.Context, tx *database.Tx, artic
 ```
 
 `Single` replaces the current file. `Multiple` appends up to `MaxFiles` (100 by
-default, at most 256); `Replace` replaces the entire current collection. `Reorder`
-requires an exact permutation with no duplicate, omitted or foreign ID.
+default, at most 256); `Replace` replaces the entire current collection. Lowering
+`MaxFiles` on a `Multiple` collection keeps the files stored above it readable
+and refuses only further appends. `Reorder` requires an exact permutation with no
+duplicate, omitted or foreign ID.
 `SetProperties` replaces explicit JSON object metadata, bounded to 64 KiB. It
 cannot change storage identity, owner, media policy or collection membership.
 
@@ -208,9 +210,10 @@ HTTP/deployment owner must admit large requests before multipart capture and wir
 both request and attachment directories to provisioned capacity, with small-request
 reserves. Align request/body and multipart limits, proxy body limits, total upload
 and storage timeouts, and idle deadlines; changing this policy alone changes none
-of those limits. Newly supported large policies fail manager construction when
-`MaxStoredBytes` exceeds the disk's `MaxObjectBytes` or conditional-create capability.
-Small policies keep the ordinary startup validation.
+of those limits. A policy whose `MaxStoredBytes` exceeds `MaxBufferedBytes` fails
+manager construction when it also exceeds the disk's `MaxObjectBytes`. Every
+policy requires a disk that can conditionally create an object of its
+`MaxStoredBytes`.
 
 Apply attachment migration `000003_expand_original_size` through the normal
 migrator on every attachment store. It checks the framework-owned original size
@@ -231,7 +234,7 @@ acknowledgement remains unknown even when staging abort succeeds.
 Call `Prepare` before opening the caller transaction; then `AddIn`/`ReplaceIn`
 publishes membership in that transaction. A confirmed rollback leaves a tracked
 `Stored` intent and preserves prior membership. `Discard` can retire it explicitly;
-a fresh manager's scheduled `ReconcilePending` reclaims it after `StoredGrace`
+a scheduled `ReconcilePending` reclaims it after `StoredGrace`
 and `CleanupGrace`. Unknown outer commits require inspection of durable state,
 never blind deletion or replay. Storage staging and attachment objects have
 separate cleanup owners; retain and inspect adapter cleanup references when abort
@@ -311,12 +314,12 @@ transaction's commit is confirmed. Pinned cleanup uses their exact ETag or
 immutable version. Write-once cleanup uses an unconditional delete after the
 row enters `cleanup` or an irreversible `cleaned` tombstone.
 
-Retiring many files in one call is set-based: one update, and one insert per 1000
-cleanup jobs. Removing the stored files after the commit settles each file in its own
-transactions, so one failure cannot hide another. The repeated-statement detector
-accepts that loop by itself; a test needs no allowance for it.
+`Clear`, `Replace` and owner cleanup retire many files as a set: one update, and
+one insert per 1000 cleanup jobs. Removing the stored files after the commit
+settles each file in its own transactions, so one failure cannot hide another.
+The repeated-statement detector accepts that loop by itself; a test needs no allowance for it.
 
-Original keys are `foundry-attachments/<scope>/<file ID>`. New variant keys are
+Original keys are `foundry-attachments/<scope>/<file ID>`. Variant keys are
 `foundry-attachments/<scope>/variants/<variant ID>`, with a fresh ID for every
 generation. Each row commits before its single `IfAbsent` put, and neither key
 is replaced in place or reused by another row. Terminal rows cannot become live
@@ -382,25 +385,29 @@ first. `ReplaceIn` and `AddIn` then publish it inside the caller's transaction
 of the extension store's pool, joined through a savepoint, using only that
 transaction's connection. For `AddIn` or `ReplaceIn` on a capped `Multiple`
 collection, publish in a READ COMMITTED transaction so the cap check sees earlier publications.
-Both methods return `fault.Invalid` at REPEATABLE READ or SERIALIZABLE.
-Preparing after a repeatable-read snapshot instead
+On such a collection both methods return `fault.Invalid` at REPEATABLE READ or
+SERIALIZABLE. A `Single` collection accepts those levels for an upload prepared
+before the transaction began. An upload prepared after the transaction's snapshot
 returns `fault.Invalid` with “prepared upload is not visible to this transaction;
 prepare it before the transaction begins”. The result remains `Unpublished` and
 retains its operation ID; `errors.As` exposes the underlying `*fault.Error`.
 Framework diagnostics survive containment; application hook errors retain their
-causes through `errors.Is/As` without exposing their text. They lock the owner, recount its intents and
-publish; the attachment is part of the caller's commit. A failed or rolled-back
-publication leaves the upload `stored`, ready for another attempt. `Discard`
-retires it at once when called on the same collection and locale.
-`ReconcilePending` retires it after `StoredGrace`. Physical
-deletion then waits `CleanupGrace`. Old-file cleanup and unqueued variant generation run after the commit, so a failure there
-is the transaction's after-commit error and leaves `cleanup` intents for
-reconciliation. `Publication` is `Published` once the savepoint succeeds, subject
-to that commit. A
-retained version ID is deleted by version alone (it already selects one
-immutable object, and providers such as AWS cannot combine a delete condition
-with a version); without a version the ETag condition preserves a concurrent
-replacement. When storage recorded a version ID for the object, cleanup deletes
+causes through `errors.Is/As` without exposing their text. `ReplaceIn` and
+`AddIn` lock the owner, recount its intents and publish; the attachment is part
+of the caller's commit. A failed or rolled-back publication leaves the upload
+`stored`, ready for another attempt through the manager that prepared it; another
+manager, including one in a restarted process, returns `fault.Conflict`.
+`Discard` retires it at once when called on the same collection and locale.
+`ReconcilePending` retires it after `StoredGrace`. Physical deletion then waits
+`CleanupGrace`. Old-file cleanup and unqueued variant generation run after the
+commit, so a failure there is the transaction's after-commit error. A failed
+cleanup leaves `cleanup` intents for reconciliation. `ReconcilePending` does not
+generate missing variants: call `Manager.GenerateVariants`, or
+`RegenerateVariants` with `Missing: true`. `Publication` is `Published` once the
+savepoint succeeds, subject to that commit. A recorded version ID is deleted by
+version alone (it already selects one immutable object, and providers such as AWS
+cannot combine a delete condition with a version). Without a version, a disk with
+conditional delete uses the ETag condition to preserve a concurrent replacement. When storage recorded a version ID for the object, cleanup deletes
 that version without leaving a delete marker. In AWS, cleanup can leave a marker
 for objects stored before versioning was enabled or for objects without a
 recorded version ID in a bucket with suspended versioning.
@@ -410,16 +417,16 @@ Always inspect `Result.Publication` when an upload returns an error:
 | Result | Meaning |
 | --- | --- |
 | `Unpublished` | This operation has not established ready membership. The old collection is preserved. |
-| `Published` | Ownership committed. `Attachment` is available even if a later hook or old-file cleanup failed. |
+| `Published` | Ownership committed. `Attachment` is available even if an after-commit hook or old-file cleanup failed. |
 | `PublicationUnknown` | The ownership commit outcome is uncertain. Inspect the durable operation and fresh collection before deciding whether to retry. |
 
 `PendingCleanup` contains durable operations whose object cleanup remains open,
 including operations waiting for `CleanupGrace`; waiting is not a cleanup error.
 `Manager.Inspect` reads an operation's current state, attempt count and safe
 failure category. It does not expose provider errors or private upload metadata.
-Cleanup failure never rolls back an already published replacement or deletes a
-different current object at the same key. Confirmed absence makes retries
-idempotent; a changed object remains pending for operator review. Error
+Cleanup failure never rolls back an already published replacement. Pinned cleanup
+never deletes a different current object at the same key; a changed object remains
+pending for operator review. Confirmed absence makes retries idempotent. Error
 inspection is bounded to 256 nodes and 64 unwrap levels per search. An incomplete
 storage error search cannot prove absence; cleanup remains pending. An incomplete
 transaction outcome search remains unknown. Custom error methods must return.
@@ -454,10 +461,11 @@ during the grace window. Keep the same grace on all managers using a database.
 Backups must copy objects without deletion (`rclone copy`, not `sync`). The grace supplies a copy window; it does not replace monitoring
 successful database and object-backup freshness. See the [storage backup guidance](storage.md#attachment-backups).
 
-An uncertain storage write is different from a known stored object. `writing`
-and `uncertain` intents are never reclaimed merely because a deadline passed or
-one Stat returned not-found: a remote write could still complete. After an
-operator establishes that the writer stopped and the provider request settled,
+An uncertain storage write is different from a known stored object: a remote
+write could still complete. `Reconcile` refuses `writing` and `uncertain` intents,
+and `ReconcilePending` leaves them alone until the settlement delay described
+below has passed. An operator does not have to wait for that delay. After
+establishing that the writer stopped and the provider request settled,
 `Settle(..., WriterStoppedAndStorageSettled, queue)` fences the writer, validates
 the pinned object's complete size/checksum, and abandons it safely. An active
 local writer cannot be settled. If publication cannot be determined, preserve
@@ -494,10 +502,11 @@ imaging plan and stored beside it; the original is never changed. Declare up to
 image input: an `Image` policy or an `Accepted` list of decodable image types
 (`AnyMedia` is rejected), and the manager requires an image engine.
 
-Without a queue, missing variants are generated after the upload's publication
-commits, inside the same admission slot. A generation failure never
+Without a queue, a direct upload generates the missing variants after its
+publication commits, inside the same admission slot. A generation failure never
 unpublishes the original: the upload returns the error with `Published` and
-`PendingVariants` set. `WithVariantQueue` binds a typed job instead
+`PendingVariants` set. `AddIn` and `ReplaceIn` generate them after the caller's
+transaction commits, and their published result reports `PendingVariants`. `WithVariantQueue` binds a typed job instead
 (`DefineVariantJob`, `Declare(manager)`, `ToOutbox(producer)`); the publication
 transaction then enqueues one job and the result reports `PendingVariants`. The
 job calls `Manager.GenerateVariants`, which is idempotent: it generates only
@@ -508,8 +517,8 @@ Each variant has its own journal row (`foundry_attachment_variants`, migration
 `foundry-attachments/<scope>/variants/`. Keys under the
 `foundry-attachment-variants/<scope>/` prefix are invalid and are not read or
 cleaned by the framework. The orphan sweep lists only the current scope prefix.
-It is written with an absence condition and becomes ready only while its
-original is still ready. Missing-only jobs check again at publication and
+Each variant object is written with an absence condition, and its row becomes
+ready only while its original is still ready. Missing-only jobs check again at publication and
 discard their staged file if that variant became ready meanwhile.
 Variants follow the original: replace, detach, clear, owner deletion and orphan
 pruning delete them before the original, and the original stays `cleanup` (and
@@ -532,7 +541,8 @@ original.
 
 `Collection.RegenerateVariants(ctx, manager, RegenerationOptions{Limit: 50})`
 processes one batch of ready attachments in ID order under one write slot and
-returns `Next` until the collection is exhausted. By default every variant is
+returns `Next` until the collection is exhausted. `Limit` is required, from 1 to
+100 (`MaxRegenerationBatch`). By default every variant is
 regenerated. The new set becomes ready in one transaction that retires the
 previous variants. `Missing: true` only fills gaps. Failed regenerations are
 listed and keep their previous variants. A lost commit acknowledgement returns
@@ -551,7 +561,7 @@ the message `attachment has too many unresolved variant intents`.
 
 ## Ordinary jobs and outbox
 
-`QueuedPhotos` declares the reconcile job and returns a collection whose publication goes through the outbox:
+`QueuedPhotos` declares the reconcile job and returns a collection that records its cleanup jobs through the outbox:
 
 <!-- compiled-source: tests/fixtures/goway/models/extensions/slot_recipes.go#attachments-queued-photos -->
 ```go
@@ -565,7 +575,10 @@ func QueuedPhotos(producer *jobs.Outbox) (attachments.Collection[Article, int64]
 }
 ```
 
-Register `job.Declare(manager)` in the ordinary job registry before dispatching its queue.
+Register the handler with `Declare(manager)` in the job registry of the producer's
+dispatcher, on a definition with the same name and policy (`QueuedPhotos` does not
+return `job`). Without it, a call that retires a file of this collection fails. Model slot handles carry no queue binding:
+their writes generate variants synchronously and enqueue no jobs.
 Binding a queue does not change collection identity or policy. Cleanup and job
 outbox rows commit in the same transaction, including owner lifecycle cleanup.
 Normal synchronous cleanup still runs after commit; the queued job is an
@@ -600,6 +613,10 @@ SELECT when there are files and the collection declares variants. Batch access p
 no I/O and returns copied slices. The aggregate limit is 4096 files and 4 MiB of
 properties. A missing or soft-deleted owner differs from an active empty
 collection. Snapshot results do not replace fresh authorization checks.
+Writes do not check the 4 MiB total. Keep `MaxFiles` times the property size you
+store per file within it (`LoadLocalized` adds up all locales). An owner above it
+cannot be listed or loaded (`fault.Conflict`), while `Clear`, and `Detach` or
+`SetProperties` by ID, still work.
 
 `FirstIn(ctx, tx, manager, owner)` and `ListIn(ctx, tx, manager, owner)` read
 through a transaction of the extension store's exact pool, including that
@@ -681,6 +698,10 @@ For email, pass an authorized file, owned attachment or loaded single-file model
 slot to `message.AttachStored(...)`. Its `EmailAttachment()` method also returns
 a pinned `email.Attachment` for a typed queue payload. The framework resolves the
 bytes through the configured disk; consumers do not convert them to blobs.
+The reference carries the stored filename. A name that email refuses (empty, `.`,
+`..`, over 200 bytes or holding control characters) is cleaned and shortened to
+fit, keeping a short ASCII extension, or becomes `attachment` when nothing usable
+remains.
 See [email attachment sources](email.md#storage-attachments-and-limits) for
 browser uploads, lifetime requirements and provider-independent examples.
 
@@ -693,10 +714,11 @@ supported locales in lexical order. Resolution chooses a complete nonempty
 locale collection; it never mixes different locales' files. Removed catalog
 locales remain stored but unavailable until supported again. [Message catalogs and request locale resolution](localization.md) use the same locale identities; attachment collections keep their explicitly selected locale.
 
-`Matching` provides a typed materialized owner query predicate for a collection
-and exact locale. It is bounded to 4096 files/1000 distinct owners. The later
-ordinary model query keeps its own visibility and authorization filters; the
-predicate is a captured membership list, not a live subquery.
+`attachments.Matching(ctx, manager, collection)` provides a typed materialized
+owner query predicate for a collection and exact locale. It is bounded to 4096
+files and 1000 distinct owners; beyond either limit it returns `fault.Conflict`.
+The later ordinary model query keeps its own visibility and authorization
+filters; the predicate is a captured membership list, not a live subquery.
 
 <a id="recipe-retire-files"></a>
 ## Deletion and inspection
@@ -752,7 +774,8 @@ cleaned; no file deletion is implied.
 Call `attachments.Cleanup` from the owner's ORM `Deleted` observer with the
 actual transaction and lifecycle operation. Soft deletion preserves files;
 restoration makes them visible again. Hard-delete cleanup first proves that the
-owner is absent even with trashed rows, joins a savepoint, retires ready/stored
+owner is absent even with trashed rows and ignoring global scopes, joins a
+savepoint, retires ready/stored
 rows, and registers after-commit cleanup. A parent rollback restores ownership
 and suppresses storage deletion. Unsettled writes remain visible for explicit
 settlement. Bulk model deletion that skips observers requires maintenance.
@@ -808,8 +831,9 @@ and deletes only the pinned original version or ETag. Unsupported conditional
 deletion and changed validators fail explicitly. A later `ReadBytes` or open of
 that file then returns an error matching `storage.NotFound`.
 
-Here `attachmentstest` imports
-`github.com/weiloon1234/Foundry-Go/testkit/attachments`. Use isolated test-owned
+Import
+`github.com/weiloon1234/Foundry-Go/testkit/attachments` under an alias such as
+`attachmentstest`; its package name is `attachments`. Use isolated test-owned
 files and storage. The helper mutates real storage and leaves the attachment
 record ready so the application can exercise its missing-object response.
 Storage pins remain private, and helper failure output omits underlying causes.

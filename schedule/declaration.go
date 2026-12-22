@@ -51,19 +51,42 @@ func (c CatchUp) Validate() error {
 // EvenInMaintenanceMode keeps admitting this schedule while the application's
 // maintenance gate is paused or draining.
 type Options struct {
-	Timeout               time.Duration
-	WithoutOverlap        bool
-	OverlapTTL            time.Duration
-	Environments          []string
-	CatchUp               CatchUp
-	Days                  []time.Weekday
-	Between               Window
-	LastDayOfMonth        bool
-	When                  Predicate
+	// Timeout is the deadline of the context shared by When, Before, the handler, After and Failed. A run that
+	// reaches it is TimedOut even if the handler returns nil. Above zero, at most 24 hours; zero is refused.
+	Timeout time.Duration
+	// WithoutOverlap holds a lease during a run and skips an occurrence as OverlapBusy while an earlier run of
+	// this schedule is active, on any replica of the group. With CatchUp, a scheduled occurrence first waits for
+	// a held lease, up to OverlapTTL plus the lease poll interval and at most Timeout, unless this scheduler has
+	// admitted one in its current leadership term and a scheduled run of this schedule is still active here.
+	WithoutOverlap bool
+	// OverlapTTL is the duration of the overlap lease, renewed until the run exits; 10 milliseconds to 24 hours.
+	// It is validated even without WithoutOverlap; DefaultOptions uses 30 seconds.
+	OverlapTTL time.Duration
+	// Environments lists the lease namespace environments in which the schedule runs; empty means all.
+	// At most 64 names, without duplicates.
+	Environments []string
+	// CatchUp replays recently missed occurrences; the zero value skips them.
+	CatchUp CatchUp
+	// Days limits occurrences to these weekdays in the spec zone; empty means every day. Duplicates are refused.
+	Days []time.Weekday
+	// Between limits occurrences by local time of day; the zero Window allows every time.
+	Between Window
+	// LastDayOfMonth admits only occurrences on the last day of a month in the spec zone.
+	LastDayOfMonth bool
+	// When is asked at execution time whether to run; nil always runs. False records Skipped with reason
+	// Filtered, and an error fails the run as HookFailed.
+	When Predicate
+	// EvenInMaintenanceMode starts runs while the maintenance gate is paused or draining. Otherwise a due
+	// occurrence waits, then Grace or CatchUp decides whether it still runs.
 	EvenInMaintenanceMode bool
-	Before                Handler
-	After                 Handler
-	Failed                func(context.Context, Invocation, error) error
+	// Before runs ahead of the handler and can be nil. An error skips the handler and After, as HookFailed.
+	Before Handler
+	// After runs only when the handler succeeded and can be nil. An error fails the run as HookFailed.
+	After Handler
+	// Failed receives the error when a hook or the handler fails or the run's context ends, and can be nil. Lease
+	// and clock failures outside those calls do not reach it. Its context is that of the run, so it is already
+	// done after a timeout or cancellation. An error it returns is joined to the failure.
+	Failed func(context.Context, Invocation, error) error
 }
 
 // DefaultOptions returns the default execution timeout and overlap lease duration.

@@ -10,6 +10,8 @@ import (
 	"unique"
 )
 
+// Redacted is the text that formatting, logging and JSON or text encoding of a String write instead of its
+// value, so encoding a String and decoding the result does not give the secret back.
 const Redacted = "[REDACTED]"
 
 // String holds a sensitive string. Only Reveal returns the original value.

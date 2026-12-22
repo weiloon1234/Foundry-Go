@@ -35,6 +35,37 @@ func TestIncidentProgressSaturatesWithoutLosingTransitions(t *testing.T) {
 	}
 }
 
+func TestIncidentHTTPRulesKeepCountingAcrossMinuteBoundaries(t *testing.T) {
+	cc := collectorConfig()
+	cc.MaxPendingBatches = maxPendingBatches
+	cc.Routes.ExcludedPrefixes = []string{"monitor."}
+	c, clock := newCollector(t, cc)
+	config := incidentConfig(RuleHTTPErrors)
+	config.Alerts.Thresholds.MinimumRequests = 100
+	s := &storage{collector: c, config: config}
+	step := func(advance time.Duration, status int, bad, healthy, decided int) {
+		t.Helper()
+		clock.advance(advance)
+		observeIncidentTraffic(t, c, "business.read", 75, status, time.Millisecond)
+		next, decisions, err := s.incidentProgress(capture(t, c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.progress.Rules = next
+		if next[0].Bad != bad || next[0].Healthy != healthy || len(decisions) != decided {
+			t.Fatalf("at %s: progress = %+v, decisions = %+v", clock.Now().Format(time.TimeOnly), next[0], decisions)
+		}
+	}
+	// Excluded traffic never helps a capture reach the minimum.
+	observeIncidentTraffic(t, c, "monitor.overview", 100, 500, time.Millisecond)
+	step(15*time.Second, 500, 0, 0, 0)
+	step(30*time.Second, 500, 1, 0, 0)
+	step(30*time.Second, 500, 2, 0, 1) // The new minute alone holds 75 requests.
+	step(2*time.Minute, 200, 0, 0, 0)  // Nothing else is recent: too little traffic.
+	step(30*time.Second, 200, 0, 1, 0)
+	step(30*time.Second, 200, 0, 2, 1)
+}
+
 func TestIncidentLossUsesBothCountersAndTreatsResetAsHealthy(t *testing.T) {
 	c, _ := newCollector(t, collectorConfig())
 	config := incidentConfig(RuleTelemetryLoss)

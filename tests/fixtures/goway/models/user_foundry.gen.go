@@ -14,6 +14,7 @@ import (
 
 // UserTable binds the declared fields of User.
 type UserTable struct {
+	// Table provides User queries and writes. Example: Users.Query().Limit(10).
 	// See [User.ID].
 	orm.Table[User, model.ID[User]]
 	// See [User.ID].

@@ -83,8 +83,9 @@ func (k Key[M, K, V]) checkRow(rows extensionrow.Rows[M, K], row store.Meta, exp
 }
 
 // Batch is an immutable snapshot of one typed key for currently active owners.
-// Decode returns fresh values. It is not an authorization or eligibility cache
-// for later operations; each new read/write rechecks the actual owner.
+// Get decodes a fresh value on each call. It is not an authorization or
+// eligibility cache for later operations; each new read/write rechecks the actual
+// owner.
 type Batch[M any, K comparable, V any] struct {
 	key    Key[M, K, V]
 	active map[string]bool

@@ -34,7 +34,8 @@ func (r ImageRules[F, Format]) Dimensions(constraints DimensionConstraints) Rule
 // WithImageInspection derives one bounded inspection per input and runs a rule
 // tree declared by build. build runs once during declaration, not per upload.
 // Use Bail inside build to retain separate kind and dimension diagnostics. Put
-// cheap file-size rules outside this scope so they reject before inspection.
+// cheap file-size rules outside this scope, before it in a Bail, so they reject
+// before inspection.
 // The observation belongs to this check and is never cached on a file or engine.
 func WithImageInspection[F FileValue, Format ImageFormat](inspector ImageInspector[F, Format], build func(ImageRules[F, Format]) Rule[F]) Rule[F] {
 	if inspector == nil || build == nil {

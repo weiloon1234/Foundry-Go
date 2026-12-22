@@ -87,6 +87,10 @@ func TestDeleteManyUsesOneBatchRequestAndReportsEachKey(t *testing.T) {
 	if !errors.As(result.Failed[1].Err, &unreported) || result.Failed[1].Key != keys[3] || unreported.Outcome() != storage.Unknown {
 		t.Fatal("unreported key was not uncertain", result.Failed[1].Err)
 	}
+	var aggregate *storage.Error
+	if !errors.As(err, &aggregate) || aggregate.Outcome() != storage.Unknown {
+		t.Fatal("a partly applied batch was not reported as uncertain", err)
+	}
 	if _, err := disk.DeleteMany(t.Context(), []storage.ObjectKey{keys[0], keys[0]}); !errors.Is(err, storage.Invalid) || calls.Load() != 1 {
 		t.Fatal("duplicate keys reached the provider", err)
 	}

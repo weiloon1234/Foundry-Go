@@ -1,4 +1,4 @@
-// Package record supplies typed audit snapshots and generated registration
+// Package record supplies typed audit snapshots and model registration
 // contracts below audit storage. Capturing a record performs no database I/O.
 package record
 
@@ -10,7 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// Disclosure controls one generated model field's audit representation.
+// Disclosure controls one model field's audit representation.
 // Automatic includes ordinary fields and redacts sensitive codecs or conventional
 // sensitive names.
 // Exclude omits the entire field; Redact retains change flags without its value.
@@ -20,8 +20,14 @@ import (
 type Disclosure uint8
 
 const (
+	// Automatic, the zero value, stores the field's values but redacts them when its
+	// codec is sensitive or SensitiveName matches the column.
 	Automatic Disclosure = iota
+	// Exclude leaves the field out of the record; an update that assigns or changes
+	// it still writes a record.
 	Exclude
+	// Redact keeps the field with its assigned and changed flags but stores no
+	// value, so reading a value returns fault.Missing.
 	Redact
 	// Ignore omits the field from audit records and, when an update touches only ignored fields and the managed updated_at, skips the automatic update record.
 	Ignore
@@ -44,7 +50,7 @@ type Redaction uint8
 const (
 	// RedactionV2 splits letter/digit boundaries, ignores digit
 	// suffixes and simple plurals, recognizes joined names such as accesstoken,
-	// and adds passphrase, OTP, PIN, CVV/CVC, SSN, card number, cookie, session
+	// and covers passphrase, OTP, PIN, CVV/CVC, SSN, card number, cookie, session
 	// and recovery-code conventions.
 	RedactionV2 Redaction = 2
 	// CurrentRedaction is the policy applied to newly captured audit data.

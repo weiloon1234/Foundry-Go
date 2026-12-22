@@ -41,7 +41,7 @@ func RecordMayRetrieve(r Record, ex database.Executor) bool {
 	return !known || r.Callbacks(ex, nil, 0).Needed(set)
 }
 
-// RecordBatches shares complete-model iteration between both typed APIs. The
+// RecordBatches iterates complete records in batches for orm/rows reads. The
 // reader closes and dispatches a whole batch before delivery. Key capture happens
 // before delivery; non-keyable orders retain the original offset progression.
 func RecordBatches(ctx context.Context, node querycore.SelectNode, primaryIndex int,

@@ -508,3 +508,61 @@ func TestCommandsRequireANameAndArguments(t *testing.T) {
 		}
 	}
 }
+
+// writeWatched writes a file at a slash-separated name below base.
+func writeWatched(t *testing.T, base, name string) string {
+	t.Helper()
+	path := filepath.Join(base, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func requireWatched(t *testing.T, root string, extra []string, files ...string) {
+	t.Helper()
+	snapshot := newWatcher(root, extra).snapshot()
+	got := slices.Sorted(maps.Keys(snapshot))
+	slices.Sort(files)
+	if !slices.Equal(got, files) {
+		t.Fatalf("watched %q with %q, want %q", got, extra, files)
+	}
+}
+
+func TestWatchedGlobsAcceptDotElementsAndLeaveTheRoot(t *testing.T) {
+	base := t.TempDir()
+	// Glob metacharacters in the project path must not break matching.
+	root := filepath.Join(base, "app[1]")
+	shared := writeWatched(t, base, "shared/app.toml")
+	local := writeWatched(t, root, "config/a.toml")
+	asset := writeWatched(t, root, "assets/style.css")
+
+	requireWatched(t, root, []string{"../shared/*.toml", "./config/*.toml", "assets//*.css"}, shared, local, asset)
+}
+
+func TestWatchedNamedDirectoriesAreNotIgnored(t *testing.T) {
+	// The temporary directory may sit behind a symlink; compare resolved paths.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := writeWatched(t, root, ".config/a.toml")
+	writeWatched(t, root, ".config/.cache/skip.toml")
+	fixture := writeWatched(t, root, "testdata/b.toml")
+	linked := writeWatched(t, shared, "c.json")
+	if err := os.Symlink(shared, filepath.Join(root, "contracts")); err != nil {
+		t.Fatal(err)
+	}
+	app := writeWatched(t, root, "web/app/d.ts")
+	writeWatched(t, root, "web/node_modules/skip.js")
+
+	// A glob match keeps the ignored names; a literally named directory does not.
+	requireWatched(t, root, []string{".config", "testdata", "contracts", "web/*"}, hidden, fixture, linked, app)
+}

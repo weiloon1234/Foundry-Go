@@ -232,7 +232,8 @@ after a successful load. Entries contain provenance, not loaded values.
 ## Public browser configuration
 
 Mark browser-visible scalar or declared enum fields with `config:"name,public"`
-and a `client:"env=..."` tag containing the complete frontend environment key.
+and a `client:"env=..."` tag containing the complete frontend environment key,
+which must be a JavaScript identifier.
 The [compiled configuration declaration](../../tests/fixtures/consumer/configured/settings.go)
 uses the same settings type for server configuration and public metadata.
 `Services` nests the framework's `infrastructure.Settings`; see
@@ -253,12 +254,19 @@ type Settings struct {
 For this declaration, generation adds `SettingsPublicConfig() []config.PublicSetting`.
 Pass its result to `manifest.Sources.PublicConfig` when building the contract
 manifest, as the [client consumer](../../tests/fixtures/consumer/clientcontracts/contracts.go)
-does. The manifest exports setting metadata and requires each setting name to
-be a JavaScript identifier, including valid Unicode identifiers. Secret fields,
-secret groups and secret/password types cannot be public.
+does. The manifest exports setting metadata and requires each setting name and
+environment key to be a JavaScript identifier, including valid Unicode
+identifiers. Secret fields, secret groups and secret/password types cannot be
+public.
+
+The setting name is the Go field name in lower camel case (`AppName` becomes
+`appName`), not the `config` name, and must be unique across groups. The field's
+Go comment becomes the setting's description: generated TypeScript bundles it
+into browser code and quotes it in errors, so keep internal notes off public
+fields.
 
 The client tag also accepts the bare `optional` flag, `fallback`, a positive `max`
-length, and `kind`:
+length (kind `string` only), and `kind`:
 `string`, `boolean`, `number`, `locale`, `format_locale`, `currency`, `time_zone` or `enum`.
 Catalog locale, formatting locale, currency and timezone kinds require string
 fields; enum kind requires a declared enum. The TypeScript entry exports `PublicEnv`, `publicEnvSchema`,
@@ -269,6 +277,9 @@ optional time zone. For every kind, optional properties have TypeScript type
 `T | undefined`; absent or blank values decode to `undefined`. Optional settings
 prohibit nonempty fallbacks, including whitespace. Supplied values still undergo
 the declared kind's validation; supplied `false` and numeric `0` remain values.
+TypeScript generation refuses a non-optional setting whose fallback is invalid
+for its kind. An omitted fallback is the empty string, which only kind `string`
+and an enum with an empty-string case accept.
 
 Public `number` values and fallbacks use finite JavaScript numbers: decimal
 and scientific notation (such as `-12.5` or `1e2`), or unsigned integers with
@@ -279,7 +290,8 @@ surrounding whitespace. Supplied environment values are trimmed; absent or blank
 values use the declared fallback only for non-optional settings.
 
 `kind=locale` requires exact membership in the message catalog and uses the
-catalog's TypeScript `Locale` union. `kind=format_locale` is independent of that
+catalog's TypeScript `Locale` union; a manifest without a locale catalog accepts
+any well-formed locale as `string`. `kind=format_locale` is independent of that
 catalog and emits `string`, or `string | undefined` with `optional`. Use it for
 Intl date, number and money formatting; for example, `en-MY` is valid even if the
 catalog only contains `en` and `ms`. Go validates non-optional fallbacks with

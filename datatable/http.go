@@ -7,8 +7,9 @@ import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 )
 
-// Download freezes the bounded request, then uses Export when HTTP opens the
-// representation. Every open repeats current authorization and query scoping.
+// Download validates and freezes the bounded request, then uses Export when HTTP
+// opens the representation. Download itself does not authorize: every open runs
+// current authorization and query scoping.
 // The existing HTTP file transport owns range handling and always closes the
 // returned artifact. Subject A must remain valid for that request's lifetime.
 //

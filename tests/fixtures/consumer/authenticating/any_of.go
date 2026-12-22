@@ -18,7 +18,7 @@ func EditorialProfile(endpoint ProfileDeclaration, binding foundryhttp.GuardBind
 
 // doc-example:end editorial-alternatives
 
-// Existing exact function values can preserve their old signature with a wrapper.
+// ExactScopeOption wraps foundryhttp.Scopes in a function value of a fixed type.
 var ExactScopeOption func(auth.AccessScopes[models.User]) foundryhttp.RequirementOption[models.User] = func(required auth.AccessScopes[models.User]) foundryhttp.RequirementOption[models.User] {
 	return foundryhttp.Scopes(required)
 }

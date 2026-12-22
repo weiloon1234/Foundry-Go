@@ -24,8 +24,8 @@ func fallbackSite(ctx context.Context) string {
 	return "unavailable:0"
 }
 
-// CallSite names the nearest application frame. Framework, runtime and HTTP
-// server frames are not application code.
+// CallSite names the nearest application frame. Framework, runtime, HTTP server
+// and testing frames are not application code.
 func CallSite(ctx context.Context) string {
 	var pcs [64]uintptr
 	n := runtime.Callers(2, pcs[:])

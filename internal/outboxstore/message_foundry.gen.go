@@ -16,7 +16,6 @@ import (
 
 // MessageTable binds the declared fields of Message.
 type MessageTable struct {
-	//
 	// Table provides Message queries and writes. Example: Messages.Query().Limit(10).
 	//
 	// ID binds the persisted Message.ID column.
@@ -24,8 +23,6 @@ type MessageTable struct {
 	//
 	// See [Message.ID].
 	orm.Table[Message, model.ID[Message]]
-	//
-	// Table provides Message queries and writes. Example: Messages.Query().Limit(10).
 	//
 	// ID binds the persisted Message.ID column.
 	// Example: orm.Eq(Messages.ID, id).

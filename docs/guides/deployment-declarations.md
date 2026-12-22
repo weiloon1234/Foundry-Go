@@ -88,6 +88,9 @@ Existing validators retain their error codes. A skipped dependent check reports
 | `.deploy/releases/<instance UUID>.json` | Ignored public release-version cache |
 | `dist/releases/<project UUID>/<instance UUID>/` | Completed local releases |
 
+An application that declares custom services or numbered copies uses topology
+schema 2 with profile schema 3; see [host capabilities](host-capabilities.md).
+
 A project identity has this shape:
 
 ```json

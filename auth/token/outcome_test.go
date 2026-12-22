@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -176,5 +177,83 @@ func TestTokenRevokeOthersConfirmedErrorRequiresPositiveCount(t *testing.T) {
 				t.Errorf("event = %+v, want kind=%s count=%d", events[0], auth.EventOtherDevicesLoggedOut, tc.count)
 			}
 		})
+	}
+}
+
+// EventLogout names the owner of the token family that was revoked, which need
+// not be the caller, and no Subject when that owner cannot be read.
+func TestTokenLogoutNamesTheOwnerOfTheRevokedFamily(t *testing.T) {
+	stored := map[string]Record{}
+	b := &unconfirmedRevocationBackend{memoryBackend: newMemoryBackend()}
+	b.create = func(_ context.Context, a Address, c Creation) (Record, error) {
+		record, err := c.At(a, instant)
+		stored[record.AccessHash.Hex()] = record
+		return record, err
+	}
+	b.lookup = func(_ context.Context, _ Address, h Digest, _ bool) (value.Optional[Record], error) {
+		if record, present := stored[h.Hex()]; present {
+			return value.Set(record), nil
+		}
+		return value.Optional[Record]{}, nil
+	}
+	var events []auth.Event
+	tokens, err := binding(t, b, settings()).WithObserver(func(_ context.Context, event auth.Event) { events = append(events, event) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func(id int64) secret.String {
+		t.Helper()
+		proof, err := auth.NewProof(member{id}.reference(), auth.Authenticated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issued, err := tokens.Issue(t.Context(), proof, IssueOptions[member]{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return issued.AccessSecret()
+	}
+	caller, other, anonymous, unreadable := login(7), login(8), login(9), login(10)
+	ctx := authenticated(t, tokens, caller)
+	if _, err := tokens.Current(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := HashSecret(unreadable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(stored, hash.Hex())
+
+	for _, tc := range []struct {
+		name  string
+		ctx   context.Context
+		raw   secret.String
+		owner int64 // Zero when the owner is unknown.
+	}{
+		{"another subject's token", ctx, other, 8},
+		{"request without an auth scope", t.Context(), anonymous, 9},
+		{"unreadable token", ctx, unreadable, 0},
+	} {
+		events = nil
+		if removed, err := tokens.Logout(tc.ctx, tc.raw); err != nil || !removed {
+			t.Fatal(tc.name, removed, err)
+		}
+		if len(events) != 1 || events[0].Kind != auth.EventLogout {
+			t.Fatal(tc.name, "logout was not observed", len(events))
+		}
+		subject, present := events[0].Subject.Get()
+		if tc.owner == 0 {
+			if present {
+				t.Error(tc.name, "event named a subject that was not read")
+			}
+			continue
+		}
+		identity, err := member{tc.owner}.FoundryIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !present || subject != identity {
+			t.Error(tc.name, "event did not name the revoked family's owner", present)
+		}
 	}
 }

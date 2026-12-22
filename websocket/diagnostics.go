@@ -38,7 +38,8 @@ const (
 	resyncBudget
 	// resyncLiveGap: a live frame was lost or the incarnation changed.
 	resyncLiveGap
-	// resyncStreamGap: the fan-out stream broke during the handoff.
+	// resyncStreamGap: the fan-out stream broke during the handoff, or, with
+	// RetainConnectionsOnGap, while the subscription stayed open.
 	resyncStreamGap
 )
 
@@ -78,7 +79,8 @@ type ResyncCounts struct {
 	Budget uint64
 	// LiveGap: a live frame was lost or the history incarnation changed.
 	LiveGap uint64
-	// StreamGap: the fan-out stream broke during a handoff.
+	// StreamGap: the fan-out stream broke during a handoff, or, with
+	// RetainConnectionsOnGap, while the subscription stayed open.
 	StreamGap uint64
 }
 

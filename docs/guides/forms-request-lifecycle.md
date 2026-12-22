@@ -120,7 +120,11 @@ path/query/body decoding. Preparation returns only query and body; the adapter
 retains path identity. The order is decode, prohibited-input check, preparation,
 request authorization, binding (model binding and its resource policy), validation,
 then the handler, as a Laravel FormRequest authorizes before its rules. A denied caller therefore never
-reaches validation rules that query the database, such as `Unique` or `Exists`.
+reaches validation rules that query the database, such as `Unique` or `Exists`,
+except in the conditions and providers that the prohibited-input check runs
+(below). An idempotent model binding, or one behind `http.AfterValidation` or
+`http.AfterAuthenticatedValidation`, runs its resource policy after validation,
+so a caller that policy denies does reach those rules.
 Authorization receives prepared input that validation has not yet checked; treat
 it as structurally decoded but unvalidated. Validation uses the prepared values.
 Preparation cannot repair invalid syntax or a missing codec-required field.
@@ -138,8 +142,11 @@ uses it.
 Built-in `Prohibited`/`Absent` rules also check the original decoded input before
 preparation. Their conditions evaluate the original input on this preflight and
 the prepared input during normal validation. Thus normalization cannot erase a
-forbidden supplied field. This is not an element identity mapping across arbitrary
-collection transforms. Use explicit domain rules for application-specific policy.
+forbidden supplied field. The preflight precedes authorization and runs the
+`When`/`Unless` conditions and `Provide` callbacks that enclose a `Prohibited`
+or `Absent` rule, including any database query in them. It is not an element
+identity mapping across arbitrary collection transforms. Use explicit domain
+rules for application-specific policy.
 
 Preparation and authorization callbacks must not perform business writes. Their
 input is borrowed: copy referenced maps/slices before changing them. Preserve

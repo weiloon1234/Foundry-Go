@@ -14,16 +14,13 @@ import (
 
 // MetaTable binds the declared fields of Meta.
 type MetaTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Metadata.Query()).
+	// Table provides Meta queries and writes. Example: Metadata.Query().Limit(10).
 	//
 	// KeyColumn binds Meta.Key.
 	// Example: orm.Set(Metadata.KeyColumn, key).
 	//
 	// See [Meta.Key].
 	orm.Table[Meta, string]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Metadata.Query()).
 	//
 	// KeyColumn binds Meta.Key.
 	// Example: orm.Set(Metadata.KeyColumn, key).

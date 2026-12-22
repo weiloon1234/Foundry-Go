@@ -151,6 +151,7 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		c.cancel()
 		return Response{}, err
 	}
+	live := pendingFrames(distributed, handoff, pending, read.frames)
 	replayed := make([][]byte, 0, len(read.frames))
 	if read.status != SubscriptionResync {
 		bytes := int64(len(encoded))
@@ -163,12 +164,12 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 			replayed = append(replayed, data)
 			bytes += int64(len(data))
 		}
-		for _, frame := range pendingFrames(distributed, handoff, pending) {
+		for _, frame := range live {
 			bytes += int64(len(frame.data))
 		}
 		// A resume or a replay that does not fit the queues answers resync
 		// instead of disconnecting the subscriber by its own replay.
-		if (request.Resume != nil || len(read.frames) > 0) && !c.fitsLocked(1+len(read.frames)+len(pendingFrames(distributed, handoff, pending)), bytes) {
+		if (request.Resume != nil || len(read.frames) > 0) && !c.fitsLocked(1+len(read.frames)+len(live), bytes) {
 			read.status, read.reason = SubscriptionResync, resyncBudget
 			response.Status = read.status
 			if encoded, err = c.hub.encode(response); err != nil {
@@ -196,7 +197,7 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 		for i, frame := range read.frames {
 			c.deliverReplayedLocked(frame.response, replayed[i], read.status == SubscriptionResumed)
 		}
-		for _, frame := range pendingFrames(distributed, handoff, pending) {
+		for _, frame := range live {
 			c.deliverPublicationLocked(frame.response, frame.data)
 		}
 		if read.status == SubscriptionResumed {
@@ -213,13 +214,22 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 }
 
 // pendingFrames are the live frames buffered since reservation that the answer
-// delivers after the replay: a local hub delivers all of them (its read and its
-// publications are one step); a distributed hub those its handoff verified.
-func pendingFrames(distributed bool, handoff handoffResult, pending *pendingSubscription) []historyFrame {
+// delivers after the replay. A distributed hub delivers those its handoff
+// verified. A local hub delivers those published after the newest replayed
+// event: an older one, left out by the replay count or a retention bound, would
+// arrive out of publication order. Both slices are in publication order.
+func pendingFrames(distributed bool, handoff handoffResult, pending *pendingSubscription, replay []historyFrame) []historyFrame {
 	if distributed {
 		return handoff.frames
 	}
-	return pending.frames
+	if len(replay) == 0 {
+		return pending.frames
+	}
+	newest, first := replay[len(replay)-1].rev, 0
+	for first < len(pending.frames) && pending.frames[first].rev <= newest {
+		first++
+	}
+	return pending.frames[first:]
 }
 
 // distributedRead turns a validated adapter read and its handoff verification

@@ -47,13 +47,17 @@ func MapCursorPage[M, T any](ctx context.Context, page orm.CursorPage[M], mapper
 
 // CursorMeta reports page size only; cursor pagination does not count totals.
 type CursorMeta struct {
+	// Size is the requested page size, which can exceed the number of items returned.
 	Size int `json:"per_page"`
 }
 
 // CursorResponse contains explicit DTOs and source-owned navigation serialized
 // through endpoint URLs. Its data is always an array; empty pages have no links.
 type CursorResponse[T any] struct {
-	Data  []T        `json:"data"`
-	Meta  CursorMeta `json:"meta"`
-	Links Links      `json:"links"`
+	// Data holds the page's DTOs in the order the read returned them.
+	Data []T `json:"data"`
+	// Meta reports the page size; there are no totals.
+	Meta CursorMeta `json:"meta"`
+	// Links holds only next and prev, each set when the page has a cursor in that direction.
+	Links Links `json:"links"`
 }

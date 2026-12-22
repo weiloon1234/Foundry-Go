@@ -43,7 +43,9 @@ func StoreAndCopy(ctx context.Context, disk *storage.Disk, input io.Reader, dest
 
 An `ObjectKey` preserves exact UTF-8, case and literal percent characters. It is
 not a filesystem path or URL. Empty, absolute, traversal, backslash and control
-character names are rejected; input is never cleaned into a different object.
+character names are rejected, as are empty segments (`a//b`, `a/`) and names over
+`MaxKeyBytes` (1024 bytes; on S3 the namespace counts toward it). Input is never
+cleaned into a different object.
 `Prefix` is an exact lexical prefix, with an optional final slash. A zero prefix
 selects all objects in the configured disk namespace.
 
@@ -58,10 +60,11 @@ from application-selected object keys.
 
 Use `PutBytes` for bytes already in memory. `PutFile` opens an application-selected
 regular file, delegates to `Put`, and closes it; it never removes or modifies that
-file. Never pass a client filename as its filesystem path. `ReadBytes` requires an
-explicit maximum and returns no partial data. Use `Open` for large bodies and
-always close its reader. Full-object SHA-256 verification, when metadata provides
-it, completes at EOF. A partial read or range is not a full checksum verification.
+file. A directory, FIFO or other special file fails with `Invalid`. Never pass a
+client filename as its filesystem path. `ReadBytes` requires an explicit maximum
+and returns no partial data. Use `Open` for large bodies and always close its
+reader. Full-object SHA-256 verification, when metadata provides it, completes at
+EOF. A partial read or range is not a full checksum verification.
 
 `Size` and `Checksum` are typed optional declarations. Missing size means unknown
 input length; `value.Set[int64](0)` means exactly empty. Streaming size/checksum
@@ -113,12 +116,19 @@ if err != nil {
 
 Listings are bounded pages, not transactionally consistent snapshots. A cursor
 belongs to its adapter/bucket namespace and prefix and grants no authorization.
-Listed objects carry key, size, modification time, ETag and version from the
-provider listing. S3 builds entries from one `ListObjectsV2` page without
-per-object requests, so `ContentType` and `Checksum` are zero there; use `Stat`
-for complete metadata. Entries that cannot be framework objects (foreign or
-unparsable keys, objects above the size limit, entries without validators,
-unreadable local records) are counted in `Page.Skipped` and never fail the page.
+Listed objects carry key, size, modification time and ETag from the provider
+listing. The built-in adapters leave `Version` empty in listings; `Stat` returns
+it where the disk has versions. S3 builds entries from one `ListObjectsV2` page
+without per-object requests, so `ContentType` and `Checksum` are zero there; use
+`Stat` for complete metadata. Entries that cannot be framework objects (foreign
+or unparsable keys, objects above the size limit, entries without validators,
+corrupt local records) are counted in `Page.Skipped` and never fail the page.
+The local store cannot read the key of a record with an invalid header, so it
+counts such a record only in a listing with a zero prefix. It scans every record
+for each page, so it counts the same corrupt record again on later pages.
+Lowering a local store's `MaxObjectBytes` leaves larger records in place: reads
+and copies refuse them, listings count them in `Page.Skipped`, and `Delete`
+still removes them.
 Authorization scopes belong in application-selected prefixes
 and object policies; a client-supplied prefix must not choose another tenant.
 
@@ -128,7 +138,11 @@ prefix once in `Page.Directories`. `Limit` bounds objects and directories
 together, and the cursor is bound to the delimited mode. `DeleteMany` deletes up
 to `MaxBatchDelete` distinct keys unconditionally under one operation slot (one
 `DeleteObjects` request on AWS) and reports each key in `Deleted` or `Failed`
-with its own classified outcome; a partial failure also returns an error.
+with its own classified outcome; a partial failure also returns an error. That
+error's outcome covers the whole batch: `Unchanged` when it is certain that no
+key was deleted, `Applied` when it is certain that every key was, and `Unknown`
+otherwise. On a versioned bucket it adds delete markers and keeps the earlier
+versions.
 To delete a prefix page, validate a nonempty application-authorized prefix, call
 `List` with a limit at most `MaxBatchDelete`, collect the returned `ObjectKey`
 values, and call `DeleteMany` only when that slice is nonempty. Retain `Page.Next`
@@ -177,13 +191,16 @@ When two S3 adapters report different store identities for the same bucket and
 full key, `MoveTo` also checks the destination metadata. When both disks share one adapter implementing
 `storage.ServerCopier`, the copy runs inside the provider (S3 `CopyObject`
 pinned to the source ETag/version, up to 5 GiB; the local store copies
-file-to-file) and holds one operation slot on each disk. An adapter declines
+file-to-file) and holds one operation slot on each disk. The S3 adapter declines
 before any mutation when the request needs the streamed path (for example a
 destination condition, or a compatible profile without declared `ServerCopy`);
 the copy then streams with a read stream on the source and an operation slot on
-the destination. Before any provider copy, a source larger than either disk's
-`MaxObjectBytes` fails with `LimitExceeded` and an `Unchanged` outcome, so an
-oversized move publishes and deletes nothing. A server copy writes the same
+the destination. A source within its own disk's `MaxObjectBytes` but above the
+destination's fails with `LimitExceeded` and an `Unchanged` outcome before
+anything is published. One above its own disk's limit fails too: a server copy by
+`CopyTo` reports `LimitExceeded`, while `MoveTo` and a streamed copy read the
+source first and report `IntegrityFailed`. Either way an oversized move publishes
+and deletes nothing. A server copy writes the same
 metadata as a streamed copy: the destination content type (the source's by
 default), the source's recorded checksum and `Destination.Metadata`; S3 uses
 `MetadataDirective: REPLACE`, so source cache, disposition and custom headers are
@@ -242,8 +259,9 @@ orphan work; do not place them in ordinary public responses or logs.
 cancellation; its operation slot stays occupied until it actually returns.
 
 `Config.MaxActive` and `Timeout` bound metadata and write operations (`Put`,
-`Stat`, `Delete`, `List`, signing) and opening a read stream. An open reader uses
-a separate `MaxStreams` pool (default 256) and is not bounded by `Timeout`: it
+`Stat`, `Delete`, `List`, signing). `Timeout` also bounds opening a read stream,
+which takes a slot from the separate `MaxStreams` pool (default 256) instead of a
+`MaxActive` slot. An open reader is not bounded by `Timeout`: it
 stays open while it makes progress and is cancelled only after
 `StreamIdleTimeout` (default 2 minutes) without read progress, so a slow client
 download is neither cut off mid-body nor able to exhaust write capacity. Both
@@ -329,8 +347,9 @@ macOS volumes and avoids a separate metadata/payload commit. `os.Root` confines
 filesystem access; advisory locks coordinate publications across processes.
 Publications and deletes lock only their key's hash shard (while holding the
 store lock shared, so an exclusive holder still excludes every writer); keys in
-different shards proceed in parallel. Lock waits block in the kernel rather than
-polling and honor cancellation. An unconditional publication or delete holds
+different shards proceed in parallel. A contended lock wait polls with a
+jittered backoff (up to 25 ms) and honors cancellation, so a canceled waiter
+holds no thread or file. An unconditional publication or delete holds
 its shard lock only across the rename or removal; a conditional one (`IfAbsent`,
 `IfMatch`, conditional delete) holds it until the directory sync made the change
 durable, so no other conditional writer acts on a change that a crash could
@@ -381,9 +400,9 @@ queues briefly before failing as retryable overload (`fault.Overloaded`).
 Inputs are consumed once. Small/empty inputs use PutObject only
 after EOF/length/checksum checks. Larger inputs stage multipart parts and publish
 only after complete input validation. Transport Content-MD5 checks each part;
-a known full SHA-256 is recorded as metadata. For unknown-length multipart
-uploads without an expected checksum, the returned publication has the computed
-SHA-256, but a later HEAD may not have a full checksum to return.
+a known full SHA-256 is recorded as metadata. For any multipart upload without
+an expected checksum, the returned publication has the computed SHA-256, but a
+later `Stat` or `Open` has no full checksum to return.
 
 The PutObject/CompleteMultipartUpload acknowledgement establishes publication
 and supplies the returned ETag and version. With `VerifyPublication` (default
@@ -393,7 +412,7 @@ credentials) the publication is still returned as applied, with the response
 `Date` as its modification time, instead of becoming uncertain.
 
 Only reads and replayable part uploads/abort cleanup have bounded SDK retries,
-using one retryer per backend. PutObject, CreateMultipartUpload,
+using retryers built once per backend. PutObject, CreateMultipartUpload,
 CompleteMultipartUpload and CopyObject never automatically retry ambiguous
 effects. The no-retry policy applies to S3 API operations only; credential
 clients created by configuration loading (IMDS, STS, SSO) keep their own
@@ -404,7 +423,7 @@ key scope. Configure provider lifecycle expiration for abandoned multipart work;
 `ListUploads` inspects bounded, scoped staging pages. `UploadFromCleanup` recovers
 a known upload reference; a lost upload ID requires inspection. `AbortUpload` only
 affects that staging upload, verifies remaining parts and performs bounded cleanup
-rounds. It rejects keys currently being written by the same adapter. Other-process
+rounds. It rejects keys that the same adapter is writing. Other-process
 owners must be stopped or reconciled first; age alone is not proof of abandonment.
 No maintenance call deletes a published object. A cleanup reference is diagnostic
 metadata, not authorization, and must remain inside trusted operational tooling.
@@ -428,21 +447,26 @@ in the current database. Unknown keys are reported with per-page counts and
 key samples by `InspectStorage`, never deleted, even when disks or databases
 share a namespace. Retired objects and stale-writer tombstones also wait the
 configured attachment `CleanupGrace` before physical deletion.
-The [attachment recovery contract](attachments.md#publication-and-recovery) describes grace periods and retained files. Former variant keys are invalid;
-validation accepts only the current key derived from the variant ID. This does not
+The [attachment recovery contract](attachments.md#publication-and-recovery) describes grace periods and retained files.
+Validation accepts only the variant key derived from the variant ID. This does not
 add conditional delete to R2 or change the requirements of `MoveTo`.
 
 R2's upload-generation response header is also not a retained-version selector:
-its `ObjectInfo.Version` stays empty and follow-up reads pin the ETag. Supported
-provider options must never be silently ignored.
+its `ObjectInfo.Version` stays empty and follow-up reads pin the ETag. An
+unsupported provider option fails; it is never silently ignored.
 
 `CompatibleConfig(bucket, region, endpoint, capabilities)` selects a generic
 S3-compatible service (MinIO, DigitalOcean Spaces, Backblaze B2 and similar)
-with path-style addressing. Nothing is inferred from the endpoint:
+with path-style addressing. It needs explicit credentials (`Config.Credentials`
+or `WithCredentials`) and never uses a profile or the AWS credential chain.
+Nothing is inferred from the endpoint:
 `CompatibleCapabilities` declares conditional create/replace/delete, retained
 versions, single-request-only conditions, NFC key normalization, server-side
-copy and path-style listing decoding. Declare only what the service enforces;
-anything undeclared fails as `Unsupported` before provider I/O. Compatible store
+copy, path-style listing decoding and browser form uploads. Ranges, conditional
+reads, delimited listing and object metadata are always advertised, so the
+service must support them. Declare only what the service enforces; an option
+that needs an undeclared guarantee fails as `Unsupported` before provider I/O
+(without `ServerCopy`, a copy streams instead). Compatible store
 identity follows the [move alias rules](#conditions-listing-and-copies).
 `AllowHTTP` opts this
 profile into a plain-HTTP endpoint for local development only; AWS and R2 always
@@ -497,7 +521,7 @@ errors with the application's own mapper first. Call `ResponseError` only for a
 non-nil read error. It preserves the original cause and the same mapping used by
 `Download` and `Stream`: typed storage not-found becomes 404, forbidden 403,
 precondition failure 412, and an unsatisfiable range 416. Capacity, shutdown and
-cancellation failures use 503. Unclassified failures use 500.
+cancellation failures use 503. Every other failure uses 500.
 
 <!-- compiled-source: tests/fixtures/consumer/storing/guide.go#deferred-storage-errors -->
 ```go
@@ -520,7 +544,8 @@ For a missing attachment object's test setup, see
 
 Private disks are the default. `disk.PublicURL` requires `Visibility: storage.Public`
 and an explicitly configured public base; neither setting changes provider access
-policy. An S3 public base is the bucket/CDN root; Namespace is appended from the
+policy. The local store has no public URL (`Unsupported`). An S3 public base is
+the bucket/CDN root; Namespace is appended from the
 same adapter configuration. Keys are escaped literally, including `%`, `?`, `#`,
 spaces and Unicode; a literal `+` is encoded as `%2B` because some CDNs and
 S3-compatible servers decode a path `+` as a space. AWS listing responses decode form-style spaces (`+`)
@@ -528,9 +553,10 @@ and escaped literal plus signs (`%2B`) exactly once, including multipart key
 markers; R2 retains its path-style listing decoder. An authenticated S3 API endpoint is never guessed to be a
 public URL.
 
-`disk.TemporaryURL(ctx, key, storage.LinkOptions{ExpiresIn: 5*time.Minute})` creates
-a signed **read** URL for S3/R2. Expiry is bounded by the requested lifetime and
-known temporary-credential expiry. Formatting redacts the bearer URL and implicit
+`disk.TemporaryURL(ctx, key, storage.LinkOptions{ExpiresIn: 5*time.Minute})`
+creates a signed **read** URL on the S3 adapter profiles. `ExpiresIn` is from
+one second to `MaxLinkLifetime` (seven days), and known temporary-credential
+expiry can shorten it. Formatting redacts the bearer URL and implicit
 JSON serialization fails; explicitly put `link.URL()` in an authorized response
 DTO. Revocation can invalidate a link earlier. `LinkOptions.ResponseContentType`
 and `ResponseContentDisposition` are signed provider response overrides (for
@@ -539,10 +565,10 @@ example a download filename); they never change stored metadata. Local content u
 there is no separate local signing algorithm or filesystem server.
 
 `disk.TemporaryUploadURL(ctx, key, storage.UploadLinkOptions{...})` signs a
-direct client upload (a single S3 `PutObject`, at most 5 GiB) for an
-application-selected key. `Size` must be at least one byte: SigV4 does not sign
-a zero `Content-Length`, so an empty link would accept any size; store empty
-objects with `Put`. The exact `Size`, `ContentType`, optional `Checksum`
+direct client upload (a single S3 `PutObject`, at most 5 GiB and the disk's
+`MaxObjectBytes`) for an application-selected key. `Size` must be at least one
+byte: SigV4 does not sign a zero `Content-Length`, so an empty link would accept
+any size; store empty objects with `Put`. The exact `Size`, `ContentType`, optional `Checksum`
 metadata and optional `IfAbsent` condition are signed; the client must send the
 returned `UploadLink.Headers()` unchanged with `Method()` to `URL()`. The link is
 a bearer write credential: authorize the caller first, return it only through an
@@ -573,8 +599,8 @@ listing, signed/public URL payload integrity, interrupted multipart aborts and
 scoped cleanup; its conditional-delete case skips because that capability is
 explicitly unsupported. The live AWS cases cover immutable version reads, conditional deletion,
 encoded-key object/multipart pagination, signed payload integrity and cleanup of
-historical versions/delete markers. AWS public-URL reads remain an optional test:
-the dedicated private bucket keeps public access blocked.
+historical versions/delete markers. Public-URL reads are an optional test on both
+providers.
 
 Real-provider tests are opt-in and require explicitly configured test-only buckets
 and prefix roots. The framework never creates buckets or changes their policies.
@@ -586,11 +612,12 @@ alongside the ordinary private AWS credential chain. R2 uses the equivalent
 `FOUNDRY_TEST_R2_SESSION_TOKEN`. An explicitly configured `FOUNDRY_TEST_S3_PUBLIC_BASE`
 or `FOUNDRY_TEST_R2_PUBLIC_BASE` enables a scoped public-URL read test; it never
 changes bucket access policies. Set the corresponding `*_REQUIRED=1` to fail
-rather than skip missing configuration. Keep all secrets outside tracked files/logs.
+rather than skip when no test bucket is configured. Keep all secrets outside
+tracked files/logs.
 
-Each test creates a cryptographically random child namespace. It establishes list
-and cleanup permissions before writing. Cleanup checks every full key and removes
-only test-owned unfinished uploads, objects and (on AWS) historical versions/delete
+Each test creates a cryptographically random child namespace. It checks the
+listing permissions that cleanup needs before writing. Cleanup checks every full
+key and removes only test-owned unfinished uploads, objects and (on AWS) historical versions/delete
 markers. AWS certification requires version-list/delete permissions so test data
 is not orphaned in versioned buckets. `FOUNDRY_TEST_S3_VERSIONED_REQUIRED=1` also
 requires the selected test bucket to be already versioned for immutable-version
@@ -635,8 +662,9 @@ checks default 8 MiB serial parts, metadata/digest, cleanup and bounded allocati
 
 Run the same matrix as `TestRealR2ConditionalMultipart`
 using the `FOUNDRY_TEST_R2_*` test bucket, explicit prefix, endpoint and
-owner credentials described in [developer testing](developer-tooling-and-testing.md).
+owner credentials listed under [Verification](#verification).
 It creates a random namespace under that test-only prefix and never provisions a
 bucket or changes access policy. Passing cases clean their namespace; failed cases
-retain evidence. Without credentials, the live test skips unless required mode is
-enabled.
+retain evidence. Without a configured test bucket, the live test skips unless
+required mode is enabled. A configured bucket with a missing prefix or
+credentials fails the test.

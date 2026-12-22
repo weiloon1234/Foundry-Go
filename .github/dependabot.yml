@@ -5,6 +5,8 @@ updates:
       - '/'
       - '/tools/release'
       - '/tests/fixtures/consumer'
+      - '/tests/fixtures/deploy-acceptance'
+      - '/tests/fixtures/goway'
       - '/tests/fixtures/plugin_base'
       - '/tests/fixtures/plugin_dep'
     schedule:

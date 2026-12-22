@@ -6,7 +6,7 @@ import (
 )
 
 // Visitors may descend into a referenced CTE using the same walker and budget.
-// Nested SELECTs are visited unless localSelect restricts discovery to this level;
+// Nested SELECTs are visited unless LocalSelect restricts discovery to this level;
 // traversal does not change scopes.
 type SelectWalk struct {
 	Parameter            func(ParameterNode)

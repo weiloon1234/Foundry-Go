@@ -3,7 +3,6 @@ package lease
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -31,8 +30,8 @@ type Guard struct {
 	done       chan struct{}
 	cleanupErr error
 	// exported ends local management without releasing the authority key,
-	// which another process now owns through a restored Token.
-	exported atomic.Bool
+	// which the importing process takes over by restoring the Token. mu guards it.
+	exported bool
 }
 
 func newGuard(m *Manager, parent context.Context, unlink context.CancelFunc, key Key, owner Owner, ttl time.Duration, until time.Time, heartbeat bool, finish func()) *Guard {
@@ -51,8 +50,8 @@ func (g *Guard) expire() {
 	}
 }
 
-// Context preserves caller values and is canceled on release, expiry, renewal
-// failure, caller cancellation or manager shutdown. A zero guard returns nil.
+// Context preserves caller values and is canceled on release, export, expiry,
+// renewal failure, caller cancellation or manager shutdown. A zero guard returns nil.
 func (g *Guard) Context() context.Context {
 	if g == nil {
 		return nil
@@ -113,6 +112,23 @@ func (g *Guard) Renew(ctx context.Context) error {
 	g.timer.Reset(time.Until(next))
 	return nil
 }
+
+// handOff ends the guard for Export and leaves its authority key in place. The
+// guard's first cancellation decides who owns cleanup: after a release, expiry
+// or cancellation the handoff fails with that cause.
+func (g *Guard) handOff() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ctx.Err() == nil {
+		g.cancel(ErrExported)
+		if context.Cause(g.ctx) == ErrExported {
+			g.exported = true
+			return nil
+		}
+	}
+	return context.Cause(g.ctx)
+}
+
 func (g *Guard) run(heartbeat bool, finish func()) {
 	var ticks <-chan time.Time
 	var ticker *time.Ticker
@@ -138,8 +154,9 @@ func (g *Guard) run(heartbeat bool, finish func()) {
 	<-g.gate
 	g.mu.Lock()
 	g.timer.Stop()
+	exported := g.exported
 	g.mu.Unlock()
-	if !g.exported.Load() {
+	if !exported {
 		g.cleanupErr = g.manager.releaseOwner(g.key, g.owner)
 	}
 	g.unlink()

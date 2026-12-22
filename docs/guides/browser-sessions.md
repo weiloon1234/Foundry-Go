@@ -115,8 +115,12 @@ with the default `auth.EvictOldest` policy the subject's oldest session is revok
 when the cap is reached, and with `auth.RejectNew` the login fails with
 `auth.CredentialLimit` (HTTP 409). Pending-MFA sessions have their own cap. `Rotate` invalidates the old
 secret while preserving the session identity and absolute deadline. `Logout`
-revokes the credential before staging an exact-scope cookie removal. Missing
-credentials may still be logged out; malformed cookie input is rejected earlier.
+revokes the credential before staging an exact-scope cookie removal. When the
+adapter uses a binding from `WithObserver`, a `Logout` that removes a session
+reports `auth.EventLogout`, also on a public route, naming the session's owner,
+with no `Subject` when the session does not read as live, such as an expired one.
+Missing credentials may still be logged out; malformed cookie input is rejected
+earlier.
 
 Inputs: `endpoint foundryhttp.Endpoint[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody, foundryhttp.NoContent]`, `browser *UserBrowserSessions`.
 
@@ -169,7 +173,9 @@ Pending-MFA sessions cannot be remembered or become fully authenticated by rotat
 
 Only a successful handler and successfully prepared response can publish the staged
 cookie. Handler errors, invalid DTO encoding, panic, Goexit, cancellation and expiry
-before publication withhold it. Only a credential-bearing publication (a staged
+before publication withhold it. The one exception is the cookie removal that
+`StopImpersonating` stages for an ended actor session, which also accompanies a
+returned handler error. Only a credential-bearing publication (a staged
 login, rotation or logout cookie) is withheld once the request context ended; an
 ordinary response completed after its deadline is still delivered. Session work
 ends on client disconnect or forced shutdown, while the handler's own context
@@ -234,8 +240,9 @@ replaying completion.
 ## Generated portal renewal waits
 
 The generated TypeScript [portal session](client-contracts.md#recipe-session-coordination)
-serializes refresh-cookie rotation with login/logout across tabs. Its
-`refreshTimeoutMs` (default 30 seconds) includes time queued for the Web Lock.
+serializes refresh-cookie rotation with login/logout across tabs (without Web
+Locks, only within the current tab). Its `refreshTimeoutMs` (default 30 seconds)
+includes time queued for the Web Lock.
 Timeout or disposal cancels a queued renewal before it acquires the lock: no
 refresh is sent, no uncertain transition is written, and the next `accessToken()`
 can start a new renewal. The in-tab fallback also removes aborted waiters.

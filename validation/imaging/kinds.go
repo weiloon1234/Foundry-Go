@@ -9,7 +9,8 @@ import (
 // Empty ContentType means engine inspection alone establishes the content kind.
 type Kind = validation.ImageKind[imaging.Format]
 
-// JPEGKind declares jpg with JPEG content. Set Extension to jpeg to allow that alias.
+// JPEGKind declares jpg with JPEG content. To accept the jpeg alias too, add a
+// second JPEGKind with Extension set to jpeg.
 func JPEGKind() Kind { return imageKind(imaging.JPEG) }
 
 // PNGKind declares png with PNG content.

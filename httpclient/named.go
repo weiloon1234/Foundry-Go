@@ -9,7 +9,9 @@ func (n Name) Validate() error { return namedservice.Validate(string(n)) }
 
 // NamedClient borrows one existing instance. Selection never creates another owner.
 type NamedClient struct {
-	Name  Name
+	// Name is what Clients.Client selects this instance by; a duplicate is refused.
+	Name Name
+	// Value is the client registered under Name; nil is refused, and the registry never closes it.
 	Value *Client
 }
 

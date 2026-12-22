@@ -14,7 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// StaticProof is an acceptance-only credential verifier, supplied explicitly by
+// staticProof is an acceptance-only credential verifier, supplied explicitly by
 // the test/operator. Production applications use persistent session/token services.
 func staticProof[M model.Identifiable, K any](expected secret.String, reference model.Reference[M, K], scopes auth.AccessScopes[M]) func(context.Context, secret.String) (value.Optional[auth.Proof[M, K]], error) {
 	return func(ctx context.Context, actual secret.String) (value.Optional[auth.Proof[M, K]], error) {

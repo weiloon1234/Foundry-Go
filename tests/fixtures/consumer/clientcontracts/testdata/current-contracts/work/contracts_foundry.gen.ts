@@ -134,7 +134,10 @@ export type FormUpdate<V> = (updater: (values: V) => V) => void;
  * operations passes them together, [create, update], and receives one set of
  * bindings per operation, in that order, all on the form's one state. Within
  * one form instance a binding keeps its identity while its field's value,
- * label and issues are unchanged, whichever update function the call passes.
+ * label, help text, issues and what it enforces are unchanged, whichever
+ * update function the call passes; the rows object of a list without a label
+ * of its own, and the binding of a list or map of objects, lists or maps, also
+ * need the same label function.
  */
 export interface FieldBinder {
   <K extends keyof Operations, V extends DraftFields<BinderBody<K>>>(root: OperationDescriptor<K>, values: V, update: FormUpdate<V>, issues: readonly Issue[]): BoundFields<BinderBody<K>, V, BinderLabels<K>>;
@@ -792,6 +795,15 @@ function bindRow(context: BinderContext, descriptor: BinderDescriptor, path: str
   });
   return bindValue(context, child, pointer(path, String(index)), row === undefined && child.schema?.kind === "string" ? "" : row, rowWrite, active, true);
 }
+// The label function of a list or map binding whose entries are not single
+// values: they translate keys of their own with it, so the binding is kept
+// only while that function is.
+const entryLabels = /* @__PURE__ */ new WeakMap<object, (key: FieldMessageKey) => string>();
+function translatingEntries(descriptor: BinderDescriptor): boolean {
+  const schema = descriptor.schema;
+  const entry = descriptor.repeated ? schema : schema?.kind === "array" || schema?.kind === "map" ? resolvedDescriptor(schema.element!).type : undefined;
+  return entry?.kind === "object" || entry?.kind === "array" || entry?.kind === "map";
+}
 function bindField(context: BinderContext, descriptor: BinderDescriptor, path: string, value: unknown, write: BinderWrite, collection: readonly Issue[] | undefined, active: ReadonlySet<string>, row: boolean): FieldBinding<unknown> {
   const { data, render, label } = context;
   const list = descriptor.repeated || descriptor.schema?.kind === "array";
@@ -823,7 +835,8 @@ function bindField(context: BinderContext, descriptor: BinderDescriptor, path: s
   // An unchanged field keeps its binding, so memoised controls skip renders.
   const key = context.operation + "\u0000" + path;
   const previous = kept(render.bindings, data.bindings, data.after?.bindings, key);
-  if (previous && previous.name === name && Object.is(previous.value, value) && previous.label === text && previous.hint === hint && sameIssues(previous.issues, shown)
+  const translating = translatingEntries(descriptor);
+  if (previous && (!translating || entryLabels.get(previous) === label) && previous.name === name && Object.is(previous.value, value) && previous.label === text && previous.hint === hint && sameIssues(previous.issues, shown)
     && sameLimits(previous.limits, descriptor.limits) && previous.checks.required === checks.required && previous.checks.malformed === checks.malformed && sameLimits(previous.checks.limits, checks.limits)) return previous;
   const inner = descriptor.schema?.kind === "array" ? new Set(active).add(descriptor.schema.id) : active;
   const entries = list ? {
@@ -847,6 +860,7 @@ function bindField(context: BinderContext, descriptor: BinderDescriptor, path: s
     onChange: next => write(() => next),
     issues: shown,
   }, entries);
+  if (translating) entryLabels.set(binding, label);
   render.bindings.set(key, binding);
   return binding;
 }

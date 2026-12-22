@@ -30,7 +30,7 @@ return ordered.Paginate(ctx, db, orm.CursorRequest[reports.UserSummary]{Size: 20
 
 `UniqueBy` is required. Its nonempty combination of output fields must identify every result row under the database's equality/collation semantics, treating NULLs as equal. It is an application assertion: Foundry does not deduplicate rows, create a unique constraint or query the whole dataset to prove it. In particular, a nullable SQL unique constraint that allows repeated NULLs is insufficient by itself. Missing, repeated, unknown or unavailable fields fail validation before execution.
 
-Identity fields absent from `OrderBy` are appended ascending. An explicitly ordered identity field keeps its direction. Calling `UniqueBy` again replaces the identity declaration. Calling `OrderBy` appends ordering; repeated fields are rejected. At most the shared cursor field bound distinct ordered fields, including appended identity fields, are permitted.
+Identity fields absent from `OrderBy` are appended ascending. An explicitly ordered identity field keeps its direction. Calling `UniqueBy` again replaces the identity declaration. Calling `OrderBy` appends ordering; repeated fields are rejected. At most `orm.MaxCursorFields` distinct ordered fields, including appended identity fields, are permitted.
 
 A selected model ID is not always a result identity. Joining users to orders repeats each buyer; a complete report can declare `UniqueBy(expr.Group(buyerID), expr.Group(orderID))`. Grouped reports can use their complete grouping key. If result rows are indistinguishable by every selected field, select the missing identity fields or explicitly deduplicate first. A wrong uniqueness assertion can skip rows between pages.
 

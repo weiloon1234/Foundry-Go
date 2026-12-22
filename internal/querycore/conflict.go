@@ -9,12 +9,23 @@ import (
 
 // Conflict contains SQL policy data only; public facades retain model ownership.
 type Conflict struct {
-	Keys                                     []ValueExpression
-	Constraint                               string
-	Named                                    bool
-	Action                                   ConflictAction
-	Updates                                  []ConflictUpdate
-	Condition, RowCondition, TargetCondition []Expression
+	// Keys are the index columns or expressions of ON CONFLICT. DO UPDATE needs them unless Named is set;
+	// DO NOTHING also accepts none.
+	Keys []ValueExpression
+	// Constraint is the constraint name of ON CONFLICT ON CONSTRAINT, read only when Named is set.
+	Constraint string
+	// Named selects the constraint form; Keys and TargetCondition must then be empty.
+	Named bool
+	// Action is what a conflicting row does; the zero value is refused.
+	Action ConflictAction
+	// Updates are the DO UPDATE assignments: required for ConflictDoUpdate and refused for ConflictNothing.
+	Updates []ConflictUpdate
+	// Condition limits DO UPDATE to stored rows matching these predicates on the model's table.
+	Condition []Expression
+	// RowCondition limits DO UPDATE with predicates over ConflictStoredTable and ConflictProposedTable.
+	RowCondition []Expression
+	// TargetCondition is the predicate of a partial unique index; it requires Keys.
+	TargetCondition []Expression
 }
 
 type ConflictAction uint8
@@ -26,11 +37,20 @@ const (
 )
 
 type ConflictUpdate struct {
-	Field          FieldRef
-	Literal        *AssignmentValue
+	// Field is the assigned column of the model's table; the primary key and a repeated column are refused.
+	// Exactly one of Literal, Incoming, Null and Value supplies its value.
+	Field FieldRef
+	// Literal is a fixed value to bind, nil when another source is used.
+	Literal *AssignmentValue
+	// MutatedLiteral reports that Literal already holds the output of the field's Go mutator.
 	MutatedLiteral bool
-	Incoming, Null bool
-	Value          ValueExpression
+	// Incoming assigns the value proposed for insertion (EXCLUDED) in the same column.
+	Incoming bool
+	// Null assigns NULL; the column must be nullable.
+	Null bool
+	// Value is a calculation over the stored and proposed rows. A field with a Go mutator accepts only its own
+	// proposed value here.
+	Value ValueExpression
 }
 
 const ConflictStoredTable = "foundry_conflict_stored"

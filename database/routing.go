@@ -22,8 +22,12 @@ import (
 type PoolRole string
 
 const (
+	// PrimaryPool is the endpoint of writes, transactions, sessions and raw Exec and Query, and of routed reads
+	// when no read pool applies.
 	PrimaryPool PoolRole = "primary"
-	ReadPool    PoolRole = "read"
+	// ReadPool is the optional endpoint set by WithReadPool. QueryRead picks it outside a sticky read window;
+	// generated SELECTs without a row lock that run on a DB go through QueryRead.
+	ReadPool PoolRole = "read"
 )
 
 type readPoolSettings struct {
@@ -126,7 +130,8 @@ func ReadQuery(ctx context.Context, executor Executor, statement string, argumen
 	return executor.Query(ctx, statement, arguments...)
 }
 
-// QueryRead uses the configured read pool, or primary when none is configured.
+// QueryRead uses the configured read pool. It uses primary when none is
+// configured or while a sticky read window is open (WithStickyReads).
 // SQL must be safe to execute on that endpoint. Replica lag means a recent
 // primary commit is not necessarily visible; use Primary or the owning Tx.
 func (db *DB) QueryRead(ctx context.Context, statement string, arguments ...any) (*Rows, error) {
@@ -201,9 +206,10 @@ func (p PrimaryExecutor) FoundryAutocommitQuery(seal sqlowner.AutocommitSeal, ct
 func (db *DB) HasReadPool() bool { return db.read != nil }
 
 // PoolStats describes one endpoint. Resource owners belong to the shared DB and
-// appear once in Stats; per-endpoint connection counts are independent. Counts
-// and durations are cumulative since Start, suitable for metric counters. The
-// dedicated readiness probe connection is not included.
+// appear once in Stats; per-endpoint connection counts are independent. The
+// wait and closed-connection counts and the wait duration are cumulative since
+// Start, suitable for metric counters. The dedicated readiness probe
+// connection is not included.
 type PoolStats struct {
 	Role                       PoolRole
 	MaxOpen, Open, InUse, Idle int

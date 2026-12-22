@@ -14,106 +14,253 @@ import (
 // DiskSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type DiskSettingsConfigKeySet struct {
 	// Driver selects driver. Set accepts DiskDriver.
+	//
+	// Driver selects the backend; DefaultDiskSettings uses LocalDisk.
+	//
 	Driver config.Key[DiskSettings, DiskDriver]
+	//
+	// Config holds the visibility and the object, admission and timeout limits that apply with every driver.
+	//
 	Config DiskSettingsConfigConfigKeySet
-	Local  DiskSettingsLocalConfigKeySet
-	Cloud  DiskSettingsCloudConfigKeySet
+	//
+	// Local configures the local driver; other drivers ignore it.
+	//
+	Local DiskSettingsLocalConfigKeySet
+	//
+	// Cloud configures the s3, r2 and s3_compatible drivers; the local driver ignores it.
+	//
+	Cloud DiskSettingsCloudConfigKeySet
 }
 
 // DiskSettingsConfigConfigKeySet exposes compiler-checked configuration overrides.
 type DiskSettingsConfigConfigKeySet struct {
 	// Visibility selects config.visibility. Set accepts storage.Visibility.
+	//
+	// Visibility set to Public allows Disk.PublicURL; the zero value Private refuses it.
+	//
 	Visibility config.Key[DiskSettings, storage.Visibility]
 	// MaxObjectBytes selects config.max_object_bytes. Set accepts int64.
+	//
+	// MaxObjectBytes caps one object, from 1 to 1<<50 (DefaultConfig: 1 GiB). Larger writes fail
+	// with LimitExceeded; larger stored objects cannot be read and listings skip them.
+	//
 	MaxObjectBytes config.Key[DiskSettings, int64]
 	// MaxActive selects config.max_active. Set accepts int.
+	//
+	// MaxActive is how many metadata, write and signing operations run at once, from 1 to 4096
+	// (DefaultConfig: 32).
+	//
 	MaxActive config.Key[DiskSettings, int]
 	// Timeout selects config.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds each metadata, write or signing operation (a whole Put included) and the
+	// opening of a read stream; above zero up to 24h (DefaultConfig: 5m).
+	//
 	Timeout config.Key[DiskSettings, time.Duration]
 	// MaxStreams selects config.max_streams. Set accepts int.
+	//
+	// MaxStreams is how many read streams may be open at once, up to 16384; zero selects
+	// DefaultMaxStreams.
+	//
 	MaxStreams config.Key[DiskSettings, int]
 	// StreamIdleTimeout selects config.stream_idle_timeout. Set accepts time.Duration.
+	//
+	// StreamIdleTimeout cancels a stream with no read progress for this long, up to 24h; zero
+	// selects DefaultStreamIdleTimeout.
+	//
 	StreamIdleTimeout config.Key[DiskSettings, time.Duration]
 }
 
 // DiskSettingsLocalConfigKeySet exposes compiler-checked configuration overrides.
 type DiskSettingsLocalConfigKeySet struct {
 	// Root selects local.root. Set accepts string.
-	Root    config.Key[DiskSettings, string]
+	//
+	// Root is the absolute path of an existing directory, required. It must be empty or already a root of this
+	// driver.
+	//
+	Root config.Key[DiskSettings, string]
+	//
+	// Staging limits large uploads separately so small operations keep capacity; the zero value sets no extra
+	// limit. Its MaxActive must be below DiskSettings.Config.MaxActive.
+	//
 	Staging DiskSettingsLocalStagingConfigKeySet
 	// MaxScan selects local.max_scan. Set accepts int.
+	//
+	// MaxScan is the most files one listing examines, at least 1 (default 100000); a listing that needs more fails
+	// with storage.LimitExceeded.
+	//
 	MaxScan config.Key[DiskSettings, int]
 	// Sync selects local.sync. Set accepts bool.
+	//
+	// Sync flushes files and directories to disk before a change is acknowledged; DefaultDiskSettings sets true.
+	//
 	Sync config.Key[DiskSettings, bool]
 }
 
 // DiskSettingsLocalStagingConfigKeySet exposes compiler-checked configuration overrides.
 type DiskSettingsLocalStagingConfigKeySet struct {
 	// MaxActive selects local.staging.max_active. Set accepts int.
+	//
+	// MaxActive is how many large writes may be staged at once, from 1 to 4096; one more fails at
+	// once as Unavailable, matching fault.Overloaded. Application configuration requires it below
+	// the disk's Config.MaxActive.
+	//
 	MaxActive config.Key[DiskSettings, int]
 	// MaxBytes selects local.staging.max_bytes. Set accepts int64.
+	//
+	// MaxBytes caps the payload bytes reserved in staging, including entries left by crashes until
+	// pruned; it must be at least MaxObjectBytes.
+	//
 	MaxBytes config.Key[DiskSettings, int64]
 	// SmallObjectBytes selects local.staging.small_object_bytes. Set accepts int64.
+	//
+	// SmallObjectBytes lets a write with a declared Size up to this skip both limits; from 0 to
+	// below MaxObjectBytes.
+	//
 	SmallObjectBytes config.Key[DiskSettings, int64]
 }
 
 // DiskSettingsCloudConfigKeySet exposes compiler-checked configuration overrides.
 type DiskSettingsCloudConfigKeySet struct {
 	// Bucket selects cloud.bucket. Set accepts string.
+	//
+	// Bucket is the name of an existing bucket, required; the framework never creates or deletes buckets.
+	//
 	Bucket config.Key[DiskSettings, string]
 	// Region selects cloud.region. Set accepts string.
+	//
+	// Region is the region of the bucket, required for s3 and s3_compatible; r2 ignores it and uses auto.
+	//
 	Region config.Key[DiskSettings, string]
 	// Endpoint selects cloud.endpoint. Set accepts string.
+	//
+	// Endpoint is the service address without a path. r2 and s3_compatible require it; s3 uses the AWS address
+	// when it is empty.
+	//
 	Endpoint config.Key[DiskSettings, string]
 	// Namespace selects cloud.namespace. Set accepts string.
+	//
+	// Namespace is the key prefix under which the disk keeps its objects; empty means the bucket root, otherwise
+	// it must end with a slash.
+	//
 	Namespace config.Key[DiskSettings, string]
 	// PublicBase selects cloud.public_base. Set accepts string.
+	//
+	// PublicBase is the http or https URL of the bucket root for public object URLs, with Namespace appended
+	// automatically; empty configures none.
+	//
 	PublicBase config.Key[DiskSettings, string]
 	// Credentials selects cloud.credentials. Set accepts credentials.Name.
+	//
+	// Credentials names a source in Settings.Credentials or one given to WithCredentials. Only s3 may leave it
+	// empty.
+	//
 	Credentials config.Key[DiskSettings, credentials.Name]
 	// PathStyle selects cloud.path_style. Set accepts bool.
+	//
+	// PathStyle requests path-style addressing for s3; r2 and s3_compatible always use it.
+	//
 	PathStyle config.Key[DiskSettings, bool]
 	// PartBytes selects cloud.part_bytes. Set accepts int64.
+	//
+	// PartBytes is the multipart part size and upload buffer, from 5 MiB to 64 MiB (default 8 MiB).
+	// Config.MaxObjectBytes may not exceed 10000 parts.
+	//
 	PartBytes config.Key[DiskSettings, int64]
 	// MaxUploads selects cloud.max_uploads. Set accepts int.
+	//
+	// MaxUploads caps the uploads in progress on the disk, from 1 to 64 (default 4).
+	//
 	MaxUploads config.Key[DiskSettings, int]
 	// ReadAttempts selects cloud.read_attempts. Set accepts int.
+	//
+	// ReadAttempts is how many times a read is tried, from 1 to 5 (default 3).
+	//
 	ReadAttempts config.Key[DiskSettings, int]
 	// PartAttempts selects cloud.part_attempts. Set accepts int.
+	//
+	// PartAttempts is how many times one upload part is tried, from 1 to 5 (default 3).
+	//
 	PartAttempts config.Key[DiskSettings, int]
 	// AbortTimeout selects cloud.abort_timeout. Set accepts time.Duration.
+	//
+	// AbortTimeout bounds aborting a failed multipart upload, positive and at most one minute (default 15s).
+	//
 	AbortTimeout config.Key[DiskSettings, time.Duration]
 	// PartConcurrency selects cloud.part_concurrency. Set accepts int.
+	//
+	// PartConcurrency is how many parts of one object upload at once, up to 16; zero means 1.
+	//
 	PartConcurrency config.Key[DiskSettings, int]
 	// VerifyPublication selects cloud.verify_publication. Set accepts bool.
+	//
+	// VerifyPublication reads the object metadata after an upload to get the modification time of the provider;
+	// DefaultDiskSettings sets true.
+	//
 	VerifyPublication config.Key[DiskSettings, bool]
 	// AllowHTTP selects cloud.allow_http. Set accepts bool.
 	//
 	// AllowHTTP and Compatible apply only to the s3_compatible driver.
 	//
-	AllowHTTP  config.Key[DiskSettings, bool]
+	AllowHTTP config.Key[DiskSettings, bool]
+	//
+	// Compatible declares what the s3_compatible service enforces; an option that needs an undeclared capability
+	// fails as unsupported.
+	//
 	Compatible DiskSettingsCloudCompatibleConfigKeySet
 }
 
 // DiskSettingsCloudCompatibleConfigKeySet exposes compiler-checked configuration overrides.
 type DiskSettingsCloudCompatibleConfigKeySet struct {
 	// ConditionalCreate selects cloud.compatible.conditional_create. Set accepts bool.
+	//
+	// ConditionalCreate declares that the service enforces create-only writes (If-None-Match),
+	// which IfAbsent needs.
+	//
 	ConditionalCreate config.Key[DiskSettings, bool]
 	// ConditionalReplace selects cloud.compatible.conditional_replace. Set accepts bool.
+	//
+	// ConditionalReplace declares that the service enforces If-Match on writes.
+	//
 	ConditionalReplace config.Key[DiskSettings, bool]
 	// ConditionalDelete selects cloud.compatible.conditional_delete. Set accepts bool.
+	//
+	// ConditionalDelete declares that the service enforces If-Match on deletes, which MoveTo needs.
+	//
 	ConditionalDelete config.Key[DiskSettings, bool]
 	// Versions selects cloud.compatible.versions. Set accepts bool.
+	//
+	// Versions declares retained object versions that can be selected by version ID.
+	//
 	Versions config.Key[DiskSettings, bool]
 	// SingleRequestConditions selects cloud.compatible.single_request_conditions. Set accepts bool.
+	//
+	// SingleRequestConditions limits conditional writes to a declared Size of at most PartBytes,
+	// for a service without conditional multipart completion.
+	//
 	SingleRequestConditions config.Key[DiskSettings, bool]
 	// RequiresNFCKeys selects cloud.compatible.requires_nfc_keys. Set accepts bool.
+	//
+	// RequiresNFCKeys refuses keys and prefixes that are not Unicode NFC, for a service that
+	// normalizes names.
+	//
 	RequiresNFCKeys config.Key[DiskSettings, bool]
 	// ServerCopy selects cloud.compatible.server_copy. Set accepts bool.
+	//
+	// ServerCopy lets a copy within this adapter use CopyObject; without it the bytes stream
+	// through the application.
+	//
 	ServerCopy config.Key[DiskSettings, bool]
 	// ListingPathEncoding selects cloud.compatible.listing_path_encoding. Set accepts bool.
+	//
+	// ListingPathEncoding decodes listed keys as URL paths, where '+' stays a plus sign, instead of
+	// the AWS form encoding.
+	//
 	ListingPathEncoding config.Key[DiskSettings, bool]
 	// FormUploads selects cloud.compatible.form_uploads. Set accepts bool.
+	//
+	// FormUploads enables TemporaryUploadForm; without it that call is Unsupported.
+	//
 	FormUploads config.Key[DiskSettings, bool]
 }
 

@@ -29,15 +29,25 @@ type GuardName string
 // RequestID correlates work with its originating request. It is not a secret.
 type RequestID string
 
+// MaxRequestIDBytes is the longest Request.ID accepted; validation refuses a longer one with fault.Invalid.
 const MaxRequestIDBytes = 128
+
+// MaxUserAgentBytes is the longest Request.UserAgent accepted; validation refuses a longer one and
+// SanitizeUserAgent truncates to this size.
 const MaxUserAgentBytes = 4096
 
 // Request is a value snapshot of request metadata. HTTP adapters determine
 // trusted client IPs before attribution is captured; this package trusts no headers.
 type Request struct {
-	ID        RequestID  `json:"id,omitzero"`
-	IP        netip.Addr `json:"ip,omitzero"`
-	UserAgent string     `json:"user_agent,omitzero"`
+	// ID correlates work with one request; the HTTP kernel generates it. Empty means none. Surrounding space,
+	// control characters and more than MaxRequestIDBytes are refused.
+	ID RequestID `json:"id,omitzero"`
+	// IP is the client address: the socket peer over HTTP unless trusted-proxy handling replaced it.
+	// The zero address means unknown; an address with an interface zone is refused.
+	IP netip.Addr `json:"ip,omitzero"`
+	// UserAgent is the untrusted User-Agent text of the client. Pass raw transport text through
+	// SanitizeUserAgent first: control characters, invalid UTF-8 and oversized text are refused.
+	UserAgent string `json:"user_agent,omitzero"`
 }
 
 // SanitizeUserAgent converts untrusted transport text into valid attribution

@@ -13,11 +13,15 @@ type ParameterNode struct {
 	Kind      codec.ParameterType
 	Value     *LiteralState
 	Err       error
-	// literal renders a generated declaration constant, such as a JSON
+	// Literal renders a generated declaration constant, such as a JSON
 	// property name, inline as an escaped schema literal instead of a bind
 	// parameter, so expression indexes on the same path can match. Values
 	// supplied at run time always remain bind parameters.
 	Literal bool
+	// untyped renders a bare bind parameter without a CAST, so PostgreSQL takes
+	// the type of the column that receives it. Only an insert's fixed input
+	// sets it.
+	untyped bool
 }
 
 func (ParameterNode) ValueNode() {}
@@ -62,6 +66,9 @@ func (p ParameterNode) Validate() error {
 	if !driver.IsValue(LiteralValue(p.Value)) {
 		return safeerror.NewFault(fault.Invalid, "parameter expression has an invalid driver value")
 	}
+	if p.untyped {
+		return nil
+	}
 	_, err := ParameterSQLType(p.Kind)
 	return err
 }
@@ -69,6 +76,9 @@ func (p ParameterNode) Validate() error {
 func (c *Compiler) ParameterSQL(p ParameterNode) (string, error) {
 	if err := p.Validate(); err != nil {
 		return "", err
+	}
+	if p.untyped {
+		return c.Parameter(LiteralValue(p.Value))
 	}
 	typeName, _ := ParameterSQLType(p.Kind)
 	if p.Literal {

@@ -33,15 +33,15 @@ type Config struct {
 	// BodyBytes bounds each stored body (1 KiB to 8 MiB). A larger body is
 	// omitted in redacted mode and stored as an exact prefix in full mode.
 	BodyBytes int
-	// ValueBytes bounds a redacted string or field value (64 bytes to 1 MiB);
-	// longer values read "[omitted N bytes]".
+	// ValueBytes bounds a redacted string or field value, and a query value in
+	// every mode (64 bytes to 1 MiB); longer values read "[omitted N bytes]".
 	ValueBytes int
 	// ForceRedacted stores every client redacted, overriding
 	// Builder.FullOutboundCapture.
 	ForceRedacted bool
-	// MaskNames adds credential names for headers, query values and body
-	// fields, matched exactly and case-insensitively (at most 64, each 1 to
-	// 128 bytes).
+	// MaskNames adds credential names for headers, query values and, in
+	// redacted mode, body fields, matched exactly and case-insensitively (at
+	// most 64, each 1 to 128 bytes).
 	MaskNames []string `config:",json"`
 	// Exclude is the deny-list (at most 64 rules). A call matching any rule
 	// is not captured.
@@ -60,7 +60,8 @@ type Config struct {
 	// Retention deletes captures older than this (1 hour to 365 days).
 	Retention time.Duration
 	// MaxRows keeps about this many newest captures per client (1,000 to
-	// 10,000,000). Pruning catches up every minute while over the cap.
+	// 10,000,000). Pruning runs every 10 minutes, and every minute while a
+	// pass stops at its batch bound.
 	MaxRows int
 }
 

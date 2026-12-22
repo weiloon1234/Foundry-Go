@@ -158,9 +158,9 @@ func TestPublicReadinessSharesOneCachedCheck(t *testing.T) {
 	}
 }
 
-// docs/guides/production-diagnostics.md: "lifecycle and maintenance state are read
-// live, and dependency results come from one check". A pause that overlaps a healthy
-// dependency check must not be cached as a dependency failure after the resume.
+// docs/guides/production-diagnostics.md: "It reads lifecycle and maintenance state
+// live and caches only the dependency result from one check". A pause that overlaps a
+// healthy dependency check must not be cached as a dependency failure after the resume.
 func TestPublicReadinessPauseDuringCheckIsNotCachedAfterResume(t *testing.T) {
 	var checks atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
@@ -223,8 +223,8 @@ func TestPublicReadinessPauseDuringCheckIsNotCachedAfterResume(t *testing.T) {
 	}
 }
 
-// docs/guides/production-diagnostics.md: public readiness reuses one dependency
-// check for its TTL "so a flood cannot multiply dependency I/O". A request that
+// PublicProbe: public readiness reuses one dependency check for its TTL, "so a
+// flood of unauthenticated requests cannot multiply dependency I/O". A request that
 // cancels while the probe runs must not let the next request start another check
 // within that TTL.
 func TestPublicReadinessCancelledFirstRequestStillSharesTheCheckWithinTTL(t *testing.T) {

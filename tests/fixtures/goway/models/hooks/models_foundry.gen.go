@@ -13,6 +13,7 @@ import (
 
 // MemberTable binds the declared fields of Member.
 type MemberTable struct {
+	// Table provides Member queries and writes. Example: Members.Query().Limit(10).
 	// See [Member.ID].
 	orm.Table[Member, int64]
 	// See [Member.ID].

@@ -1577,7 +1577,7 @@ def seed_release_removal_window(releases, keep, outside, prepare):
 
 
 def prepare_retention_stock(host, entry, template, version, *, representative=False):
-    """Write disposable legacy stock with exact file hashes and a real declaration."""
+    """Write one disposable retained release with exact file hashes and a real declaration."""
     import release
     from contracts import atomic_json
 

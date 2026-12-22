@@ -12,8 +12,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// Model maps stored fields and normal generated mutations to MFA. Lock uses a
-// generated ForUpdate query on the supplied transaction and preserves K.
+// Model maps stored fields and normal generated mutations to MFA. Lock reads with
+// a row lock (orm.FirstLocked with orm.Lock) on the supplied transaction and
+// preserves K.
 // SetEnabled returns the complete updated model and must preserve identity.
 // Invalidate joins tx (for example auth.Revocations.Invalidate) and revokes every
 // registered credential guard. CanDisable enforces required-factor domain policy.
@@ -21,12 +22,24 @@ import (
 // enrolled model then always requires MFA, whatever RequiresMFA returns.
 // Callbacks must not commit, retry, send external messages or acquire other pools.
 type Model[M model.Identifiable, K any] struct {
-	Lock         func(context.Context, *database.Tx, K) (value.Optional[M], error)
-	Enabled      func(M) bool
-	SetEnabled   func(context.Context, *database.Tx, M, bool) (M, error)
+	// Lock loads the model by key on tx with a row lock; pending-login completion and RetireIn call it. It
+	// is required; an unset result (no such row) refuses with auth.Unauthenticated.
+	Lock func(context.Context, *database.Tx, K) (value.Optional[M], error)
+	// Enabled reports the model's stored MFA flag. It is required. With PasswordLogin.WithSecondFactor, true
+	// makes login require MFA.
+	Enabled func(M) bool
+	// SetEnabled stores the flag on tx and returns the updated model; Confirm, Disable and RetireIn call
+	// it. It is required; a changed identity or a different flag in the result fails the operation.
+	SetEnabled func(context.Context, *database.Tx, M, bool) (M, error)
+	// AccountLabel returns the account name shown in the authenticator app, read by Enroll. It is required;
+	// the label is 1 to 256 bytes of UTF-8 without colons, control characters or surrounding spaces.
 	AccountLabel func(M) (string, error)
-	CanDisable   func(context.Context, M) (bool, error)
-	Invalidate   func(context.Context, *database.Tx, M) error
+	// CanDisable reports whether policy lets this account turn MFA off; Disable returns auth.Forbidden for
+	// false. It is required; RetireIn does not call it.
+	CanDisable func(context.Context, M) (bool, error)
+	// Invalidate revokes the account's credentials on tx after a factor is enabled, disabled or retired and
+	// after recovery codes are regenerated. It is required; its error rolls the change back.
+	Invalidate func(context.Context, *database.Tx, M) error
 }
 
 // Factors owns one model/provider's TOTP factor across guards. A separate typed

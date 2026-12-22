@@ -146,9 +146,15 @@ func TestSelectedDatabaseProfileKeepsOnlyThePrimaryPool(t *testing.T) {
 		if !slices.Equal(profile.App.Features.Locales.Locales, settings.App.Features.Locales.Locales) || profile.App.TimeZone != "Asia/Kuala_Lumpur" {
 			t.Error("database runtime replaced configured locales or time zone")
 		}
+		if profile.App.Encryption.KeyID != "current" || len(profile.App.Encryption.Previous) != 1 {
+			t.Error("database runtime cannot read the application's encrypted fields")
+		}
 		return nil, errProfileInspected
 	}})
-	c := newTestConsole(t, t.TempDir(), withConnections(app, func(s *testSettings) { s.App.TimeZone = "Asia/Kuala_Lumpur" }), command)
+	c := newTestConsole(t, t.TempDir(), withConnections(app, func(s *testSettings) {
+		s.App.TimeZone = "Asia/Kuala_Lumpur"
+		s.App.Encryption = application.EncryptionSettings{KeyID: "current", Previous: application.EncryptionKeys{"retired": {}}}
+	}), command)
 	if _, _, err := execute(t, c, "fixture:probe", "--database", "reporting"); !errors.Is(err, errProfileInspected) {
 		t.Fatal(err)
 	}

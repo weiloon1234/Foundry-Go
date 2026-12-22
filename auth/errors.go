@@ -15,7 +15,9 @@ const (
 	// Unauthenticated is returned when credentials are missing, invalid or no longer resolve to an eligible subject.
 	Unauthenticated Code = "unauthenticated"
 	// Forbidden is returned when the caller is identified but not allowed the operation, such as a denied policy or a requested token scope beyond the binding's allowed scopes.
-	Forbidden   Code = "forbidden"
+	Forbidden Code = "forbidden"
+	// MFARequired is returned by a guard when the presented credential still owes its second factor. Complete
+	// the MFA challenge to obtain a full credential. HTTP answers it with 403 mfa_required.
 	MFARequired Code = "mfa_required"
 	// CredentialLimit rejects issuing another session/token when the subject's
 	// active-credential cap is reached under a reject-new policy. It is a client
@@ -26,7 +28,8 @@ const (
 	ConfirmationRequired Code = "password_confirmation_required"
 	// ImpersonationForbidden rejects an operation that an impersonated session
 	// must not perform, such as changing credentials or starting another
-	// impersonation. It is a Forbidden-class refusal.
+	// impersonation. HTTP answers it with 403 forbidden, but errors.Is does not
+	// match it against Forbidden.
 	ImpersonationForbidden Code = "impersonation_forbidden"
 )
 

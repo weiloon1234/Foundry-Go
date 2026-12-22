@@ -1,10 +1,16 @@
 package datatable
 
 import (
+	"math"
+	"reflect"
 	"slices"
+	"strings"
 
+	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -14,7 +20,9 @@ import (
 type FilterPhase string
 
 const (
-	WherePhase  FilterPhase = "where"
+	// WherePhase marks a filter on rows, applied in SQL WHERE before any grouping.
+	WherePhase FilterPhase = "where"
+	// HavingPhase marks a filter on grouped values such as aggregates, applied in SQL HAVING.
 	HavingPhase FilterPhase = "having"
 )
 
@@ -23,10 +31,15 @@ const (
 //
 // Example: source.Description()
 type FilterInfo struct {
-	Phase     FilterPhase               `json:"phase"`
-	Scalar    foundryhttp.URLScalarInfo `json:"scalar"`
-	Nullable  bool                      `json:"nullable"`
-	Operators []Operator                `json:"operators"`
+	// Phase tells whether the filter applies in WHERE or HAVING; OR and NOT groups cannot mix the two.
+	Phase FilterPhase `json:"phase"`
+	// Scalar describes the codec that parses each text value of the filter.
+	Scalar foundryhttp.URLScalarInfo `json:"scalar"`
+	// Nullable reports that the filtered expression can be SQL NULL; only then are is_null and
+	// is_not_null offered.
+	Nullable bool `json:"nullable"`
+	// Operators lists, sorted, the comparisons a request may use; any other is refused.
+	Operators []Operator `json:"operators"`
 }
 
 // condition keeps AND-ed predicates of one or both phases. complement builds
@@ -43,6 +56,19 @@ func rowCondition[S any](p expr.Predicate[S]) condition[S] {
 }
 func groupCondition[S any](p expr.HavingPredicate[S]) condition[S] {
 	return condition[S]{having: []expr.HavingPredicate[S]{p}}
+}
+
+// bindsInteger reports whether a single comparison binds its value as a signed
+// 64-bit integer; a column with its own codec can use another type.
+func (c condition[S]) bindsInteger() bool {
+	var node any
+	if len(c.where) > 0 {
+		node = expr.FoundryPredicate(c.where[0], sqlowner.Expressions()).Node
+	} else if len(c.having) > 0 {
+		node = expr.FoundryHaving(c.having[0], sqlowner.Expressions()).Node
+	}
+	comparison, ok := node.(querycore.Comparison)
+	return ok && comparison.Kind == codec.TypeInteger
 }
 
 // sqlNot is three-valued SQL NOT of one single-phase condition.
@@ -267,10 +293,16 @@ func makeFilter[S, V, P any](codec foundryhttp.QueryCodec[V], source comparisons
 		if err := filterArity(op, len(raw)); err != nil {
 			return condition[S]{}, err
 		}
+		// `like` keeps backslash as its escape character, and PostgreSQL fails a
+		// pattern that ends in an unpaired one only while it reads rows.
+		if op == Like && (len(raw[0])-len(strings.TrimRight(raw[0], `\`)))%2 != 0 {
+			return condition[S]{}, requestInvalid("filter scalar is invalid")
+		}
 		values := make([]V, len(raw))
 		for i, text := range raw {
 			v, err := codec.Parse(text)
-			if err != nil {
+			// An integer column holds no larger value, so the query would fail on it.
+			if number := reflect.ValueOf(v); err != nil || number.CanUint() && number.Uint() > math.MaxInt64 && wrap(source.Eq(v)).bindsInteger() {
 				return condition[S]{}, requestInvalid("filter scalar is invalid")
 			}
 			values[i] = v
@@ -333,8 +365,10 @@ func (s FilterSource[S, V]) Restrict(operators ...Operator) FilterSource[S, V] {
 }
 
 // AllowLike explicitly enables `like`, whose value is a SQL LIKE pattern: `%`
-// and `_` are wildcards chosen by the client. It is off by default because a
-// client pattern can defeat indexes. `contains`/`icontains` keep literal text.
+// and `_` are wildcards chosen by the client, and backslash escapes the next
+// character; a value ending in an unpaired backslash is rejected. It is off by
+// default because a client pattern can defeat indexes. `contains`/`icontains`
+// keep literal text.
 func (s FilterSource[S, V]) AllowLike() FilterSource[S, V] {
 	if s.Validate() != nil || slices.Contains(s.info.Operators, Like) {
 		return s
@@ -364,7 +398,7 @@ func (s FilterSource[S, V]) enabled() func(Operator, []string) (condition[S], er
 }
 
 // Related lifts a declared child filter through a typed relation predicate, such
-// as child.Where(predicate).Exists(). It cannot lift HAVING into a row filter.
+// as expr.Has(UserLinks.Orders, predicate). It cannot lift HAVING into a row filter.
 // The callback is server-owned; the table operation owns its isolation/lifetime.
 // The lifted comparison is never unknown, so its negation is NOT EXISTS.
 //

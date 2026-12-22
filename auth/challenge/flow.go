@@ -17,11 +17,17 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// Model owns only domain mapping. Lock must use a generated ForUpdate query on
-// the supplied transaction and return an owned full model. Binding uses stored
-// fields, never read getters or a stale model passed from an HTTP request.
+// Model owns only domain mapping. Lock must read the row with a row lock
+// (orm.FirstLocked with orm.Lock) on the supplied transaction and return an
+// owned full model. Binding uses stored fields, never read getters or a stale
+// model passed from an HTTP request.
 type Model[M model.Identifiable, K any] struct {
-	Lock    func(context.Context, *database.Tx, K) (value.Optional[M], error)
+	// Lock loads the model by key on tx with a row lock, at issue and again at consumption. It is required;
+	// an unset result (no such row) refuses with auth.Unauthenticated.
+	Lock func(context.Context, *database.Tx, K) (value.Optional[M], error)
+	// Binding fingerprints the locked model's link-relevant state, usually with Bind or BindRevision. It is
+	// required and must not return a zero Binding. A link is refused when the result differs from the one
+	// at issuance.
 	Binding func(M) (Binding, error)
 	// Eligible optionally replaces the provider's login eligibility for this
 	// flow, for example so email verification works before a provider that
@@ -211,6 +217,7 @@ func (f *Flow[M, K, P]) Issue(ctx context.Context, reference model.Reference[M, 
 // Consume executes an identity-preserving model mutation inside the consumption
 // transaction. Missing, expired, replaced and stale-state links return the same
 // Unauthenticated error. No proof/session/token is issued by consuming a link.
+// With an error, it returns the model only when the error confirms the commit.
 func (f *Flow[M, K, P]) Consume(ctx context.Context, token Token[M, P], apply func(context.Context, *database.Tx, M) (M, error)) (M, error) {
 	if err := f.Validate(); err != nil {
 		return *new(M), err
@@ -219,6 +226,7 @@ func (f *Flow[M, K, P]) Consume(ctx context.Context, token Token[M, P], apply fu
 		return *new(M), safeerror.NewFault(fault.Invalid, "challenge consumption requires an action")
 	}
 	var result M
+	committed := false
 	err := f.store.gate.Execute(ctx, func(op context.Context) error {
 		hash, err := HashSecret(token.value)
 		if err != nil {
@@ -269,6 +277,8 @@ func (f *Flow[M, K, P]) Consume(ctx context.Context, token Token[M, P], apply fu
 			return callbackError
 		})
 		if err != nil || callbackError != nil {
+			// A commit that err confirms keeps the model the action returned.
+			committed = called && callbackError == nil && sqloutcome.ConfirmedOuterCommit(err)
 			return safeerror.Join("operation failed", err, callbackError)
 		}
 		record, present := found.Get()
@@ -283,10 +293,10 @@ func (f *Flow[M, K, P]) Consume(ctx context.Context, token Token[M, P], apply fu
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && !committed {
 		return *new(M), err
 	}
-	return result, nil
+	return result, err
 }
 
 // Revoke removes the reference's challenge after checking provider ownership.

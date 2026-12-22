@@ -13,22 +13,33 @@ import (
 type JSONKeySyntax string
 
 const (
-	StringJSONKeySyntax  JSONKeySyntax = "string"
+	// StringJSONKeySyntax marks string and named string keys declared with StringJSONKey.
+	StringJSONKeySyntax JSONKeySyntax = "string"
+	// IntegerJSONKeySyntax marks integer keys, written as canonical decimal text, declared with IntegerJSONKey.
 	IntegerJSONKeySyntax JSONKeySyntax = "integer"
-	EnumJSONKeySyntax    JSONKeySyntax = "enum"
+	// EnumJSONKeySyntax marks enum keys declared with EnumJSONKey; only the enum's case values are accepted.
+	EnumJSONKeySyntax JSONKeySyntax = "enum"
+	// ModelIDJSONKeySyntax marks model.ID keys declared with ModelIDJSONKey.
 	ModelIDJSONKeySyntax JSONKeySyntax = "model_id"
-	CustomJSONKeySyntax  JSONKeySyntax = "custom"
+	// CustomJSONKeySyntax marks keys declared with DefineJSONKey, whose text rules are the key type's Go methods.
+	CustomJSONKeySyntax JSONKeySyntax = "custom"
 )
 
 // JSONKeyInfo retains the key's logical scalar shape. Object member names are
 // always strings; integer keys use canonical decimal spelling, preserving widths.
-// ServerOnly identifies native code whose business rules cannot be exported as
-// equivalent browser validation. NonZero applies to model identities.
+// ServerOnly marks a DefineJSONKey declaration, or a key type whose own text
+// methods encode or decode keys (model IDs included): the exported metadata does
+// not claim to reproduce that Go code. NonZero applies to model identities.
 type JSONKeyInfo struct {
-	Value      Type          `json:"value"`
-	Syntax     JSONKeySyntax `json:"syntax"`
-	ServerOnly bool          `json:"server_only"`
-	NonZero    bool          `json:"non_zero"`
+	// Value is the scalar the name text stands for, with its integer width, format and enum cases.
+	Value Type `json:"value"`
+	// Syntax says which kind of declaration made the key, and so how the name text is read.
+	Syntax JSONKeySyntax `json:"syntax"`
+	// ServerOnly reports that Go code of the key type also decides which names are valid, so a client cannot fully
+	// check them.
+	ServerOnly bool `json:"server_only"`
+	// NonZero reports that the all-zero UUID is refused as a name.
+	NonZero bool `json:"non_zero"`
 }
 
 // JSONKey ties map-key metadata and native codec behavior to exactly K.

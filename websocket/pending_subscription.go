@@ -88,11 +88,16 @@ func (c *connectionState) bufferPendingLocked(pending *pendingSubscription, resp
 			return
 		}
 	}
-	if len(pending.frames) >= c.hub.config.OutboundQueue || !c.reserve(len(data)) {
+	if len(pending.frames) >= c.hub.config.OutboundQueue || !c.reserveLocked(len(data)) {
 		c.hub.counters.slowConsumers.Add(1)
 		c.cancel()
 		return
 	}
-	pending.frames = append(pending.frames, historyFrame{response: response, data: data, position: position})
+	frame := historyFrame{response: response, data: data, position: position}
+	if c.hub.cluster == nil {
+		// A local publication is retained and routed in one hold of hub.mu.
+		frame.rev = c.hub.revision
+	}
+	pending.frames = append(pending.frames, frame)
 	pending.bytes += len(data)
 }

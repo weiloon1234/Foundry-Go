@@ -421,7 +421,8 @@ func TestPostgresSettingsListPagesInsteadOfFailingAndLoadsBatches(t *testing.T) 
 	}
 }
 
-// settings.MaxLoadBytes: "A batch retains at most MaxLoadBytes of JSON" (docs/guides/settings.md).
+// docs/guides/settings.md: "Load and LoadGroup apply MaxLoadBytes to the combined
+// JSON bytes of cached and newly loaded records".
 // Warming the per-key cache must not let LoadGroup retain more than a cold load may.
 func TestPostgresSettingsLoadGroupByteLimitHoldsWithWarmCache(t *testing.T) {
 	f := extensiontest.Open(t, Migrations())
@@ -460,9 +461,10 @@ func TestPostgresSettingsLoadGroupByteLimitHoldsWithWarmCache(t *testing.T) {
 	}
 }
 
-// docs/guides/settings.md: "A page ends early rather than retain more than 4 MiB
-// of JSON". Upgrade output is retained by the page, so small stored values whose
-// declared upgrades expand them must still end the page at the byte budget.
+// docs/guides/settings.md: "A page retains at most 4 MiB of JSON, including
+// values after upgrades". Upgrade output is retained by the page, so small stored
+// values whose declared upgrades expand them must still end the page at the byte
+// budget.
 func TestPostgresSettingsListPageBudgetCountsUpgradedValues(t *testing.T) {
 	f := extensiontest.Open(t, Migrations())
 	var oldRegistrations, newRegistrations []Registration

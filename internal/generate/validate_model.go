@@ -76,6 +76,7 @@ func validateModel(p *packageInput, d *modelDeclaration) error {
 	if err := validateModelTimestamps(p, d, fields, roles); err != nil {
 		return err
 	}
+	// Encrypted values are bound to a key known before the insert.
 	for _, f := range d.fields {
 		if f.carrier == "Encrypted" || f.carrier == "NullableEncrypted" {
 			if f.tag.DatabaseDefault {

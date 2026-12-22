@@ -157,6 +157,28 @@ func TestDownloadStreamsBeyondResponseLimitAndDoAllKeepsOrder(t *testing.T) {
 	}
 }
 
+func TestDownloadMaximumBoundsOnlyASuccessfulBody(t *testing.T) {
+	fake := newFake(t,
+		fakehttp.Respond(404, nil, []byte("missing")),
+		fakehttp.Respond(503, nil, []byte("unavailable")),
+		fakehttp.Respond(200, nil, []byte("file")),
+		fakehttp.Respond(200, nil, []byte("too long")),
+	)
+	c := newClient(t, testConfig(), fake)
+	var sink bytes.Buffer
+	var failure *httpclient.Error
+	if _, err := c.Download(t.Context(), c.Get("file"), &sink, 4); !errors.As(err, &failure) || failure.Kind() != httpclient.StatusFailed || failure.Status() != 404 {
+		t.Fatal("large rejection body hid the status", err)
+	}
+	result, err := c.Download(t.Context(), c.Get("file"), &sink, 4)
+	if err != nil || result.Attempts != 2 || sink.String() != "file" {
+		t.Fatal("large rejection body prevented the retry", err, result.Attempts)
+	}
+	if _, err := c.Download(t.Context(), c.Get("file"), &sink, 4); !errors.As(err, &failure) || failure.Kind() != httpclient.BodyFailed || sink.String() != "file" {
+		t.Fatal("successful body above the maximum was accepted", err)
+	}
+}
+
 func TestExhaustedClientCapacityIsATypedOverload(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once

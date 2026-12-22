@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/extensiontest"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 type memberOwner = extensions.Owner[extensiontest.Member, int64]
@@ -78,8 +79,9 @@ func TestRowsDecideAsFullValidation(t *testing.T) {
 	}
 }
 
-// A row recorded under the declared storage model before a table rename has
-// a different identity text, so it takes the full path and stays readable.
+// A row recorded under the declared storage model matches the canonical
+// identity after a table rename. A row recorded under the current table name
+// has a different identity text, takes the full path and stays readable.
 func TestRowsValidateRowsRecordedBeforeARename(t *testing.T) {
 	original := extensions.DefineORMOwner("members", extensiontest.MemberIdentity("extension_members"), extensions.OwnerOptions{})
 	pinned := extensions.DefineORMOwner("members", extensiontest.MemberIdentity("extension_people"), extensions.OwnerOptions{StorageModel: "extension_members"})
@@ -88,14 +90,27 @@ func TestRowsValidateRowsRecordedBeforeARename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, _ := row.Identity.Text(); rows.expected[row.SubjectKey] == text {
-		t.Fatal("a pre-rename identity matched the current identity text")
+	identity, err := extensions.ORMIdentity(pinned).Reference(7).Identity()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := rows.Validate(row, "seo"); err != nil {
-		t.Fatal("pre-rename row rejected", err)
+	named := row
+	if named.Identity, err = value.NewJSON(identity); err != nil {
+		t.Fatal(err)
 	}
-	if err := rows.Validate(row, "other"); !errors.Is(err, fault.Invalid) {
-		t.Fatal("pre-rename row accepted with other parts", err)
+	if text, _ := row.Identity.Text(); rows.expected[row.SubjectKey] != text {
+		t.Fatal("a pre-rename identity differs from the canonical identity text")
+	}
+	if text, _ := named.Identity.Text(); rows.expected[named.SubjectKey] == text {
+		t.Fatal("a table-named identity matched the canonical identity text")
+	}
+	for _, row := range []Identity{row, named} {
+		if err := rows.Validate(row, "seo"); err != nil {
+			t.Fatal("renamed owner row rejected", err)
+		}
+		if err := rows.Validate(row, "other"); !errors.Is(err, fault.Invalid) {
+			t.Fatal("renamed owner row accepted with other parts", err)
+		}
 	}
 }
 

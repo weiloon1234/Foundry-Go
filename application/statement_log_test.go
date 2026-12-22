@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -92,5 +94,44 @@ func TestStatementLogIsLocalOnly(t *testing.T) {
 		if observer, err := prepareStatementLog(s, logger, nil); err != nil || observer == nil {
 			t.Fatal(environment, err)
 		}
+	}
+}
+
+// A migrate or seed database command does not boot the application, so no log
+// channel is open; without a supplied logger its statements are then written to
+// standard error.
+func TestStatementLogWritesToStandardErrorBeforeLogChannelsOpen(t *testing.T) {
+	stderr, err := os.Create(filepath.Join(t.TempDir(), "bootstrap.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousStderr := os.Stderr
+	os.Stderr = stderr
+	t.Cleanup(func() {
+		os.Stderr = previousStderr
+		if err := stderr.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s := DefaultSettings()
+	s.HTTP.Enabled = false
+	s.Services.Namespace.Environment = "testing"
+	s.Log.Statements.Enabled = true
+	app, err := New(s).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := app.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	app.queryObserver(t.Context(), database.QueryEvent{Statement: "SELECT 1"})
+	written, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(written), `"msg":"database statement"`) {
+		t.Fatal("statement was not logged", string(written))
 	}
 }

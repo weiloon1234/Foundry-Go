@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -384,7 +385,7 @@ func TestBusinessBoundariesExclusionsAndRedaction(t *testing.T) {
 }
 
 func TestSecurityCategories(t *testing.T) {
-	for _, test := range []struct{ path, code string }{{"/%zz", "malformed_path"}, {"/.ENV", "environment_probe"}, {"/.git/config", "repository_probe"}, {"/%2e%2e/secret", "traversal_probe"}, {"/..\\secret", "traversal_probe"}, {"/wp-login.php", "platform_probe"}} {
+	for _, test := range []struct{ path, code string }{{"/%zz", "malformed_path"}, {"/.ENV", "environment_probe"}, {"/app/.env.local", "environment_probe"}, {"/.envrc", "environment_probe"}, {"/prod.env", "environment_probe"}, {"/.git/config", "repository_probe"}, {"/%2e%2e/secret", "traversal_probe"}, {"/..\\secret", "traversal_probe"}, {"/wp-login.php", "platform_probe"}} {
 		t.Run(test.code+test.path, func(t *testing.T) {
 			c, _ := newCollector(t, collectorConfig())
 			c.ObserveSecurityRequest(t.Context(), http.SecurityRequestEvent{Path: test.path})
@@ -392,6 +393,14 @@ func TestSecurityCategories(t *testing.T) {
 				t.Fatalf("code = %q", got)
 			}
 		})
+	}
+	// Ordinary names that contain the letters are not probes.
+	for _, path := range []string{"/users/jane.envoy", "/reports/q3.environment"} {
+		c, _ := newCollector(t, collectorConfig())
+		c.ObserveSecurityRequest(t.Context(), http.SecurityRequestEvent{Path: path, Request: http.RequestEvent{Result: observability.Result{Status: 200}}})
+		if issues := capture(t, c).issueSnapshot(); len(issues) != 0 {
+			t.Fatalf("%s was recorded as %q", path, issues[0].Code)
+		}
 	}
 	for _, status := range []int{401, 403, 429, 404, 200} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
@@ -408,6 +417,60 @@ func TestSecurityCategories(t *testing.T) {
 				t.Fatal("unsafe security detail")
 			}
 		})
+	}
+}
+
+func TestJobAndScheduleIssuesAreGroupedByOperation(t *testing.T) {
+	c, _ := newCollector(t, collectorConfig())
+	operations := []observability.Operation{
+		{Kind: observability.Job, Name: "invoice.send"},
+		{Kind: observability.Job, Name: "export.build"},
+		{Kind: observability.Schedule, Name: "invoice.send"},
+	}
+	for _, operation := range operations {
+		report := observability.ErrorReport{Entry: observability.Entry{Operation: operation}, Diagnostic: fault.Diagnostic{Types: []string{"*fmt.wrapError"}}}
+		if err := c.Report(t.Context(), report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issues := capture(t, c).issueSnapshot()
+	if len(issues) != len(operations) {
+		t.Fatalf("issues = %d", len(issues))
+	}
+	groups := map[Fingerprint]bool{}
+	for i, operation := range operations {
+		want := string(operation.Name) + " " + string(operation.Kind) + " *fmt.wrapError"
+		if issues[i].Code != want {
+			t.Fatalf("code = %q, want %q", issues[i].Code, want)
+		}
+		groups[fingerprint(issues[i])] = true
+	}
+	if len(groups) != len(operations) {
+		t.Fatal("different operations share an issue group")
+	}
+}
+
+func TestSecurityNotFoundSkipsRoutesThatAnswerForTheirOwnResources(t *testing.T) {
+	c, _ := newCollector(t, collectorConfig())
+	if err := c.SetRoutes([]http.RouteInfo{
+		{ID: "users.show", Path: "/users/{id}"},
+		{ID: "web.app", Path: "/{asset...}", Assets: &http.AssetRouteInfo{Fallback: true}},
+		{ID: "web.fallback", Path: "/{path...}", Fallback: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []http.RouteID{"users.show", "web.app", "web.fallback", ""} {
+		c.ObserveSecurityRequest(t.Context(), http.SecurityRequestEvent{Path: "/users/1", Request: http.RequestEvent{Route: route, Result: observability.Result{Status: 404}}})
+	}
+	var routes []http.RouteID
+	for _, issue := range capture(t, c).issueSnapshot() {
+		if issue.Code != "unmatched_path" {
+			t.Fatalf("code = %q", issue.Code)
+		}
+		routes = append(routes, issue.Route)
+	}
+	if !slices.Equal(routes, []http.RouteID{"web.app", "web.fallback", ""}) {
+		t.Fatalf("unmatched routes = %q", routes)
 	}
 }
 

@@ -6,12 +6,12 @@ Prerequisite: [02](02-foundation-and-application-lifecycle.md). Its optional TOM
 
 ## Ownership and generation contract
 
-`cmd/foundry` hosts `generate`, `generate --check`, and `agent` commands. A private generator pipeline owns parsing, type checking, normalized metadata, diagnostics, and writing. DTO, enum, validation, and contract emitters share that pipeline; they must not build separate schema parsers.
+`cmd/foundry` hosts `generate` (with `--check`) and `agent`, beside the scaffold, contract, check and deploy commands. A private generator pipeline owns parsing, type checking, normalized metadata, diagnostics, and writing. DTO, enum, validation, and contract emitters share that pipeline; they must not build separate schema parsers.
 
 - Model structs remain handwritten, normally grouped in a consumer's domain model package. Go structs are not regenerated from a parallel schema DSL.
 - Persistence models use `//foundry:model` and `foundry` field tags. The generator emits their typed table, binding and identity block; `rows.Define` projections stay handwritten. The projection directive remains retired. DTO, enum, config, message, multipart, union, path and HTTP query/form declarations retain their own generation.
 - Preserve named Go field types, nullability, and type parameters through the metadata representation. Do not erase a named enum or model ID to its underlying scalar type.
-- Emit `<declaration>_foundry.gen.go` beside its owning source declaration in the same package. Handwritten persistence, business methods and lifecycle implementations remain ordinary Go code.
+- Emit `<declaration>_foundry.gen.go` (for models, `<source file>_foundry.gen.go`) beside its owning source declaration in the same package. Handwritten persistence, business methods and lifecycle implementations remain ordinary Go code.
 - Hook and relation references are Go symbols/type-checked descriptors, not dynamically resolved string function names.
 - Generated files include a standard generated-code header, source locations, and Go documentation. Stable ordering and formatting must not depend on timestamps, absolute paths, or map iteration.
 - Model field documentation is handwritten. Retained generation derives help from source comments for generated DTO and transport symbols without editing handwritten files. See [field documentation](07-model-lifecycle-events-and-audit.md#automatic-field-documentation-for-getters-and-setters).
@@ -48,7 +48,7 @@ Generate into a temporary staging area, validate all outputs, and replace owned 
 
 ## Agent and editor workflow
 
-Provide `foundry agent complete`, `hover`, and `definition` with workspace, existing context file, and symbol/position inputs. Completion probes use unsaved LSP overlays, never source-file edits. Responses include structured JSON and readable text. Use the consumer's module graph and pinned Foundry version; do not return a static catalog pretending to be semantic completion.
+Provide `foundry agent complete`, `hover`, and `definition` with workspace, existing context file, and position inputs. Completion probes use unsaved LSP overlays, never source-file edits. Responses include structured JSON and readable text. Use the consumer's module graph and pinned Foundry version; do not return a static catalog pretending to be semantic completion.
 
 Pin a compatible gopls as a development tool. Generator output remains usable in ordinary Go editors without the Foundry agent command. [gopls](https://go.dev/gopls/)
 

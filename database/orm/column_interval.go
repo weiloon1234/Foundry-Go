@@ -21,12 +21,12 @@ type NullableInterval[M any] = ColumnHandle[M, temporal.Interval, temporal.Inter
 // IntervalOf binds an interval without enabling numeric adjustments or text patterns.
 // Example: IntervalOf(b, &m.Period).
 func IntervalOf[M any](b Builder[M], ptr *temporal.Interval, opts ...ColumnOption[temporal.Interval]) Interval[M] {
-	c := bindModel[M](b.state, ptr, optionCodec(codec.Interval(), opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(codec.Interval(), opts), false)
 	return Interval[M]{stored: c, input: c.assign}
 }
 
 // NullableIntervalOf binds nullable intervals. Example: NullableIntervalOf(b, &m.MaybePeriod).
 func NullableIntervalOf[M any](b Builder[M], ptr *value.Nullable[temporal.Interval], opts ...ColumnOption[temporal.Interval]) NullableInterval[M] {
-	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.Interval(), opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.Interval(), opts))
 	return NullableInterval[M]{stored: c, input: c.assign}
 }

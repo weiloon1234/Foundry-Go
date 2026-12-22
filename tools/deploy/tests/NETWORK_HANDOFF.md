@@ -44,10 +44,10 @@ filter and auxiliary policy for each address family. Persistent digests retain s
 operation order without chain counters. `parse_rules` is the filter projection for existing callers;
 `parse_tables` and `observe` retain and validate the complete table inventory.
 
-`test_network_nat.py` replays the four unedited operator files under
-`network_fixtures/ufw-real/docker-acceptance-host/`. The nft text supplies hook and
-chain evidence; JSON replay uses the existing structural adapter because no JSON
-capture was supplied. Separate, explicitly authored Docker bridge published-port
+`test_network_nat.py` replays the operator's unedited saved rulesets under
+`network_fixtures/ufw-real/docker-acceptance-host/` and reads the nft text there.
+The nft text supplies hook and chain evidence; JSON replay uses the existing
+structural adapter because no JSON capture was supplied. Separate, explicitly authored Docker bridge published-port
 fixtures under `network_fixtures/docker-published/` cover allowed TCP 8080 and
 refused TCP 8554, with IPv6 variants. No live firewall commands are run by these
 tests and no alternatives switch is required.
@@ -74,7 +74,9 @@ status. Reports expose failures, including after feature-to-legacy rollback.
 Reporting first validates one host-wide public claim inventory. The host scanner
 exempts exact claimed TCP addresses/ports, not every socket with the same port.
 Per-instance findings identify that instance's ownership problems; unclaimed
-TCP/UDP exposure remains a host-level finding.
+TCP/UDP exposure remains a host-level finding. The host scanner itself lists TCP
+only: unclaimed UDP is found through the observation of an instance with a
+schema-3 profile.
 
 ## Live Ubuntu UFW observation
 
@@ -127,7 +129,7 @@ Replace `ubuntu:24.04` with `ubuntu:26.04` to check that release. The scenario u
 whichever supported backend the image already selects. A preconfigured legacy
 image can run the same scenario without any alternatives-switch command.
 
-Unlike the other M6 scenarios, `UFWObservationAcceptance` needs no systemd,
+Unlike the other scenarios, `UFWObservationAcceptance` needs no systemd,
 case.json, certificate or external DNS. It checks installed hook modes and shared
 allow ports, calls `firewall.observe(..., integrated=False)` against the live
 IPv4/IPv6 and nft JSON views, and checks that persistent files/modes are unchanged.
@@ -153,17 +155,19 @@ clients as acknowledged by `authentication: true`.
 | Plain and TLS opening/withdrawal | Default-deny proof before backend startup; peer TCP connection failure while nginx is listening but UFW is closed; exact bytes after runtime opening over both families; new connections denied after withdrawal |
 | Outbound PROXY v1, plain and TLS | Separate non-PROXY health listener; peer sends ordinary payload; backend receives the exact client IPv4/IPv6 address and ephemeral port plus public destination in its PROXY header, while its socket peer remains loopback; withdrawal denies new connections |
 | Stale sessions, plain and TLS | The old session survives graceful withdrawal; evidence remains `ingress_withdrawn` with no exit/isolation proof; completion without exit proof refuses; fresh endpoints avoid retained/global references; stopping the old echo fixture terminates its session before reopening |
+| Selective withdrawal, plain and TLS | Withdraw one of two public roles: the other role keeps its route file, its open session and new connections; evidence names only the withdrawn role and stays `ingress_withdrawn`; completion without exit proof refuses; the withdrawn role reopens on a fresh backend |
 | Boot cleanup primitives, plain and TLS | Stop nginx and the old fixture; reload UFW to discard runtime allows; call `edge.prepare_boot`; restart nginx and prove closed; reopen a fresh backend and prove both families reachable |
 | Reports | Validate nginx cgroup/socket ownership against the instance claim inventory; flag an undeclared public binding; exclude the declared port from unexpected exposure; attribute absent listeners after withdrawal to the instance and report historical ingress-only evidence |
 | Application closure adapter | Run real systemd echo units with launch/transition records; refuse closure while the units live; stop them, drain old nginx workers, and emit scoped `application_admission_closed` evidence from real kernel and nginx observations |
 
-The primitive opening scenarios' `authorize` callback verifies only echo backend
-health, not the lifecycle owner's admission. The adapter closure scenario uses a protected fixture
-registry reader and the real adapter owners; it does not bootstrap a real
-application or issue start permits. Adapter opening with pending and committed
-admission is covered by native unit tests; full live lifecycle opening and boot
-coordination remain integration requirements. This harness does not claim
-end-to-end lifecycle acceptance.
+The opening scenarios' `authorize` callback verifies only echo backend health, not
+the lifecycle owner's admission. The selective withdrawal scenario passes one that
+always allows. The adapter closure scenario uses a protected fixture registry reader
+and the real adapter owners; it does not bootstrap a real application or issue start
+permits. Adapter opening with pending and committed admission is covered by native
+unit tests. This harness does not claim end-to-end lifecycle acceptance:
+`run_acceptance.sh --feature-preview` runs the live lifecycle opening and boot
+scenarios.
 
 Run these **Bash commands from the repository root**. They reuse `host.Dockerfile`
 for systemd setup, use private network/PID/cgroup namespaces, and mount no host
@@ -171,7 +175,7 @@ cgroup filesystem. They require privileged Linux containers, cgroup v2 and syste
 as does the existing deployment harness. No alternatives switch is performed.
 
 ```bash
-set -e
+set -eo pipefail
 for version in 24.04 26.04; do
   docker build --build-arg UBUNTU_VERSION="$version" \
     -f tools/deploy/local/host.Dockerfile \
@@ -193,8 +197,10 @@ for version in 24.04 26.04; do
   docker exec -e FOUNDRY_DISPOSABLE_HOST=1 -e FOUNDRY_NETWORK_PREVIEW=1 \
     "$container" python3 -B /verification/deploy/tests/acceptance_network.py \
     NetworkPreviewAcceptance -v
-  docker cp "$container:/run/foundry-network-acceptance/preview" \
-    "./network-preview-$version-$$"
+  # /run is a tmpfs mount, which docker cp cannot read.
+  mkdir "./network-preview-$version-$$"
+  docker exec "$container" tar -C /run/foundry-network-acceptance/preview -cf - . |
+    tar -xf - -C "./network-preview-$version-$$"
   docker rm -f "$container"
 done
 ```

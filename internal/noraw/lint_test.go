@@ -22,7 +22,12 @@ func TestResolvedRawSymbols(t *testing.T) {
 	t.Parallel()
 	testkit.TrackExternalInputs(t)
 	dir := fixture(t)
-	diagnostics, err := Check(t.Context(), dir, []string{"./testdata/noraw/positive", "./testdata/noraw/negative", "./testdata/noraw/raw.test", "./testdata/noraw/contracts"})
+	// testonly is a directory that holds only test files. variant has an
+	// external test that imports it both directly and through a helper.
+	diagnostics, err := Check(t.Context(), dir, []string{
+		"./testdata/noraw/positive", "./testdata/noraw/negative", "./testdata/noraw/raw.test", "./testdata/noraw/contracts",
+		"./testdata/noraw/testonly", "./testdata/noraw/variant",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

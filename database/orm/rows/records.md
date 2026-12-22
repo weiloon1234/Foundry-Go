@@ -49,7 +49,7 @@ items, err := complete.All(ctx, tx) // requires *database.Tx
 
 summary := rows.SelectTransaction(claim, Summary,
     rows.Map(Summary.Amount, expr.At(scope, Orders.TotalCents)))
-rows, err := summary.All(ctx, tx)
+totals, err := summary.All(ctx, tx)
 ```
 
 `SelectTransaction` shares ordinary complete projection validation.
@@ -65,7 +65,7 @@ See [CTEs and sets](composition.md), [read terminals](results.md) and
 A model can carry an ad-hoc relation aggregate without adding a model slot:
 
 ```go
-count := expr.RelatedValue(UserRelations.Orders, expr.Count[Order]())
+count := expr.RelatedValue(UserLinks.Orders, expr.Count[Order]())
 query := expr.OrderBy(expr.Where(Users.Query(), expr.Gte(expr.OrderRow(count), 2)), expr.Desc(count))
 annotated := rows.WithValue(query, count)
 items, err := rows.ReadRecord(annotated).All(ctx, db) // []rows.Annotated[User, int64]

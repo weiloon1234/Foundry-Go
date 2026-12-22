@@ -10,9 +10,12 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/zoneoffset"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
+// MaxInterval is the longest period Every, Interval and IntervalFrom accept; a longer one is refused with
+// fault.Invalid.
 const MaxInterval = 365 * 24 * time.Hour
 
 // Spec is an immutable parsed cron or anchored interval. Calendar schedules use
@@ -115,7 +118,7 @@ func (s Spec) Next(after time.Time) (time.Time, error) {
 	}
 	var next time.Time
 	if s.calendar != nil {
-		next = s.calendar.Next(after).UTC()
+		next = s.calendarNext(after).UTC()
 	} else if after.Before(s.anchor) {
 		next = s.anchor
 	} else {
@@ -127,6 +130,37 @@ func (s Spec) Next(after time.Time) (time.Time, error) {
 		return time.Time{}, safeerror.NewFault(fault.Missing, "schedule has no future occurrence")
 	}
 	return next, nil
+}
+
+// calendarNext returns the first occurrence after after, or the zero time when
+// none falls within about five years. The library steps through dates and hours
+// of a zone and loses its place where a daylight saving change skips midnight or
+// is not a whole hour, so it only searches stretches of one UTC offset, as UTC.
+// A wall time that a change skips does not run, and a repeated one runs twice.
+func (s Spec) calendarNext(after time.Time) time.Time {
+	calendar := *s.calendar
+	calendar.Location = time.UTC
+	limit := after.AddDate(5, 0, 0)
+	for from := after.In(s.calendar.Location); ; {
+		_, seconds := from.Zone()
+		offset := time.Duration(seconds) * time.Second
+		end, ok := zoneoffset.End(from)
+		if !ok {
+			return time.Time{}
+		}
+		next := calendar.Next(after.Add(offset).UTC())
+		if !next.IsZero() {
+			next = next.Add(-offset)
+			if end.IsZero() || next.Before(end) {
+				return next
+			}
+		}
+		if end.IsZero() || end.After(limit) {
+			return time.Time{}
+		}
+		// The next stretch includes its first instant.
+		from, after = end, end.Add(-time.Second)
+	}
 }
 
 func dailySpec(text string, zone *time.Location) (Spec, error) {

@@ -10,16 +10,23 @@ import (
 
 // ConflictPolicy carries immutable SQL policy data and concrete declaration ownership.
 type ConflictPolicy struct {
+	// Policy is the SQL conflict target, action, assignments and conditions.
 	Policy querycore.Conflict
-	Owner  any
-	Err    error
+	// Owner is the table declaration of the destination model. It is nil while nothing binds the policy
+	// to one, as for a policy that only names a constraint.
+	Owner any
+	// Err is the deferred construction error of the policy.
+	Err error
 }
 
 // ConflictAssignment retains the declared destination beside its calculation.
 type ConflictAssignment struct {
+	// Update is the destination column and the expression assigned to it on conflict.
 	Update querycore.ConflictUpdate
-	Owner  any
-	Err    error
+	// Owner is the table declaration of the destination column; an assignment without one is refused.
+	Owner any
+	// Err is the deferred construction error of the column or its calculation.
+	Err error
 }
 
 func ConflictVisibility(source Source, scope reflect.Type) VisibleScope {

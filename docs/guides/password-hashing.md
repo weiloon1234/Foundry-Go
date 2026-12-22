@@ -35,10 +35,11 @@ return matches, nil
 ```
 
 `password.Plaintext` and `password.Hash` are distinct types. Formatting and JSON
-redact both. `Hash.Encoded()` explicitly returns a `secret.String` for a persistence
-or migration adapter; `ParseHash(secret.String)` restores a bounded canonical PHC
-value. The stored hash is preserved; custom getters do not replace it. Generated
-models use the sensitive `password.Codec()` automatically.
+redact both. `Hash.Encoded()` explicitly returns a `secret.String` for a
+persistence or migration adapter; `ParseHash(secret.String)` restores a bounded
+canonical PHC value or an imported bcrypt value. The stored hash is preserved;
+custom getters do not replace it. Generated models use the sensitive
+`password.Codec()` automatically.
 
 Hashing uses the Go project's approved `golang.org/x/crypto/argon2` implementation.
 Default Argon2id policy is 64 MiB, three passes, four lanes, a random 16-byte salt
@@ -159,7 +160,7 @@ stored `password.Hash` values, never plaintext or arbitrary strings. They expose
 scalar equality rather than string `LIKE` operators. Use equality for conditional
 replacement; verification of submitted plaintext always belongs to the hasher.
 
-`password.Codec` stores canonical PHC text and marks its values sensitive. The
+`password.Codec` stores the encoded hash text and marks its values sensitive. The
 same metadata redacts automatic audit capture even for a field named `Digest`,
 and rejects model identity and cursor keys containing a hash. Nullable and
 validated codecs retain the flag. Ordinary model JSON redacts the hash; it is

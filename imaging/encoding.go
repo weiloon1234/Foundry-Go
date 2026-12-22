@@ -2,7 +2,7 @@ package imaging
 
 import (
 	"image"
-	"image/gif"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -20,9 +20,14 @@ import (
 type PNGCompression uint8
 
 const (
+	// PNGDefaultCompression uses the standard effort of the encoder; it is what a plan without
+	// Plan.PNGCompression gets.
 	PNGDefaultCompression PNGCompression = iota
+	// PNGNoCompression stores pixel data uncompressed: large files, still bounded by Limits.OutputBytes.
 	PNGNoCompression
+	// PNGBestSpeed compresses with the lowest effort, trading a larger file for faster encoding.
 	PNGBestSpeed
+	// PNGBestCompression spends the most effort for a smaller file, at the slowest encoding.
 	PNGBestCompression
 )
 
@@ -35,11 +40,19 @@ const DefaultAVIFSpeed = 10
 type WebPMode uint8
 
 const (
+	// WebPLossless preserves the 8-bit RGBA pixels exactly; it is the zero value and the default.
 	WebPLossless WebPMode = iota
+	// WebPLossy compresses color at 4:2:0 with the quality of Plan.WebPQuality; each side is limited to
+	// 16383 pixels instead of 16384.
 	WebPLossy
 )
 
+// DefaultWebPQuality is the lossy color quality, on a scale of 1 to 100, of a plan without
+// Plan.WebPQuality.
 const DefaultWebPQuality = 75
+
+// DefaultWebPMethod is the encoding effort, on a scale of 0 (fastest) to 6 (most thorough), of a
+// plan without Plan.WebPMethod.
 const DefaultWebPMethod = 4
 
 type encodingOptions struct {
@@ -168,7 +181,29 @@ func (o encodingOptions) encodePNG(w io.Writer, img image.Image) error {
 		level = png.BestCompression
 	}
 	encoder := png.Encoder{CompressionLevel: level}
-	return encoder.Encode(w, img)
+	return encoder.Encode(w, eightBitPNG(img))
+}
+
+type opaqueImage interface {
+	image.Image
+	Opaque() bool
+}
+
+// eightBitImage declares an 8-bit color model for planar and CMYK images. Their
+// samples are 8-bit, but their own color models make the PNG encoder write 16
+// bits per channel. Pixels convert while they are encoded, without another buffer.
+type eightBitImage struct{ opaqueImage }
+
+// ColorModel selects the 8-bit PNG encodings.
+func (eightBitImage) ColorModel() color.Model { return color.RGBAModel }
+
+// eightBitPNG adapts an image for PNG encoding and leaves higher precision intact.
+func eightBitPNG(img image.Image) image.Image {
+	switch img.(type) {
+	case *image.YCbCr, *image.NYCbCrA, *image.CMYK:
+		return eightBitImage{img.(opaqueImage)}
+	}
+	return img
 }
 
 func (p Plan) encode(w io.Writer, img image.Image, f Format, maximum int64) error {
@@ -181,8 +216,6 @@ func (p Plan) encode(w io.Writer, img image.Image, f Format, maximum int64) erro
 		return jpeg.Encode(w, img, &jpeg.Options{Quality: quality})
 	case PNG:
 		return p.encoding.encodePNG(w, img)
-	case GIF:
-		return gif.Encode(w, img, &gif.Options{NumColors: 256})
 	case BMP:
 		return bmp.Encode(w, img)
 	case TIFF:

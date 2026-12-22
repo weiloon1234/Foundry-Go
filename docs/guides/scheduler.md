@@ -14,6 +14,10 @@ its `Cron`, `Hourly`, `Daily`, `Weekly` and `Monthly` helpers to inherit
 See [application timezones](application-timezone.md). The package-level calendar
 functions accept an explicit location, and interval schedules measure elapsed time.
 
+A configured application registers its declarations with
+`builder.Schedules(func(s application.Services) ([]schedule.Declaration, error) { ... })`
+and needs `scheduler.enabled` and `services.coordination.enabled`.
+
 The [independent consumer](../../tests/fixtures/consumer/scheduling/)
 demonstrates declarations, injected domain services and kernel assembly.
 
@@ -107,10 +111,12 @@ saved contexts stop representing execution after callbacks exit.
 Cancelling `Run`'s context (the kernel shutdown path) or calling `Drain(ctx)`
 starts a graceful drain: admission stops while running tasks keep leadership and
 their overlap leases for up to `Config.DrainTimeout` (default 5s); the deadline
-then cancels them. `Stop(ctx)` stops admission and cancels work immediately. Both
-bound only the caller's wait. Application assembly rejects a `DrainTimeout` that
-is not shorter than `ShutdownTimeout - StopDelay`. `Done` closes after actual
-callback exit. A context-ignoring goroutine retains its slot; Go cannot kill it.
+then cancels them. A catch-up run still waiting for its overlap lease is
+cancelled as soon as the drain starts. `Stop(ctx)` stops admission and cancels
+work immediately. Both bound only the caller's wait. Application assembly rejects
+a `DrainTimeout` that is not shorter than `ShutdownTimeout - StopDelay`. `Done`
+closes after actual callback exit. A context-ignoring goroutine retains its
+slot; Go cannot kill it.
 Self-wait from an active callback returns `fault.Cycle`.
 
 `Config.Logger` (the application logger under `schedule.Module` when nil)
@@ -126,7 +132,9 @@ hooks, timeout and overlap protection apply, calendar filters and catch-up
 cursors do not. Cancelling the caller during overlap acquisition returns the
 caller error before any handler or hook runs. After acquisition, cancellation
 reaches the invocation context while the overlap lease keeps renewing until
-the callback returns. Register
+the callback returns. A cancelled manual run has the reason `stopped`, and one
+that lost its overlap lease `overlap_lost`; a held lease skips the run at once,
+even with catch-up. Register
 `schedule/command.Declaration` with a constructor
 returning `services.Scheduler()` to expose it as
 `./service schedule test --id reports.daily [--format json]`; the command
@@ -153,17 +161,32 @@ completed or deliberately skipped occurrence. When the lease backend implements
 `schedule.CursorBackend` (the Redis coordination client does), the scheduler
 also saves the cursor to the coordination store for restart or failover.
 Cursor reads and writes are best effort. A cancelled occurrence (shutdown,
-leadership loss) does not advance the cursor, so catch-up may replay it. The cursor is one timestamp per schedule:
-once a later occurrence of the same schedule completes or is skipped, catch-up
-resumes after it and does not return to an earlier occurrence that was cancelled
-or still running, even inside the catch-up window.
+leadership loss) does not advance the cursor, so catch-up may replay it. The
+cursor is one timestamp per schedule: once a later occurrence of the same
+schedule completes or is skipped, catch-up resumes after it and does not return
+to an earlier occurrence that was cancelled or still running, even inside the
+catch-up window.
 
-`MaxPerTick` bounds admissions and per-occurrence skip decisions. Backlog summaries
-use no slot in that budget. A rotating schedule cursor gives due schedules turns. When all `Concurrency` slots (default 16) are busy, a
-due occurrence waits up to `Config.CapacityWait` (default 5s) for a slot and is
-then skipped as `capacity_reached`, advancing its cursor. Scheduling is best
-effort, not durable replay; use a domain ledger if every occurrence must
-eventually complete.
+An occurrence of a schedule with catch-up and `WithoutOverlap` that finds its
+overlap lease held waits for it, because the holder may be a cancelled or dead
+run of the same occurrence. It waits up to `OverlapTTL` plus one lease poll
+interval, and no longer than `Timeout`; if the lease is still held then, it is
+skipped as `overlap_busy`. The wait keeps its execution slot, so allow for it in
+`Concurrency`: when all slots are taken, other due schedules are skipped as
+`capacity_reached`. A shutdown, drain or leadership loss ends the wait as
+`cancelled`, so catch-up may replay it. Once
+this scheduler has admitted an occurrence of the schedule in its current
+leadership term, one that comes due while a run is still active here is skipped
+as `overlap_busy` without that wait, if an execution slot is free. Without
+catch-up, a held lease skips the occurrence at once.
+
+`MaxPerTick` bounds admissions and per-occurrence skip decisions. Backlog
+summaries use no slot in that budget. A rotating schedule cursor gives due
+schedules turns. When all `Concurrency` slots (default 16) are busy, a due
+occurrence waits up to `Config.CapacityWait` (default 5s) for a slot and is then
+skipped as `capacity_reached`, advancing its cursor. Scheduling is best effort,
+not durable replay; use a domain ledger if every occurrence must eventually
+complete.
 
 `Config.Clock` injects application time. Optional `Wake` replaces the polling ticker
 for deterministic tests; callers own the channel and closing it terminates Run
@@ -174,8 +197,10 @@ Backward readings are clamped within one scheduler lifetime to prevent local rep
 ## Overlap, failure and inspection
 
 `Options.WithoutOverlap` uses a renewed schedule lease within group/namespace.
-Local active executions are also checked. Leadership loss stops new admissions
-and cancels that epoch's callbacks. Overlap leases continue renewing until actual
+Local active executions are also checked, except that catch-up can wait for a
+run left from an earlier leadership term, as described above. Leadership loss
+stops new admissions and cancels that epoch's callbacks. Overlap leases continue
+renewing until actual
 callback exit, including after timeout/cancellation. Unknown renewal outcomes or
 lease loss cancel work. Stale-process effects still require idempotency or resource
 fencing; leadership cannot promise exactly-once effects.
@@ -191,11 +216,12 @@ domain errors do not enter lease coordination classification. Failed invocations
 do not stop unrelated schedules; there is no automatic
 business callback retry for that occurrence.
 
-`Snapshot` copies leadership/concurrency counters, enabled schedules/next cursors,
-and bounded local history. History contains classifications, not arbitrary error
-or panic text, and is not a durable ledger. Long-running callbacks remain active
-if their initial history entry is evicted; completion is recorded within the same
-bound. Authorize operational endpoints exposing attribution/occurrence IDs.
+`Snapshot` copies leadership/concurrency counters, each schedule's enabled flag,
+next occurrence and active count, and bounded local history. History contains
+classifications, not arbitrary error or panic text, and is not a durable ledger.
+Long-running callbacks remain active if their initial history entry is evicted;
+completion is recorded within the same bound. Authorize operational endpoints
+exposing attribution/occurrence IDs.
 
 <a id="recipe-schedule-job"></a>
 ## Typed job targets
@@ -240,4 +266,11 @@ hooks/shutdown, local and real-Redis leadership/failover/overlap and job identit
 Redis fixtures use isolated keys and
 existing services; no database reset or additional server is required.
 
-Lease coordination errors use bounded inspection too. Failed overlap cleanup is classified inside owned isolation, records a terminal coordination failure and releases scheduler capacity. A reached ownership-loss marker retains its existing meaning; leadership error searches cannot loop over an adapter error cycle.
+Lease coordination errors use bounded inspection too. Failed overlap cleanup is
+classified inside owned isolation and releases scheduler capacity. In a scheduled
+run or under `RunNow`, a reached ownership-loss marker records `overlap_lost`.
+Without that marker, a successful callback records `coordination_failed` and a
+failed callback keeps its own reason; if the inspection itself panics, the run
+records `coordination_failed`. Leadership error searches cannot loop over an
+adapter error
+cycle.

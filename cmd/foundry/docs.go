@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -100,8 +101,9 @@ func renderDocs(ctx context.Context, dir, goBinary string, check bool, stdout io
 		_, err := fmt.Fprintln(stdout, "Bound documentation blocks equal their source regions.")
 		return err
 	}
-	// Render is all or nothing: any binding finding except a block that differs
-	// from its source (what render fixes) stops it before a file is touched.
+	// Any binding finding except a block that differs from its source (what
+	// render fixes) stops render before a file is touched. A write failure after
+	// that can leave earlier documents replaced; the error names them.
 	documents, err := boundDocuments(root, names, markdown.NewCache())
 	if err != nil {
 		return err
@@ -234,8 +236,9 @@ func packageListFailure(toolMessage string) error {
 // activeDocuments lists the module-relative, slash-separated names of the
 // documents the application's checks read: AGENTS.md files and the Markdown of
 // .claude/skills, skipping the .agents/skills mirror, nested modules, build and
-// dependency directories and dated records. On a failure it returns the names
-// found before it.
+// dependency directories and dated records. A directory directly under
+// .claude/skills is a skill, so a build or dependency directory's name does not
+// skip it. On a failure it returns the names found before it.
 func activeDocuments(ctx context.Context, root string) ([]string, error) {
 	var names []string
 	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, walkErr error) error {
@@ -255,7 +258,8 @@ func activeDocuments(ctx context.Context, root string) ([]string, error) {
 		}
 		if entry.IsDir() {
 			if rel != "." {
-				if rel == ".agents/skills" || skipDocumentationDirectory(entry.Name()) {
+				skill := path.Dir(rel) == ".claude/skills" && !datedDocumentation.MatchString(entry.Name())
+				if rel == ".agents/skills" || !skill && skipDocumentationDirectory(entry.Name()) {
 					return filepath.SkipDir
 				}
 				if _, err := os.Lstat(filepath.Join(name, "go.mod")); err == nil {

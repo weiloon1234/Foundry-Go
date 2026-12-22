@@ -13,18 +13,26 @@ import (
 
 // SignedURLInfo describes framework-owned query parameters separately from an
 // endpoint's domain query, and the route's link policy, so clients accept the
-// links the route verifies. Relative links (RelativeURL) are accepted on every
-// admitted origin; Permanent links carry no expiry parameter; IgnoredParameters
-// are unauthenticated extras (for example analytics tags) removed before
-// verification. Inspection/export never exposes signing key material.
+// links the route verifies. Relative links (for example from RelativeEndpointURL)
+// are accepted on every admitted origin; Permanent links carry no expiry
+// parameter; IgnoredParameters are unauthenticated extras (for example analytics
+// tags) removed before verification. Inspection/export never exposes signing key
+// material.
 type SignedURLInfo struct {
-	Version            string   `json:"version"`
-	Algorithm          string   `json:"algorithm"`
-	ExpiresParameter   string   `json:"expires_parameter"`
-	SignatureParameter string   `json:"signature_parameter"`
-	Relative           bool     `json:"relative"`
-	Permanent          bool     `json:"permanent,omitempty"`
-	IgnoredParameters  []string `json:"ignored_parameters,omitempty"`
+	// Version is the signature format of origin-bound links, "v1". The signature of a relative link says "r1".
+	Version string `json:"version"`
+	// Algorithm is the message authentication algorithm of the signature, "HMAC-SHA256".
+	Algorithm string `json:"algorithm"`
+	// ExpiresParameter is the query parameter that holds the expiry as Unix seconds.
+	ExpiresParameter string `json:"expires_parameter"`
+	// SignatureParameter is the query parameter that holds the signature; it is the last one in a link.
+	SignatureParameter string `json:"signature_parameter"`
+	// Relative says the route also accepts origin-relative links. It is true for every signed route.
+	Relative bool `json:"relative"`
+	// Permanent says the route also accepts links without an expiry, as PermanentLinks allows.
+	Permanent bool `json:"permanent,omitempty"`
+	// IgnoredParameters lists, sorted, the query parameters that are removed before verification.
+	IgnoredParameters []string `json:"ignored_parameters,omitempty"`
 }
 
 func signedURLInfo(policy signedURLPolicy) *SignedURLInfo {

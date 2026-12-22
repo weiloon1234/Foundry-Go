@@ -540,6 +540,61 @@ class NetworkCertificateTests(unittest.TestCase):
             self.assertEqual(len([args for args in self.calls if args[0] == "certbot"]), 1)
         self.assertEqual(certificates.RELOAD_HOOK, original_hook)
 
+    def test_retry_of_a_failed_first_issuance_forces_the_network_reload_hook(self):
+        credential = self.host.paths.p("/token")
+        self.host.owned_write(credential, "dns_cloudflare_api_token = " + "x" * 32 + "\n", mode=0o600)
+        renewal = certificates._renewal_path(self.host, self.entry)
+        def record(hook):
+            self.host.owned_write(renewal, "[renewalparams]\nrenew_hook = " + hook + "\n", mode=0o600)
+        record(certificates.RELOAD_HOOK)
+        issued, command = [], self.host.run
+        def certbot(args, **kwargs):
+            if args[0] == "certbot":
+                issued.append(args)
+                if len(issued) == 1:
+                    raise c.DeployError("command_failed", "Issuance failed.")
+                # Certbot leaves an identical, not-due lineage and its hook alone unless forced.
+                if "--force-renewal" in args:
+                    record(certificates.NETWORK_RELOAD_HOOK)
+            return command(args, **kwargs)
+        def ready(host, entry, *, allow_legacy_hook=False):
+            c.require(allow_legacy_hook or certificates.NETWORK_RELOAD_HOOK in renewal.read_text(),
+                      "certificate_renewal_invalid", "The lineage lacks the network reload hook.")
+        self.host.run = certbot
+        with patch.object(certificates, "_identity_ready"), patch.object(certificates, "_renewal_ready", side_effect=ready), \
+                patch.object(certificates, "_synthetic", return_value=False), \
+                patch.object(certificates, "_credentials", return_value=credential), \
+                patch.object(certificates, "_resolve_zone", return_value="example.org"), \
+                patch.object(certificates, "_renewal_dry_run"), \
+                patch.object(certificates, "verify_network_consumers", return_value={"state": "effective", "consumers": 1}):
+            with self.assertRaises(c.DeployError):
+                certificates.ensure_hostnames(self.host, {}, self.entry, (network_profile(),), topologies=(network_topology(),))
+            certificates.ensure_hostnames(self.host, {}, self.entry, (network_profile(),), topologies=(network_topology(),))
+        self.assertEqual(len(issued), 2)
+        self.assertIn("--force-renewal", issued[1])
+
+    def test_renewal_check_probes_the_files_of_later_copies(self):
+        profile = network_profile()
+        binding = profile.listeners[0][1]
+        lineage = self.entry["certificate"]["lineage"]
+        self.host.owned_write(self.host.paths.p(certificates.CONFIG_DIR + "/live/" + lineage + "/cert.pem"), "fixture")
+        claim = {"instance_id": INSTANCE, "hostnames": [binding.hostname],
+                 "listeners": {"relay.ingress:" + DIGEST: profile.projection()["listeners"]["relay.ingress"]}}
+        self.host.owned_write(certificates._network_claim_path(self.host, self.entry), json.dumps(claim), mode=0o600)
+        # Only copy 2 is open: copy 1 has no stream file.
+        address, port = binding.public_addresses[0], binding.ports[0]
+        self.host.owned_write(self.host.paths.p(edge.RUNTIME + "/" + INSTANCE + "/stream-relay.ingress@2.conf"),
+                              f"server {{\n    listen {address}:{port} ssl;\n}}\n")
+        with patch.object(certificates, "_identity_ready"), patch.object(certificates, "_renewal_ready"), \
+                patch.object(certificates.ssl, "PEM_cert_to_DER_cert", return_value=b"leaf"), \
+                patch.object(certificates.ssl, "create_default_context") as context, \
+                patch.object(certificates.socket, "create_connection") as connect:
+            secured = context.return_value.wrap_socket.return_value.__enter__.return_value
+            secured.getpeercert.return_value = b"leaf"
+            result = certificates.verify_network_consumers(self.host, self.entry)
+        self.assertEqual(result["consumers"], 1)
+        self.assertEqual(connect.call_args.args[0], (address, port))
+
     def test_foreign_zone_refuses_before_claim_or_issuance(self):
         credential = self.host.paths.p("/token")
         self.host.owned_write(credential, "dns_cloudflare_api_token = " + "x" * 32 + "\n", mode=0o600)

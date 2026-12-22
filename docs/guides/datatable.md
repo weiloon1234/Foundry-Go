@@ -29,7 +29,7 @@ The members, orders and totals tables below cover model, joined and grouped sour
 
 The application owns the models `Member` (with `ID`, `TenantID`, `Name`, `Nickname`, `State` and `Balance`) and `Order` (with `ID`, `TenantID`, `MemberID`, `Label` and `Amount`), their generated tables `MemberModels` and `OrderModels` and relations `MemberModelRelations` and `OrderModelRelations`, and `State`, a string-backed enum. It also owns `Operator`, the authenticated actor (with a `TenantID`); `Authority`, the value a table receives to authorize and build its source, which holds the current request's guard (`authority.subject(ctx)` returns the current `Operator`); `authorize`, the table's `Authorize` callback; the row DTOs and their generated `…JSON()` and `…Columns()` functions; and the label keys (`i18n.MessageKey` constants such as `MemberNameLabel`). `OrderScope` is the scope of the joined members-and-orders source declared under [Joined and grouped tables](#recipe-join-group-tables).
 
-Framework imports from `github.com/weiloon1234/Foundry-Go`: `auth`, `auth/token`, `clock`, `database/codec`, `database/orm`, `database/orm/expr`, `database/orm/rows`, `datatable`, `datatable/importer`, `decimal`, `http` as `foundryhttp`, `http/pagination`, `i18n`, `model`, `testkit/postgres`, `validation`, `value`. `Member`, `Order` and the other models, `Operator` and the row DTOs belong to the application.
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `auth`, `auth/token`, `clock`, `database`, `database/codec`, `database/orm`, `database/orm/expr`, `database/orm/rows`, `datatable`, `datatable/importer`, `decimal`, `http` as `foundryhttp`, `http/pagination`, `i18n`, `model`, `testkit/postgres`, `validation`, `value`. `Member`, `Order` and the other models, `Operator` and the row DTOs belong to the application.
 
 Declare a row DTO:
 
@@ -90,11 +90,13 @@ is not part of the table's column metadata and does not count against
 For joined, computed, aggregate or custom-codec columns, use the general form
 `datatable.Column(wire.Name, label, selected, options...)`. `selected` is the
 `expr.Selected` value the column reads (for example
-`expr.AsSelected(expr.Row(expr.At(order, Orders.Amount)))`). `Column` enables
+`expr.AsSelected(expr.Row(expr.At(order, OrderModels.Amount)))`). `Column` enables
 only the capabilities its options name. Supply functional options
 `datatable.SortBy(expression)`, `datatable.FilterBy(source)`,
 `datatable.Searchable(rowExpression)` and
 `datatable.ExportAs(selectedExpression, cell)` only for supported capabilities.
+`Searchable` also needs a `FilterBy` on the same column whose source offers
+`contains` or `icontains`; `Define` rejects the table without one.
 `Column` infers its scope, row and value types from the binding and the selected
 expression; mismatched scopes and values fail compilation. `ColumnOption[Source, Value]`
 retains both the table scope and DTO field type. `Searchable` infers its types
@@ -468,7 +470,8 @@ Return `datatable.FilterRefused(message, args)` when the client must narrow its
 request. The response is 422 `validation_failed` with one issue: the code
 `datatable.filter_refused`, the generated message in the request's locale, and the
 filter's path in the request body, such as `/body/filters/0` or
-`/body/filters/1/children/0`. Any other resolver error is a server error (500). An
+`/body/filters/1/children/0`. Any other resolver error passes through unchanged
+and keeps its HTTP classification; an unclassified one is a server error (500). An
 export checks its filters when the file is opened, so the refusal answers the
 download request, not the ticket request; its path starts with `/query/request`, the
 parameter that carries the table request there. The path follows the operation, so a
@@ -480,7 +483,7 @@ Request filters support `eq`, `in`, `ne` and `not_in`. Return the predicate
 groups. Negation includes rows where the predicate is NULL. Zero or foreign
 predicates fail. Scalar parsing and validation happen before authorization and
 never call the resolver. Request filters appear as ordinary named WHERE filters
-in the manifest, and in the generated client as `metadata.filters` of their table. A
+in the manifest, and in the generated client as `filters` of their `tables` entry. A
 filter cannot share a name with a column.
 
 One ORM `In` predicate permits at most **1,048,576 values**
@@ -521,9 +524,9 @@ SQL filters wrap row expressions in typed filter adapters:
 | Computed boolean | `expr.CompareFilter(expr.JSONContains(settings, wanted))` |
 | Computed scalar with equality only | `expr.CompareFilter(expr.Length(name))` |
 | Nullable computed value | `expr.NullableCompareFilter(matches)` |
-| Joined text | `expr.TextFilter(expr.TextRowAt(memberScope, Members.Name))` |
+| Joined text | `expr.TextFilter(expr.TextRowAt(memberScope, MemberModels.Name))` |
 | Required ordered aggregate | `expr.OrderValueFilter(expr.Count[User]())` |
-| Nullable ordered aggregate | `expr.NullableOrderValueFilter(expr.Sum(Orders.Amount))` |
+| Nullable ordered aggregate | `expr.NullableOrderValueFilter(expr.Sum(OrderModels.Amount))` |
 | Equality-only aggregate | `expr.ValueFilter(expr.Exists[User]())` |
 | Selected text | `expr.TextValueFilter(expr.TextValue(selectedName))` |
 
@@ -547,17 +550,17 @@ the exact scope and value type. Selected values and aggregates cannot enter thes
 row filters.
 
 `Related` maps `expr.Predicate[Child]` to `expr.Predicate[Parent]`, normally
-with `expr.Has(ParentRelations.Children, predicate)`. `expr.ModelPredicate`
+with `expr.Has(ParentLinks.Children, predicate)`. `expr.ModelPredicate`
 adapts an existing `orm.Predicate`. Use `rows.GroupSource` and `rows.HavingSource`
 in `Source` for grouped reports, and `datatable.Column` with an aggregate
 `expr.AsSelected` for aggregate columns. Text adapters validate the actual
-column capability, including when the field is embedded or aliased. Enums keep
-their equality-only filter operators; LIKE still requires `AllowLike()`.
+column capability, including when the field is embedded or aliased. A model's enum
+column does not pass that check, and `datatable.Enum` and `datatable.NullableEnum`
+columns have no ordered or pattern operators; LIKE still requires `AllowLike()`.
 
-Request and response fields, operator lists and DTO identities are retained.
-WHERE/HAVING mixing still rejects OR and NOT; nullable negation still includes
-SQL NULL. Pagination and export retain their limits and read-only repeatable-read
-transactions. Exports call `rows.EachRead` with the bounded lookahead limit and never
+OR and NOT reject a mix of WHERE and HAVING filters, and nullable negation includes
+SQL NULL. Queries and exports run in read-only repeatable-read transactions.
+Exports call `rows.EachRead` with the bounded lookahead limit and never
 collect all rows in memory.
 
 <a id="recipe-join-group-tables"></a>
@@ -928,16 +931,20 @@ retain the exact nullable column type while parsing non-null values with the
 same codec. Available comparisons come from that typed expression. `Restrict`
 narrows the operator allowlist. `Related` maps an explicitly declared child row
 filter through a typed relation predicate. Extra filters need not be displayed
-columns, but must have distinct declared names and labels.
+columns, but each needs a distinct declared name and a label.
 
 The SQL pattern operator `like` is discovered for text sources but disabled
 until the declaration calls `AllowLike()`, because a client-chosen pattern can
 defeat indexes. Call it before `Restrict` when the restricted set includes
-`like`; on a `Related` filter, enable it on the child source.
+`like`; on a `Related` filter, enable it on the child source. In a pattern,
+backslash escapes the next character, so a value ending in an unpaired backslash
+is rejected.
 
 Values are scalar text, including integers and decimals. Empty string remains a
-string; SQL NULL uses `is_null`/`is_not_null`, without values. Boolean trees use
-`and`, `or` and single-child `not`. AND may contain WHERE and HAVING filters;
+string; SQL NULL uses `is_null`/`is_not_null`, without values. A search term or
+filter value containing a NUL character is a bad request, and so is an unsigned
+filter value above `math.MaxInt64` on an integer column. Boolean trees use `and`,
+`or` and single-child `not`. AND may contain WHERE and HAVING filters;
 mixed-phase OR/NOT fail because moving them between phases would change meaning.
 
 Negation means "the condition is not true". `ne` and `not_in` on a nullable
@@ -967,15 +974,18 @@ returns.
 <a id="recipe-export-table"></a>
 ## Complete, bounded export artifacts
 
-Enable exports in the spec and mark exportable columns with `ScalarCell(codec)`
-or `NullableCell(codec)`. These reuse the scalar codec for exact value formatting;
-NULL renders as an empty cell. Put custom display text in a concrete DTO field
-before export. Adding or replacing that field changes the DTO's JSON and column
-metadata. Preformatted text does not preserve an export-only formatter that
-uses context and the export's `Presentation`. Locale defaults to the catalog default; time zone defaults
-to `Config.TimeZone`, inherited from the [application timezone](application-timezone.md)
-in configured assembly or UTC for a direct manager. Explicit per-export
-`Presentation.TimeZone` wins.
+Enable exports in the spec. Direct column constructors export by default; on a
+`datatable.Column`, add `datatable.ExportAs(selected, cell)` with a
+`datatable.ScalarCell(codec)` or `datatable.NullableCell(codec)` cell. These reuse
+the scalar codec for exact value formatting; NULL renders as an empty cell. A cell
+formats only the field value: it receives neither the request context nor the
+export's `Presentation`. Put custom display text in a concrete DTO field; adding
+or replacing that field changes the DTO's JSON and column metadata. Locale
+defaults to the catalog default; time zone defaults to `Config.TimeZone`,
+inherited from the [application timezone](application-timezone.md) in configured
+assembly or UTC for a direct manager. Explicit per-export `Presentation.TimeZone`
+wins. The locale selects the headings. The time zone changes only XLSX date-time
+cells; CSV keeps the codec text.
 
 `manager` is the application's `*datatable.Manager`, and `authority` the current subject's authority:
 
@@ -996,12 +1006,13 @@ succeed. A lookahead row rejects oversized reports instead of silently truncatin
 The filename is normalized as a display name and receives the selected extension.
 It never controls a filesystem path or storage key.
 
-One awkward value never fails an export. Invalid UTF-8 becomes U+FFFD. A cell
+Awkward cell text never fails an export. Invalid UTF-8 becomes U+FFFD. A cell
 longer than `MaxCellBytes`, or an XLSX cell longer than the 32,767 UTF-16 units
 a spreadsheet cell holds, is cut at a character boundary and ends with
 `…[truncated]`. CSV carries control characters literally; XLSX stores C0
-controls and U+FFFE/U+FFFF with the OOXML `_xHHHH_` escape. The formatted
-cells of one row are bounded by `MaxRowBytes` as a resource limit.
+controls (other than tab and newline) and U+FFFE/U+FFFF with the OOXML `_xHHHH_`
+escape. The formatted cells of one row are bounded by `MaxRowBytes` as a resource
+limit: a row above it fails the export.
 
 CSV uses standard delimiter/newline/quote escaping and prefixes potentially
 interpreted formula text with an apostrophe: `=`, `+`, `-`, `@`, including after
@@ -1048,8 +1059,10 @@ at most 1000, offset at most 10,000, 50,000 export rows, 64 MiB file bytes and
 256 MiB XML. Individual encoded rows are limited to 256 KiB and their page sum
 to 4 MiB; exported rows bound their formatted cells by the same row limit.
 Cells are limited to 64 KiB (at least 64 bytes) and XLSX cells to 32,767 UTF-16
-units, with truncation as described above. Requests have a 64 KiB encoded
-limit, 128 filter nodes, bounded nesting, 100 values per filter, 4096 bytes per
+units, with truncation as described above. A request's text is limited to
+64 KiB; `DecodeRequest` and downloads also limit the encoded request to that,
+while the query route bounds its body by the endpoint's body limit. Requests
+allow 128 filter nodes, bounded nesting, 100 values per filter, 4096 bytes per
 scalar/search and 8 requested sort fields. `DefaultConfig` is the runtime source
 of these defaults; `Validate` checks custom limits before any I/O.
 
@@ -1118,21 +1131,22 @@ mapped generic access and operation-based client projection.
 ## HTTP, jobs and lifecycle
 
 `table.Download(...)` freezes a validated request and returns the existing typed
-HTTP download. Opening it runs export authorization and scoping again. The
-HTTP file response owns the artifact, ranges and cleanup. Its own file-response
-limits still apply. Generation and transfer run under the request's single
-deadline, so declare the download route with
-`http.Timeout(manager.DownloadTimeout())` instead of inheriting the kernel's
-`RequestTimeout`. `Manager.DownloadTimeout()` is twice `ExportTimeout` (20 minutes
-by default, at most `http.MaxRouteTimeout`); generation is additionally bounded
-by `ExportTimeout`. When the request ends through its deadline, a client
-disconnect or shutdown, generation stops and promptly releases its export slot,
-read transaction and temporary file. Deliver very large reports through a job.
-Exports read committed rows only, in their own read-only snapshot. Each
-response carries the artifact's SHA-256 as a strong `ETag` plus `Last-Modified`.
-Every open regenerates the report, so a Range resume with `If-Range` receives
-the complete new file when a later run differs instead of splicing two runs,
-and `If-None-Match` returns 304 for identical content. See the
+HTTP download. The call itself does not authorize; every open of the download
+runs export authorization and scoping. The HTTP file response owns the artifact,
+ranges and cleanup. Its own file-response limits still apply. Generation and
+transfer run under the request's single deadline, so declare the download route
+with `http.Timeout(manager.DownloadTimeout())` instead of inheriting the
+kernel's `RequestTimeout`. `Manager.DownloadTimeout()` is twice `ExportTimeout`
+(20 minutes by default, at most `http.MaxRouteTimeout`); generation is
+additionally bounded by `ExportTimeout`. When the request ends through its
+deadline, a client disconnect or shutdown, generation stops and promptly
+releases its export slot, read transaction and temporary file. Deliver very
+large reports through a job. Exports read committed rows only, in their own
+read-only snapshot. Each response carries the artifact's SHA-256 as a strong
+`ETag` plus `Last-Modified`. Every open regenerates the report, so a Range
+resume with `If-Range` receives the complete new file when a later run differs
+instead of splicing two runs, and `If-None-Match` returns 304 for identical
+content. See the
 [consumer endpoint](../../tests/fixtures/consumer/reporting/http.go) and
 [download guide](http-downloads.md).
 
@@ -1219,29 +1233,35 @@ of them; at most `MaxFailures` are retained. Valid rows reach the handler in
 chunks of `ChunkSize`, and a handler error stops the import. Handled chunks are
 not undone by a later failure: run the handler inside a caller-owned transaction
 and check `Report.Failed` for an all-or-nothing import. Codec, rule and handler
-callbacks run synchronously; panic and Goexit become faults. Importer-owned
-input failures retain their safe diagnostics and `fault.Invalid` identity;
+callbacks run synchronously; panic and Goexit become faults. The report returned
+with an error counts what happened before it. Importer-owned input failures
+retain their safe diagnostics and `fault.Invalid` identity;
 use `errors.As` to inspect the underlying `*fault.Error` or `*importer.HeadingError`.
 Errors returned by application readers, rules and handlers retain their causes
 for `errors.Is`/`errors.As`, but their diagnostic text is redacted.
+Importer errors are not HTTP rejections: returned unchanged from a handler, a
+`*importer.HeadingError` or an importer-owned input failure is a server error
+(500), so map it to a response of your own.
 
 `importer.CSVSource(reader)` accepts RFC 4180 quoting; `WithComma` selects
 another delimiter. `importer.XLSXSource(readerAt, size)` reads the first
 worksheet, or `WithSheet(name)`, streaming its XML: shared strings (including
 rich-text runs, without phonetic guides), inline strings, formula results,
-booleans and numbers. A floating-point column receives a number exactly as
-stored. Every other column, including text, accepts only numbers a spreadsheet
-shows without rounding (at most 15 significant digits); a stored number that
-15 digits cannot represent, such as a 16-digit identifier or
-`0.30000000000000004`, is a `type` issue instead of a silently rounded value.
-Export such identifiers as text; datatable exports already do. In date,
-date-time and local date-time columns, a number is a serial date in the workbook's
-1900 or 1904 date system. For XLSX and CSV, date-times without an offset are
-interpreted in the spec's `TimeZone` (UTC by default). A date-time that falls in
-a gap or overlap in that zone produces a `type` issue on the cell. Error cells and
-references to missing shared strings are `type` issues; a row containing only
-such cells is reported as a failure, not skipped as blank. External
-relationships are never opened.
+booleans and numbers. A text cell, which every CSV cell is, reaches the codec as
+written (a date-time without an offset is resolved first, as below), so a
+`BoolQuery` field needs `true` or `false` there. A number in a boolean column
+must be 1 or 0, and a floating-point column receives a number exactly as stored.
+In date, date-time and local date-time columns, a number is a serial date in the
+workbook's 1900 or 1904 date system. Every other column, including text, accepts
+only numbers a spreadsheet shows without rounding (at most 15 significant
+digits); a stored number that 15 digits cannot represent, such as a 16-digit
+identifier or `0.30000000000000004`, is a `type` issue instead of a silently
+rounded value. Export such identifiers as text; datatable exports already do.
+For XLSX and CSV, date-times without an offset are interpreted in the spec's
+`TimeZone` (UTC by default). A date-time that falls in a gap or overlap in that
+zone produces a `type` issue on the cell. Error cells and references to missing
+shared strings are `type` issues; a row containing only such cells is reported
+as a failure, not skipped as blank. External relationships are never opened.
 
 `DefaultLimits` bounds 100,000 data rows, 1024 columns, 32 KiB cells, 1 MiB CSV
 records, 64 MiB of input, 128 MiB of decompressed XML, one million shared
@@ -1261,8 +1281,8 @@ table is held in memory; rows are never buffered beyond one chunk.
 `make datatable-contracts` compares the generated manifest, OpenAPI, full and
 surface TypeScript entries and shared runtime modules byte for byte with
 `testdata/current-contracts`. It checks both the existing client
-fixture and a reporting fixture containing Members, Orders, Totals and the
-actual guarded query/download routes. See the
+fixture and a reporting fixture containing the Members, NumericLevels, Orders and
+Totals tables and the actual guarded query/download routes. See the
 [current artifacts](../../tests/fixtures/consumer/clientcontracts/README.md).
 The gate never updates those artifacts automatically; use `make publish-client-contracts`
 after reviewing an intentional contract change.

@@ -1,4 +1,6 @@
-// Package modelcheck checks that table-backed models are declared only through the generator.
+// Package modelcheck checks that table-backed models are declared only through the generator,
+// that the migrations' CHECK constraints on enum columns accept the enum's cases, and that
+// migration functions are registered.
 package modelcheck
 
 import (
@@ -20,12 +22,14 @@ func Load(ctx context.Context, dir string, patterns []string) ([]*generate.Analy
 // Report is what Check found and what it examined.
 type Report struct {
 	Findings []diagnostic.Diagnostic
-	// EnumColumns is the number of enum columns of the models; EnumCompared those
-	// whose CHECK constraints the rule read and compared with the enum.
+	// EnumColumns is the number of enum columns of the models, without those whose
+	// enum or values= option already has a finding; EnumCompared those whose CHECK
+	// constraints the rule read and compared with the enum.
 	EnumColumns, EnumCompared int
 }
 
-// Check inspects packages below dir matching patterns for low-level table declarations.
+// Check inspects packages below dir matching patterns for handwritten table declarations,
+// enum CHECK lists that disagree with their enum and unregistered migration functions.
 func Check(ctx context.Context, dir string, patterns []string) (report Report, resultErr error) {
 	defer func() {
 		if ctx.Err() != nil {
@@ -76,7 +80,9 @@ func Check(ctx context.Context, dir string, patterns []string) (report Report, r
 	for i, pkg := range pkgs {
 		analysisByPackage[pkg] = analyses[i]
 	}
-	enumFindings, stats := checkEnumLists(root, pkgs, analysisByPackage)
+	enumFindings, stats := checkEnumLists(root, pkgs, analysisByPackage, func(path string) (*generate.AnalysisPackage, error) {
+		return generate.LoadDependency(ctx, root, path)
+	})
 	for _, d := range enumFindings {
 		key := d.String()
 		if !seen[key] {

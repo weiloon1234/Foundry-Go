@@ -137,6 +137,37 @@ func TestTextPositionWrappingAlignmentAndPixels(t *testing.T) {
 	}
 }
 
+func TestTextWrapKeepsAWordThatEndsAtTheWidth(t *testing.T) {
+	o := TextOptions{Font: testFont(t), Size: 20}
+	words, err := layoutText(t.Context(), &textSpec{text: "AA BB", options: o}, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The space after "BB" is the first glyph beyond the width.
+	o.MaxWidth = words.width
+	wrapped, err := layoutText(t.Context(), &textSpec{text: "AA BB CC", options: o}, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wrapped.lines) != 2 || wrapped.lines[0].end != 5 || wrapped.lines[1].start != 6 {
+		t.Fatal("overflowing space moved a fitting word", wrapped.lines)
+	}
+	// Only the second of two spaces overflows: the first stays out of the line,
+	// which would otherwise shift centered and right-aligned text.
+	spaced, err := layoutText(t.Context(), &textSpec{text: "AA BB ", options: TextOptions{Font: o.Font, Size: o.Size}}, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.MaxWidth = spaced.width
+	wrapped, err = layoutText(t.Context(), &textSpec{text: "AA BB  CC", options: o}, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wrapped.lines) != 2 || wrapped.lines[0].end != 5 || wrapped.lines[1].start != 7 {
+		t.Fatal("trailing space was counted in the line", wrapped.lines)
+	}
+}
+
 func TestTextValidationMissingGlyphsAndLimits(t *testing.T) {
 	e := testEngine(t, DefaultConfig())
 	o := TextOptions{Font: testFont(t), Size: 20, Color: color.NRGBA{A: 255}}

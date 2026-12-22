@@ -19,7 +19,8 @@ var _ cache.SnapshotReadBackend = (*Client)(nil)
 // ReadSnapshot resolves tag/namespace metadata (creating fresh versions for
 // missing metadata) and reads the tagged entry in one atomic script,
 // so every typed read costs one round trip. Obsolete, over-bound or malformed
-// payloads are misses and are reclaimed. The reply never includes a stale value.
+// payloads are misses; only obsolete and malformed ones are reclaimed. The reply
+// never includes a stale value.
 func (c *Client) ReadSnapshot(ctx context.Context, base cache.EntryKey, tags []cache.EntryKey, payload bool) (cache.TaggedKey, []byte, bool, error) {
 	if err := c.valid(ctx); err != nil {
 		return cache.TaggedKey{}, nil, false, err

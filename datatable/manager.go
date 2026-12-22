@@ -28,8 +28,12 @@ import (
 //
 //foundry:dto
 type Presentation struct {
-	Locale   i18n.LocaleID `json:"locale"`
-	TimeZone string        `json:"time_zone"`
+	// Locale selects the language of export headings. Empty means the catalog's default; a locale the
+	// catalog does not contain is refused.
+	Locale i18n.LocaleID `json:"locale"`
+	// TimeZone is an IANA name or a fixed offset such as +08:00, used for XLSX date-time cells.
+	// Empty in ExportOptions means Config.TimeZone.
+	TimeZone string `json:"time_zone"`
 }
 
 const maxTimeZoneBytes = 128
@@ -47,9 +51,15 @@ type Labels func(context.Context, i18n.LocaleID, i18n.MessageKey) (string, error
 //
 // Example: datatable.Dependencies{Database: db, Locales: locales, Labels: labels}
 type Dependencies struct {
+	// Database runs every query and export in a read-only repeatable-read transaction. It is
+	// required, and the manager does not close it.
 	Database *database.DB
-	Locales  i18n.LocaleCatalog
-	Labels   Labels
+	// Locales validates an export's locale and supplies the default one; required when a registered
+	// table enables Exports.
+	Locales i18n.LocaleCatalog
+	// Labels turns each column's message key into its export heading; required when a registered
+	// table enables Exports.
+	Labels Labels
 }
 
 // Config bounds query, export, artifact retention, and presentation resources.
@@ -64,25 +74,51 @@ type Config struct {
 	// Outer DISTINCT sources retain their selected-expression ordering without this default.
 	// Module verifies availability at boot; direct managers should call CheckCollation.
 	TextCollation expr.Collation
-	Schema        string
-	MaxActive     int
-	Timeout       time.Duration
-	MaxPageSize   int
-	MaxOffset     int
-	MaxRowBytes   int
-	MaxPageBytes  int
+	// Schema is the PostgreSQL schema set as search_path in the manager's transactions. It is
+	// required; DefaultConfig uses "public".
+	Schema string
+	// MaxActive bounds concurrent queries, counts, inspections and other calls apart from export
+	// generation, 1 to 1024 (default 32). A call that gets no slot within 5 seconds, or within
+	// Timeout if shorter, fails with fault.Overloaded.
+	MaxActive int
+	// Timeout is the deadline of each call MaxActive admits, above zero and at most 10 minutes
+	// (default 1 minute).
+	Timeout time.Duration
+	// MaxPageSize is the largest Request.Size accepted, from DefaultPageSize to orm.MaxPageSize,
+	// which is the default.
+	MaxPageSize int
+	// MaxOffset is the most rows a page may skip, 0 to 10,000,000 (default 10,000). Zero allows only
+	// the first page.
+	MaxOffset int
+	// MaxRowBytes bounds one row, as encoded JSON in a query and as formatted cell text in an export,
+	// 1 byte to 4 MiB (default 256 KiB). A larger row fails the call.
+	MaxRowBytes int
+	// MaxPageBytes bounds the encoded rows of one page, from MaxRowBytes to 64 MiB (default 4 MiB).
+	// A larger page fails the call.
+	MaxPageBytes int
 	// MaxExports bounds concurrent export generation (query, formatting and
 	// file writing). A slot is released once the artifact is complete.
 	MaxExports int
 	// MaxArtifacts bounds completed artifacts still open for delivery, and so
 	// the private temporary files held on disk. It is at least MaxExports.
-	MaxArtifacts   int
-	ExportTimeout  time.Duration
-	MaxExportRows  int
+	MaxArtifacts int
+	// ExportTimeout bounds the generation of one export, above zero and at most 1 hour (default 10
+	// minutes). An ExportHandler delivery ends at the same deadline.
+	ExportTimeout time.Duration
+	// MaxExportRows is the most data rows of one export, 1 to 1,048,575 (default 50,000). More rows
+	// fail the export; the file is not truncated.
+	MaxExportRows int
+	// MaxExportBytes bounds the finished export file, 1 byte to 1 GiB (default 64 MiB).
 	MaxExportBytes int64
-	MaxXMLBytes    int64
-	MaxCellBytes   int
-	TempDir        string
+	// MaxXMLBytes bounds the uncompressed XML of an XLSX export, 1 byte to 1 GiB (default 256 MiB).
+	// It must be in range even when only CSV is used.
+	MaxXMLBytes int64
+	// MaxCellBytes bounds one exported cell or heading, 64 bytes to 128 KiB (default 64 KiB). Longer
+	// text is cut and marked, not refused.
+	MaxCellBytes int
+	// TempDir is the existing absolute directory that holds export files until they are closed.
+	// Empty uses the operating system's temporary directory.
+	TempDir string
 }
 
 // DefaultConfig returns the default bounded query and export configuration.
@@ -221,8 +257,6 @@ func (m *Manager) Close(ctx context.Context) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	// Start cancellation in both groups before waiting for either. Already
-	// canceled contexts still close admission; their errors are collected below.
 	if ctx == nil {
 		return invalid("datatable shutdown requires a context")
 	}
@@ -244,6 +278,8 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 	m.cleanupMu.Unlock()
 	m.halt()
+	// Start cancellation in both groups before waiting for either. Already
+	// canceled contexts still close admission; their errors are collected below.
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	_ = m.calls.Close(canceled)

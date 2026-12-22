@@ -11,6 +11,7 @@ import (
 
 // MemberTable binds the declared fields of Member.
 type MemberTable struct {
+	// Table provides Member queries and writes. Example: Members.Query().Limit(10).
 	// See [Member.ID].
 	orm.Table[Member, model.ID[Member]]
 }
@@ -31,6 +32,7 @@ var _ = foundryMemberFields(Member{}) // Struct changed: run foundry generate.
 
 // OtherTable binds the declared fields of Other.
 type OtherTable struct {
+	// Table provides Other queries and writes. Example: Others.Query().Limit(10).
 	// See [Other.ID].
 	orm.Table[Other, model.ID[Other]]
 }

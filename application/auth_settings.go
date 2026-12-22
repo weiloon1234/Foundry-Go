@@ -19,18 +19,30 @@ import (
 
 // SessionSettings configures the session store and its database schema.
 type SessionSettings struct {
-	Enabled  bool
+	// Enabled registers the session store and its migrations; NewBrowserGuard needs it.
+	Enabled bool
+	// Database is the connection that holds the session table; empty selects the default connection.
 	Database database.ConnectionName
-	Schema   string
-	Config   session.Config
+	// Schema is the PostgreSQL schema of the session table (default public); an empty or invalid name is
+	// refused.
+	Schema string
+	// Config sets lifetimes, per-subject limits and operation bounds. A zero Namespace becomes the
+	// application's, with ".auth.sessions" added.
+	Config session.Config
 }
 
 // TokenSettings configures the token store and its database schema.
 type TokenSettings struct {
-	Enabled  bool
+	// Enabled registers the token store and its migrations; NewTokenGuard needs it.
+	Enabled bool
+	// Database is the connection that holds the token tables; empty selects the default connection.
 	Database database.ConnectionName
-	Schema   string
-	Config   token.Config
+	// Schema is the PostgreSQL schema of the token tables (default public); an empty or invalid name is
+	// refused.
+	Schema string
+	// Config sets lifetimes, per-subject limits and operation bounds. A zero Namespace becomes the
+	// application's, with ".auth.tokens" added.
+	Config token.Config
 }
 
 // MFASettings configures the application MFA store. It requires application
@@ -38,19 +50,31 @@ type TokenSettings struct {
 // Schema holds the factor table and must also resolve the domain models that
 // factor callbacks lock. Config.Issuer defaults to the application name.
 type MFASettings struct {
-	Enabled  bool
+	// Enabled registers the store behind Services.MFA and its migrations; off by default.
+	Enabled bool
+	// Database is the connection that holds the factor table; empty selects the default connection.
 	Database database.ConnectionName
-	Schema   string
-	Config   mfa.Config
+	// Schema is the PostgreSQL schema on that connection (default public); an empty or invalid name is
+	// refused.
+	Schema string
+	// Config sets the issuer, TOTP window, recovery codes and operation bounds. A zero Namespace becomes the
+	// application's, with ".auth.mfa" added.
+	Config mfa.Config
 }
 
 // BrowserGuardSettings configures a browser guard's session cookie and CSRF protection.
 //
 //foundry:config
 type BrowserGuardSettings struct {
-	Cookie  http.CookieName
+	// Cookie names the session cookie (default __Host-foundry_<guard>, which needs Secure, no Domain and Path
+	// "/"). Two guards must not share name, domain and path.
+	Cookie http.CookieName
+	// Options are the cookie attributes. HTTPOnly must stay true, and MaxAge and Expires must be zero because
+	// the issued session sets them.
 	Options http.CookieOptions
-	CSRF    http.CSRFConfig
+	// CSRF lists the origins, besides the request's own, that may send unsafe requests to this guard's
+	// session routes.
+	CSRF http.CSRFConfig
 }
 
 // DefaultBrowserGuardSettings returns browser session defaults with a host cookie named for the
@@ -83,17 +107,29 @@ func (m *BrowserGuards) UnmarshalText(data []byte) error {
 
 // BrowserSettings configures named browser guards and their default.
 type BrowserSettings struct {
+	// Default is the guard NewBrowserGuard uses for an empty name (default "web"); it must be a key of Guards
+	// when sessions are enabled.
 	Default auth.GuardName
-	Guards  BrowserGuards
+	// Guards holds one cookie and CSRF policy per guard name, 1 to 128 entries. A guard decoded from
+	// configuration starts from DefaultBrowserGuardSettings of its name.
+	Guards BrowserGuards
 }
 
 // AuthSettings configures authentication registries, stores, and default guards.
 type AuthSettings struct {
-	Registry          auth.Config
-	Sessions          SessionSettings
-	Tokens            TokenSettings
-	MFA               MFASettings
-	Browser           BrowserSettings
+	// Registry bounds the concurrency and time of the guard and policy callbacks of the AuthorizationKey
+	// registry; every build validates it.
+	Registry auth.Config
+	// Sessions configures the cookie session store; off by default.
+	Sessions SessionSettings
+	// Tokens configures the bearer token store; off by default.
+	Tokens TokenSettings
+	// MFA configures multi-factor authentication; off by default.
+	MFA MFASettings
+	// Browser names the browser guards and their cookie policies; it is checked only when sessions are
+	// enabled.
+	Browser BrowserSettings
+	// DefaultTokenGuard is the guard name NewTokenGuard uses for an empty name (default "api").
 	DefaultTokenGuard auth.GuardName
 }
 

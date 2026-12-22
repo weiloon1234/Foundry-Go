@@ -275,7 +275,7 @@ func (n OperationNode) Validate() error {
 	return nil
 }
 
-// operationArguments compiles each argument with its explicit SQL type.
+// OperationArguments compiles each argument with its explicit SQL type.
 func (c *Compiler) OperationArguments(n OperationNode, grouped map[FieldRef]bool, grouping bool) ([]string, error) {
 	args := make([]string, len(n.Arguments))
 	argumentBytes := 0
@@ -299,7 +299,7 @@ func (c *Compiler) OperationArguments(n OperationNode, grouped map[FieldRef]bool
 	return args, nil
 }
 
-// jsonTextScalarSQL extracts a scalar directly below a property or element
+// JsonTextScalarSQL extracts a scalar directly below a property or element
 // with ->>, which returns the same text as (document -> key) #>> '{}' (JSON
 // null and missing paths are SQL NULL), so (document ->> 'key') expression
 // indexes match typed predicates on declared properties.

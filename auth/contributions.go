@@ -49,8 +49,9 @@ func RegisterAuthorization[D authorizationDeclaration](r *foundation.Registrar, 
 	})
 }
 
-// RegisterRegistry assembles contributed guards and policies through the same
-// bounded immutable registry used by direct application construction.
+// RegisterRegistry assembles contributed guards, policies, permissions and hooks
+// through the same bounded immutable registry used by direct application
+// construction.
 func RegisterRegistry(r *foundation.Registrar, key foundation.Key[*Registry], config Config) error {
 	if err := config.Validate(); err != nil {
 		return err

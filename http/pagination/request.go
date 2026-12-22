@@ -17,7 +17,8 @@ type parameters[F, W any] struct {
 }
 
 // Request is the thin domain-handler input, with concrete path/filter types.
-// Page is usable directly by an ORM query's Paginate or SimplePaginate method.
+// Page is passed directly to orm.Paginate or orm.SimplePaginate, or to the
+// Paginate or SimplePaginate method of a rows.Read result.
 type Request[P, F any] = pageRequest[P, F, orm.PageRequest]
 
 type pageRequest[P, F, W any] struct {

@@ -39,7 +39,8 @@ func lift[O any](info Description, child ruleNode, apply func(*execution, O, int
 }
 
 // Field retains both the containing request and concrete field value types.
-// Generated declarations own names/selectors; this is their explicit constructor.
+// Generated declarations own names/selectors; DefineField is the explicit
+// constructor.
 type Field[T, V any] struct {
 	name        string
 	label       string

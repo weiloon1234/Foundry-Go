@@ -23,7 +23,9 @@ independent consumer, skipped under the race detector) is the second enforced
 budget. For each probe package under `tests/fixtures/consumer/testdata/footprint`
 it compiles the package and counts defined functions, total defined symbols and
 export-archive bytes. Each of the three has its own ceiling, the recorded
-measurement times 1.15 rounded up. The probes are `model_type`, `model_isolated`,
+measurement times 1.15 rounded up, except that several ceilings of the
+datatable, job and channel probes are higher. The probes are `model_type`,
+`model_isolated`,
 `model_assignments`, `endpoint_plain`, `endpoint_ordinary`,
 `endpoint_authenticated`, `dto_validated`, `error_details`, `datatable_one`,
 `datatable_many`, `job_one` and `websocket_one`. A failure on a model or endpoint

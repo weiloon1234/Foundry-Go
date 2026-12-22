@@ -419,7 +419,8 @@ def require_denied(chains, roots, ports, *, owned=None, allowed=()):
     for root in roots:
         walk(root)
     if owned:
-        require(owned in visited and tuple(chains[owned]) == tuple(allowed),
+        # Every owned rule is a distinct ACCEPT, so a partial transition may have written them in any order.
+        require(owned in visited and sorted(chains[owned]) == sorted(allowed),
                 "firewall_drift", "The exact owned runtime chain must be reachable.")
 
 

@@ -195,10 +195,16 @@ func (m *Manager) validateVariant(row store.Variant, original store.File) error 
 type VariantState string
 
 const (
-	VariantWriting   VariantState = "writing"
-	VariantReady     VariantState = "ready"
-	VariantCleanup   VariantState = "cleanup"
-	VariantCleaned   VariantState = "cleaned"
+	// VariantWriting is recorded before the derived object is stored and lasts until publication or a recorded failure.
+	VariantWriting VariantState = "writing"
+	// VariantReady is the published file of its variant name, the only state loaded attachments report.
+	VariantReady VariantState = "ready"
+	// VariantCleanup means the variant was replaced, superseded or retired and its object still has to be deleted.
+	VariantCleanup VariantState = "cleanup"
+	// VariantCleaned is final: the object was deleted or never stored.
+	VariantCleaned VariantState = "cleaned"
+	// VariantUncertain means the storage write's outcome is unknown, or settlement is inspecting it. ReconcilePending
+	// resolves it.
 	VariantUncertain VariantState = "uncertain"
 )
 
@@ -815,7 +821,7 @@ func (m *Manager) settleVariant(ctx context.Context, id model.ID[store.Variant],
 
 // loadVariants attaches ready declared variants to loaded attachments using
 // one bounded query. Variants no longer declared are not returned.
-func (c Collection[M, K]) loadVariants(ctx context.Context, tx *database.Tx, m *Manager, files map[string][]Attachment[M, K]) error {
+func (c Collection[M, K]) loadVariants(ctx context.Context, tx *database.Tx, files map[string][]Attachment[M, K]) error {
 	variants := c.definition.policy.Variants
 	if len(variants) == 0 {
 		return nil
@@ -910,9 +916,14 @@ func (c Collection[M, K]) variantOf(m *Manager, file Attachment[M, K], variant V
 // Missing generates only variants without a ready file; otherwise every
 // declared variant is regenerated and replaces the previous one.
 type RegenerationOptions struct {
+	// Missing false regenerates ready variants too. Set it true to fill only the gaps, for example after declaring
+	// another variant.
 	Missing bool
-	Cursor  RegenerationCursor
-	Limit   int
+	// Cursor is zero for the first batch, then the previous page's Next. A cursor of another owner or collection is
+	// refused.
+	Cursor RegenerationCursor
+	// Limit is the most attachments in the batch, from 1 to MaxRegenerationBatch; zero is refused.
+	Limit int
 }
 
 // RegenerationCursor continues a regeneration run within one process.
@@ -952,6 +963,8 @@ func (e *VariantPublicationUnknown) Operation() OperationID { return e.operation
 // Unwrap preserves the database commit outcome.
 func (e *VariantPublicationUnknown) Unwrap() error { return e.cause }
 
+// MaxRegenerationBatch is the largest RegenerationOptions.Limit. A whole batch runs under one mutation slot and one
+// Config.Timeout.
 const MaxRegenerationBatch = 100
 
 // RegenerateVariants processes one batch of this collection's ready
@@ -1031,7 +1044,7 @@ func (m *Manager) RegenerateVariants(ctx context.Context, owner extensions.Owner
 func (c Collection[M, K]) withVariants(ctx context.Context, m *Manager, file Attachment[M, K]) (Attachment[M, K], error) {
 	err := m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
 		files := map[string][]Attachment[M, K]{"": {file}}
-		if err := c.loadVariants(ctx, tx, m, files); err != nil {
+		if err := c.loadVariants(ctx, tx, files); err != nil {
 			return err
 		}
 		file = files[""][0]

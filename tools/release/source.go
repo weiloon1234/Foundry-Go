@@ -89,8 +89,9 @@ func (policy sourcePolicy) sourceName(path string) bool {
 	if strings.HasPrefix(relative, "tools/deploy/tests/network_fixtures/") {
 		return true
 	}
-	// Reviewed Go-way catalogue, snapshots and capability evidence, plus consumer
-	// fixtures. Keep allowances at exact paths rather than broadening extensions.
+	// Reviewed files listed by exact path: deployment templates and data,
+	// generator and test fixtures, and the recorded API and comment
+	// inventories. Keep allowances at exact paths rather than broadening extensions.
 	// The TOML is loaded by mailing/configured_test.go; SPA assets by portals.go.
 	switch relative {
 	case "tools/deploy/server/templates/foundry-http@.service",
@@ -175,9 +176,11 @@ func (policy sourcePolicy) sourceName(path string) bool {
 	return strings.Contains(filepath.ToSlash(path), "testdata/fuzz/")
 }
 
-// walkSource is also the private-artifact boundary: no hidden files, credentials,
-// dependency trees, links, nested modules, or unknown file types are copied.
-// Unexpected regular files fail explicitly instead of silently losing assets.
+// walkSource is also the private-artifact boundary. It leaves out hidden files
+// and directories (not the generation manifest file), AGENTS.md, nested modules
+// and the bin, vendor, node_modules, coverage and __pycache__ directories. Any
+// other link, irregular file or unknown file type fails the run, so it is not
+// dropped silently.
 func (policy sourcePolicy) walkSource(root string, visit func(string, string, []byte) error) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

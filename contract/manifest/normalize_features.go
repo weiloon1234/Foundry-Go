@@ -113,6 +113,9 @@ func normalizeFeatures(d *Document, types typeIndex) error {
 			if !identifier.JavaScript(s.Name) {
 				return invalid(fmt.Sprintf("public config setting %q (%q) requires a JavaScript identifier as its name", s.Name, s.Env))
 			}
+			if !identifier.JavaScript(s.Env) {
+				return invalid(fmt.Sprintf("public config setting %q requires a JavaScript identifier as its env key, not %q", s.Name, s.Env))
+			}
 			if seenEnv[s.Env] || seenName[s.Name] {
 				return invalid("duplicate public config setting")
 			}

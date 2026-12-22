@@ -25,7 +25,7 @@ func ThroughOf[M, N, P any](b Builder[M], ptr *relation.Through[N, P]) Through[M
 }
 
 // ThroughRelation retains source, target and pivot owners in a thin immutable plan.
-// Example: UserRelations.Groups.WherePivot(orm.Eq(Memberships.Role, "admin")).
+// Example: UserLinks.Groups.WherePivot(orm.Eq(Memberships.Role, "admin")).
 type ThroughRelation[M, N, P any] struct {
 	_    [0]*M
 	_    [0]*N
@@ -75,7 +75,7 @@ func (r ThroughRelation[M, N, P]) OrderBy(orders ...Order[N]) ThroughRelation[M,
 	return r
 }
 
-// With derives an immutable joined descriptor for its typed side. Example: links.With(GroupRelations.Owner).
+// With derives an immutable joined descriptor for its typed side. Example: links.With(GroupLinks.Owner).
 func (r ThroughRelation[M, N, P]) With(children ...Relation[N]) ThroughRelation[M, N, P] {
 	r.plan = relationWith(r.plan, children)
 	return r
@@ -93,7 +93,7 @@ func (r ThroughRelation[M, N, P]) OrderByPivot(orders ...Order[P]) ThroughRelati
 	return r
 }
 
-// WithPivot derives an immutable joined descriptor for its typed side. Example: links.WithPivot(MembershipRelations.Inviter).
+// WithPivot derives an immutable joined descriptor for its typed side. Example: links.WithPivot(MembershipLinks.Inviter).
 func (r ThroughRelation[M, N, P]) WithPivot(children ...Relation[P]) ThroughRelation[M, N, P] {
 	r.plan = relationPivotWith(r.plan, children)
 	return r

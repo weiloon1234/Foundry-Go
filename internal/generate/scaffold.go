@@ -47,15 +47,18 @@ func ScaffoldKinds() []ScaffoldKind {
 // Explicit identities make output deterministic; no clock, SQL schema inspection,
 // automatic registration or application bootstrap is involved.
 //
-// Kind-specific fields: Table (model); Queue (job); Origin, Version and the
-// optional Create table (migration); Method and a static Path (endpoint);
-// Cases (enum); Event payload type (listener); Subject and Resource types
-// (policy). Type names refer to exported types of the same package.
+// Kind-specific fields: Table, the slot field names and Disk (model); HTTP and
+// Role (DTO); Queue (job); Origin, Version and the optional Create table
+// (migration); Method, a static Path, Access and Actor (endpoint); Cases
+// (enum); Event payload type (listener); Subject and Resource types (policy).
+// Type names refer to exported types of the same package; only Actor may add an
+// import path.
 type ScaffoldOptions struct {
 	// HTTP selects body, response, both or error for a DTO; empty emits no helper.
 	HTTP string
 	// Role selects a response DTO (no request validation) or a row DTO (datatable
-	// row field bindings) independently of HTTP; empty keeps request validation.
+	// row field bindings); empty keeps request validation. HTTP error takes no
+	// role and has no request validation. A row DTO cannot take HTTP body or both.
 	Role     string
 	Dir      string
 	Kind     ScaffoldKind
@@ -83,7 +86,9 @@ type ScaffoldOptions struct {
 	Attachments []string
 	Metadata    []string
 	Disk        string
-	// Framework identifies the release used by scaffold generation.
+	// Framework identifies the running tool's release. A known version that
+	// differs from the consumer's selected framework fails before the scaffold
+	// writes its files.
 	Framework   frameworkinfo.Build
 	listExports exportLister
 }
@@ -99,7 +104,9 @@ var scaffoldName = regexp.MustCompile(`^[\pL\pN][\pL\pN_.-]*_(migration|seeder|m
 
 // Scaffold checks the consumer package with the proposed declaration in memory,
 // then creates one new file through the shared guarded publication/recovery path.
-// The file is handwritten from that point onward and never manifest-owned.
+// Endpoint and notification scaffolds first create their DTO files and generate
+// the output for them (scaffoldWithContracts). Scaffolded files are handwritten
+// from that point onward and never manifest-owned.
 func Scaffold(ctx context.Context, options ScaffoldOptions) (string, error) {
 	imports, err := scaffoldImports(options)
 	if err != nil {
@@ -133,6 +140,10 @@ func scaffoldFile(ctx context.Context, options ScaffoldOptions, imports []string
 	}
 	graph, err := loadGraph(ctx, options.Dir, false, tree, imports, options.listExports)
 	if err != nil {
+		return "", err
+	}
+	// Refused before the stale check, which a mismatched tool can also fail.
+	if err := graph.checkFramework(options.Framework); err != nil {
 		return "", err
 	}
 	writes, err := graph.prepare(ctx)
@@ -284,7 +295,7 @@ func %s() migrate.Definition {
 		Requires: []migrate.Key{},
 		// Add reviewed, transaction-compatible SQL. An empty list fails registry validation.
 		SQL: []string{%s},
-		// Optionally add reviewed SQL reversing SQL for an explicit migrate rollback.
+		// Optionally add reviewed SQL that undoes SQL, for an explicit migrate rollback.
 		// Empty keeps this migration irreversible; Down never changes its checksum.
 		Down: []string{},
 	}
@@ -331,8 +342,9 @@ func %s() seed.Definition {
 	return format.Source([]byte(source))
 }
 
-// Link publishes a fully synced staged file without replacing a target created
-// concurrently. Staging cleanup removes only the other link, leaving the new file.
+// confinedCreate returns a publisher that hard-links a fully synced staged file,
+// so it never replaces a target created concurrently. Staging cleanup removes
+// only the other link, leaving the new file.
 func confinedCreate(dir string) (func(string, string) error, func() error, error) {
 	tree, err := os.OpenRoot(dir)
 	if err != nil {

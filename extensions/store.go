@@ -19,10 +19,16 @@ import (
 // before failing with fault.Overloaded, so latency spikes delay reads instead of
 // rejecting them. Timeout bounds each admitted operation.
 type Config struct {
-	Schema    string
-	Clock     clock.Clock
+	// Schema is the PostgreSQL schema of the extension tables, a plain identifier; DefaultConfig uses "public".
+	Schema string
+	// Clock supplies stored timestamps and feature cache expiry. It is required; DefaultConfig uses clock.System.
+	Clock clock.Clock
+	// MaxActive is the number of operations that run at once, 1 to 1024; DefaultConfig uses 64 and zero is
+	// refused.
 	MaxActive int
-	Timeout   time.Duration
+	// Timeout is the deadline of one admitted operation, above zero and at most 10 minutes; DefaultConfig uses one
+	// minute. A queued call waits at most the shorter of Timeout and five seconds.
+	Timeout time.Duration
 }
 
 // DefaultConfig returns default schema, clock, capacity, and operation timeout settings.

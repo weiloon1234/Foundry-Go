@@ -45,12 +45,17 @@ the file, injects secrets and sends through `application.New`.
 
 | `driver` / typed Go constant | Entry settings in addition to `config.from` |
 | --- | --- |
-| `smtp` / `infrastructure.SMTPMail` | `smtp.address`, `smtp.security`, optional `smtp.username` and secret `smtp.password` |
+| `smtp` / `infrastructure.SMTPMail` | `smtp.address`, optional `smtp.security` (a number: `1` STARTTLS, the default, `2` TLS, `3` loopback plaintext), `smtp.username` and secret `smtp.password` |
 | `resend` / `infrastructure.ResendMail` | Secret `api.token` |
 | `cloudflare` / `infrastructure.CloudflareMail` | `api.account_id` and secret `api.token` |
 | `postmark` / `infrastructure.PostmarkMail` | Secret `api.token`, optional `api.message_stream` |
 | `mailgun` / `infrastructure.MailgunMail` | `api.domain` and secret `api.token`; optional EU `api.endpoint` |
-| `ses` / `infrastructure.SESMail` | `api.region`, `api.credentials` naming a configured credential source, optional `api.configuration_set` |
+| `ses` / `infrastructure.SESMail` | `api.region`, `api.credentials` naming a configured credential source (empty selects `default`), optional `api.configuration_set` |
+
+An entry that sets no `driver` uses `log` (`infrastructure.LogMail`), which
+reports acceptance and delivers nothing. The other built-in drivers are
+`preview`, `memory` (`memory_capacity`, default 128), `failover` and
+`roundrobin`; see [Transports](#transports).
 
 For typed Go configuration use `infrastructure.Mailers` keyed by
 `email.MailerName`, `MailerSettings.Driver` and the provider's fields under
@@ -261,7 +266,7 @@ Every transport has a pure constructor. `email.New(driver, disks, config, observ
 | `email/ses` | Explicit AWS region and existing `aws.CredentialsProvider`; existing AWS SDK SigV4 signs `SendRawEmail`, including session credentials. Sends shared MIME/attachments and explicit envelope destinations. Optional configuration set. SES has its own 10 MiB raw-message limit. |
 | `email/failover` | `failover.New(transports...)` tries 2 to 8 borrowed transports in order; `failover.RoundRobin` starts each send at the next transport and fails over through the rest. A send moves on only after a `Transient` failure; `Permanent`, `Construction` and `Ambiguous` outcomes stop immediately because an ambiguous submission may already have been accepted. Configured mailers use `driver = "failover"` or `"roundrobin"` with `transports = ["primary", "backup"]` naming other non-composed mailers; the composition owns its own transport instances built from their settings. |
 | `email/memory` | Explicit bounded message capacity; opt-in private in-memory snapshots for tests/development. `Messages`, `Reset` and `Close`; no delivery. |
-| `email/log` | Injected slog logger; records recipient count, MIME byte count and attachment count only. Simulated acceptance; no delivery. `log.NewPreview(logger, maxBytes)` (configured as `driver = "preview"`) is the development variant: it logs the rendered message (sender, To/Cc addresses, BCC count, subject, locale, headers, bounded text and HTML bodies, attachment names, types and sizes) with credential-like header values (authorization, token, secret, key, password, signature, cookie, session) redacted and attachment bytes omitted. It records private content; use it only locally. |
+| `email/log` | Injected slog logger; records recipient count, MIME byte count and attachment count only. Simulated acceptance; no delivery. `log.NewPreview(logger, maxBytes)` (configured as `driver = "preview"`) is the development variant: it logs the rendered message (sender, To/Cc addresses, BCC count, subject, locale, headers, bounded text and HTML bodies, attachment names, types and sizes) with the value of any header whose name contains auth, token, secret, key, password, signature, cookie or session redacted and attachment bytes omitted. It records private content; use it only locally. |
 
 Provider contracts are based on [Postmark email API](https://postmarkapp.com/developer/api/email-api), [Postmark errors](https://postmarkapp.com/developer/api/overview), [Resend send API](https://resend.com/docs/api-reference/emails/send-email), [Resend inline attachments](https://resend.com/docs/dashboard/emails/embed-inline-images), [Mailgun message API](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/messages/post-v3--domain-name--messages), and [SES SendRawEmail](https://docs.aws.amazon.com/ses/latest/APIReference/API_SendRawEmail.html). Provider-side verified sender, sandbox, account, quota and attachment-type policies still apply.
 
@@ -278,7 +283,7 @@ assume Cloudflare's larger allowance for verified destination addresses.
 
 ## Outcomes and retries
 
-A successful `Result.Accepted` means the transport/provider accepted the submission. It does not prove inbox delivery. Receipt IDs are opaque and redacted by ordinary formatting. The API never logs provider error bodies, authentication data, recipients, message bodies, reset links or attachment content.
+A successful `Result.Accepted` means the transport/provider accepted the submission. It does not prove inbox delivery. Receipt IDs are opaque and redacted by ordinary formatting. Apart from the `preview` transport, the API never logs provider error bodies, authentication data, recipients, message bodies, reset links or attachment content.
 
 | Failure kind | Meaning | JobHandler action |
 | --- | --- | --- |
@@ -287,7 +292,7 @@ A successful `Result.Accepted` means the transport/provider accepted the submiss
 | `Transient` | Known non-acceptance that may recover, such as explicit throttling or temporary SMTP rejection | Existing job policy retries |
 | `Ambiguous` | Lost response, malformed success, unknown transport failure or uncertain server error | Terminal failed job; reconcile before explicit retry |
 
-A DNS, dial or TLS-handshake failure before a provider connection was obtained wrote no request bytes, so it is `Transient` and queued email retries; SMTP connection and handshake failures are likewise `Transient`. Other API network errors (after a connection was obtained, or through a custom round tripper that does not report connection progress) and generic 5xx responses are conservative `Ambiguous` outcomes. Documented rejection codes refine that: Postmark maintenance, SES throttling/service-unavailable, and Resend concurrent-idempotent-request responses are transient. Resend key/payload conflicts are permanent. Underlying error text is not returned. Custom error inspection and callbacks are isolated for panic and Goexit. Error traversal is bounded to 256 nodes and 64 unwrap levels. Incomplete driver error graphs produce `Ambiguous`; incomplete attachment error graphs fail preparation with `Construction`. Neither is automatically retried by `JobHandler`. Custom error methods must return; these bounds limit traversal, not work inside a method.
+A DNS, dial or TLS-handshake failure before a provider connection was obtained wrote no request bytes, so it is `Transient` and queued email retries. SMTP connection and handshake failures and 4xx replies are likewise `Transient`, while a 5xx reply or a server certificate that fails verification is `Permanent`; an SMTP connection lost while the message body or its final reply is in flight is `Ambiguous`. Other API network errors (after a connection was obtained, or through any round tripper that is not a `*http.Transport`) and generic 5xx responses are conservative `Ambiguous` outcomes. Documented rejection codes refine that: Postmark maintenance, SES throttling/service-unavailable, and Resend concurrent-idempotent-request responses are transient. Resend key/payload conflicts are permanent. Underlying error text is not returned. Custom error inspection and callbacks are isolated for panic and Goexit. Error traversal is bounded to 256 nodes and 64 unwrap levels. Incomplete driver error graphs produce `Ambiguous`; incomplete attachment error graphs fail preparation with `Construction`. Neither is automatically retried by `JobHandler`. Custom error methods must return; these bounds limit traversal, not work inside a method.
 
 `jobs.Permanent(err)` marks terminal failure without pretending success and is preserved through ordinary wrapping/joining. It wins over timeout/stopping when the handler knows repetition is unsafe; explicit queue cancellation still retains queue semantics. Worker ownership and heartbeats continue through custom error classification.
 
@@ -349,12 +354,11 @@ func LocalizedWelcomeDeclaration(mailerName email.MailerName) application.JobDec
 
 Register `LocalizedWelcomeDeclaration` through `Builder.Jobs`. Register the
 existing `WelcomeArgsMessage` definition and its catalog translations through
-the application's locale declarations. `i18n.WithLocale` is the public operation
-behind generated translator locale helpers. The payload carries pinned stored
-references, never request upload bytes. Provider outcome/retry classification
-remains in `email.JobHandler`.
+the application's locale declarations. `i18n.WithLocale` accepts only supported
+locales. The payload carries pinned stored references, never request upload
+bytes. Provider outcome/retry classification remains in `email.JobHandler`.
 
-Define one `jobs.Definition[Welcome]` and register `WelcomeEmail.Declare(email.JobHandler(mailer, build))`. The builder has the concrete signature `func(context.Context, Welcome) (email.Message, error)`. The existing job middleware, attribution, capture, dispatch, scheduling and worker kernel apply. `JobHandler` requires a live job context and refuses unpinned attachments.
+Define one `jobs.Definition[Welcome]` and register `WelcomeEmail.Declare(email.JobHandler(mailer, build))`. The builder has the concrete signature `func(context.Context, Welcome) (email.Message, error)`. The existing job middleware, attribution, capture, dispatch, scheduling and worker kernel apply. `JobHandler` requires a live job context and refuses unpinned attachments. A builder error fails the job terminally unless it matches `email.Transient` (for example `errors.Join(email.Transient, err)`) and no other email failure kind, or the attempt's context has ended; wrap recoverable lookup failures that way so they retry.
 
 Call `WelcomeEmail.Capture` before a retriable business transaction when its execution ID must remain stable across retries. Call the captured pending value's `Enqueue(ctx, tx, producer)` inside the transaction. The shared jobs outbox publication route exposes only committed rows; rollback suppresses delivery. `EnqueueWelcome` in the consumer fixture shows the direct one-transaction convenience path. Never call `Send` inside a business transaction expecting it to roll back.
 
@@ -364,7 +368,7 @@ Call `WelcomeEmail.Capture` before a retriable business transaction when its exe
 
 Observers receive safe `Prepared` and `Finished` notices. A Prepared failure vetoes submission. A Finished failure sets `Result.ObserverFailed` and diagnostic counts while preserving known acceptance, avoiding accidental duplicate retries. `Snapshot` exposes counts/active/closing state without private content. Protect application diagnostic endpoints with existing authorization.
 
-`testkit/email.AssertCount` and `AssertRecipientCount` work with the memory driver and redact assertion failure text. Test sources include MIME/escaping/injection/bounds, reader closure, callback ownership, native local SMTP/TLS/STARTTLS, provider HTTP contract fixtures, response loss, typed queue retries, real PostgreSQL rollback/commit visibility, and an independent consumer module. Compiler-rejection and real-gopls probes cover typed boundaries.
+`testkit/email.AssertCount`, `AssertRecipientCount`, `AssertSent`, `AssertNotSent` and `AssertSentCount` work with the memory driver and redact assertion failure text. Test sources include MIME/escaping/injection/bounds, reader closure, callback ownership, native local SMTP/TLS/STARTTLS, provider HTTP contract fixtures, response loss, typed queue retries, real PostgreSQL rollback/commit visibility, and an independent consumer module. Compiler-rejection and real-gopls probes cover typed boundaries.
 
 Local protocol fixtures do not prove external deliverability; real-account smokes need provider credentials, a verified sender identity and an explicitly approved recipient.
 

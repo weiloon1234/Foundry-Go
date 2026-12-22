@@ -110,7 +110,14 @@ func TestOpenAPIAndJSONSchemaConstrainNonEmptyStrings(t *testing.T) {
 		{ID: "example.SKU", Kind: contract.StringKind, NonEmpty: true},
 	}}
 	limits := contract.JSONLimits{Bytes: 4096, Depth: 16, Nodes: 500, Steps: 2000, Issues: 20}
-	if _, err := contract.DefineJSON[map[string]any](schema).Decode(t.Context(), []byte(`{"sku":""}`), limits); err == nil {
+	type payload struct {
+		SKU string `json:"sku"`
+	}
+	descriptor := contract.DefineJSONField[payload](schema)
+	if decoded, err := descriptor.Decode(t.Context(), []byte(`{"sku":"A-1"}`), limits); err != nil || decoded.SKU != "A-1" {
+		t.Fatal("Go decode refused a valid document", err)
+	}
+	if _, err := descriptor.Decode(t.Context(), []byte(`{"sku":""}`), limits); err == nil {
 		t.Fatal("Go decode accepted an empty non-empty string")
 	}
 	source, err := manifest.Build(t.Context(), manifest.Sources{Schemas: []contract.Schema{schema}})

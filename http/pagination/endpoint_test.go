@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
@@ -103,6 +105,22 @@ func TestNumberedDefaultsScopedLinksAndEmptyPages(t *testing.T) {
 			t.Fatal("beyond-last backward navigation lost")
 		}
 	}
+}
+
+// A page the handler finished is delivered with its links although the route
+// deadline has expired.
+func TestFinishedPageSurvivesAnExpiredDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		endpoint := pagination.Configure(numbered(pagination.DefaultConfig()), foundryhttp.Timeout(time.Second))
+		got := decodeNumbered(t, serve(t, pagination.Handle(endpoint, func(ctx context.Context, in pageInput) (orm.PageResult[Item], error) {
+			<-ctx.Done()
+			return orm.PageResult[Item]{Items: []Item{{Label: "late"}}, Number: in.Page.Number, Size: in.Page.Size, Total: 21, Pages: 2}, nil
+		}), "/items"))
+		if next, ok := got.Links.Next.Get(); !ok || !strings.Contains(next, "page=2") {
+			t.Fatal("late page lost its next link", next)
+		}
+	})
 }
 func TestPageInputFailuresDoNotCallService(t *testing.T) {
 	t.Parallel()

@@ -143,7 +143,11 @@ func (c Command) Run(ctx context.Context, store *archive.Store, connections *job
 			return json.NewEncoder(output).Encode(page)
 		}
 		for _, entry := range page.Entries {
-			if _, err := fmt.Fprintf(output, "%s\t%s v%d\t%s\t%s\tattempts=%d exceptions=%d\t%s\n", entry.ID.String(), entry.Name, entry.Version, entry.Queue, entry.Reason, entry.Attempts, entry.Exceptions, entry.FailedAt.Format(time.RFC3339Nano)); err != nil {
+			retried := ""
+			if !entry.RetriedAt.IsZero() {
+				retried = "\tretried_at=" + entry.RetriedAt.Format(time.RFC3339Nano)
+			}
+			if _, err := fmt.Fprintf(output, "%s\t%s v%d\t%s\t%s\tattempts=%d exceptions=%d\t%s%s\n", entry.ID.String(), entry.Name, entry.Version, entry.Queue, entry.Reason, entry.Attempts, entry.Exceptions, entry.FailedAt.Format(time.RFC3339Nano), retried); err != nil {
 				return err
 			}
 		}
@@ -165,18 +169,26 @@ func (c Command) Run(ctx context.Context, store *archive.Store, connections *job
 		if err != nil {
 			return err
 		}
-		execution, err := store.Retry(ctx, connection.Dispatcher(), c.id)
-		if err != nil {
-			return err
+		execution, retryErr := store.Retry(ctx, connection.Dispatcher(), c.id)
+		if execution.IsZero() {
+			return retryErr
+		}
+		// A nonzero job was or may have been queued, so it is written even
+		// beside an error.
+		acceptance, suffix := "", ""
+		if retryErr != nil {
+			acceptance, suffix = "unknown", "\tacceptance=unknown"
 		}
 		if c.json {
-			return json.NewEncoder(output).Encode(struct {
-				ID  archive.ID       `json:"id"`
-				Job jobs.ExecutionID `json:"job"`
-			}{c.id, execution})
+			err = json.NewEncoder(output).Encode(struct {
+				ID         archive.ID       `json:"id"`
+				Job        jobs.ExecutionID `json:"job"`
+				Acceptance string           `json:"acceptance,omitempty"`
+			}{c.id, execution, acceptance})
+		} else {
+			_, err = fmt.Fprintf(output, "%s\tjob=%s%s\n", c.id.String(), execution.String(), suffix)
 		}
-		_, err = fmt.Fprintf(output, "%s\tjob=%s\n", c.id.String(), execution.String())
-		return err
+		return safeerror.Join("operation failed", retryErr, err)
 	case "prune":
 		total := 0
 		for {

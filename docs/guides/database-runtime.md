@@ -6,7 +6,7 @@ The `database` package provides connector-based pooling, application lifecycle i
 
 Infrastructure adapters supply a standard Go `driver.Connector` and a safe error classifier through `database.Adapter`. `database.Open(ctx, adapter, database.DefaultPoolConfig())` creates and pings an application-owned pool. It closes a newly created pool on failure and never applies schema changes. Consumers normally use `postgres.Open(ctx, config)` or register `postgres.Module` with application assembly.
 
-`database.Prepare(adapter, config)` validates and constructs a pool without connecting or starting goroutines. Call `Start(ctx)` before operations; earlier calls fail with `database.NotReady`. One connectivity check is shared by concurrent callers, whose waiting deadlines are independent. Within `StartupTimeout` that check retries transient connection failures (unreachable, still starting, connect deadline) with jittered exponential backoff between 100ms and 2s, each attempt bounded by `ConnectTimeout`; authentication failures (SQLSTATE class 28) and other errors fail at once. A failed start is terminal for that pool; construct a fresh pool to try again. Closing a prepared pool is valid and does not connect.
+`database.Prepare(adapter, config)` validates and constructs a pool without connecting or starting goroutines. Call `Start(ctx)` before operations; earlier calls fail with `database.NotReady`. One connectivity check is shared by concurrent callers, whose waiting deadlines are independent. Within `StartupTimeout` that check retries transient connection failures (unreachable, still starting, connect deadline). The delay starts at 100ms and doubles up to 2s, and each wait is jittered between half the delay and the full delay. Each attempt is bounded by `ConnectTimeout` and by what remains of `StartupTimeout`. Authentication failures (SQLSTATE class 28) and other errors fail at once. A failed start is terminal for that pool; construct a fresh pool to try again. Closing a prepared pool is valid and does not connect.
 
 `database.Module(providerID, poolKey, adapterFactory, config)` integrates this ownership with application assembly. The typed pool key is a `foundation.Key[*database.DB]`. The factory only constructs the adapter; it must not acquire resources. Foundry constructs a fresh pool per application, registers shutdown before connecting, and starts it during provider boot. Later startup failure closes it. The application retains its stopping state until the pool actually drains, even if a shutdown caller stops waiting.
 
@@ -18,7 +18,7 @@ Modules bind the application's clock during their own boot callback, before pool
 
 `DefaultPoolConfig` returns fresh settings: 16 maximum open connections, 16 idle connections, a 30-minute connection lifetime, five-minute idle expiry, five-second connect/acquisition deadlines, a 30-second `CommitTimeout` and a 15-second `StartupTimeout`. Idle retention equals the open limit so steady load does not close and reopen connections; `MaxIdleTime` still closes connections left unused after a burst. The PostgreSQL adapter recycles each connection at a random point in the last fifth of `MaxLifetime`, so connections opened together do not all expire together. Change the fields explicitly and call `Validate` when integrating them with typed application configuration. Maximum open connections, both deadlines and `CommitTimeout` must be positive; zero `StartupTimeout` makes one connection attempt. Zero idle retention disables retained idle connections; zero lifetime/idle expiry disables the corresponding expiry. Negative values and idle counts above the open limit fail.
 
-Acquisition has its own deadline. When `AcquireTimeout` expires while the caller's context is still live, the pool stayed saturated: the error keeps code `DeadlineExceeded` and also matches `fault.Overloaded`, which HTTP reports as a retryable 503 with `Retry-After: 1`; the operation did not start. Once acquired, a statement uses its caller's context; the acquisition timeout does not silently become a query timeout. Use the adapter's server-side `StatementTimeout` for a per-statement bound. `Stats` exposes readiness, pool use, acquisition waits, active owners, and whether shutdown has started; `RoutingStats` reports each endpoint's configured maximum, open/in-use/idle counts and cumulative wait count, wait duration and connections closed by idle count, idle time and lifetime, suitable for metric counters. Acquiring and releasing a resource owner is lock-free.
+Acquisition has its own deadline. When `AcquireTimeout` expires while the caller's context is still live, the pool did not supply a connection in time (it is saturated, or a new connection was still being opened): the error keeps code `DeadlineExceeded` and also matches `fault.Overloaded`, which HTTP reports as a retryable 503 with `Retry-After: 1`; the operation did not start. Once acquired, a statement uses its caller's context; the acquisition timeout does not silently become a query timeout. Use the adapter's server-side `StatementTimeout` for a per-statement bound. `Stats` exposes readiness, pool use, acquisition waits, active owners, and whether shutdown has started; `RoutingStats` reports each endpoint's configured maximum, open/in-use/idle counts and cumulative wait count, wait duration and connections closed by idle count, idle time and lifetime, suitable for metric counters. Acquiring and releasing a resource owner is lock-free.
 
 Readiness (`PingPrimary`, `PingRead`, `ReadinessProbes`) uses one dedicated probe connection per endpoint, opened on demand outside `MaxOpen`. A saturated application pool therefore cannot make every replica report unready, and a probe never waits behind application work.
 
@@ -44,7 +44,7 @@ are contained while actual handler ownership is retained.
 
 `Rows.Observers()` exposes the actual database owner's immutable observer registrations for framework adapters. A forwarding executor retains this ownership by returning the original `Rows`, including for session and transaction queries. The metadata remains inspectable after closing rows or the owning scope; retaining it does not hold a connection open, construct hook factories, or dispatch retrieval events. Callback lifetime and retrieval dispatch are separate lifecycle responsibilities.
 
-Framework read adapters can enter `rows.WithObserverScope(ctx, callback)` before iterating or closing the stream. It retains work ownership independently of the SQL operation. Close rows before callback I/O on the same transaction/session; scope cleanup also closes them on return, error, panic or Goexit. The callback context preserves the supplied values, follows the query caller and owning scope cancellation, and expires after return. Premature parent return cancels and waits for callbacks before completing or committing; standard-library automatic rollback may already discard a canceled connection. This primitive does not invoke model retrieval hooks by itself.
+Framework read adapters can enter `rows.WithObserverScope(ctx, callback)` before iterating or closing the stream. It retains work ownership independently of the SQL operation. Close rows before callback I/O on the same transaction/session; scope cleanup also closes them on return, error, panic or Goexit. The callback context preserves the supplied values, follows the query caller and owning scope cancellation, and expires after return. If the owning transaction or session callback returns while an observer scope is still running, Foundry cancels and waits for that scope, then fails the owner with `Busy` instead of committing; standard-library automatic rollback may already discard a canceled connection. This primitive does not invoke model retrieval hooks by itself.
 
 `ScanOne(ctx, executor, statement, arguments, destinations...)` requires exactly one row and closes it on every path. No rows yields `database.NotFound`; multiple rows yield `database.TooManyRows`. `ForEach` accepts a typed hydration callback `func(database.Row) (T, error)` and a `func(T) error` yield callback. It retains no collection and closes rows on early return, error, or panic.
 
@@ -62,7 +62,8 @@ and `QueryRead`, and `orm.Raw`, `orm.WhereRaw`, `rows.Raw`, `expr.Raw`
 or `expr.RawWithCodec`, including the same methods called through an interface
 and function values with a matching signature. A finding is
 `file:line:column: [raw-sql] symbol: raw SQL call; use a typed model or projection
-query`; it never prints SQL text or arguments, and one finding is kept per line.
+query. Foundry guide: database-runtime#no-raw-policy`; it never prints SQL text or
+arguments, and one finding is kept per line.
 Replace the call with a [model read](model-queries.md) or a
 [declared projection](model-projections.md). The check is a best-effort source
 policy, not a proof that no raw SQL runs.
@@ -99,7 +100,7 @@ Callback errors, panics, and Goexit are collected while later callbacks continue
 
 ## Return values beside a transaction error
 
-Some operations own their transaction and report what they changed: a removal flag, a count, a one-time value or the changed record. Where an operation's doc comment says its result is returned "only when the error confirms the commit", the report comes back beside an error only when complete inspection of that error confirms `database.Committed`. After a rollback, a rejected commit, an unknown outcome or an error that cannot be inspected completely, the report of that transaction is left out. Operations that say this are the notification inbox changes and delivery resolution; audit, job-archive, capture-log and outbound webhook delivery pruning; outbound webhook endpoint registration, update, secret rotation and replay; settings removal and reconciliation; metadata and translation removal, orphan pruning and rescope; session, token and challenge revocation reports and challenge and MFA factor pruning.
+Some operations own their transaction and report what they changed: a removal flag, a count, a one-time value or the changed record. Where an operation's doc comment says its result is returned "only when the error confirms the commit", the report comes back beside an error only when complete inspection of that error confirms `database.Committed`. After a rollback, a rejected commit, an unknown outcome or an error that cannot be inspected completely, the report of that transaction is left out. Operations that say this are the notification inbox changes and delivery resolution; audit, job-archive, capture-log, idempotency and outbound webhook delivery pruning; outbound webhook endpoint registration, update, secret rotation and replay; settings removal and reconciliation; metadata and translation removal, orphan pruning and rescope; session, token and challenge revocation reports and challenge and MFA factor pruning.
 
 An operation that works in several transactions keeps what its earlier confirmed batches reported, so its count is a lower bound and never higher than what changed. The metadata and translation handle methods that run inside the caller's transaction (`ForgetIn`, `ClearIn`) return their zero value on any error, because nothing has committed yet. For every other operation, read its own doc comment: a value beside an error means only what that comment says. Everything in `auth` that issues, rotates, consumes or verifies a credential returns its zero value with any error.
 
@@ -117,13 +118,13 @@ Use `errors.Is` with database codes, and `errors.As` for `*database.Error` metad
 
 Transaction outcomes distinguish `Committed`, confirmed `RolledBack`, `NoCommit` (no commit was attempted), and `Unknown`. `Unspecified` is the default for ordinary raw operation errors; it makes no persistence claim. Commit transport failures are conservative `CommitUnknown` failures unless the adapter has explicit server rejection evidence. Reconcile uncertain outcomes using application idempotency information.
 
-Adapters classify server-side cancellation (`QueryCanceled`, including `statement_timeout`), lock waits (`LockNotAvailable` for `NOWAIT`/`lock_timeout`), `ExclusionViolation`, `RestrictViolation`, `ReadOnlyTransaction`, `IdleInTransactionTimeout`, `ObjectInUse`, `InsufficientResources`, and data errors (`StringDataRightTruncation`, `InvalidTextRepresentation`, `NumericValueOutOfRange`, `InvalidDatetimeFormat`, `DatetimeFieldOverflow`, `DivisionByZero`, and `DataException` for the rest of class 22). Caller context cancellation remains `Canceled`. Typed query results such as a missing required row are also `*database.Error` values (`NotFound`, `TooManyRows`) built with `database.NewError`. `*database.Error` contributes operation, code, SQLSTATE, constraint and outcome to redacted `errordiag` diagnostics.
+Adapters classify server-side cancellation (`QueryCanceled`, including `statement_timeout`), lock waits (`LockNotAvailable` for `NOWAIT`/`lock_timeout`), `ExclusionViolation`, `RestrictViolation`, `ReadOnlyTransaction`, `IdleInTransactionTimeout`, `ObjectInUse`, `InsufficientResources`, and data errors (`StringDataRightTruncation`, `InvalidTextRepresentation`, `NumericValueOutOfRange`, `InvalidDatetimeFormat`, `DatetimeFieldOverflow`, `DivisionByZero`, and `DataException` for the rest of class 22). Caller context cancellation remains `Canceled`. Typed query results such as a missing required row are also `*database.Error` values (`NotFound`, `TooManyRows`) built with `database.NewError`. `*database.Error` contributes its code and, unless it is `Unspecified`, its outcome to redacted `errordiag` diagnostics, and also the operation for failures the database runtime classified (not for `database.NewError`). SQLSTATE, constraint, schema and table stay on the error and are not part of those diagnostics.
 
 ## Statement instrumentation
 
 `database.WithQueryObserver(func(ctx, database.QueryEvent))` receives every completed `Exec` and `Query` statement on pools, transactions and sessions: endpoint role, operation, SQL text as sent, duration (a query includes the caller's iteration until the stream closes), connection-acquisition wait, affected or returned row count, and code/SQLSTATE on failure. Argument values are never exposed. The observer runs synchronously; a panic is contained and never changes the statement result. `database.WithSlowQueryLog(logger, threshold)` logs statements at least that slow at Warn level with the same metadata and a statement fingerprint instead of SQL text. `database.WithSlowQueryThreshold(threshold)` does the same through the owning application's logger, bound by a database Module during boot; `postgres.RoutingConfig.SlowQueryThreshold` and the configured connection's `slow_query_threshold` key use it. Without instrumentation the funnel reads no clock.
 
-Standard-library driver protocol fixtures cover ownership, exhaustion, cancellation, row errors, callback rollback, after-commit failures, savepoint order/cleanup, commit ambiguity, session disposal, and application lifecycle integration. `make verify` and `make race` include them. `make test-postgres` additionally requires real PostgreSQL acceptance in the framework, consumer and Go-way fixture modules. See the [adapter guide](postgresql.md) for concrete coverage and limits. There is no database reset command.
+Standard-library driver protocol fixtures cover ownership, exhaustion, cancellation, row errors, callback rollback, after-commit failures, savepoint order/cleanup, commit ambiguity, session disposal, and application lifecycle integration. `make verify` and `make race` include them. `make test-postgres` additionally requires real PostgreSQL acceptance in the framework, consumer and Go-way fixture modules, and in the two plugin fixture modules because it runs with the race detector. See the [adapter guide](postgresql.md) for concrete coverage and limits. There is no database reset command.
 
 ## Development statement log
 
@@ -137,10 +138,14 @@ environment is exactly `development` or `testing`; there is no override.
 
 Argument values are never logged. The SQL text is logged as sent, so a literal an
 application writes into raw SQL is visible: pass private values as parameters.
-Text is cut at 4 KiB and then marked `sql_truncated`. Every statement is included,
-also framework ones such as session settings and background polling. The log
-composes with `application.WithQueryObserver`; `RunDatabaseCommand` migration and
-seed statements are not logged.
+Text is cut at 4 KiB and then marked `sql_truncated`. Framework statements are
+included too, such as the search path that selects a feature's schema and
+background polling; `BEGIN`, `COMMIT`, `ROLLBACK` and the adapter's own
+per-connection setup are not statement events. The log composes with
+`application.WithQueryObserver` and also covers the migration and seed
+statements of `RunDatabaseCommand`. A migrate or seed command on an application
+that is not running opens no log channels, so without `application.WithLogger`
+those records go to standard error.
 
 ## Query-plan inspection
 
@@ -247,12 +252,13 @@ uses bounded temporary memory but time proportional to input length.
 
 Every violation includes up to four distinct `file:line` call sites, captured at
 execution entry only when a detector scope is active. The first stack frame outside
-the framework module and runtime/testing frames identifies the caller, even when
-rows close later. Framework-owned transaction and inspection goroutines retain
+the framework module and runtime, `net/http` and testing frames identifies the
+caller, even when rows close later. Framework-owned transaction and inspection goroutines retain
 their entry call site when no immediate application frame is available. Stack inspection is bounded to 64 frames; an unavailable site
 is explicit. File paths are source locations, not SQL or argument data. Exceeding
-the shape or call-site cap marks the report incomplete: tests fail and development
-middleware logs one incomplete-observation warning per request, alongside threshold
+the shape or call-site cap marks the report incomplete: `AssertStatementShapes`
+fails on either, `dbassert.RepeatedStatements` fails only on the shape cap, and the
+detector logs one incomplete-observation warning per scope, alongside threshold
 violations. Malformed SQL remains countable through its fingerprint and cannot
 expose literal or identifier-form values through reports, warnings or assertions.
 
@@ -278,7 +284,10 @@ builder := application.New(settings, application.WithLogger(logger))
 
 When one request repeats a bounded statement by design, allow it on that request
 instead of raising the threshold for the whole application. Every other request, and
-a regression past the limit, still fails:
+a regression past the limit, still fails. The allowance is a context value, so set it
+where the server sees it: in the application code that runs the loop, or on a request
+a test serves in-process with `handler.ServeHTTP`. A request sent to a test server
+does not carry it:
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_repeated_statements_test.go#bounded-repeated-statements -->
 ```go

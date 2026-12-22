@@ -10,8 +10,10 @@ const (
 	// IndexValues adds a hash index for Matching's exact-value lookups. Hash
 	// entries store only a hash code, so 64 KiB values stay indexable, unlike
 	// a btree over the text itself.
-	IndexValues migrate.ID      = "000002_index_translation_values"
-	Introduced  migrate.Version = "v0.1.0"
+	IndexValues migrate.ID = "000002_index_translation_values"
+	// Introduced is the Version of every definition Migrations returns. Migration
+	// history records it, so it never changes.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations are explicit and ordered; applied definitions are immutable, so

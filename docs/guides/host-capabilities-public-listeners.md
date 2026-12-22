@@ -2,6 +2,11 @@
 
 Exposing a raw TCP listener: outbound PROXY v1, managed Cloudflare DNS, external DNS, Docker-host NAT and one public port per copy. Operators and application agents read it when a service needs a public port.
 
+Each public listener's nginx stream server admits only loopback and the profile's
+`source_cidrs`, waits at most 5 seconds to connect to its backend, and closes a
+connection after 120 seconds with no traffic (`proxy_timeout 120s`). A protocol
+with longer idle periods needs its own keepalive.
+
 ## Outbound PROXY protocol
 
 The example opts its `ingress` listener into `"proxy_protocol": "v1"`. This is a
@@ -79,8 +84,9 @@ Addresses always come from the profile, never SSH or a provider lookup.
 The certificate owner supplies the token from its root-only
 `/etc/foundry/cloudflare/zones/<zone-id>.ini`. The zone must match the instance's
 certificate `zone_ref`. Bootstrap takes `secrets.cloudflare_dns_token` through
-private SSH stdin. Feature instances retain that token: `ACTION=dns-token-rotate`
-refuses until a coordinated managed-record credential rotation exists.
+private SSH stdin. `ACTION=dns-token-rotate` refuses on a feature instance. Run on
+a standard instance in the same zone, it replaces the token for feature instances
+too.
 There is no DNS token field in a profile and no service access to this token.
 
 For the shared certificate and managed-DNS token, create these Cloudflare API
@@ -166,9 +172,13 @@ The DNS operation records `public_admission: "pending"` before lifecycle writes
 and changes it to `"committed"` only after successful deployment admission.
 If opening fails after provider updates, cleanup closes the workloads and the
 report includes `managed_dns_public_admission_pending`, with the operation UUID,
-prior and desired records, and fresh provider outcomes. DNS read-back does not
-clear this phase or restart the service. The lifecycle owner must reconcile the
-deployment before completing admission.
+prior and desired records, and fresh provider outcomes. DNS read-back alone does
+not clear this phase or restart the service. For a
+[closed health failure](host-capabilities-troubleshooting.md#recover-a-closed-health-failure),
+`ACTION=reconcile` reads back writes still recorded as `pending`. When none stays
+`pending` or `conflict` and closure is proven, it ends the operation with
+`public_admission: "failed"`, leaves the instance stopped, and requires a newly
+reviewed release or rollback.
 
 Reports also inspect owned record IDs absent from the selected profile. These
 produce `managed_dns_retained_record`, even when the last DNS operation succeeded.

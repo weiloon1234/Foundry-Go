@@ -68,6 +68,7 @@ type Peer struct {
 	expiryFinal                []byte
 	input, output              [][]byte
 	inCount, outCount          int
+	stopDecode                 context.CancelFunc
 	reading, encoding          bool
 	readable, writable         chan struct{}
 	// resumed wakes input paused by Backpressure. lastInput is the latest
@@ -222,7 +223,10 @@ func (l *Listener) Drain(at time.Time) {
 			}
 			continue
 		}
-		p.seal(draining, ws.StatusGoingAway, "", true)
+		if !p.seal(draining, ws.StatusGoingAway, "", true) {
+			// Shutdown also ends the input a peer's close frame left readable.
+			p.endInput()
+		}
 		p.armCutoff(at)
 	}
 }
@@ -253,17 +257,40 @@ func (p *Peer) seal(class closeClass, code ws.StatusCode, reason string, flush b
 	p.endAssembly()
 	p.armCutoff(time.Now().Add(p.limits.CloseTimeout))
 	p.expiryTimer.stop()
-	for _, data := range p.input {
-		p.inCount--
-		p.releaseData(data)
+	// The messages before a peer's close frame arrived whole, so Read still
+	// delivers them. Every other end drops them and stops a running decode.
+	if class != peerClose {
+		p.endInput()
 	}
-	p.input = nil
 	if !flush {
 		p.discardOutput()
 	}
 	p.expiryFinal = nil
 	notify(p.writable)
 	return true
+}
+
+// inputEnded reports whether received input may no longer be read. A peer's
+// close frame keeps what arrived before it readable until the installed expiry
+// or the server's shutdown.
+func (p *Peer) inputEnded() bool {
+	return p.sealed && (p.class != peerClose || !p.listener.deadline.IsZero() || !p.expires.IsZero() && !time.Now().Before(p.expires))
+}
+
+// endInput drops received messages and stops a running decode.
+func (p *Peer) endInput() {
+	p.discardInput()
+	if p.stopDecode != nil {
+		p.stopDecode()
+	}
+}
+
+func (p *Peer) discardInput() {
+	for _, data := range p.input {
+		p.inCount--
+		p.releaseData(data)
+	}
+	p.input = nil
 }
 
 func (p *Peer) discardOutput() {

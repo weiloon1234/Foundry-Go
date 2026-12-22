@@ -84,7 +84,8 @@ type CaptureResponseState string
 const (
 	// ResponseComplete: the handler returned and every write was accepted.
 	ResponseComplete CaptureResponseState = "complete"
-	// ResponseWriteFailed: a response write failed.
+	// ResponseWriteFailed: writing the response returned an error, so the caller
+	// may have received only part of it.
 	ResponseWriteFailed CaptureResponseState = "write_failed"
 	// ResponseAborted: a raw panic aborted the connection.
 	ResponseAborted CaptureResponseState = "aborted"
@@ -99,19 +100,33 @@ const (
 type CaptureOmission string
 
 const (
-	MethodTruncated           CaptureOmission = "method_truncated"
-	PathTruncated             CaptureOmission = "path_truncated"
-	QueryTruncated            CaptureOmission = "query_truncated"
-	QueryMalformed            CaptureOmission = "query_malformed"
-	HeadersTruncated          CaptureOmission = "headers_truncated"
-	ContentTypeTruncated      CaptureOmission = "content_type_truncated"
-	ContentEncodingTruncated  CaptureOmission = "content_encoding_truncated"
-	ResponseTruncated         CaptureOmission = "response_truncated"
+	// MethodTruncated: the request method was cut at 32 bytes.
+	MethodTruncated CaptureOmission = "method_truncated"
+	// PathTruncated: the escaped request path was cut at 4 KiB.
+	PathTruncated CaptureOmission = "path_truncated"
+	// QueryTruncated: the query was cut at 16 KiB, losing its last partial pair,
+	// or held more than 128 distinct names.
+	QueryTruncated CaptureOmission = "query_truncated"
+	// QueryMalformed: the query had an invalid percent escape, so no query values
+	// were stored.
+	QueryMalformed CaptureOmission = "query_malformed"
+	// HeadersTruncated: request headers exceeded the capture bounds, such as 128
+	// names, 128 values or 16 KiB in total.
+	HeadersTruncated CaptureOmission = "headers_truncated"
+	// ContentTypeTruncated: the request Content-Type was cut at 256 bytes.
+	ContentTypeTruncated CaptureOmission = "content_type_truncated"
+	// ContentEncodingTruncated: the request Content-Encoding was cut at 256 bytes.
+	ContentEncodingTruncated CaptureOmission = "content_encoding_truncated"
+	// ResponseTruncated: the response body was longer than the 4 KiB head kept.
+	ResponseTruncated CaptureOmission = "response_truncated"
+	// ResponseMetadataTruncated: the response Content-Type, Content-Encoding or
+	// headers were cut to their bounds.
 	ResponseMetadataTruncated CaptureOmission = "response_metadata_truncated"
 )
 
 // CapturedRequestFilters narrows the list. From is required and the window
-// spans at most 30 days; Until defaults to no upper bound.
+// spans at most 30 days; without Until there is no upper bound and the window is
+// measured to the request time.
 //
 // Example: capture.CapturedRequestFilters{From: since, Method: value.Set("POST")}
 //
@@ -139,21 +154,37 @@ type CapturedRequestPath struct {
 //
 //foundry:dto
 type CapturedRequest struct {
-	RequestID  attribution.RequestID `json:"request_id"`
-	ReceivedAt temporal.DateTime     `json:"received_at"`
-	Method     string                `json:"method"`
+	// RequestID is the server-generated ID also sent in the X-Request-ID response
+	// header; the show route takes it.
+	RequestID attribution.RequestID `json:"request_id"`
+	// ReceivedAt is when the HTTP server began handling the request; the list
+	// filters and orders by it.
+	ReceivedAt temporal.DateTime `json:"received_at"`
+	// Method is the request method as sent, cut at 32 bytes.
+	Method string `json:"method"`
 	// Path is the escaped request path as sent, at most 4 KiB.
 	Path string `json:"path"`
 	// Route is the matched route ID; null when no route matched.
-	Route    value.Nullable[string] `json:"route"`
+	Route value.Nullable[string] `json:"route"`
+	// ClientIP is the caller's address as resolved by the trusted-proxy settings,
+	// else the connection peer; null when it could not be determined.
 	ClientIP value.Nullable[string] `json:"client_ip"`
 	// Status is the committed response status; null when none was sent.
-	Status        value.Nullable[int32] `json:"status"`
-	Outcome       observability.Outcome `json:"outcome"`
-	ResponseState CaptureResponseState  `json:"response_state"`
-	DurationMS    int64                 `json:"duration_ms"`
-	Mode          CaptureMode           `json:"mode"`
-	BodyState     CaptureBodyState      `json:"body_state"`
+	Status value.Nullable[int32] `json:"status"`
+	// Outcome classifies how the request ended, for example succeeded, rejected
+	// (a 4xx status), failed (a 5xx status), timed_out or panicked.
+	Outcome observability.Outcome `json:"outcome"`
+	// ResponseState says whether the response completed, failed to write, was
+	// aborted or had its connection taken over by the handler.
+	ResponseState CaptureResponseState `json:"response_state"`
+	// DurationMS is the time from receipt until the request finished, in whole
+	// milliseconds.
+	DurationMS int64 `json:"duration_ms"`
+	// Mode is the disclosure mode this capture was stored under; the force_redacted
+	// setting stores Redacted even for a full-body prefix.
+	Mode CaptureMode `json:"mode"`
+	// BodyState says what CapturedRequestDetail.Body holds.
+	BodyState CaptureBodyState `json:"body_state"`
 	// BodyOmission is set exactly when BodyState is omitted.
 	BodyOmission value.Nullable[CaptureBodyOmission] `json:"body_omission"`
 	// DeclaredBytes is the request Content-Length; null when absent.
@@ -172,7 +203,10 @@ type CapturedRequest struct {
 //
 //foundry:dto
 type CapturedField struct {
-	Name   string   `json:"name"`
+	// Name is the canonical header name or the decoded query parameter name.
+	Name string `json:"name"`
+	// Values holds the retained values in order. A query value longer than the
+	// value_bytes setting reads "[omitted N bytes]".
 	Values []string `json:"values"`
 }
 
@@ -182,19 +216,38 @@ type CapturedField struct {
 //
 //foundry:dto
 type CapturedRequestDetail struct {
-	Request             CapturedRequest `json:"request"`
-	Headers             []CapturedField `json:"headers"`
-	Query               []CapturedField `json:"query"`
-	ContentType         string          `json:"content_type"`
-	ContentEncoding     string          `json:"content_encoding"`
-	Body                []byte          `json:"body"`
-	ResponseContentType string          `json:"response_content_type"`
-	ResponseEncoding    string          `json:"response_encoding"`
-	ResponseBytes       int64           `json:"response_bytes"`
-	ResponseHead        []byte          `json:"response_head"`
+	// Request is the summary the list returns for this capture.
+	Request CapturedRequest `json:"request"`
+	// Headers are the request headers in name order, with credential values masked,
+	// within the capture bounds of 128 names and 16 KiB.
+	Headers []CapturedField `json:"headers"`
+	// Query holds the decoded query parameters in first-appearance order, with
+	// credential values masked; it is empty when the query was malformed.
+	Query []CapturedField `json:"query"`
+	// ContentType is the request Content-Type, cut at 256 bytes; empty when absent.
+	ContentType string `json:"content_type"`
+	// ContentEncoding is the request Content-Encoding, cut at 256 bytes; empty
+	// when absent.
+	ContentEncoding string `json:"content_encoding"`
+	// Body holds what Request.BodyState describes: the exact bytes or a redacted
+	// JSON rendering. It is empty for BodyEmpty and BodyOmitted.
+	Body []byte `json:"body"`
+	// ResponseContentType is the Content-Type set when the response was committed,
+	// cut at 256 bytes; empty when the application set none.
+	ResponseContentType string `json:"response_content_type"`
+	// ResponseEncoding is the Content-Encoding set when the response was committed,
+	// cut at 256 bytes; empty when the application set none.
+	ResponseEncoding string `json:"response_encoding"`
+	// ResponseBytes counts the response body bytes the server accepted for writing,
+	// including those beyond ResponseHead.
+	ResponseBytes int64 `json:"response_bytes"`
+	// ResponseHead is the start of the response body; it is empty for a HEAD request.
+	ResponseHead []byte `json:"response_head"`
 	// ResponseHeaders are the headers the application set when the response
 	// was committed, unmasked. Transport headers net/http adds afterwards
 	// (Date, Content-Length, a sniffed Content-Type) are not included.
-	ResponseHeaders []CapturedField   `json:"response_headers"`
-	Omissions       []CaptureOmission `json:"omissions"`
+	ResponseHeaders []CapturedField `json:"response_headers"`
+	// Omissions lists what was cut or left out apart from the request body, which
+	// Request.BodyOmission describes; empty when nothing was.
+	Omissions []CaptureOmission `json:"omissions"`
 }

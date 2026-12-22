@@ -12,16 +12,24 @@ import (
 type BrokerDriver string
 
 const (
+	// MemoryBroker delivers publications only to subscribers in the same process.
 	MemoryBroker BrokerDriver = "memory"
-	RedisBroker  BrokerDriver = "redis"
+	// RedisBroker publishes through the Redis connection named by BrokerSettings.Redis, or the default Redis
+	// connection when it is empty, so subscribers in other processes receive them.
+	RedisBroker BrokerDriver = "redis"
 )
 
 // BrokerSettings configures a broker driver, optional Redis connection, and pub/sub behavior.
 //
 //foundry:config
 type BrokerSettings struct {
+	// Driver selects MemoryBroker (the default) or RedisBroker.
 	Driver BrokerDriver
-	Redis  redis.ConnectionName
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. The memory
+	// driver ignores it.
+	Redis redis.ConnectionName
+	// Config holds the broker limits. An empty Config.Namespace becomes the application namespace with
+	// ".pubsub.<connection>" added to its application.
 	Config pubsub.Config
 }
 
@@ -49,7 +57,9 @@ func (m *Brokers) UnmarshalText(data []byte) error {
 
 // PubSubSettings configures named pub/sub connections and their default.
 type PubSubSettings struct {
-	Default     pubsub.ConnectionName
+	// Default names the connection that Services.Broker returns; it must be a key of a non-empty Connections.
+	Default pubsub.ConnectionName
+	// Connections holds the named brokers; an empty map disables pub/sub and leaves Services.Brokers nil.
 	Connections Brokers
 }
 
@@ -60,6 +70,7 @@ func DefaultPubSubSettings() PubSubSettings { return PubSubSettings{Default: "de
 type RealtimeDriver string
 
 const (
+	// LocalRealtime keeps realtime messages inside one process; other processes never see them.
 	LocalRealtime RealtimeDriver = "local"
 	// RedisRealtime relays realtime messages between processes through the Redis connection named by
 	// RealtimeConnectionSettings.Redis, or the default Redis connection when it is empty.
@@ -71,8 +82,13 @@ const (
 //
 //foundry:config
 type RealtimeConnectionSettings struct {
-	Driver  RealtimeDriver
-	Redis   redis.ConnectionName
+	// Driver selects LocalRealtime (the default) or RedisRealtime.
+	Driver RealtimeDriver
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. The local driver
+	// ignores it.
+	Redis redis.ConnectionName
+	// Cluster holds the cross-process limits and is used only by the redis driver. An empty Cluster.Namespace
+	// becomes the application namespace with ".realtime.<connection>" added to its application.
 	Cluster websocket.ClusterConfig
 }
 
@@ -100,7 +116,11 @@ func (m *RealtimeConnections) UnmarshalText(data []byte) error {
 
 // RealtimeSettings configures named realtime connections and their default.
 type RealtimeSettings struct {
-	Default     websocket.ConnectionName
+	// Default names the connection that Services.RealtimeConnection returns; it must be a key of a non-empty
+	// Connections.
+	Default websocket.ConnectionName
+	// Connections holds the named realtime connections; an empty map disables them and leaves Services.Realtime
+	// nil.
 	Connections RealtimeConnections
 }
 

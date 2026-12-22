@@ -13,6 +13,7 @@ import (
 
 // LedgerEntryTable binds the declared fields of LedgerEntry.
 type LedgerEntryTable struct {
+	// Table provides LedgerEntry queries and writes. Example: LedgerEntries.Query().Limit(10).
 	// See [LedgerEntry.ID].
 	orm.Table[LedgerEntry, model.ID[LedgerEntry]]
 	// See [LedgerEntry.ID].

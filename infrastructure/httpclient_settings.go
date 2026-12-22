@@ -8,7 +8,11 @@ import (
 // HTTPClientSettings contains configuration for a named HTTP client.
 //
 //foundry:config
-type HTTPClientSettings struct{ Config httpclient.Config }
+type HTTPClientSettings struct {
+	// Config configures the client. Config.Name must equal the key of the entry in HTTPClientsSettings.Clients,
+	// which DefaultHTTPClientSettings and configuration files set.
+	Config httpclient.Config
+}
 
 // DefaultHTTPClientSettings returns default HTTP client settings for the supplied name.
 func DefaultHTTPClientSettings(name httpclient.Name) HTTPClientSettings {
@@ -34,7 +38,9 @@ func (m *HTTPClients) UnmarshalText(data []byte) error {
 
 // HTTPClientsSettings configures named HTTP clients and their default.
 type HTTPClientsSettings struct {
+	// Default names the client that Services.HTTPClient returns; it must be a key of a non-empty Clients.
 	Default httpclient.Name
+	// Clients holds the named HTTP clients; an empty map disables them and leaves Services.HTTPClients nil.
 	Clients HTTPClients `config:",secret"`
 }
 

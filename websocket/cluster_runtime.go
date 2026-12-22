@@ -25,6 +25,7 @@ import (
 // registry or authority limits in the same namespace. It is the unrecoverable
 // configuration fault that terminates a running hub; adapters return it (or
 // wrap it) for such state. Other operation failures are treated as transient.
+// A starting hub first waits for that state to expire; see [Hub.Start].
 var PolicyConflict = safeerror.Sentinel(fault.Conflict, "live WebSocket cluster policy differs")
 
 // MembershipConflict reports that the authority still holds a different
@@ -37,6 +38,10 @@ const (
 	resubscribeInitial = 100 * time.Millisecond
 	resubscribeMaximum = 5 * time.Second
 )
+
+// policyPoll is the longest pause between the checks of a starting hub that
+// waits for the state of another policy to expire.
+const policyPoll = time.Second
 
 type clusterState struct {
 	backend  ClusterBackend
@@ -127,8 +132,11 @@ func (h *Hub) configureCluster(backend ClusterBackend, config ClusterConfig) err
 
 // Start confirms the distributed subscription before upgrades may be accepted.
 // A local Hub needs no separate startup. The wait context bounds waiting; Stop
-// owns any setup still in progress. A failed initial subscription is terminal;
-// later stream loss is recovered by resubscribing without stopping the hub.
+// owns any setup still in progress. When the namespace still holds the state of
+// another policy, as after a release that changes the channels, Start waits up
+// to twice the connection TTL for it to expire and then fails with
+// [PolicyConflict]. Any other failure of the initial subscription is terminal
+// at once; later stream loss is recovered by resubscribing without stopping the hub.
 func (h *Hub) Start(ctx context.Context) error {
 	if h == nil || h.done == nil || ctx == nil {
 		return safeerror.NewFault(fault.Invalid, "WebSocket start requires a hub and context")
@@ -277,7 +285,8 @@ func (h *Hub) clusterRecovered() {
 }
 
 // clusterTerminated records an unrecoverable fault and stops the hub. Stop and
-// the kernel report it; transient Redis failures never reach this path.
+// the kernel report it. A failed initial subscription ends here whatever its
+// cause; after that, transient Redis failures never reach this path.
 func (h *Hub) clusterTerminated(err error) {
 	h.counters.failures.Add(1)
 	h.mu.Lock()
@@ -362,14 +371,16 @@ func (h *Hub) superviseCluster(recovering bool) {
 		}
 		h.streamRestored()
 	} else {
-		stream, rawDone, err = h.subscribeCluster(ctx)
+		stream, rawDone, err = h.firstSubscription(ctx)
 		h.mu.Lock()
 		state.startErr = err
 		state.streaming = err == nil
 		close(state.ready)
 		h.mu.Unlock()
 		if err != nil {
-			h.clusterTerminated(err)
+			if ctx.Err() == nil { // A stop ends the wait; it is not a cluster fault.
+				h.clusterTerminated(err)
+			}
 			returned = true
 			return
 		}
@@ -409,7 +420,7 @@ func (h *Hub) resubscribeCluster(ctx context.Context) (pubsub.Stream, <-chan str
 		case <-timer.C:
 		}
 		backoff = min(2*backoff, resubscribeMaximum)
-		stream, rawDone, err := h.subscribeCluster(ctx)
+		stream, rawDone, err := h.subscribeCluster(ctx, nil)
 		if err == nil {
 			return stream, rawDone
 		}
@@ -419,12 +430,48 @@ func (h *Hub) resubscribeCluster(ctx context.Context) (pubsub.Stream, <-chan str
 	}
 }
 
-func (h *Hub) subscribeCluster(ctx context.Context) (pubsub.Stream, <-chan struct{}, error) {
+// firstSubscription makes the initial subscription. A release that changes the
+// channels or the cluster limits starts while the state of the processes it
+// replaces is still stored. Without a live process that renews it, that state
+// expires within two connection leases of that release (later when a channel keeps
+// history longer), so the hub checks again for two of its own before the conflict is final.
+func (h *Hub) firstSubscription(ctx context.Context) (pubsub.Stream, <-chan struct{}, error) {
+	wait := 2 * h.cluster.config.ConnectionTTL
+	poll := min(policyPoll, wait/8)
+	for deadline, warned := time.Now().Add(wait), false; time.Now().Before(deadline); {
+		var conflict error
+		stream, rawDone, err := h.subscribeCluster(ctx, &conflict)
+		if conflict == nil {
+			return stream, rawDone, err
+		}
+		if !warned {
+			warned = true
+			h.logFailure(slog.LevelWarn, "WebSocket cluster waits for the state of another channel policy to expire", conflict, slog.Duration("limit", wait))
+		}
+		timer := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return h.subscribeCluster(ctx, nil)
+}
+
+// subscribeCluster checks the namespace and opens the fan-out stream. With a
+// conflict destination, a policy conflict is stored there and neither fails the
+// call nor stops the hub.
+func (h *Hub) subscribeCluster(ctx context.Context, conflict *error) (pubsub.Stream, <-chan struct{}, error) {
 	state := h.cluster
 	var stream pubsub.Stream
 	var rawDone <-chan struct{}
 	err := h.clusterCall(ctx, func(ctx context.Context) error {
 		if err := state.backend.WebSocketCheck(ctx, state.key); err != nil {
+			if conflict != nil && errorgraph.Is(err, PolicyConflict) {
+				*conflict = err
+				return nil
+			}
 			return err
 		}
 		var err error

@@ -25,8 +25,10 @@ const (
 	Conflict Code = "conflict"
 	// Internal classifies a framework invariant failure, or a failure or unexpected result from a dependency.
 	Internal Code = "internal"
+	// Panicked classifies a callback that panicked or exited without returning (runtime.Goexit); the recovered panic value is never retained.
 	Panicked Code = "panicked"
-	Timeout  Code = "timeout"
+	// Timeout classifies a deadline or bounded wait that ran out, such as startup, shutdown, a lock wait or a dependency call; it does not prove that the awaited work stopped.
+	Timeout Code = "timeout"
 	// Overloaded reports temporarily exhausted concurrency or queue capacity.
 	// The operation was not started; the same request may be retried later.
 	// Transports map it to "service unavailable" rather than an internal error.

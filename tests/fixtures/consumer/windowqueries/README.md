@@ -1,7 +1,7 @@
 # Window query acceptance
 
 `Rankings`, `Navigation` and `WindowTotals` are handwritten rows schemas for the
-unchanged report structs. Tests use `expr.WindowFor`, explicit grouping keys and
-`expr.Over`, with ORM model declarations and scopes. They preserve ranking,
+report structs. Tests use `expr.WindowFor`, explicit grouping keys and
+`expr.Over`, with ORM model declarations and scopes. They cover ranking,
 frame/exclusion, navigation/fallback, imported enum, recursive, correlation,
-streaming and cancellation assertions.
+streaming and cancellation cases.

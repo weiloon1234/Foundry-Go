@@ -15,22 +15,39 @@ import (
 type Format string
 
 const (
+	// JPEG is read and written by every engine. Output uses quality 85 unless Plan.JPEGQuality sets
+	// another. It has no alpha channel, so set Plan.Background for transparent input.
 	JPEG Format = "jpeg"
-	PNG  Format = "png"
+	// PNG is read and written by every engine, including animated PNG; output is lossless.
+	PNG Format = "png"
 	// WebP is the WebP format. The built-in format table lists it as readable and writable, with animation in both directions; Engine.Capabilities reports what an engine supports.
 	WebP Format = "webp"
-	GIF  Format = "gif"
-	BMP  Format = "bmp"
+	// GIF is read and written by every engine, with animation. Output has at most 256 colors and no
+	// partial transparency; an image or animation with more colors is dithered to a fixed palette.
+	GIF Format = "gif"
+	// BMP is the Windows bitmap format: every engine reads its common encodings and writes a single
+	// still image.
+	BMP Format = "bmp"
+	// TIFF is read and written by every engine. Output is Deflate-compressed, and input with several
+	// pages needs Plan.Frames(FirstFrame).
 	TIFF Format = "tiff"
 	// AVIF is the AVIF format. The built-in format table lists it as readable and writable, with animation readable but not writable; Engine.Capabilities reports what an engine supports.
 	AVIF Format = "avif"
-	ICO  Format = "ico"
+	// ICO is the Windows icon format: input uses its largest image, the one with the most bits per pixel
+	// among equal sizes, and output holds one PNG image of at most 256 by 256 pixels.
+	ICO Format = "ico"
+	// HEIF needs a libvips runtime with the codec. Output is HEVC at quality 85 unless Plan.HEIFQuality.
 	HEIF Format = "heif"
 	// HEIC is HEIF encoded with HEVC; both names use the canonical HEIF format.
-	HEIC     Format = HEIF
+	HEIC Format = HEIF
+	// JPEG2000 needs a libvips runtime with the codec. Output is lossless unless Plan.JPEG2000Quality.
 	JPEG2000 Format = "jp2"
-	JPEGXL   Format = "jxl"
-	SVG      Format = "svg"
+	// JPEGXL needs a libvips runtime with the codec. Output is lossless unless Plan.JPEGXLQuality, and
+	// animated input cannot keep its animation.
+	JPEGXL Format = "jxl"
+	// SVG is input only and needs a libvips runtime: a self-contained document is rasterized, and the
+	// plan must select a raster output with Plan.Format.
+	SVG Format = "svg"
 )
 
 // Validate rejects unrecognized formats with an invalid fault; it does not check engine

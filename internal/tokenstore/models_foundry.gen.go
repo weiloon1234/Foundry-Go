@@ -14,9 +14,7 @@ import (
 
 // SubjectTable binds the declared fields of Subject.
 type SubjectTable struct {
-	//
 	// Table provides Subject queries and writes. Example: Subjects.Query().Limit(10).
-	//
 	// See [Subject.Key].
 	orm.Table[Subject, string]
 	//
@@ -55,7 +53,6 @@ var _ = foundrySubjectFields(Subject{}) // Struct changed: run foundry generate.
 
 // FamilyTable binds the declared fields of Family.
 type FamilyTable struct {
-	//
 	// Table provides Family queries and writes. Example: Families.Query().Limit(10).
 	//
 	// ID binds the persisted Family.ID column.
@@ -63,8 +60,6 @@ type FamilyTable struct {
 	//
 	// See [Family.ID].
 	orm.Table[Family, model.ID[Family]]
-	//
-	// Table provides Family queries and writes. Example: Families.Query().Limit(10).
 	//
 	// ID binds the persisted Family.ID column.
 	// Example: orm.Eq(Families.ID, id).
@@ -219,7 +214,6 @@ var _ = foundryFamilyFields(Family{}) // Struct changed: run foundry generate.
 
 // EntryTable binds the declared fields of Entry.
 type EntryTable struct {
-	//
 	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
 	//
 	// ID binds the persisted Entry.ID column.
@@ -227,8 +221,6 @@ type EntryTable struct {
 	//
 	// See [Entry.ID].
 	orm.Table[Entry, model.ID[Entry]]
-	//
-	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
 	//
 	// ID binds the persisted Entry.ID column.
 	// Example: orm.Eq(Entries.ID, id).

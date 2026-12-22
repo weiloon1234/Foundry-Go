@@ -14,8 +14,9 @@ import (
 
 // ServerConfig bounds native HTTP connection I/O. Start with DefaultServerConfig
 // and change fields explicitly. All timeouts and the header limit must be
-// positive. MaxBodyBytes is a positive global ceiling, including streamed bodies.
-// I/O deadlines do not terminate arbitrary handler computations.
+// positive. MaxBodyBytes is a positive default ceiling, including streamed
+// bodies; a route's BodyLimit replaces it for that route. I/O deadlines do not
+// terminate arbitrary handler computations.
 type ServerConfig struct {
 	// Address is a TCP host:port. Port zero allocates a port reported by Ready.
 	Address string
@@ -60,9 +61,10 @@ type ServerConfig struct {
 	// for every request; invalid or duplicate parents also start a fresh trace.
 	TrustTraceContext bool
 	// MaintenanceReadPaths permits GET/HEAD on at most 16 exact static paths
-	// while paused or draining. Use URLs derived from protected diagnostics
-	// routes. This bypasses only maintenance admission: normal route auth,
-	// policies, request limits and actual server shutdown still apply.
+	// while paused; a draining server admits nothing. Use URLs derived from
+	// protected diagnostics routes. This bypasses only maintenance admission:
+	// normal route auth, policies, request limits and actual server shutdown
+	// still apply.
 	MaintenanceReadPaths []string `config:",json"`
 	// AccessLog emits one metadata-only completion event to the server logger.
 	AccessLog bool

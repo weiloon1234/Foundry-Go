@@ -4,6 +4,7 @@
 package validation
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -24,26 +25,41 @@ type RuleID string
 type Kind string
 
 const (
-	LeafKind     Kind = "rule"
-	AllKind      Kind = "all"
-	BailKind     Kind = "bail"
-	FieldKind    Kind = "field"
-	CompareKind  Kind = "compare"
+	// LeafKind is a single check, described by Spec, with no children.
+	LeafKind Kind = "rule"
+	// AllKind runs every child in declaration order and collects all their failures.
+	AllKind Kind = "all"
+	// BailKind runs its children in declaration order and stops after the first one that fails.
+	BailKind Kind = "bail"
+	// FieldKind applies its one child to the property named by Field.
+	FieldKind Kind = "field"
+	// CompareKind applies its one child to the pair of properties Field and OtherField; failures use Field's path.
+	CompareKind Kind = "compare"
+	// OptionalKind runs its child only on a supplied value, including a supplied zero.
 	OptionalKind Kind = "optional"
+	// NullableKind runs its child only on a value that is not explicit null.
 	NullableKind Kind = "nullable"
-	EachKind     Kind = "each"
-	WhenKind     Kind = "when"
-	UnlessKind   Kind = "unless"
-	PointerKind  Kind = "pointer"
-	// EachKeyKind and EachValueKind visit map entries in ascending key order.
-	EachKeyKind   Kind = "each_key"
+	// EachKind runs its child on every element of a list and reports at the element's index.
+	EachKind Kind = "each"
+	// WhenKind runs its second child only when its first, the condition, passes; the condition's issues are not reported.
+	WhenKind Kind = "when"
+	// UnlessKind runs its second child only when its first, the condition, rejects; the condition's issues are not reported.
+	UnlessKind Kind = "unless"
+	// PointerKind runs its child on the pointed-to value and skips a nil pointer.
+	PointerKind Kind = "pointer"
+	// EachKeyKind runs its child on every key of a map, in ascending key order.
+	EachKeyKind Kind = "each_key"
+	// EachValueKind runs its child on every value of a map, in ascending key order, and reports at the entry's path.
 	EachValueKind Kind = "each_value"
 )
 
 // Parameter is declaration metadata, never a received field value. Values are
 // bounded, valid JSON and copied at construction and inspection boundaries.
 type Parameter struct {
-	Name  string          `json:"name"`
+	// Name identifies the argument, such as "min"; it is a semantic identifier, unique within one Spec.
+	Name string `json:"name"`
+	// Value is the argument as JSON, stored compacted and at most 16 KiB in that form. It is published in contract
+	// metadata, so never put a secret here.
 	Value json.RawMessage `json:"value"`
 }
 
@@ -52,9 +68,12 @@ type Parameter struct {
 type Spec struct {
 	// ID identifies the rule and becomes the issue code; it must be a semantic identifier, and the foundry. prefix is reserved for built-in rules.
 	ID RuleID `json:"id"`
-	// Message is the public text of the failure; it must not be empty.
-	Message     string              `json:"message"`
-	Parameters  []Parameter         `json:"parameters,omitempty"`
+	// Message is the public text of the failure; it must not be empty. A set Translation is rendered in its place.
+	Message string `json:"message"`
+	// Parameters are the rule's public arguments, published with it in contract metadata; at most 64.
+	Parameters []Parameter `json:"parameters,omitempty"`
+	// Translation is an optional message for failures, rendered from the catalog by Localize and otherwise from its
+	// English fallback. Its text parameters attribute and other receive field labels; WithTranslation sets it.
 	Translation *i18n.MessageRecipe `json:"translation,omitempty"`
 }
 
@@ -68,17 +87,32 @@ type Spec struct {
 // transformed rule is always ServerOnly; a ServerOnly rule need not be
 // transformed (its check is simply not implemented by the browser validator).
 type Description struct {
-	Kind          Kind            `json:"kind"`
-	Field         string          `json:"field,omitempty"`
-	OtherField    string          `json:"other_field,omitempty"`
-	Label         string          `json:"label,omitempty"`
-	OtherLabel    string          `json:"other_label,omitempty"`
-	LabelKey      i18n.MessageKey `json:"label_key,omitempty"`
+	// Kind says how the node is composed, which decides the other fields that are set and what Children mean.
+	Kind Kind `json:"kind"`
+	// Field is the wire name of a FieldKind node's property or a CompareKind node's first operand; else empty.
+	Field string `json:"field,omitempty"`
+	// OtherField is the wire name of a CompareKind node's second operand; empty on other kinds.
+	OtherField string `json:"other_field,omitempty"`
+	// Label is the static display name of Field set with WithLabel; without it or a translated LabelKey,
+	// messages use the wire name.
+	Label string `json:"label,omitempty"`
+	// OtherLabel is the static display name of OtherField set with WithLabel; without it or a translated
+	// OtherLabelKey, messages use the wire name.
+	OtherLabel string `json:"other_label,omitempty"`
+	// LabelKey is the translation key of Field's name set with WithLabelKey; Label or the wire name is the fallback.
+	LabelKey i18n.MessageKey `json:"label_key,omitempty"`
+	// OtherLabelKey is the translation key of OtherField's name; OtherLabel or the wire name is the fallback.
 	OtherLabelKey i18n.MessageKey `json:"other_label_key,omitempty"`
-	Spec          *Spec           `json:"spec,omitempty"`
-	ServerOnly    bool            `json:"server_only,omitempty"`
-	Transformed   bool            `json:"transformed,omitempty"`
-	Children      []Description   `json:"children,omitempty"`
+	// Spec declares the check of a LeafKind node and is nil on every other kind.
+	Spec *Spec `json:"spec,omitempty"`
+	// ServerOnly marks a check a client validator must skip; a composite node also carries it when a descendant does.
+	ServerOnly bool `json:"server_only,omitempty"`
+	// Transformed tells a client to derive no input limits from this node or below. Only LeafKind and EachKind
+	// nodes may set it, always together with ServerOnly.
+	Transformed bool `json:"transformed,omitempty"`
+	// Children are the nested nodes in declaration order: none for LeafKind, at least one for AllKind and BailKind,
+	// the condition then its rules for WhenKind and UnlessKind, and exactly one for every other kind.
+	Children []Description `json:"children,omitempty"`
 }
 
 const maxDeclarationText = 16384
@@ -117,10 +151,16 @@ func copySpec(spec Spec) (Spec, error) {
 			return Spec{}, invalid("invalid or duplicate validation rule parameter")
 		}
 		names[parameter.Name] = true
-		if _, err := jsonwire.Decode(parameter.Value, jsonwire.Limits{Bytes: maxDeclarationText, Depth: jsonwire.MaxDepth, Nodes: maxRuleNodes}); err != nil {
+		// Values are stored and measured in compact form, because a decoded
+		// document keeps the indentation of its source.
+		var compact bytes.Buffer
+		if json.Compact(&compact, parameter.Value) != nil {
 			return Spec{}, invalid("invalid validation rule parameter value")
 		}
-		result.Parameters[i].Value = slices.Clone(parameter.Value)
+		if _, err := jsonwire.Decode(compact.Bytes(), jsonwire.Limits{Bytes: maxDeclarationText, Depth: jsonwire.MaxDepth, Nodes: maxRuleNodes}); err != nil {
+			return Spec{}, invalid("invalid validation rule parameter value")
+		}
+		result.Parameters[i].Value = compact.Bytes()
 	}
 	if spec.Translation != nil {
 		prepared, err := spec.Translation.Prepare()

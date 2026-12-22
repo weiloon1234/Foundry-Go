@@ -13,6 +13,7 @@ import (
 
 // EntryTable binds the declared fields of Entry.
 type EntryTable struct {
+	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
 	// See [Entry.ID].
 	orm.Table[Entry, model.ID[Entry]]
 	// See [Entry.Label].

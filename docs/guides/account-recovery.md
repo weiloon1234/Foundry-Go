@@ -133,7 +133,7 @@ one of `auth.Config.MaxConcurrent` slots; uncooperative work keeps its slot unti
 it exits. Nothing is retried automatically. Register `requests.Close(ctx)` with
 the application's shutdown hooks: it stops accepting requests and waits for
 owned dispatches, canceling the rest when ctx ends. `requests.Wait(ctx)` waits
-for the dispatches admitted so far, for tests and maintenance tools. Delivery
+until no dispatch is running, for tests and maintenance tools. Delivery
 runs after issuance commits and releases its locks. A failed/lost
 publication may leave an undisclosed active link; the next permitted request
 replaces it. An email/outbox adapter must supply durable delivery separately.
@@ -176,11 +176,13 @@ or `emailverification.Model`: it replaces provider eligibility for that flow
 still rejecting disabled ones. False rejects like a stale link.
 
 `passwordreset.WithLockout(reset, throttle, func(m M) LoginKey)` returns a reset
-that clears the login lockout of the reset account after each committed reset,
-using the same login key as `PasswordLogin`: the account ceiling and the
-resetting client's window. Clearing is best effort; it never undoes the committed
-reset, and a lockout backend failure leaves the old windows to expire. Both flows
-also offer `WithObserver` for `auth.EventPasswordReset` and `auth.EventVerified`.
+that clears the login lockout of the reset account after each `Complete` whose
+commit is confirmed (also one that returns an error), using the same login key as
+`PasswordLogin`: the account ceiling and the resetting client's window. Clearing
+is best effort; it never undoes the committed reset, and a lockout backend
+failure leaves the old windows to expire.
+Both flows also offer `WithObserver` for `auth.EventPasswordReset` and
+`auth.EventVerified`, sent under the same condition.
 
 Constructors perform no I/O. Password hashing uses the existing shared bounded
 hasher. Reset validates the link and locks the model before doing expensive
@@ -193,9 +195,11 @@ independent concurrency and timeout limits.
 
 There is one active challenge per application/environment/provider/model/subject
 and purpose. Issuing a replacement invalidates the previous link atomically.
-Reset and verification links do not replace each other. Default lifetimes are
-one hour for reset and 24 hours for verification. Explicit lifetimes must be
-between one millisecond and seven days, at whole-microsecond precision.
+Reset and verification links do not replace each other. `New` takes the link
+lifetime and applies no default; `passwordreset.DefaultLifetime` (one hour) and
+`emailverification.DefaultLifetime` (24 hours) are the suggested values. A
+lifetime must be between one millisecond and seven days, at whole-microsecond
+precision.
 
 Issuance locks a stable challenge-subject row, then locks the application model
 and captures its current binding. Password-reset binding includes the exact
@@ -237,10 +241,13 @@ change and consumption together. A still-live link remains available after rollb
 All model mutations use the ordinary ORM lifecycle and transaction pipeline.
 No writes or callbacks are automatically retried. An uncertain commit returns an
 error and no model or secret; the caller must not blindly replay side effects.
-An after-commit callback failure also returns no model, but its database error
-retains `Outcome() == database.Committed`: the password change and consumption
-already succeeded. A later cancellation preserves that error cause. Ordinary
-in-process after-commit delivery is not durable and cannot undo a committed reset.
+An error from `Complete` that confirms the commit, such as an after-commit
+callback or connection release failure, comes with the changed model. It holds a
+database error with `Outcome() == database.Committed`: the model change and
+consumption already succeeded, so a password reset still clears its lockout and
+each flow still reports its event. A later cancellation preserves that error
+cause. Ordinary in-process after-commit delivery is not durable and cannot undo a
+committed reset.
 
 Callbacks must use the supplied transaction for writes, run synchronously and
 honor its context. Lock order is challenge subject, then application model.
@@ -274,7 +281,8 @@ schemas automatically. Ordinary data operations use ORM declarations;
 only schema control and migration definitions use infrastructure SQL.
 
 `Revoke(ctx, modelReference)` explicitly revokes that purpose's current link.
-`Prune(ctx, limit)` removes at most 128 expired links per operation. Pruning uses
+`Prune(ctx, limit)` removes at most `limit` expired links per operation; a limit
+outside 1 to 128 is refused. Pruning uses
 a declared projection, deterministic subject-lock ordering, and rereads the
 candidate's unique ID after locking so it cannot delete a replacement link.
 Stable subject rows remain after consumption/pruning and need coordinated

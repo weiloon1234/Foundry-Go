@@ -2,9 +2,9 @@ package querycore
 
 import "strings"
 
-// compileUpdateSet visits only declared columns, in model order, before binding
-// any assignment value. Callers supply validated targets; their maps/slices are
-// never reordered. The result slice replaces each envelope's existing SET buffer.
+// compileUpdateSet visits only declared columns, in model order, so assignment
+// values bind in that order. Callers supply validated targets; their maps/slices
+// are never reordered.
 func compileUpdateSet(columns []Column, count int, value func(Column) (string, bool, error)) (string, error) {
 	sets := make([]string, 0, count)
 	for _, column := range columns {

@@ -47,10 +47,15 @@ const (
 
 // Currency describes a country's currency and optional reference metadata.
 type Currency struct {
-	Code       string                 `json:"code"`
-	Name       value.Nullable[string] `json:"name"`
-	Symbol     value.Nullable[string] `json:"symbol"`
-	MinorUnits value.Nullable[int16]  `json:"minor_units"`
+	// Code is the three-letter currency code, for example "EUR"; rows the application writes are not checked for it.
+	Code string `json:"code"`
+	// Name is the currency's English name in the bundled data, or null when none is given.
+	Name value.Nullable[string] `json:"name"`
+	// Symbol is the display sign, for example "$", or null when none is given. Several currencies share a sign.
+	Symbol value.Nullable[string] `json:"symbol"`
+	// MinorUnits is the number of decimal places of the minor unit, for example 2 for cents. The bundled data
+	// holds 0, 2 and 3, and null where it gives none, so null must not be read as zero.
+	MinorUnits value.Nullable[int16] `json:"minor_units"`
 }
 
 // Country uses an explicit ORM declaration with its natural primary key.
@@ -59,10 +64,8 @@ type Currency struct {
 //
 //foundry:model table=foundry_countries var=Countries key=ISO2 identity=false
 type Country struct {
-	// Table provides Country queries and writes. Example: Countries.Query().Limit(10).
-	//
-	// ISO2 binds the persisted Country.ISO2 column.
-	// Example: orm.Eq(Countries.ISO2, iSO2).
+	// ISO2 is the two-letter country code and the primary key, for example "MY". The table refuses anything but
+	// two uppercase ASCII letters; ParseCode normalizes input text. Example: orm.Eq(Countries.ISO2, code).
 	ISO2 Code `foundry:"member=ISO2,key-role=lookup"`
 	// ISO3 binds the persisted Country.ISO3 column.
 	// Example: orm.Set(Countries.ISO3, iSO3).

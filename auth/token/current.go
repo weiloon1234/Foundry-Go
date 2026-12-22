@@ -34,20 +34,51 @@ func (t *Tokens[M, K]) CurrentProof(ctx context.Context) (auth.Proof[M, K], erro
 }
 
 // Logout revokes the family of a presented access token and reports EventLogout
-// when it removed one. With an error, it returns true and reports the event only
-// when the error confirms the commit.
+// when it removed one. The event names the owner of that family, which need not
+// be the caller of this request, and has no Subject when the owner cannot be
+// read, such as for an expired access token. With an error, it returns true and
+// reports the event only when the error confirms the commit.
 func (t *Tokens[M, K]) Logout(ctx context.Context, access secret.String) (bool, error) {
+	owner := t.presented(ctx, access)
 	removed, err := t.Revoke(ctx, access)
 	if removed && t.observer != nil {
-		event := auth.Event{Kind: auth.EventLogout, Guard: t.address.Guard, Provider: t.address.Provider}
-		if info, current := auth.CurrentCredential(ctx, t.guard, t.current); current == nil {
-			if identity, err := info.Subject().Identity(); err == nil {
-				event.Subject = value.Set(identity)
-			}
-		}
-		auth.Notify(ctx, t.observer, event)
+		auth.Notify(ctx, t.observer, auth.Event{Kind: auth.EventLogout, Guard: t.address.Guard, Provider: t.address.Provider, Subject: owner})
 	}
 	return removed, err
+}
+
+// presented reads the owner of the family an access secret names, so an observed
+// logout can report it after the family is gone. It is omitted without an
+// observer and when no live record can be read; revocation never depends on
+// it.
+func (t *Tokens[M, K]) presented(ctx context.Context, access secret.String) value.Optional[model.Identity] {
+	var result value.Optional[model.Identity]
+	if t == nil || t.observer == nil || t.Validate() != nil {
+		return result
+	}
+	hash, err := HashSecret(access)
+	if err != nil {
+		return result
+	}
+	err = t.store.execute(ctx, func(op context.Context) error {
+		found, err := t.lookupAccess(op, hash)
+		if err != nil {
+			return err
+		}
+		record, present := found.Get()
+		if !present || !record.AccessHash.Equal(hash) {
+			return nil
+		}
+		if _, err := t.info(record); err != nil {
+			return err
+		}
+		result = value.Set(record.Subject)
+		return nil
+	})
+	if err != nil {
+		return value.Optional[model.Identity]{}
+	}
+	return result
 }
 
 // LogoutRefresh revokes the family of a presented refresh secret, for a logout

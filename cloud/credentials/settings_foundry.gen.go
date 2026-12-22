@@ -12,14 +12,30 @@ import (
 // SettingsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsConfigKeySet struct {
 	// Mode selects mode. Set accepts Mode.
+	//
+	// Mode is Chain or Static. The empty value is refused; DefaultSettings sets Chain.
+	//
 	Mode config.Key[Settings, Mode]
 	// Profile selects profile. Set accepts string.
+	//
+	// Profile names an AWS shared config profile for Chain; empty uses the standard selection. At
+	// most 128 bytes without control characters; Static refuses it.
+	//
 	Profile config.Key[Settings, string]
 	// AccessKey selects access_key. Set accepts secret.String.
+	//
+	// AccessKey is the access key ID of Static, where it is required; Chain refuses it.
+	//
 	AccessKey config.Key[Settings, secret.String]
 	// SecretKey selects secret_key. Set accepts secret.String.
+	//
+	// SecretKey is the secret access key of Static, where it is required; Chain refuses it.
+	//
 	SecretKey config.Key[Settings, secret.String]
 	// SessionToken selects session_token. Set accepts secret.String.
+	//
+	// SessionToken is the optional token of temporary Static credentials; Chain refuses it.
+	//
 	SessionToken config.Key[Settings, secret.String]
 }
 

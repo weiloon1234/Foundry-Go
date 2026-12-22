@@ -17,7 +17,8 @@ const (
 	MaxBytes = 1 << 20
 	MaxDepth = 64
 	MaxNodes = 10000
-	// Fixed schema-work budgets for unions and plain socket descriptors.
+	// Fixed work budgets for unions, plain socket descriptors and typed snapshots,
+	// where pointers and wrappers take steps but add no node.
 	GraphSteps  = 4 * MaxNodes
 	GraphIssues = 16
 )

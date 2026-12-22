@@ -27,10 +27,10 @@ type JSON[T any] struct {
 }
 
 // DefineJSON is the explicit metadata construction boundary used by generated
-// declarations. It copies and validates the graph, requiring its root identity
-// to match T's qualified Go name. Executable main packages retain the generated
-// source namespace because Go reports their runtime package path as "main".
-// T must be an exported named struct and must
+// declarations. It copies and validates the graph, requiring a non-nullable
+// object root whose identity matches T's qualified Go name. Executable main
+// packages retain the generated source namespace because Go reports their runtime
+// package path as "main". T must be an exported named struct and must
 // not implement model.Identifiable. Registries must Validate before accepting a
 // descriptor. Generator analysis owns field/codec agreement and nested-model
 // rejection; this function does not infer Go fields or execute custom codecs.

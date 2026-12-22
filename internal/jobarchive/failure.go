@@ -18,8 +18,6 @@ import (
 //
 //foundry:model table=foundry_failed_jobs var=Failures key=ID identity=false
 type Failure struct {
-	// Table provides Failure queries and writes. Example: Failures.Query().Limit(10).
-	//
 	// ID binds the persisted Failure.ID column.
 	// Example: orm.Eq(Failures.ID, id).
 	ID model.ID[Failure] `foundry:"member=ID"`

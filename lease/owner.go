@@ -10,9 +10,11 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+// OwnerBytes is the exact length in bytes of an owner token; ParseOwner refuses any other length.
 const OwnerBytes = 32
 
-// Owner is an opaque, random adapter token. It is never exposed by application guards.
+// Owner is an opaque, random adapter token. Guards have no accessor for it; a
+// guard's Proof returns it to adapters.
 type Owner struct{ value secret.String }
 
 // NewOwner creates an owner token using cryptographic randomness.

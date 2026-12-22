@@ -15,15 +15,26 @@ import (
 type BrowserCode string
 
 const (
-	BrowserCodeError              BrowserCode = "Error"
-	BrowserCodeTypeError          BrowserCode = "TypeError"
-	BrowserCodeRangeError         BrowserCode = "RangeError"
-	BrowserCodeReferenceError     BrowserCode = "ReferenceError"
-	BrowserCodeSyntaxError        BrowserCode = "SyntaxError"
-	BrowserCodeURIError           BrowserCode = "URIError"
-	BrowserCodeEvalError          BrowserCode = "EvalError"
+	// BrowserCodeError reports a thrown JavaScript Error. RecordBrowser refuses class names outside this list, so an
+	// application can map its own Error subclasses to it.
+	BrowserCodeError BrowserCode = "Error"
+	// BrowserCodeTypeError reports a JavaScript TypeError: a value was not of the type an operation needs.
+	BrowserCodeTypeError BrowserCode = "TypeError"
+	// BrowserCodeRangeError reports a JavaScript RangeError: a value was outside its allowed range.
+	BrowserCodeRangeError BrowserCode = "RangeError"
+	// BrowserCodeReferenceError reports a JavaScript ReferenceError: code used a name that is not defined.
+	BrowserCodeReferenceError BrowserCode = "ReferenceError"
+	// BrowserCodeSyntaxError reports a JavaScript SyntaxError thrown while running, such as by JSON.parse on bad text.
+	BrowserCodeSyntaxError BrowserCode = "SyntaxError"
+	// BrowserCodeURIError reports a JavaScript URIError, thrown by functions such as decodeURIComponent on bad input.
+	BrowserCodeURIError BrowserCode = "URIError"
+	// BrowserCodeEvalError reports a JavaScript EvalError.
+	BrowserCodeEvalError BrowserCode = "EvalError"
+	// BrowserCodeUnhandledRejection reports a rejected promise that no handler caught, as delivered by the browser's
+	// unhandledrejection event.
 	BrowserCodeUnhandledRejection BrowserCode = "UnhandledRejection"
-	BrowserCodeReactBoundary      BrowserCode = "ReactBoundary"
+	// BrowserCodeReactBoundary reports a rendering error that a React error boundary caught.
+	BrowserCodeReactBoundary BrowserCode = "ReactBoundary"
 )
 
 // BrowserFrame is a location in a portal's deployed JavaScript asset. File must

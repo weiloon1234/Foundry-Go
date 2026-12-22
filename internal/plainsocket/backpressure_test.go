@@ -4,12 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	stdhttp "net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	ws "github.com/coder/websocket"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	h "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/internal/plainsocket"
 	hostkit "github.com/weiloon1234/Foundry-Go/testkit/websocket/plain"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
@@ -230,4 +237,108 @@ func TestBackpressureStillFindsDeadPeersAndStops(t *testing.T) {
 			}
 		})
 	})
+}
+
+// closingHost serves one socket to a client that can finish the close handshake.
+// The returned function shuts the server down.
+func closingHost(t *testing.T, limits plain.Limits, handle func(context.Context, terminalSocket) error) (*ws.Conn, terminalSocket, context.CancelFunc) {
+	t.Helper()
+	desc := heldDescriptor()
+	route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers"))
+	socket := make(chan terminalSocket, 1)
+	reg := h.HandlePlainWebSocket(route, guestAdmission(), limits, desc, desc, HeldDTO{"invalid"}, func(ctx context.Context, _ h.NoQuery, c terminalSocket) error { socket <- c; return handle(ctx, c) })
+	router, err := h.NewRouter(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := h.Prepare(router, h.DefaultServerConfig(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := httplisten.NewPipe()
+	ctx, cancel := context.WithCancel(httplisten.WithListener(t.Context(), listener))
+	transport := &stdhttp.Transport{DialContext: listener.DialContext}
+	t.Cleanup(func() { cancel(); transport.CloseIdleConnections(); <-server.Done() })
+	go func() { _ = server.Run(ctx) }()
+	if _, err := server.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	peer, _, err := ws.Dial(t.Context(), "ws://"+listener.Addr().String()+"/workers", &ws.DialOptions{HTTPClient: &stdhttp.Client{Transport: transport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.CloseNow() })
+	return peer, <-socket, cancel
+}
+
+// A close frame follows the messages sent before it, so Read delivers them,
+// the one being decoded included, although the peer is already gone. An
+// application that then closes the socket ends that input, and so does the
+// server's shutdown.
+func TestPeerCloseKeepsReceivedMessagesReadable(t *testing.T) {
+	const held = "held at close"
+	for _, test := range []struct {
+		name     string
+		close    bool
+		shutdown bool
+		want     []string
+	}{
+		{name: "read to the end", want: []string{held, "tail"}},
+		{name: "application close", close: true, want: []string{held}},
+		{name: "server shutdown", shutdown: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				block := &barrier{make(chan struct{}), make(chan struct{})}
+				decoderBarriers.Store(held, block)
+				defer decoderBarriers.Delete(held)
+				release := sync.OnceFunc(func() { close(block.release) })
+				defer release()
+				limits := plain.DefaultLimits()
+				limits.Backpressure = true
+				type delivered struct {
+					labels []string
+					err    error
+				}
+				result := make(chan delivered, 1)
+				peer, c, shutdown := closingHost(t, limits, func(_ context.Context, c terminalSocket) error {
+					var got delivered
+					for got.err == nil {
+						var in HeldDTO
+						if in, got.err = c.Read(); got.err == nil {
+							got.labels = append(got.labels, in.Label)
+							if test.close {
+								got.err = c.Close(plain.NormalClosure, "")
+							}
+						}
+					}
+					result <- got
+					return nil
+				})
+				for _, label := range []string{held, "tail"} {
+					if err := peer.Write(t.Context(), ws.MessageText, []byte(`{"label":"`+label+`"}`)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				<-block.entered
+				if err := peer.Close(ws.StatusNormalClosure, ""); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if test.shutdown {
+					shutdown()
+					synctest.Wait()
+				}
+				release()
+				got := <-result
+				if !slices.Equal(got.labels, test.want) || !errors.Is(got.err, fault.Closed) {
+					t.Fatal("unexpected input after peer close", got.labels, got.err)
+				}
+				synctest.Wait()
+				if owners, bytes := plainsocket.Ownership(c); owners != 0 || bytes != 0 {
+					t.Fatal("received input leaked ownership", owners, bytes)
+				}
+			})
+		})
+	}
 }

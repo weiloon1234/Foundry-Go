@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -81,5 +82,53 @@ func offlineEnvironment(environment []string) []string {
 		}
 		result = append(result, entry)
 	}
-	return append(result, "GOTOOLCHAIN=local", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOFLAGS=-mod=readonly", "GOENV=off", "GOPRIVATE=", "GONOPROXY=none", "GONOSUMDB=none", "GOVCS=*:off")
+	result = append(result, "GOTOOLCHAIN=local", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOFLAGS=-mod=readonly", "GOENV=off", "GOPRIVATE=", "GONOPROXY=none", "GONOSUMDB=none", "GOVCS=*:off")
+	return append(result, savedModuleLocations(environment)...)
+}
+
+// savedModuleLocations returns the GOMODCACHE and GOPATH the user saved with
+// `go env -w` and the environment does not set itself. GOENV=off hides the file
+// holding them, and an offline probe must read the module cache of the
+// application's own go command. The file is found and read as the go command
+// does: KEY=value lines, the last one winning.
+func savedModuleLocations(environment []string) []string {
+	set := make(map[string]string, len(environment))
+	for _, entry := range environment {
+		name, value, _ := strings.Cut(entry, "=")
+		set[name] = value
+	}
+	path := set["GOENV"]
+	if path == "off" {
+		return nil
+	}
+	if path == "" {
+		directory, err := os.UserConfigDir()
+		if err != nil {
+			return nil
+		}
+		path = filepath.Join(directory, "go", "env")
+	}
+	// No readable file means nothing is saved, as for the go command.
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxOutputBytes))
+	if err != nil {
+		return nil
+	}
+	saved := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if name, value, ok := strings.Cut(line, "="); ok {
+			saved[name] = value
+		}
+	}
+	var result []string
+	for _, name := range []string{"GOMODCACHE", "GOPATH"} {
+		if set[name] == "" && saved[name] != "" {
+			result = append(result, name+"="+saved[name])
+		}
+	}
+	return result
 }

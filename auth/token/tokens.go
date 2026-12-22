@@ -113,15 +113,7 @@ func (t *Tokens[M, K]) verify(ctx context.Context, raw secret.String) (value.Opt
 	}
 	var result value.Optional[auth.Proof[M, K]]
 	err = t.store.execute(ctx, func(op context.Context) error {
-		var found value.Optional[Record]
-		var err error
-		// A refreshed family's previous access token stays valid for the grace
-		// period, so requests already in flight with it do not fail.
-		if backend, ok := t.store.backend.(GraceBackend); ok && t.store.config.AccessGrace > 0 {
-			found, err = backend.LookupWithin(op, t.address, hash, t.store.config.AccessGrace)
-		} else {
-			found, err = t.store.backend.Lookup(op, t.address, hash, false)
-		}
+		found, err := t.lookupAccess(op, hash)
 		if err != nil {
 			return err
 		}
@@ -154,6 +146,16 @@ func (t *Tokens[M, K]) verify(ctx context.Context, raw secret.String) (value.Opt
 		return value.Optional[auth.Proof[M, K]]{}, err
 	}
 	return result, nil
+}
+
+// lookupAccess reads the record an access digest authenticates. A refreshed
+// family's previous access token stays valid for the grace period, so requests
+// already in flight with it do not fail.
+func (t *Tokens[M, K]) lookupAccess(ctx context.Context, hash Digest) (value.Optional[Record], error) {
+	if backend, ok := t.store.backend.(GraceBackend); ok && t.store.config.AccessGrace > 0 {
+		return backend.LookupWithin(ctx, t.address, hash, t.store.config.AccessGrace)
+	}
+	return t.store.backend.Lookup(ctx, t.address, hash, false)
 }
 
 // Issue persists a trusted verified proof. It does not verify a password or a

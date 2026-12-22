@@ -347,3 +347,48 @@ func TestBrowserSessionMiddlewareCompositionAndConfig(t *testing.T) {
 		}
 	}
 }
+
+// A browser logout reports EventLogout to the binding's observer and names the
+// owner of the revoked session, also on a public route with no authentication.
+func TestBrowserSessionLogoutIsObserved(t *testing.T) {
+	s := browserPrepare(t)
+	proof := browserProof(t)
+	var events []auth.Event
+	observed, err := s.sessions.WithObserver(func(_ context.Context, event auth.Event) { events = append(events, event) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := auth.NewRegistry(auth.DefaultConfig(), observed.Guard().Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := foundryhttp.DefaultBrowserSessionConfig()
+	browser.Clock = s.clock
+	web, err := foundryhttp.NewBrowserSessions(registry, observed, browser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := foundryhttp.ConfigureEndpoint(browserEndpoint("/login", foundryhttp.POST, foundryhttp.Public), foundryhttp.Use(web.Middleware())).Handle(func(ctx context.Context, _ authInput) (foundryhttp.NoContent, error) {
+		_, err := web.Login(ctx, proof, session.IssueOptions{})
+		return foundryhttp.NoContent{}, err
+	})
+	logout := foundryhttp.ConfigureEndpoint(browserEndpoint("/logout", foundryhttp.POST, foundryhttp.Public), foundryhttp.Use(web.Middleware())).Handle(func(ctx context.Context, _ authInput) (foundryhttp.NoContent, error) {
+		return foundryhttp.NoContent{}, web.Logout(ctx)
+	})
+	router, err := foundryhttp.NewRouter(login, logout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := issuedCookie(t, browserServe(router, "POST", "/login", nil))
+	issuedCookie(t, browserServe(router, "POST", "/logout", cookie))
+	identity, err := authAccount{ID: 7}.FoundryIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].Kind != auth.EventLogin || events[1].Kind != auth.EventLogout {
+		t.Fatal("browser logout was not observed", len(events))
+	}
+	if subject, present := events[1].Subject.Get(); !present || subject != identity {
+		t.Fatal("logout event did not name the session owner", present)
+	}
+}

@@ -17,17 +17,39 @@ import (
 // each sweep removes up to PruneBatch expired outcomes per statement. Zero
 // disables automatic pruning; explicit Prune remains available.
 type Config struct {
-	Schema               string
-	MaxActive            int
+	// Schema is the PostgreSQL schema that holds the migrated foundry_idempotency table. It must be a plain SQL
+	// identifier; DefaultConfig uses public and an empty value is refused.
+	Schema string
+	// MaxActive is how many Run and Prune calls this store instance admits at once, 1 to 1024 (default 32). A call
+	// beyond it queues for at most five seconds; Run then returns a retryable Unavailable.
+	MaxActive int
+	// MaxRetainedPerCaller is one scope's quota of unexpired outcomes, 1 to 100000 (default 1000). At the quota a
+	// key without a stored outcome returns Capacity and its handler does not run.
 	MaxRetainedPerCaller int
-	MaxKeyBytes          int
-	MaxInputBytes        int
-	MaxResultBytes       int
-	Timeout              time.Duration
-	DuplicateWait        time.Duration
-	Retention            time.Duration
-	PruneInterval        time.Duration
-	PruneBatch           int
+	// MaxKeyBytes is the longest key this store accepts, from MinKeyBytes to the constant MaxKeyBytes (its default).
+	// A longer key returns BadKey. The keys http.VerifyWebhook sets are 64 bytes.
+	MaxKeyBytes int
+	// MaxInputBytes bounds the encoded input of one submission, 1 byte to 1 MiB (default 256 KiB); larger input fails
+	// before anything is claimed. An HTTP endpoint also lowers its body limit to it.
+	MaxInputBytes int
+	// MaxResultBytes bounds the encoded result, 1 byte to 1 MiB (default 256 KiB); over HTTP it covers the stored
+	// envelope with a base64 body. A larger result rolls the operation back.
+	MaxResultBytes int
+	// Timeout is the deadline of one admitted operation and its PostgreSQL statement timeout, 1ms to 5 minutes
+	// (default 15s).
+	Timeout time.Duration
+	// DuplicateWait is how long a submission waits for an uncommitted one with the same key before InProgress, 1ms to
+	// Timeout (default 1s). HTTP endpoints also send it as Retry-After.
+	DuplicateWait time.Duration
+	// Retention is how long after completion an outcome expires, 1 hour to 365 days (default 7 days). An expired
+	// outcome still replays until it is pruned.
+	Retention time.Duration
+	// PruneInterval is the time between automatic pruning sweeps, 1s to 24 hours (default 10 minutes); zero disables
+	// automatic pruning.
+	PruneInterval time.Duration
+	// PruneBatch is how many expired outcomes one sweep statement deletes, 1 to MaxPrune (default 500). Zero is
+	// accepted only when PruneInterval is zero.
+	PruneBatch int
 }
 
 // DefaultConfig returns default PostgreSQL schema, resource, retention and pruning

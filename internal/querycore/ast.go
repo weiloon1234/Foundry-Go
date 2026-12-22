@@ -9,7 +9,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 )
 
-type FieldRef struct{ Table, Column string }
+type FieldRef struct {
+	// Table names the source of the column: a table, optionally schema-qualified, or a source alias.
+	Table string
+	// Column is the unquoted SQL column name; it must be a valid identifier.
+	Column string
+}
 
 func (f FieldRef) Validate(table string) error {
 	if !sqlname.Table(f.Table) || !sqlname.Valid(f.Column) {
@@ -47,7 +52,7 @@ const (
 	TrigramMatch
 )
 
-// escapedPattern reports operators whose literal text the compiler escapes.
+// EscapedPattern reports operators whose literal text the compiler escapes.
 func EscapedPattern(op Operator) bool {
 	switch op {
 	case Contains, InsensitiveContains, StartsWith, EndsWith, InsensitiveStartsWith, InsensitiveEndsWith:
@@ -58,7 +63,7 @@ func EscapedPattern(op Operator) bool {
 
 type Expression interface{ ExpressionNode() }
 
-// rowComparison is a lexicographic row-value comparison such as
+// RowComparison is a lexicographic row-value comparison such as
 // (a, id) > ($1, $2). Keyset traversal uses it only for NOT NULL keys sorted
 // in one direction, where it matches the expanded predicate and lets
 // PostgreSQL use one composite index range.
@@ -80,8 +85,9 @@ type Comparison struct {
 	// Text is supplied by text-capable builders, never inferred from a string codec.
 	Text     bool
 	Operator Operator
-	// Kind is the operand codec's scalar representation. Membership tests over
-	// supported scalar kinds bind one array parameter instead of one per value.
+	// Kind is the operand codec's scalar representation. A column's membership
+	// test over a supported scalar kind binds one array parameter instead of one
+	// per value.
 	Kind codec.ParameterType
 }
 
@@ -94,7 +100,7 @@ func CodecComparison(node Comparison, bind func(any) (driver.Value, error)) Comp
 	return node
 }
 
-// binaryComparison compares SQL operands without treating either as a literal binding.
+// BinaryComparison compares SQL operands without treating either as a literal binding.
 type BinaryComparison struct {
 	Text        bool
 	Left, Right ValueExpression
@@ -114,16 +120,20 @@ type Negation struct{ Child Expression }
 
 func (Negation) ExpressionNode() {}
 
-type ComputedOrder struct{ Expression ValueExpression }
+type ComputedOrder struct {
+	// Expression is the calculated value that takes a column's place in ORDER BY. Model cursor reads refuse it.
+	Expression ValueExpression
+}
 
 // These limits bound SQL compilation work and PostgreSQL's parameter protocol.
 const (
 	MaxExpressionDepth = 128
 	MaxExpressionNodes = 10000
 	MaxParameters      = 65535
-	// MaxMembershipValues bounds one In/NotIn list. Supported scalar codecs bind
-	// the whole list as one array parameter, so it is not limited by
-	// MaxParameters; other codecs still bind one parameter per value.
+	// MaxMembershipValues bounds one In/NotIn list. A column with a supported
+	// scalar codec binds the whole list as one array parameter, so it is not
+	// limited by MaxParameters; other codecs and computed operands bind one
+	// parameter per value.
 	MaxMembershipValues = 1 << 20
 	// MaxScalarSQLBytes bounds expanded scalar SQL during one compilation.
 	// Encoded parameter contents are separate from this SQL-text work budget.

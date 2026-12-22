@@ -27,8 +27,7 @@ article slots use `ArticleSlots.From(runtime)` and
 `Articles.Query().With(bound.All()...)`. Register `ORMExtensionDeclaration()`
 for ORM article writes. Its upload handler uses `attachments.AddFilesTo`; explicit
 batch-load and storage assertions use the typed package functions `FieldOf`,
-`KeyOf`, `OneCollection` and `ManyCollection`. These packages register only their
-ORM observer families.
+`KeyOf`, `OneCollection` and `ManyCollection`.
 
 The current `//foundry:model` directive owns typed model tables; row projections remain handwritten.
 The trigram tables compute schema-qualified names at runtime, so their
@@ -191,7 +190,7 @@ The [tenant models](tenantqueries/models.go) and their [PostgreSQL acceptance](t
 
 The [pivot-hook models](pivothooks/models.go) and their [PostgreSQL acceptance](pivothooks/pivot_hooks_postgres_test.go) run `Sync`, `SyncWithoutDetaching`, `Toggle`, `AttachMany`, `DetachMany`, `DetachAll` and `UpdatePivot` through a pivot with local hooks and a registered provider observer: each changed link runs its lifecycle exactly once with its before/after state, unchanged links run none, returned changes match the stored links, and a hook failure at any step rolls back the whole operation without after-commit work. Its [`CreateOrFirst` acceptance](pivothooks/create_or_first_postgres_test.go) resolves only the model insert's own unique conflict, returning hook, hook-write and trigger violations.
 
-The [office models](officequeries/models.go) and their [PostgreSQL acceptance](officequeries/office_postgres_test.go) cover `HasManyThrough`/`HasOneThrough` loading, intermediate soft deletion and `orm.Has`, `LatestOfMany`/`OfMany` choices with filters (including `HasOneThrough(...).OfMany` per parent), polymorphic relationships, and `RelatedValue` ordering, filtering and `WithValue` pairs. Its [desk acceptance](officequeries/desk_scope_postgres_test.go) covers a global scope declared with a relation-existence predicate.
+The [office models](officequeries/models.go) and their [PostgreSQL acceptance](officequeries/office_postgres_test.go) cover `HasManyThroughOf`/`HasOneThroughOf` loading, intermediate soft deletion and `orm.Has`, `LatestOfMany`/`OfMany` choices with filters (including `HasOneThroughOf(...).OfMany` per parent), polymorphic relationships, and `RelatedValue` ordering, filtering and `WithValue` pairs. Its [desk acceptance](officequeries/desk_scope_postgres_test.go) covers a global scope declared with a relation-existence predicate.
 
 The [relation-write models](linkqueries/models.go) and their [lifecycle](linkqueries/lifecycle_postgres_test.go), [key](linkqueries/keys_postgres_test.go) and [concurrency](linkqueries/concurrency_postgres_test.go) acceptance tests cover derived pivot keys, ordinary hooks/mutators/timestamps, bounded atomic soft/force deletion, stale/nullable/natural keys, endpoint locking, unique conflicts and rollback. See the [relation-write guide](../../../docs/guides/model-relation-writes.md) for the public contracts.
 
@@ -219,8 +218,9 @@ test uses an isolated schema with
 [passing-test cleanup](../../../docs/guides/contributing.md#postgresql-acceptance).
 Five additional compiler cases reject wrong
 models, references, session IDs, metadata and secret types; three gopls probes
-inspect session methods in this consumer workspace. Browser login and CSRF are
-not implemented by this fixture.
+inspect session methods in this consumer workspace. Cookie login with CSRF
+protection is in [browser.go](authenticating/browser.go); it takes a proof from a
+trusted login flow and does not check passwords.
 
 
 Recovery models persist a typed email revision. The `recovering` model's
@@ -326,9 +326,10 @@ extension-matching functions. The `testdata/legacy-model.json` snapshots in `mul
 The root model read, write, pagination, codec, changes and observer examples
 use `models.Users`, `models.WriteRecords` and the other generated model tables.
 The package graph checks typed fields and assignments imported from `catalog`;
-`TestModulePinnedFoundryTool` still exercises retained config generation through
-the module-selected CLI. The editor gate resolves the typed declarations,
-while DTO, enum and config probes still resolve their generated contracts.
+`TestModulePinnedFoundryTool` runs `doctor`, a generation check of
+`productionprofile` and the deploy help through the module-selected CLI. The editor
+gate resolves the typed declarations, while DTO, enum and config probes resolve
+their generated contracts.
 
 The nested-binding fixture declares `TeamRecords`, `ProjectRecords` and
 `TaskRecords`. `TeamLinks.Projects`, `ProjectLinks.Team` and
@@ -347,9 +348,9 @@ optional form-adapter tests in `clientcontracts`.
 
 `reporting.NumericLevelRoutes` exercises `datatable.Routes` with distinct HTTP
 operator and table authority types. The reporting client cohort covers framework
-export request, download query and ticket DTOs. Compiler negatives reject the
-wrong authority result, access-option actor and TokenTickets model; Go-way mirrors
-retain all three checks.
+export request, download query and ticket DTOs. Compiler negatives in the `goway`
+fixture reject a wrong authority result, access-option actor and `TokenTickets`
+model; this module repeats the `TokenTickets` case.
 
 The reporting ticket examples use `http.TicketAuthenticated`, `TicketEndpoint.URL`
 and `datatable.TokenTickets`. Downloads declare ticket authentication in the manifest and retain the

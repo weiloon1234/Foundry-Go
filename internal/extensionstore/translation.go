@@ -10,8 +10,6 @@ import (
 
 //foundry:model table=foundry_model_translations var=Translations key=Key identity=false
 type Translation struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Translations.Query()).
-	//
 	// KeyColumn binds Translation.Key.
 	// Example: orm.Set(Translations.KeyColumn, key).
 	Key string `foundry:"member=KeyColumn"`

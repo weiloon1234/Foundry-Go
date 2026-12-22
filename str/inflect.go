@@ -9,20 +9,20 @@ import (
 // irregularPlurals pairs singular and plural English nouns that regular
 // suffix rules would inflect incorrectly.
 var irregularPlurals = [...][2]string{
-	{"alias", "aliases"}, {"alumnus", "alumni"}, {"analysis", "analyses"}, {"appendix", "appendices"},
-	{"atlas", "atlases"}, {"axis", "axes"}, {"bacterium", "bacteria"}, {"basis", "bases"},
-	{"bus", "buses"}, {"cactus", "cacti"}, {"calf", "calves"}, {"campus", "campuses"},
+	{"alias", "aliases"}, {"alumnus", "alumni"}, {"analysis", "analyses"}, {"api", "apis"}, {"appendix", "appendices"},
+	{"atlas", "atlases"}, {"axis", "axes"}, {"bacterium", "bacteria"}, {"basis", "bases"}, {"brownie", "brownies"},
+	{"bus", "buses"}, {"cache", "caches"}, {"cactus", "cacti"}, {"calf", "calves"}, {"calorie", "calories"}, {"campus", "campuses"},
 	{"canvas", "canvases"}, {"child", "children"}, {"cookie", "cookies"}, {"crisis", "crises"},
 	{"criterion", "criteria"}, {"curriculum", "curricula"}, {"diagnosis", "diagnoses"}, {"die", "dice"},
-	{"echo", "echoes"}, {"elf", "elves"}, {"focus", "foci"}, {"foot", "feet"},
+	{"echo", "echoes"}, {"elf", "elves"}, {"emoji", "emojis"}, {"focus", "foci"}, {"foot", "feet"},
 	{"fungus", "fungi"}, {"gas", "gases"}, {"genus", "genera"}, {"goose", "geese"},
-	{"half", "halves"}, {"hero", "heroes"}, {"index", "indices"}, {"knife", "knives"},
+	{"half", "halves"}, {"headache", "headaches"}, {"hero", "heroes"}, {"hoodie", "hoodies"}, {"index", "indices"}, {"knife", "knives"},
 	{"leaf", "leaves"}, {"lens", "lenses"}, {"life", "lives"}, {"loaf", "loaves"},
-	{"man", "men"}, {"matrix", "matrices"}, {"medium", "media"}, {"mouse", "mice"},
-	{"movie", "movies"}, {"nucleus", "nuclei"}, {"octopus", "octopuses"}, {"ox", "oxen"},
+	{"man", "men"}, {"matrix", "matrices"}, {"medium", "media"}, {"menu", "menus"}, {"mouse", "mice"},
+	{"movie", "movies"}, {"niche", "niches"}, {"nucleus", "nuclei"}, {"octopus", "octopuses"}, {"ox", "oxen"},
 	{"person", "people"}, {"phenomenon", "phenomena"}, {"potato", "potatoes"}, {"quiz", "quizzes"},
-	{"radius", "radii"}, {"self", "selves"}, {"shelf", "shelves"}, {"status", "statuses"},
-	{"stimulus", "stimuli"}, {"syllabus", "syllabi"}, {"thesis", "theses"}, {"thief", "thieves"},
+	{"radius", "radii"}, {"self", "selves"}, {"selfie", "selfies"}, {"shelf", "shelves"}, {"ski", "skis"}, {"status", "statuses"},
+	{"stimulus", "stimuli"}, {"submenu", "submenus"}, {"syllabus", "syllabi"}, {"taxi", "taxis"}, {"thesis", "theses"}, {"thief", "thieves"},
 	{"tomato", "tomatoes"}, {"tooth", "teeth"}, {"torpedo", "torpedoes"}, {"vertex", "vertices"},
 	{"veto", "vetoes"}, {"virus", "viruses"}, {"wife", "wives"}, {"wolf", "wolves"},
 	{"woman", "women"}, {"zombie", "zombies"},
@@ -39,7 +39,8 @@ var uncountable = [...]string{
 // Plural returns the English plural of the last word of text, preserving the
 // rest of text and the word's capitalization: "blog post" becomes "blog posts"
 // and "Person" becomes "People". Words already in an irregular plural form,
-// uncountable nouns and words ending in a single "s" are returned unchanged.
+// uncountable nouns and other words ending in a single "s" are returned
+// unchanged.
 func Plural(text string) string {
 	prefix, word := lastWord(text)
 	lower := strings.ToLower(word)
@@ -77,6 +78,10 @@ func Singular(text string) string {
 	for _, pair := range irregularPlurals {
 		switch lower {
 		case pair[1]:
+			// "APIs": capitals with a lowercase plural ending stay capitals.
+			if stem, found := strings.CutSuffix(word, "s"); found && allCapitals(stem) && strings.EqualFold(stem, pair[0]) {
+				return prefix + stem
+			}
 			return prefix + wordCase(word, pair[0])
 		case pair[0]:
 			return text

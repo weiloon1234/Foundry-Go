@@ -51,7 +51,7 @@ type Descriptors struct {
 	Cover attachments.OneHandle[Article, int64]
 	// Gallery retains multi-file capability. Example: ArticleExtensions.Gallery.From(manager).
 	Gallery attachments.ManyHandle[Article, int64]
-	// SEO retains string input. Example: ArticleExtensions.SEO.Save(ctx,article,"canonical").
+	// SEO retains string input. Example: ArticleExtensions.From(runtime).SEO.Save(ctx,article,"canonical").
 	SEO metadata.ValueHandle[Article, int64, string]
 }
 

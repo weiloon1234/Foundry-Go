@@ -35,9 +35,9 @@ var skipped = [...]OutboundBodyOmission{
 var redactedStates = [...]OutboundBodyState{capturedisclosure.JSON: BodyJSON, capturedisclosure.Form: BodyForm, capturedisclosure.Multipart: BodyMultipart}
 
 // redact turns one attempt snapshot into the stored row without I/O, through
-// the shared disclosure owner. Credential header, query and body field names
-// are masked in every mode; input redaction cannot represent safely is
-// omitted with a reason, never stored raw.
+// the shared disclosure owner. Credential header and query names are masked in
+// every mode, body field names in redacted mode; input redaction cannot
+// represent safely is omitted with a reason, never stored raw.
 func redact(e httpcapture.Exchange, dropped uint64, p capturedisclosure.Policy) (store.Capture, error) {
 	started, err := temporal.NewDateTime(e.StartedAt)
 	if err != nil {

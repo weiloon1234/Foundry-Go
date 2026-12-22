@@ -62,7 +62,8 @@ type Snapshot struct {
 const closingBit = uint64(1) << 62
 
 // metricShards spreads series lookup across independent locks. A series is
-// created once under its shard lock; later observations only use atomics.
+// created once under its shard lock; later observations take the read lock and
+// update it with atomics.
 const metricShards = 16
 
 type metricShard struct {

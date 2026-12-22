@@ -310,6 +310,53 @@ func TestStopDrainsAcceptedFramesBeforeGoingAway(t *testing.T) {
 	}
 }
 
+func TestFramesSentDuringADrainDoNotAbortIt(t *testing.T) {
+	// The queued output is far larger than the socket buffers of a peer that is
+	// not reading, so the drain is still writing when the peer's frames arrive.
+	const events = 1000
+	channel := publicChannel()
+	out := ws.DefineOutgoing(channel, "updated", echoContract())
+	config := ws.DefaultConfig()
+	config.OutboundQueue = events + 8
+	config.MaxQueuedBytes = 32 << 20
+	config.DrainTimeout = 10 * time.Second
+	f := serve(t, registry(t, ws.Register(channel, out.Registration())), nil, config)
+	peer := f.dial(t, nil)
+	subscribe(t, peer, "join", channel.ID(), room("1"))
+	text := strings.Repeat("x", 16000)
+	want := make([]ws.MessageID, events)
+	for i := range want {
+		id, err := ws.Publish(t.Context(), f.hub, channel, int64(1), out, Echo{text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[i] = id
+	}
+	stopped := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		stopped <- f.hub.Stop(ctx)
+	}()
+	waitFor(t, func() bool { return f.hub.Snapshot().Stopping })
+	for range 20 {
+		send(t, peer, ws.Request{Action: ws.Unsubscribe, ID: "late", Channel: channel.ID(), Room: room("1")})
+	}
+	for _, id := range want {
+		if receive(t, peer, ws.EventResponse).MessageID != id {
+			t.Fatal("shutdown lost queued frame")
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := peer.Receive(ctx); transport.CloseStatus(err) != transport.StatusGoingAway {
+		t.Fatal("shutdown omitted going-away close", err)
+	}
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLocalIPCapacityIsReleasedAfterDisconnect(t *testing.T) {
 	config := ws.DefaultConfig()
 	config.MaxConnectionsPerIP = 1

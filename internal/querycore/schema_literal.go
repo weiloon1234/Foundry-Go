@@ -12,9 +12,11 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// Only a conflict target compiler enables this path. Values have already passed
-// their declared codec; this final boundary owns PostgreSQL literal escaping and
-// output bounds, independent of standard_conforming_strings.
+// SchemaLiteral renders a constant inline. A conflict target compiler uses it for
+// every value; other statements use it only for Literal parameter nodes (declared
+// JSON property names). Values have already passed their declared codec; this
+// final boundary owns PostgreSQL literal escaping and output bounds, independent
+// of standard_conforming_strings.
 func (c *Compiler) SchemaLiteral(value any) (string, error) {
 	remaining := MaxScalarSQLBytes - c.ScalarSQLBytes
 	var text string

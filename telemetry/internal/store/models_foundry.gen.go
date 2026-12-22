@@ -10,6 +10,7 @@ import (
 
 // ControlTable binds the declared fields of Control.
 type ControlTable struct {
+	// Table provides Control queries and writes. Example: Controls.Query().Limit(10).
 	// See [Control.Key].
 	orm.Table[Control, string]
 }

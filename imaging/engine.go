@@ -119,9 +119,9 @@ func (Result) MarshalJSON() ([]byte, error) {
 	return nil, invalid("image result requires explicit byte export")
 }
 
-// Process reads at most the remaining InputBytes+1 after accounting for layers,
-// checks the complete plan before decoding pixels, and publishes no output on
-// failure. It does not close source.
+// Process reads at most the remaining InputBytes+1 after accounting for the
+// plan's layers, fonts, text and paths, checks the complete plan before decoding
+// pixels, and publishes no output on failure. It does not close source.
 func (e *Engine) Process(ctx context.Context, source io.Reader, plan Plan) (Result, error) {
 	if err := e.Validate(); err != nil {
 		return Result{}, err
@@ -159,7 +159,8 @@ func (e *Engine) Process(ctx context.Context, source io.Reader, plan Plan) (Resu
 }
 
 // ProcessBytes runs the same bounded pipeline directly on data without copying
-// it. data must not change during the call.
+// it first (a native decode takes its own copy). data must not change during the
+// call.
 func (e *Engine) ProcessBytes(ctx context.Context, data []byte, plan Plan) (Result, error) {
 	if err := e.Validate(); err != nil {
 		return Result{}, err
@@ -205,8 +206,10 @@ func (e *Engine) process(ctx context.Context, data []byte, p Plan) (Result, erro
 		return e.processAnimation(ctx, data, info, p, format)
 	}
 	if p.nativePixels(info) {
-		if info.Animated && (p.srgb || p.metadata != StripMetadata) {
-			return Result{}, invalid("ICC conversion and metadata preservation require a still image")
+		// libvips loads the primary item of an AVIF sequence, which need not be
+		// its first frame.
+		if info.avif != nil && info.avif.track != nil {
+			return Result{}, invalid("ICC conversion and metadata preservation do not support AVIF sequences")
 		}
 		if (info.Format == HEIF || info.Format == AVIF) && p.orientation == IgnoreOrientation {
 			return Result{}, invalid("libvips cannot ignore HEIF container orientation")
@@ -278,10 +281,14 @@ func (e *Engine) transformAndEncode(ctx context.Context, img image.Image, p Plan
 	output := boundedOutput{maximum: l.OutputBytes, ctx: ctx}
 	if p.nativeOutput(format) {
 		if source != nil {
-			err = source.encode(ctx, &output, img, p, format, l)
+			err = source.encode(ctx, &output, img, p, format)
 		} else {
-			err = encodeNative(ctx, &output, img, p, format, l)
+			err = encodeNative(ctx, &output, img, p, format)
 		}
+	} else if format == GIF {
+		// A still GIF is one frame of the sequence encoder, which keeps binary
+		// transparency. gif.Encode gives a true-color image an opaque palette.
+		err = encodeGIFSequence(ctx, &output, imageSequence{frames: []image.Image{img}, delays: []frameDelay{{0, 100}}})
 	} else {
 		err = p.encode(&output, img, format, l.OutputBytes)
 	}

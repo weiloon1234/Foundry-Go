@@ -12,9 +12,19 @@ import (
 )
 
 const (
-	MaxMessages     = 10000
-	MaxParameters   = 64
-	MaxTextBytes    = 64 << 10
+	// MaxMessages is the most message declarations, and the most templates of one
+	// locale, that a catalog accepts; more fail construction with fault.Invalid.
+	MaxMessages = 10000
+	// MaxParameters is the most parameters one message can declare; a longer
+	// declaration is refused with fault.Invalid.
+	MaxParameters = 64
+	// MaxTextBytes is the most bytes, 64 KiB, of one template text, text argument
+	// or rendered message. A PreparedMessage also holds all its arguments
+	// together, and all its fallback forms together, to it.
+	MaxTextBytes = 64 << 10
+	// MaxCatalogBytes is the most bytes, 16 MiB, of catalog files that one Load
+	// or ReadTemplates reads, and of keys, declarations and template text that one
+	// catalog holds over all locales. More is refused with fault.Invalid.
 	MaxCatalogBytes = 16 << 20
 )
 
@@ -22,14 +32,24 @@ const (
 type ParameterKind string
 
 const (
-	TextParameter    ParameterKind = "text"
-	NumberParameter  ParameterKind = "number"
+	// TextParameter declares a plain text argument, made with Text and
+	// substituted as given, without escaping.
+	TextParameter ParameterKind = "text"
+	// NumberParameter declares an exact decimal argument, made with Number and
+	// written in decimal.Decimal's canonical form. Plural must name one.
+	NumberParameter ParameterKind = "number"
+	// BooleanParameter declares an argument made with Boolean, substituted as
+	// true or false.
 	BooleanParameter ParameterKind = "boolean"
 )
 
 // Parameter describes a declared argument, never a received argument value.
 type Parameter struct {
-	Name string        `json:"name"`
+	// Name is written {{name}} in templates and keys the argument. It takes ASCII
+	// letters, digits and underscores, no leading digit, at most 128 bytes.
+	Name string `json:"name"`
+	// Kind is the value kind every argument for this parameter must have; a value
+	// other than the declared ParameterKind constants is refused.
 	Kind ParameterKind `json:"kind"`
 }
 
@@ -37,8 +57,13 @@ type Parameter struct {
 type PluralKind string
 
 const (
+	// Cardinal selects plural forms by the CLDR rules for counts (1 item, 2
+	// items). message.Options uses it when Kind is empty; a MessageDefinition
+	// with Plural set must state its kind.
 	Cardinal PluralKind = "cardinal"
-	Ordinal  PluralKind = "ordinal"
+	// Ordinal selects plural forms by the CLDR rules for positions (1st, 2nd,
+	// 3rd).
+	Ordinal PluralKind = "ordinal"
 )
 
 // MessageDefinition is the explicit dynamic declaration boundary. Generated
@@ -46,10 +71,17 @@ const (
 // numeric parameter; Kind is empty unless Plural is set.
 type MessageDefinition struct {
 	// Key identifies the message and must be a semantic identifier.
-	Key        MessageKey  `json:"key"`
+	Key MessageKey `json:"key"`
+	// Parameters declares every argument under a unique name, at most
+	// MaxParameters. Formatting requires all of them and no others, and templates
+	// may use only these placeholders.
 	Parameters []Parameter `json:"parameters,omitempty"`
-	Plural     string      `json:"plural,omitempty"`
-	Kind       PluralKind  `json:"plural_kind,omitempty"`
+	// Plural is the name of the number parameter that selects the plural form;
+	// empty means the message has a single text.
+	Plural string `json:"plural,omitempty"`
+	// Kind picks cardinal or ordinal rules for Plural. Validate refuses Plural
+	// without a Kind.
+	Kind PluralKind `json:"plural_kind,omitempty"`
 }
 
 // Validate checks the message definition and returns a keyed definition error on failure.

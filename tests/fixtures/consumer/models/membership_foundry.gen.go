@@ -13,6 +13,7 @@ import (
 
 // GroupTable binds the declared fields of Group.
 type GroupTable struct {
+	// Table provides Group queries and writes. Example: Groups.Query().Limit(10).
 	// See [Group.Code].
 	orm.Table[Group, GroupCode]
 	// See [Group.Code].
@@ -52,6 +53,7 @@ var _ = foundryGroupFields(Group{}) // Struct changed: run foundry generate.
 
 // MembershipTable binds the declared fields of Membership.
 type MembershipTable struct {
+	// Table provides Membership queries and writes. Example: Memberships.Query().Limit(10).
 	// See [Membership.ID].
 	orm.Table[Membership, string]
 	// See [Membership.ID].
@@ -111,6 +113,7 @@ var _ = foundryMembershipFields(Membership{}) // Struct changed: run foundry gen
 
 // FriendshipTable binds the declared fields of Friendship.
 type FriendshipTable struct {
+	// Table provides Friendship queries and writes. Example: Friendships.Query().Limit(10).
 	// See [Friendship.ID].
 	orm.Table[Friendship, model.ID[Friendship]]
 	// See [Friendship.ID].

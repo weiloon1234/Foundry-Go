@@ -290,3 +290,152 @@ func TestDrainDuringCatchUpCursorReadAdmitsNoWork(t *testing.T) {
 		}
 	})
 }
+
+// interruptedAt is the only occurrence due for startInterruptedCatchUp.
+var interruptedAt = time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)
+
+// startInterruptedCatchUp runs a catch-up schedule with overlap protection
+// inside a synctest bubble and returns after its first tick.
+func startInterruptedCatchUp(t *testing.T, manager *lease.Manager, handler schedule.Handler) *schedule.Scheduler {
+	t.Helper()
+	config := schedule.DefaultConfig("default")
+	config.Clock, config.Wake = testkit.NewClock(interruptedAt), make(chan struct{})
+	options := schedule.DefaultOptions()
+	options.CatchUp = schedule.CatchUp{Window: 30 * time.Second, Max: 1}
+	options.WithoutOverlap = true
+	registry, err := schedule.NewRegistry(every(t, "cursor", handler, options))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler, err := schedule.New(manager, registry, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- scheduler.Run(t.Context()) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := scheduler.Stop(ctx); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	synctest.Wait()
+	return scheduler
+}
+
+// holdOverlapLease takes the schedule's overlap lease the way a leader that died
+// mid-run leaves it: nothing renews or releases it.
+func holdOverlapLease(t *testing.T, manager *lease.Manager, backend *cursorBackend, ttl time.Duration) {
+	t.Helper()
+	key, err := lease.NewKey(manager.Namespace(), "foundry.schedule.overlap", "default:cursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := lease.NewOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acquired, err := backend.LeaseAcquire(t.Context(), key, owner, ttl); err != nil || !acquired {
+		t.Fatal("could not hold the overlap lease", acquired, err)
+	}
+}
+
+func persistedCursor(t *testing.T, manager *lease.Manager, backend *cursorBackend) (time.Time, bool) {
+	t.Helper()
+	key, err := lease.NewKey(manager.Namespace(), "foundry.schedule.cursor", "default:cursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, found, err := backend.ScheduleCursor(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at, found
+}
+
+func TestCatchUpRunsOccurrenceAfterDeadHoldersOverlapLeaseExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, backend := newCursorTestManager(t)
+		holdOverlapLease(t, manager, backend, 30*time.Second)
+		var calls atomic.Int32
+		scheduler := startInterruptedCatchUp(t, manager, func(context.Context, schedule.Invocation) error { calls.Add(1); return nil })
+		if _, found := persistedCursor(t, manager, backend); found || calls.Load() != 0 {
+			t.Fatal("held occurrence was recorded as handled", scheduler.Snapshot().History)
+		}
+		time.Sleep(31 * time.Second)
+		synctest.Wait()
+		history := scheduler.Snapshot().History
+		if calls.Load() != 1 || len(history) != 1 || history[0].State != schedule.Succeeded {
+			t.Fatalf("occurrence did not run after the lease expired: calls=%d history=%+v", calls.Load(), history)
+		}
+		if at, found := persistedCursor(t, manager, backend); !found || !at.Equal(interruptedAt) {
+			t.Fatal("completed occurrence was not persisted", at, found)
+		}
+	})
+}
+
+func TestDrainEndsCatchUpWaitForOverlapLeaseWithoutHandlingIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, backend := newCursorTestManager(t)
+		holdOverlapLease(t, manager, backend, time.Hour)
+		var calls atomic.Int32
+		scheduler := startInterruptedCatchUp(t, manager, func(context.Context, schedule.Invocation) error { calls.Add(1); return nil })
+		began := time.Now()
+		if err := scheduler.Drain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if waited := time.Since(began); waited >= time.Second {
+			t.Fatal("drain waited for an occurrence that had not started", waited)
+		}
+		history := scheduler.Snapshot().History
+		if calls.Load() != 0 || len(history) != 1 || history[0].State != schedule.Cancelled || history[0].Reason != schedule.Stopped {
+			t.Fatalf("waiting occurrence was not cancelled: calls=%d history=%+v", calls.Load(), history)
+		}
+		if at, found := persistedCursor(t, manager, backend); found {
+			t.Fatal("cancelled occurrence was recorded as handled", at)
+		}
+	})
+}
+
+// Leadership can return to the same process while the cancelled run of an
+// occurrence is still unwinding under its overlap lease.
+func TestCatchUpReplaysOccurrenceWhenLeadershipReturnsBeforeCancelledRunExits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, backend := newCursorTestManager(t)
+		release := make(chan struct{})
+		unwind := sync.OnceFunc(func() { close(release) })
+		var calls atomic.Int32
+		scheduler := startInterruptedCatchUp(t, manager, func(context.Context, schedule.Invocation) error {
+			if calls.Add(1) == 1 {
+				<-release // the first run is slow to honour cancellation
+			}
+			return nil
+		})
+		defer unwind()
+		key, err := lease.NewKey(manager.Namespace(), "foundry.schedule.leadership", "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if removed, err := backend.LeaseForceRelease(t.Context(), key); err != nil || !removed {
+			t.Fatal("could not revoke leadership", removed, err)
+		}
+		// The next heartbeat finds the lease gone and the election runs again.
+		time.Sleep(schedule.DefaultConfig("default").LeadershipTTL / 2)
+		synctest.Wait()
+		if snapshot := scheduler.Snapshot(); !snapshot.Leader || snapshot.LeadershipAcquisitions != 2 {
+			t.Fatalf("leadership did not return: %+v", snapshot)
+		}
+		unwind()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		history := scheduler.Snapshot().History
+		if calls.Load() != 2 || len(history) != 2 || history[0].Reason != schedule.LeadershipLost || history[1].State != schedule.Succeeded {
+			t.Fatalf("cancelled occurrence was not replayed: calls=%d history=%+v", calls.Load(), history)
+		}
+	})
+}

@@ -20,6 +20,11 @@ from host import Host, Paths
 import packages
 
 
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+BOOT = "00000000-0000-4000-8000-000000000001"
+REBOOTED = "00000000-0000-4000-8000-000000000002"
+
+
 def installed(version="1"):
     return {"status": "install ok installed", "version": version}
 
@@ -110,6 +115,9 @@ class PackageHost(Host):
         self.activation = {}
         self.activation_classification = {}
         self.paths.p("/usr/sbin").mkdir(parents=True)
+        boot = self.paths.p(BOOT_ID)
+        boot.parent.mkdir(parents=True)
+        boot.write_text(BOOT + "\n")
         os_release = self.paths.p("/etc/os-release")
         os_release.parent.mkdir(parents=True)
         os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
@@ -260,6 +268,46 @@ class PackageTransactionTests(unittest.TestCase):
         with self.assertRaises(DeployError):
             packages.install_missing(self.host, [])
         self.assertFalse(any(args[0] == "dpkg" for args, _ in self.host.commands))
+
+    def test_resume_accepts_unrelated_package_changes_between_attempts(self):
+        self.host.interrupt = True
+        with self.assertRaises(DeployError):
+            packages.install_missing(self.host, ["new"])
+        self.host.inventory["foreign"] = installed("2")
+        self.host.inventory["linux-image-x"] = installed()
+        with patch.object(packages, "_required", return_value=[]):
+            self.assertEqual("resume", packages.inspect(self.host)["state"])
+        packages.install_missing(self.host, [])
+        self.assertEqual("complete", packages._load(self.host)["state"])
+
+    def test_package_command_that_changes_another_package_refuses(self):
+        run = self.host.run
+
+        def command(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[:2] == ["apt-get", "-y"]:
+                self.host.inventory["foreign"] = installed("2")
+            return result
+
+        with patch.object(self.host, "run", side_effect=command), self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, ["new"])
+        self.assertEqual("package_plan_refused", error.exception.code)
+        self.assertIn("foreign", error.exception.detail)
+        self.assertEqual("installing", packages._load(self.host)["state"])
+
+    def test_preexisting_service_runtime_may_change_only_across_a_reboot(self):
+        self.host.paths.p("/etc/postgresql/16/main").mkdir(parents=True)
+        self.host.main_running = True
+        self.host.interrupt = True
+        with self.assertRaises(DeployError):
+            packages.install_missing(self.host, ["new"])
+        self.host.main_running = False
+        with self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, [])
+        self.assertEqual("package_service_changed", error.exception.code)
+        self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
+        packages.install_missing(self.host, [])
+        self.assertEqual("complete", packages._load(self.host)["state"])
 
     def test_recovery_refuses_modified_policy_without_removing_it(self):
         self.host.interrupt = True
@@ -753,6 +801,57 @@ class ActivationComparisonTests(unittest.TestCase):
         self.assertEqual(after["activation_before"], before["activation_before"])
         self.assertEqual(after["supply_sha256"], before["supply_sha256"])
         self.assertFalse(any(args[0] in ("apt-get", "dpkg") for args, _ in self.host.commands))
+
+    def test_pending_install_resumes_after_a_reboot_replaced_every_process(self):
+        daemon, owned, transient = "cron.service", "foundry-http@owned.service", "foundry-operation-old.service"
+        self.host.activation[daemon] = self.record(daemon)
+        self.host.activation[owned] = self.record(owned)
+        self.host.activation[transient] = self.record(transient, state="transient")
+        with patch.object(packages, "_finish_activation", side_effect=DeployError("injected", "Interrupted.")), \
+                self.assertRaises(DeployError):
+            packages.install_missing(self.host, ["new"])
+        for name in (daemon, owned):
+            self.host.activation[name]["MainPID"] = "8400"
+        with self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, [])
+        self.assertEqual("package_service_changed", error.exception.code)
+        del self.host.activation[transient]
+        self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
+        self.host.activation[daemon]["UnitFileState"] = "disabled"
+        with self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, [])
+        self.assertIn("cron.service (UnitFileState)", error.exception.detail)
+        self.host.activation[daemon]["UnitFileState"] = "enabled"
+        packages.install_missing(self.host, [])
+        self.assertEqual("complete", packages._load(self.host)["state"])
+
+    def test_package_command_after_a_reboot_may_not_restart_a_preexisting_service(self):
+        daemon = "cron.service"
+        self.host.activation[daemon] = self.record(daemon)
+        run = self.host.run
+
+        def interrupted(args, **kwargs):
+            if args[:2] == ["apt-get", "-y"] and "--download-only" not in args:
+                raise DeployError("injected", "Interrupted.")
+            return run(args, **kwargs)
+
+        def restarting(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[:2] == ["apt-get", "-y"] and "--download-only" not in args:
+                self.host.activation[daemon]["MainPID"] = "9000"
+            return result
+
+        with patch.object(self.host, "run", side_effect=interrupted), self.assertRaises(DeployError):
+            packages.install_missing(self.host, ["new"])
+        self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
+        self.host.activation[daemon]["MainPID"] = "8400"
+        with patch.object(self.host, "run", side_effect=restarting), self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, [])
+        self.assertIn("cron.service (MainPID)", error.exception.detail)
+        # The refusal stays within this boot.
+        with self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, [])
+        self.assertIn("cron.service (MainPID)", error.exception.detail)
 
     def test_reviewed_plan_accepts_root_session_pid_change(self):
         name = "user@0.service"

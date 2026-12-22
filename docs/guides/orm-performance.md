@@ -2,7 +2,7 @@
 
 The independent consumer's `BenchmarkORMCompile` measures typed query creation,
 validation and SQL compilation without database I/O. `BenchmarkORMPostgresReads`
-compares direct `database/sql`, Foundry SQL execution and handwritten ORM model
+compares direct `database/sql`, Foundry SQL execution and typed ORM model
 queries at 1, 100 and 1000 rows. Every variant uses identical compiled SQL, the
 same pgx connector configuration and equivalent concrete codecs. The agreement
 test compares complete decoded models, including NULLs, enums, UUIDs and dates.

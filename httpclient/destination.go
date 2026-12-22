@@ -18,16 +18,21 @@ import (
 type DestinationMode string
 
 const (
+	// UnrestrictedDestinations is the zero mode: no address checks, and the other DestinationPolicy fields
+	// must be empty.
 	UnrestrictedDestinations DestinationMode = ""
-	RestrictedDestinations   DestinationMode = "restricted"
+	// RestrictedDestinations checks every request URL and every dialed address against the policy.
+	RestrictedDestinations DestinationMode = "restricted"
 )
 
 // Scheme identifies an allowed outbound URL scheme.
 type Scheme string
 
 const (
+	// HTTPS permits https URLs when listed in DestinationPolicy.Schemes.
 	HTTPS Scheme = "https"
-	HTTP  Scheme = "http"
+	// HTTP permits unencrypted http URLs when listed in DestinationPolicy.Schemes.
+	HTTP Scheme = "http"
 )
 
 // DestinationPolicy constrains the URL and actual connected address. Empty Hosts
@@ -36,10 +41,18 @@ const (
 // private networks. Restricted clients bypass environment proxies and reject
 // custom transports, because either can resolve/connect outside this policy.
 type DestinationPolicy struct {
-	Mode     DestinationMode
-	Schemes  []Scheme       `config:",json"`
-	Ports    []uint16       `config:",json"`
-	Hosts    []string       `config:",json"`
+	// Mode turns enforcement on; the zero value is UnrestrictedDestinations.
+	Mode DestinationMode
+	// Schemes lists the allowed URL schemes; a restricted policy needs one or two entries.
+	Schemes []Scheme `config:",json"`
+	// Ports lists the allowed ports, 1 to 256 entries when restricted; a URL without a port counts as 443 for
+	// https and 80 for http.
+	Ports []uint16 `config:",json"`
+	// Hosts lists up to 256 exact DNS names or IP addresses, compared ignoring case and a trailing dot.
+	// Empty allows any host; wildcards are refused.
+	Hosts []string `config:",json"`
+	// Networks lists up to 256 masked prefixes; every resolved address must be inside one of them. Empty
+	// allows only public Internet addresses.
 	Networks []netip.Prefix `config:",json"`
 }
 
@@ -49,6 +62,8 @@ func PublicDestinations() DestinationPolicy {
 	return DestinationPolicy{Mode: RestrictedDestinations, Schemes: []Scheme{HTTPS}, Ports: []uint16{443}}
 }
 
+// DestinationDenied is matched by errors.Is when a restricted policy refuses a request URL or a resolved
+// address. Such a call is not retried.
 var DestinationDenied = safeerror.Sentinel(fault.Invalid, "outbound destination is not permitted")
 
 // Validate checks the destination mode and bounded scheme, port, host and network

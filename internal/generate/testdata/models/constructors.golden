@@ -19,6 +19,7 @@ import (
 
 // ConstructorTable binds the declared fields of Constructor.
 type ConstructorTable struct {
+	// Table provides Constructor queries and writes. Example: Constructors.Query().Limit(10).
 	// See [Constructor.ID].
 	orm.Table[Constructor, model.ID[Constructor]]
 	// See [Constructor.Bool].
@@ -215,6 +216,7 @@ var _ = foundryConstructorFields(Constructor{}) // Struct changed: run foundry g
 
 // PlainTimesRecordTable binds the declared fields of PlainTimesRecord.
 type PlainTimesRecordTable struct {
+	// Table provides PlainTimesRecord queries and writes. Example: PlainTimes.Query().Limit(10).
 	// See [PlainTimesRecord.ID].
 	orm.Table[PlainTimesRecord, int]
 	// See [PlainTimesRecord.CreatedAt].
@@ -261,6 +263,7 @@ var _ = foundryPlainTimesRecordFields(PlainTimesRecord{}) // Struct changed: run
 
 // PlainFamilyTable binds the declared fields of PlainFamily.
 type PlainFamilyTable struct {
+	// Table provides PlainFamily queries and writes. Example: PlainFamilies.Query().Limit(10).
 	// See [PlainFamily.ID].
 	orm.Table[PlainFamily, int]
 	// See [PlainFamily.Single].
@@ -377,6 +380,7 @@ var _ = foundryPlainFamilyFields(PlainFamily{}) // Struct changed: run foundry g
 
 // EntryTable binds the declared fields of Entry.
 type EntryTable struct {
+	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
 	// See [Entry.ID].
 	orm.Table[Entry, int]
 	// See [Entry.CreatedAt].

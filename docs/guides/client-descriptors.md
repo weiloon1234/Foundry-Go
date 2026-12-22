@@ -14,9 +14,10 @@
 ## Inspect operation fields
 
 The generated SDK exposes `operation(name)` and `schema(typeID)` alongside the
-existing typed client. They inspect the same normalized manifest; neither sends
-requests nor holds form values. React, Vue, Angular and plain JavaScript can
-consume them without runtime package dependencies. A form binds its fields
+existing typed client. They inspect the same normalized manifest; inspecting
+sends no request and holds no form values (`operation(name).call` is the one
+member that invokes the typed client). React, Vue, Angular and plain JavaScript
+can consume them without runtime package dependencies. A form binds its fields
 through the [field binder](client-forms.md#recipe-form-values), which reads these
 descriptors.
 
@@ -77,11 +78,11 @@ for requiredness, framing and raw-header collision rules.
 
 Every field descriptor exposes `limits`, the bounds its operation's rules apply
 to a present value ([field facts](client-forms.md#recipe-field-facts)). Upload field
-descriptors (`part.kind === "file"`) carry `limits.accept` (MIME media types and
-dot-prefixed extensions formatted for HTML file inputs) and `limits.maxBytes`
+descriptors (`parameter.kind === "file"`) carry `limits.accept` (MIME media
+types and dot-prefixed extensions formatted for HTML file inputs) and `limits.maxBytes`
 (maximum file byte size), composed from the endpoint's validation rules and
 multipart limits.
-Unsafe-size metadata numbers remain `import("./generated/contracts_foundry.gen.js").JSONNumber` values instead of being rounded
+Unsafe-size metadata numbers remain `sdk.JSONNumber` values instead of being rounded
 or clamped. Enum `choices` use the existing codec's client values, including wide
 integers as strings; each type's choices are decoded once and shared. Metadata
 and descriptors are immutable snapshots checked against the manifest version. Unknown
@@ -163,7 +164,9 @@ typed constants `TextPresentation`, `MultilinePresentation`,
 `MoneyPresentation` and `FilePresentation` (`contract.PresentationKinds()`;
 TypeScript's `PresentationKind` is generated from the same set). Omit kind to use
 ordinary schema, enum and validation metadata. No property-name inference is
-performed. A repeated parameter's or part's hint describes each element.
+performed, and a DTO field of type `password.Plaintext` must declare
+`client:"kind=password"` or generation fails. A repeated parameter's or part's
+hint describes each element.
 
 Money requires the exact decimal codec and does not imply a currency, scale or
 rounding rule. Text hints require unformatted non-enum strings. File hints apply
@@ -180,9 +183,10 @@ field) and opposed email/URL rule hints, per element for repeated inputs.
 Presentation contains no values, defaults, examples, scripts or component names.
 Password hints are input-only. Registration rejects every output whose graph
 reaches a password hint, whether or not clients are exported: route registration
-for JSON and event-stream responses, the table declaration for its rows, the
-notification registry for inbox and realtime payloads, and the WebSocket registry
-for presence members and server-to-client events. Client-to-server events,
+for JSON and event-stream responses, the error declaration for typed HTTP error
+details, the table declaration for its rows, the notification registry for inbox
+and realtime payloads, and the WebSocket registry for presence members and
+server-to-client events. Client-to-server events,
 notification inputs and private transport payloads remain inputs. Exported
 contracts re-check these outputs and reject credential body examples and
 defaults. Credentials never travel in URLs, which proxies, logs and browsers

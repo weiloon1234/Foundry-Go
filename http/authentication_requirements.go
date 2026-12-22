@@ -13,8 +13,10 @@ import (
 // GuardAlternativeInfo describes one conjunction. Names describe requirements,
 // not credential material or proof of a current authorization decision.
 type GuardAlternativeInfo struct {
-	RequiredScopes      []auth.AccessScopeName `json:"required_scopes,omitempty"`
-	RequiredPermissions []auth.PermissionName  `json:"required_permissions,omitempty"`
+	// RequiredScopes lists the access scopes the credential must all carry for this alternative to pass.
+	RequiredScopes []auth.AccessScopeName `json:"required_scopes,omitempty"`
+	// RequiredPermissions lists the permissions the actor must all pass for this alternative to pass.
+	RequiredPermissions []auth.PermissionName `json:"required_permissions,omitempty"`
 }
 
 func (i GuardAlternativeInfo) clone() GuardAlternativeInfo {

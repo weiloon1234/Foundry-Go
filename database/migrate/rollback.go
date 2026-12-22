@@ -41,11 +41,12 @@ func (p *Postgres) RollbackPlan(ctx context.Context, steps int) ([]Applied, erro
 // before prerequisites, taking the newest eligible migration first. Each runs
 // its Down SQL and removes its history entry in its own transaction.
 // It holds the migration lock and refuses before changing anything when
-// history has drifted or awaits reconciliation, when a selected migration belongs
-// to a disabled feature or has no Down SQL, or when a migration outside the
-// selection depends on one inside it. Earlier reversals stay committed if a later
-// one fails. Rollback is an
-// explicit operator action; it never runs during boot or migrate up.
+// history has drifted, when a nontransactional migration is unfinished (any
+// checkpoint, also a StepReady one), when a selected migration belongs to a
+// disabled feature or has no Down SQL, or when a migration outside the selection
+// depends on one inside it. Earlier reversals stay committed if a later one
+// fails. Rollback is an explicit operator action; it never runs during boot or
+// migrate up.
 func (p *Postgres) Rollback(ctx context.Context, steps int) (result RollbackResult, err error) {
 	err = p.locked(ctx, func(session *database.Session) error {
 		history, err := p.history(ctx, session)
@@ -89,7 +90,13 @@ func (p *Postgres) rollbackSelection(report Report, history []Applied, steps int
 	}
 	for _, status := range report.Statuses {
 		if status.State == Incomplete || status.Progress != nil {
-			return nil, safeerror.NewFault(fault.Conflict, "migration "+keyLabel(status.Key)+" is incomplete; reconcile it before rolling back")
+			// Check refused a checkpoint that needs reconciliation, so this one is
+			// ready. Up finishes it, provided that its feature is enabled.
+			way := "finish it with migrate up"
+			if p.registry.ordered[p.registry.byKey[status.Key]].entry.Availability == FeatureDisabled {
+				way = "enable its feature and " + way
+			}
+			return nil, safeerror.NewFault(fault.Conflict, "migration "+keyLabel(status.Key)+" is incomplete; "+way+" before rolling back")
 		}
 	}
 	if steps > len(history) {

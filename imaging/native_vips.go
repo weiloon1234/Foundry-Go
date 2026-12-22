@@ -585,14 +585,15 @@ func nativeEncodingOptions(p Plan, format Format) C.FoundryVipsEncoding {
 	return o
 }
 
-func (s *vipsSource) encode(ctx context.Context, out *boundedOutput, img image.Image, p Plan, format Format, l Limits) error {
+func (s *vipsSource) encode(ctx context.Context, out *boundedOutput, img image.Image, p Plan, format Format) error {
 	metadata := s.color
 	if metadata == nil {
 		metadata = s.image
 	}
 	return saveNative(ctx, out, img, p, format, metadata)
 }
-func encodeNative(ctx context.Context, out *boundedOutput, img image.Image, p Plan, format Format, l Limits) error {
+
+func encodeNative(ctx context.Context, out *boundedOutput, img image.Image, p Plan, format Format) error {
 	return saveNative(ctx, out, img, p, format, nil)
 }
 
@@ -694,11 +695,11 @@ var inspectVipsCapabilities = sync.OnceValues(func() (Capabilities, error) {
 		if codec.save != "" && has(codec.save) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			out := boundedOutput{maximum: 1 << 20, ctx: ctx}
-			write = encodeNative(ctx, &out, image.NewNRGBA(image.Rect(0, 0, 8, 8)), NewPlan().Format(codec.format), codec.format, DefaultLimits()) == nil && len(out.data) > 0
+			write = encodeNative(ctx, &out, image.NewNRGBA(image.Rect(0, 0, 8, 8)), NewPlan().Format(codec.format), codec.format) == nil && len(out.data) > 0
 			if write && read {
 				profiled := boundedOutput{maximum: 1 << 20, ctx: ctx}
 				plan := NewPlan().Format(codec.format).ToSRGB().Metadata(PreserveColorProfile)
-				if encodeNative(ctx, &profiled, image.NewNRGBA(image.Rect(0, 0, 8, 8)), plan, codec.format, DefaultLimits()) == nil {
+				if encodeNative(ctx, &profiled, image.NewNRGBA(image.Rect(0, 0, 8, 8)), plan, codec.format) == nil {
 					if source, err := loadNative(ctx, profiled.data, codec.format, DefaultLimits()); err == nil {
 						metadata = source.hasProfile()
 						source.close()

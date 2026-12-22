@@ -1,9 +1,9 @@
 {
   "version": 1,
   "files": {
-    "models_foundry.gen.go": "c1048c9bc7566132834363e7d17352e5202ed2c27d4416a88778f73cf0917acb",
+    "models_foundry.gen.go": "53ff94a12ff7d953c3f696c6ea60b5434d512912929803f163b1f1bc27592bc7",
     "profile_foundry.gen.go": "ec883ecd6a9e2c30ee2f5f6542701d8a29c883be78673940d0c6718397d3d5be",
-    "settings_foundry.gen.go": "2b5f6e24c5881a0478298f96689af5159c7013beb6cd01042174f92add28e0f3",
+    "settings_foundry.gen.go": "c03a4bf836055220b538b13a32b70f84ce6fc2889a9309b50eaf9fce4f42a63c",
     "upload_input_foundry.gen.go": "e01bde54ca0def93944824c6624c26259df497ad1fa5ed01214016b840e7d5e6",
     "upload_result_foundry.gen.go": "c32fd4776bace6e2ac95a67caf4a9581eaa1491ff1ecffa0bd50944baef01faa"
   }

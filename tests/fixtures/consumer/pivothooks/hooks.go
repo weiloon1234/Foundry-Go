@@ -23,7 +23,8 @@ type Event struct {
 type Trace struct {
 	Events    []Event
 	Committed []lifecycle.Operation
-	// VetoAt fails the Nth (1-based) invocation of the named hook.
+	// VetoAt fails the Nth (1-based) invocation of the named hook, such as
+	// "local.created". N is VetoCount, or 1 when VetoCount is zero.
 	VetoAt    string
 	VetoCount int
 	// OnCreated runs inside the local created hook, for nested writes and

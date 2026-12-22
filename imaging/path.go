@@ -8,8 +8,15 @@ import (
 
 // Drawing coordinates are measured in pixels from the top-left canvas corner.
 // Finite coordinates in [-65535,65535] are accepted and clipped to the canvas.
-type Point struct{ X, Y float64 }
+type Point struct {
+	// X is the horizontal position in pixels, growing rightward from the left edge of the canvas.
+	X float64
+	// Y is the vertical position in pixels, growing downward from the top edge of the canvas.
+	Y float64
+}
 
+// MaxPathCommands is the most MoveTo, LineTo, curve and Close commands one Path may hold; a longer
+// path fails validation. It also limits Plan.Polygon to 1023 points.
 const MaxPathCommands = 1024
 
 type pathOperation uint8
@@ -106,8 +113,13 @@ func finiteRange(v, min, max float64) bool {
 // ShapeStyle draws the fill first, then a centered stroke with round joins and
 // round caps. Transparent colors and a zero stroke width disable that paint.
 type ShapeStyle struct {
-	Fill        color.NRGBA
-	Stroke      color.NRGBA
+	// Fill is the interior color, not alpha-premultiplied; zero alpha, as in the zero value, draws no
+	// fill.
+	Fill color.NRGBA
+	// Stroke is the outline color, not alpha-premultiplied; zero alpha draws no outline.
+	Stroke color.NRGBA
+	// StrokeWidth is the outline thickness in pixels, centered on the path, from 0 to 4096; zero draws
+	// no outline.
 	StrokeWidth float64
 }
 

@@ -14,7 +14,12 @@ import (
 // JSONKeyLimits bounds names supplied for one JSON object. Bytes counts decoded
 // name bytes; Keys bounds entries. Both limits are positive. Formatting probes
 // additionally allow only the bounded escaping overhead of a canonical name.
-type JSONKeyLimits struct{ Bytes, Keys int }
+type JSONKeyLimits struct {
+	// Bytes caps the total length of the object's names after JSON unescaping. It must be positive.
+	Bytes int
+	// Keys caps how many names the object has. It must be positive.
+	Keys int
+}
 
 // Validate checks that byte and key budgets are positive.
 func (l JSONKeyLimits) Validate() error {

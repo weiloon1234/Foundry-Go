@@ -24,7 +24,11 @@ import (
 )
 
 const (
-	MaxBatchFiles           = 4096
+	// MaxBatchFiles is the most files one Load, LoadLocalized, Matching or PublicURLsOf call handles. Loading or matching
+	// more fails with fault.Conflict and PublicURLsOf with fault.Invalid. Slot loading splits its owners to fit.
+	MaxBatchFiles = 4096
+	// MaxBatchPropertiesBytes is the most property JSON, summed over its files, that one load returns. Above it Load fails
+	// with fault.Conflict; slot loading retries with fewer owners, which cannot split the files of a single owner.
 	MaxBatchPropertiesBytes = 4 << 20
 )
 
@@ -129,6 +133,12 @@ func (c Collection[M, K]) scanRows(ctx context.Context, tx *database.Tx, m *Mana
 	}
 	count, bytes := 0, 0
 	counts := make(map[string]map[string]int, len(active))
+	// Writes enforce Policy.MaxFiles. Rows stored under a higher cap stay
+	// readable up to the framework bound.
+	limit := MaxCollectionFiles
+	if c.definition.policy.Cardinality == Single {
+		limit = 1
+	}
 	err = orm.Each(ctx, tx, q.OrderBy(orm.Asc(f.SubjectKey), orm.Asc(f.Locale), orm.Asc(f.SortOrder), orm.Asc(f.ID)).Limit(MaxBatchFiles+1), func(row store.File) error {
 		count++
 		properties, err := row.Properties.Text()
@@ -154,7 +164,7 @@ func (c Collection[M, K]) scanRows(ctx context.Context, tx *database.Tx, m *Mana
 			counts[row.SubjectKey] = make(map[string]int)
 		}
 		counts[row.SubjectKey][row.Locale]++
-		if counts[row.SubjectKey][row.Locale] > c.definition.policy.MaxFiles {
+		if counts[row.SubjectKey][row.Locale] > limit {
 			return attachmentFailure(fault.Conflict, "stored attachment cardinality differs from its collection")
 		}
 		result.files[row.SubjectKey] = append(result.files[row.SubjectKey], file)
@@ -163,7 +173,7 @@ func (c Collection[M, K]) scanRows(ctx context.Context, tx *database.Tx, m *Mana
 	if err != nil {
 		return Batch[M, K]{}, err
 	}
-	if err := c.loadVariants(ctx, tx, m, result.files); err != nil {
+	if err := c.loadVariants(ctx, tx, result.files); err != nil {
 		return Batch[M, K]{}, err
 	}
 	return result, nil

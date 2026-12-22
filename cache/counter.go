@@ -16,8 +16,10 @@ type Counter[K any] struct {
 	backend CounterBackend
 }
 
-// Get separates a missing entry from a stored zero. Corrupt or noncanonical data
-// returns an error, never a miss or a rounded integer.
+// Get separates a missing entry from a stored zero. An entry that cannot be used
+// (another storage type, over a size bound or a damaged record) is a miss. Any
+// other payload that is not a canonical int64 returns an error, never a rounded
+// integer.
 func (c Counter[K]) Get(ctx context.Context, key K) (int64, bool, error) {
 	return c.cache.Get(ctx, key)
 }
@@ -38,7 +40,10 @@ func (c Counter[K]) Forget(ctx context.Context, key K) (bool, error) { return c.
 // Increment atomically adds a signed delta and returns the resulting value. A
 // negative delta subtracts. Missing/expired values start at zero with initialTTL;
 // existing entries retain their original expiry, even for delta=0. The initialTTL
-// must always be valid. Overflow/corruption fails without modifying the entry.
+// must always be valid. An entry the backend cannot use (another storage type, a
+// damaged record or, in the file and PostgreSQL adapters, a payload over their
+// MaxValueBytes) counts as missing and is replaced. Overflow, or any other
+// payload that is not a canonical int64, fails without modifying the entry.
 func (c Counter[K]) Increment(ctx context.Context, key K, delta int64, initialTTL TTL) (int64, error) {
 	if err := initialTTL.Validate(); err != nil {
 		return 0, err

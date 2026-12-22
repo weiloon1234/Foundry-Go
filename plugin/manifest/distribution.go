@@ -10,17 +10,23 @@ import (
 type DistributionKind string
 
 const (
-	Assets   DistributionKind = "assets"
+	// Assets marks a fixed asset bundle, built by assets.New.
+	Assets DistributionKind = "assets"
+	// Scaffold marks the files of a typed scaffold renderer, built by scaffold.New.
 	Scaffold DistributionKind = "scaffold"
 )
 
 // Distribution identifies one independently published bundle. Its ownership is
 // stable across releases; a different plugin, kind or name is a different owner.
 type Distribution struct {
-	Plugin  ID               `json:"plugin"`
-	Release Version          `json:"release"`
-	Kind    DistributionKind `json:"kind"`
-	Name    string           `json:"name"`
+	// Plugin is the ID of the publishing plugin.
+	Plugin ID `json:"plugin"`
+	// Release is the plugin version; publishing over files of a higher release is refused.
+	Release Version `json:"release"`
+	// Kind is Assets or Scaffold; any other value is refused.
+	Kind DistributionKind `json:"kind"`
+	// Name is the bundle or scaffold ID within the plugin, a semantic identifier.
+	Name string `json:"name"`
 }
 
 // Validate validates the plugin, release, distribution kind, and semantic name.

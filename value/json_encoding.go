@@ -20,9 +20,16 @@ import (
 // Custom codecs own their internal work and allocation; their emitted document
 // still passes the output bounds. Callers must keep input unchanged until return.
 type JSONEncodingLimits struct {
+	// Bytes caps the encoded document. The same figure separately caps the string content, byte content and field
+	// names found while inspecting the input. It must be positive.
 	Bytes int
+	// Depth is the deepest level a value may sit in the document, with the root at 0, up to JSONMaxDepth. Zero is
+	// a real limit, not a default: no array element or object member fits.
 	Depth int
+	// Nodes caps the values and object names, counted together, in the encoded document. It must be positive.
 	Nodes int
+	// Steps caps the work of inspecting the input before encoding: Go values, pointer and wrapper indirections and
+	// declared fields visited. It must be positive.
 	Steps int
 }
 

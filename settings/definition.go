@@ -33,25 +33,45 @@ type Group string
 type Kind string
 
 const (
-	Text          Kind = "text"
-	Textarea      Kind = "textarea"
-	Number        Kind = "number"
-	Boolean       Kind = "boolean"
-	Select        Kind = "select"
-	Multiselect   Kind = "multiselect"
-	Email         Kind = "email"
-	URL           Kind = "url"
-	Color         Kind = "color"
-	Date          Kind = "date"
-	Datetime      Kind = "datetime"
-	File          Kind = "file"
-	Image         Kind = "image"
-	JSON          Kind = "json"
-	Password      Kind = "password"
-	Code          Kind = "code"
-	MaxKeys            = 1000
-	MaxValueBytes      = extensionvalue.MaxBytes
-	MaxBatchBytes      = extensionvalue.MaxBatchBytes
+	// Text selects a single-line text input. An empty Presentation.Kind becomes Text.
+	Text Kind = "text"
+	// Textarea selects a multi-line text input.
+	Textarea Kind = "textarea"
+	// Number selects a numeric input.
+	Number Kind = "number"
+	// Boolean selects an on/off control.
+	Boolean Kind = "boolean"
+	// Select picks one choice. The application supplies the choices, for example in Presentation.Parameters.
+	Select Kind = "select"
+	// Multiselect picks several choices, which the application supplies, so the key's value is normally a list.
+	Multiselect Kind = "multiselect"
+	// Email selects an email address input. Only the key's codec validates the address.
+	Email Kind = "email"
+	// URL selects a web address input. Only the key's codec validates the address.
+	URL Kind = "url"
+	// Color selects a color picker.
+	Color Kind = "color"
+	// Date selects a calendar date picker.
+	Date Kind = "date"
+	// Datetime selects a date and time picker.
+	Datetime Kind = "datetime"
+	// File selects a file picker. Settings store only what the codec encodes, never the uploaded file.
+	File Kind = "file"
+	// Image selects a picture picker. Settings store only what the codec encodes, never the uploaded image.
+	Image Kind = "image"
+	// JSON selects an editor for structured data.
+	JSON Kind = "json"
+	// Password selects a masked input. The value is still stored and returned in clear text.
+	Password Kind = "password"
+	// Code selects a source code editor.
+	Code Kind = "code"
+	// MaxKeys is the most registrations New accepts and the largest ListPage limit.
+	MaxKeys = 1000
+	// MaxValueBytes is the largest encoded JSON of one setting's value; writing or reading a larger one fails.
+	MaxValueBytes = extensionvalue.MaxBytes
+	// MaxBatchBytes is the most JSON (values and presentation parameters) one ListPage page holds; the page ends
+	// early and Page.Next continues.
+	MaxBatchBytes = extensionvalue.MaxBatchBytes
 )
 
 // Validate checks that the setting presentation kind is supported.
@@ -67,15 +87,23 @@ func (k Kind) Validate() error {
 // widget; settings storage does not encrypt values. Parameters are explicitly
 // dynamic JSON object data for the application's chosen widget.
 type Presentation struct {
+	// Kind is the form widget, Text when empty. An unsupported kind is refused. The stored value is not checked
+	// against it; the key's codec does that.
 	Kind Kind
 	// Group is the group the setting is listed under, "general" when empty. It must be a semantic identifier, and Filter.Group selects by it.
 	Group Group
 	// Label is the form label, optional, at most 512 bytes of valid UTF-8 without NUL characters.
-	Label       string
+	Label string
+	// Description is optional help text for the form, at most 8192 bytes of valid UTF-8 without NUL characters.
 	Description string
-	Order       int32
-	Public      bool
-	Parameters  value.JSON[json.RawMessage]
+	// Order sorts settings inside their group, lowest first; equal numbers sort by name.
+	Order int32
+	// Public makes the setting match Filter.PublicOnly. It grants no access by itself: the application decides
+	// who may read it.
+	Public bool
+	// Parameters is a JSON object for the widget, such as its choices; zero becomes {}. At most 16 KiB, and
+	// anything but an object is refused. The framework does not interpret it.
+	Parameters value.JSON[json.RawMessage]
 }
 
 func (p Presentation) normalized() (Presentation, error) {
@@ -226,14 +254,18 @@ func UpgradeFrom[Old, V any](from Version, previous contract.JSON[Old], convert 
 // Options adds optional registration behavior. The zero value is Registration().
 //
 // Cache enables the manager's per-process read cache for this key: Get, GetOr,
-// Find and Load serve a validated snapshot for at most Cache, then read again.
-// Writes through the same manager invalidate the entry immediately and again
-// after commit. Other processes observe a write after at most Cache. Zero
-// disables caching; the maximum is MaxCacheTTL.
+// Find, Load and LoadGroup serve a validated snapshot for at most Cache, then
+// read again. Writes through the same manager invalidate the entry immediately
+// and again after commit. Other processes observe a write after at most Cache.
+// Zero disables caching; the maximum is MaxCacheTTL.
 //
 // Upgrades declare conversions for values stored by earlier versions.
 type Options[V any] struct {
-	Cache    time.Duration
+	// Cache is how long this manager may answer reads of the key from memory. A negative duration or one above
+	// MaxCacheTTL makes New fail.
+	Cache time.Duration
+	// Upgrades holds at most one conversion per stored version, each from a version below the key's own; New
+	// refuses anything else.
 	Upgrades []Upgrade[V]
 }
 

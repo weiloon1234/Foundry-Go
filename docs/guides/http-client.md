@@ -93,7 +93,10 @@ Generated `contract.JSON[T]` descriptors own both request encoding and response
 decoding. Wrong payload/descriptor types fail compilation; wire-shape mismatches,
 duplicate fields, unexpected fields and bounds fail decoding. Exact large integer
 and decimal representations follow the DTO contract. JSON encoding occurs once
-before sending and uses the request byte limit.
+before sending and uses the request byte limit. `JSON` and `DecodeJSON` also
+allow at most 32 levels of nesting, 10,000 JSON values (object names included)
+and 100,000 schema visits (missing fields included). For a larger document, call the descriptor's `Encode` or `Decode` with your own
+`contract.JSONLimits`.
 
 `Request(method, path)`, `Get` and `Post` construct immutable client-bound values.
 `Header`, `Bearer(secret.String)`, `QueryPair`, `WithBody` and `WithRetry` return
@@ -142,11 +145,12 @@ idempotency key; supplying that header alone does not enable mutation retries.
 Attempts are bounded to 1–10 and backoff to one minute.
 
 The framework owns retries. Native requests keep `GetBody` unset. An empty body
-is sent as `http.NoBody`, so the transport sends `Content-Length: 0` (never a
-chunked empty body, which strict servers reject with 411) and starts no body
-probe goroutine. A non-GET request carrying `Idempotency-Key` keeps an owned empty
-reader instead, preventing standard-library idempotency-key POST replay from
-bypassing this policy. A failed attempt closes its request and
+is sent as `http.NoBody`, so where the method expects a body the standard
+transport sends `Content-Length: 0` (never a chunked empty body, which strict
+servers reject with 411) and starts no body probe goroutine. A request other than
+GET, HEAD, OPTIONS or TRACE carrying `Idempotency-Key` or `X-Idempotency-Key`
+keeps an owned empty reader instead, preventing standard-library idempotency-key
+POST replay from bypassing this policy. A failed attempt closes its request and
 response streams before another opener runs. Small rejection bodies are drained
 up to 64 KiB for connection reuse; larger ones are closed. The standard transport
 can still perform connection establishment/protocol recovery that sends no
@@ -180,15 +184,18 @@ it starts, there are no retries. Its reader is closed on success, failure, panic
 Goexit or cancellation, and retained readers reject later reads. Admission remains
 occupied until the callback and underlying reads/close calls actually return.
 An uncooperative borrowed transport cannot be forcibly terminated; the client
-continues to account for its lifetime.
+continues to account for its lifetime. `Stream` bounds the response by
+`ResponseBytes`, as `Do` does; use `Download` for a larger body.
 
 `Download(ctx, request, destination, maximum)` streams a successful (2xx)
 response into a borrowed `io.Writer` under its own byte limit (up to
 `MaxDownloadBytes`), for files larger than `ResponseBytes`; other statuses fail as
 `StatusFailed` without writing. A failed download can leave a partial write, so
-write to a temporary file and publish it only on success. `DoAll(ctx, requests,
-concurrency)` runs up to 4,096 requests with at most `concurrency` (no more than
-`Concurrency`) in flight and returns outcomes in request order; each request keeps
+write to a temporary file and publish it only on success. The attempt and
+operation deadlines (30 seconds and one minute by default) cover the whole
+transfer, so raise `AttemptTimeout` and `Timeout` for large files. `DoAll(ctx,
+requests, concurrency)` runs up to 4,096 requests with at most `concurrency` (no
+more than `Concurrency`) in flight and returns outcomes in request order; each request keeps
 its own admission, deadlines and retry policy.
 
 Defaults are 64 concurrent operations, 10 seconds to connect, 30 seconds per
@@ -199,7 +206,8 @@ bodies and 1 MiB headers. A caller context can impose a shorter deadline. Respon
 limits apply to decompressed bytes. Header entry/value counts are also bounded.
 Operations beyond `Concurrency` wait in FIFO order for at most `min(Timeout, 5s)`
 and then fail as a `*httpclient.Error` of kind `Overloaded` (it also matches
-`fault.Overloaded`); no request was sent.
+`fault.Overloaded`); no request was sent. A call made with the context of the same
+client's `Stream` callback does not wait: it fails at once when no slot is free.
 
 `Config.TLS` customizes the owned transport: `CertificateAuthorities` (PEM)
 replaces the system roots unless `AppendSystemRoots` is set, `Certificate` and
@@ -292,8 +300,9 @@ a read, changes a byte,
 replays a body or changes retry eligibility, and it never fails a call.
 
 A row is one wire attempt. Its `operation_id` groups the attempts of one `Do`,
-`Stream` or `Download`; `retried` marks an attempt the client followed with
-another. A call that never reached the wire (the client's admission was full,
+`Stream` or `Download`; `retried` marks an attempt after which the client decided
+to retry, and a deadline or cancellation during the backoff can leave no later
+attempt. A call that never reached the wire (the client's admission was full,
 or the destination policy refused the URL) is one row with attempt `0`. Each
 row stores the time and duration (plus time to response headers), the client,
 method, scheme, host, path and query, the final request headers after defaults
@@ -334,13 +343,13 @@ default and 100 at most. The detail adds headers, query values, both bodies
 
 | `result` | Meaning |
 | --- | --- |
-| `completed` | Response headers arrived and the attempt ended without a failure, at any status; a retried `503` and a `Download` of a `404` are completed |
+| `completed` | Response headers arrived and the attempt ended without a failure, at any status; a retried `503`, a `Download` of a `404` and a `Stream` callback that returns its own response's `EnsureSuccess` error are completed |
 | `consumer_failed` | The `Stream` callback or `Download` destination failed |
 | `response_body_failed` | Reading the response body failed |
-| `response_too_large` | `Content-Length` or the body exceeded the client's limit |
+| `response_too_large` | `Content-Length` or the body exceeded `ResponseBytes` for `Do` or `Stream`, or the maximum for a successful `Download` |
 | `request_body_failed` | Opening or reading the request body failed |
 | `transport_failed` | Connect, TLS, protocol or response header failure |
-| `timed_out` | The attempt or operation deadline passed |
+| `timed_out` | The attempt or operation deadline passed, or the transport reported a timeout such as the connect timeout |
 | `canceled` | The caller's context was canceled, including a client closed at shutdown |
 | `destination_denied` | The destination policy refused the URL (attempt `0`) or the dialed address |
 | `overloaded` | The client's admission was full; nothing was sent (attempt `0`) |
@@ -357,9 +366,9 @@ it: a refused connection stores the body with `request_sent_bytes` `0` and
 ### Privacy
 
 Redacted mode is the default for every client. Credential names are masked in
-request headers, response headers, query values and JSON, form and multipart
-fields in every mode, with one rule shared with webhook capture: the audit
-sensitive-name rule (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`,
+request headers, response headers and query values in every mode, and in JSON,
+form and multipart fields in redacted mode, with one rule shared with webhook
+capture: the audit sensitive-name rule (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`,
 `client_secret`, `access_token` and similar), the word `auth` (`auth`,
 `X-Auth-Token`, `authToken`; `author` and `oauth_state` stay visible), a final
 word `key` after `-`, `_` or `.` (`X-RapidAPI-Key`, `?key=`;
@@ -381,9 +390,9 @@ Two Go declarations change body disclosure; deployment settings can only
 reduce it. `Builder.FullOutboundCapture(names...)` stores the complete bodies
 of those clients exactly within `config.body_bytes` (a longer or unfinished
 body becomes an exact prefix); credential headers and query values stay
-masked, `config.force_redacted` turns it off, and naming a client the
-application never constructs fails `Build`. `Request.WithoutBodyCapture()`
-keeps the call's row but stores both bodies as `declined`, for payloads that
+masked, `config.force_redacted` turns it off, and while capture is enabled,
+naming a client the application never constructs fails `Build`.
+`Request.WithoutBodyCapture()` keeps the call's row but stores both bodies as `declined`, for payloads that
 are secret by meaning rather than by field name:
 
 <!-- compiled-source: tests/fixtures/consumer/teamworkflow/outbound_capture.go#outbound-capture-decline -->
@@ -415,7 +424,7 @@ Runtime settings live under `features.outbound_capture`.
 | `config.mask_names` | `[]` | extra credential names, exact and case-insensitive (at most 64) |
 | `config.exclude` | `[]` | deny-list rules (at most 64), see below |
 | `config.body_bytes` | 1 MiB (1 KiB to 8 MiB) | stored bytes per body |
-| `config.value_bytes` | 4 KiB (64 B to 1 MiB) | longer redacted values read `[omitted N bytes]` |
+| `config.value_bytes` | 4 KiB (64 B to 1 MiB) | longer request query values, and longer strings and field values in redacted bodies, read `[omitted N bytes]` |
 | `config.rate`, `config.burst` | 20, 40 (1 to 10,000) | captures admitted per second per client per process |
 | `config.queue_rows` | 256 (1 to 256) | captures in flight, queued or being written per process; one client holds at most a quarter |
 | `config.retained_bytes` | 64 MiB (up to 1 GiB) | memory those captures hold; one client holds at most a quarter, which must fit one body |
@@ -461,9 +470,9 @@ and the process logs `outbound captures were not stored` at most once a minute
 with counts by reason. A body the memory budget refuses is stored as
 `capture_memory` without losing the row. A crash loses queued captures.
 
-Every process writes, because every process constructs its clients; a process
-checks the table on its first capture, so a command that makes no call never
-queries it. Retention runs beside every kernel except CLI: rows older than
+Every process writes, because every process constructs its clients. A process
+checks the table on its first capture or first retention pass, so a CLI command
+that makes no call never queries it. Retention runs beside every kernel except CLI: rows older than
 `config.retention` are deleted, then each client keeps its newest
 `config.max_rows`, in bounded batches under an advisory lock. At shutdown
 clients drain first and the store then writes what remains within 3 seconds.

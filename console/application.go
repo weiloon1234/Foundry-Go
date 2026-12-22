@@ -36,8 +36,11 @@ type Application[S any] struct {
 	// Compose declares the application on a new builder without building it.
 	Compose func(S, ...application.Option) (*application.Builder, error)
 
-	// Headless drops what only the web server needs, for one-shot commands.
-	// Nil changes nothing.
+	// Headless drops what only the running web server needs. The console applies
+	// it to worker, scheduler and job processes, to Database, migration,
+	// seeding, maintenance and contract commands, and to redis:keys and
+	// deploy:storage-probe. serve, route:list, config:check, config:inspect and
+	// Configured commands receive the settings without it. Nil changes nothing.
 	Headless func(S) S
 	// Background returns extra overrides for the configuration load of worker,
 	// scheduler, schedule listing and job processes, such as those that the

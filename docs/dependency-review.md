@@ -19,7 +19,7 @@ actual files and does not replace their terms.
 | pgx/puddle/pgpass/pgservice | PostgreSQL protocol/pool integration. Root credentials stay private; tests use project-scoped namespaces. Review connection cancellation and transaction ownership. |
 | go-redis and its indirect helpers | Redis-backed cache, queues, coordination and realtime. Keep script/atomicity, transport and failover tests together. |
 | coder/websocket | Native WebSocket transport. Preserve transport limits, close ownership and origin policy. |
-| x/crypto, x/net, x/sys, x/sync, x/text | Existing cryptographic, network, system, concurrency and text primitives. HTTP connection limits reuse x/net's LimitListener instead of adding another implementation. |
+| x/crypto, x/net, x/sys, x/sync, x/text | Existing cryptographic, network, system, concurrency and text primitives. SPA runtime data injection reuses x/net's HTML tokenizer. |
 | brotli, gen2brain/vpx (WebP), gift, gav1d, x/image | Compression/image decoding and transforms. Malformed media, input dimensions, intermediate size, cancellation and codec-specific limits remain the framework boundary. |
 | bluemonday/douceur/css | Existing HTML sanitization; retain the established library rather than introducing a second sanitizer. |
 | github.com/yuin/goldmark | Direct dependency for the shared CommonMark/GFM AST reader used by documentation binding, rendering, retirement, references and links. Pure Go with no dependencies of its own. MIT licence, copyright 2019 Yusuke Inuzuka; retain its LICENSE in dependency notice inventories. |
@@ -58,13 +58,14 @@ than calling them function-level reachability evidence. Repeat affected tests
 after upgrades and complete the final source gate. Missing scanner execution,
 unsupported toolchains or absent database access leave review incomplete.
 
-Findings from the pinned development tools (gopls, govulncheck) concern a binary
+Findings from the binary scan of the pinned gopls concern a development tool
 that is not a runtime dependency; they are binary-symbol evidence, not a
 source-level reachability analysis. Reassess them when upgrading or rebuilding
 the tool. The `golang.org/x/crypto` OpenPGP advisory (GO-2026-5932) is module-wide with no fixed
-version: the retained x/crypto primitives are used by auth/encryption, OpenPGP is
-outside the implemented surface. Scan results cover known database entries at the time of the
-scan, not every future toolchain, platform or application import.
+version: the x/crypto primitives in use are Argon2 and bcrypt in `auth/password`,
+and OpenPGP is outside the implemented surface. Scan results cover known database
+entries at the time of the scan, not every future toolchain, platform or application
+import.
 
 The module archives contain framework/plugin source and the approved MIT license;
 they do not vendor dependency source or distribute a linked runtime binary.

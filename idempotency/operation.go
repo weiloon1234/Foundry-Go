@@ -270,8 +270,9 @@ func (o Operation[I, R]) run(ctx context.Context, scope Scope, key Key, input I,
 	case inProgress:
 		return Result[R]{failure: result.failure}, err
 	case locked:
-		// Preserve the legacy retryable error for application statement lock
-		// waits. Only framework decisions carry idempotency provenance.
+		// An application statement's lock wait returns retryable Unavailable.
+		// Only framework decisions carry idempotency provenance, so a handler's
+		// lock wait records no FailureSource.
 		if result.applicationPhase {
 			return Result[R]{}, failure(Unavailable, err)
 		}
@@ -292,7 +293,8 @@ func (o Operation[I, R]) atCapacity(ctx context.Context, tx *database.Tx, addres
 	if err != nil {
 		return false, err
 	}
-	// The uncommitted claim is this request's own retained record.
+	// The count excludes this request's uncommitted claim, which has no expiry,
+	// so an already full quota rejects it.
 	return retained >= int64(o.store.config.MaxRetainedPerCaller), nil
 }
 

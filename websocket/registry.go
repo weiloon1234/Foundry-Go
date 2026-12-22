@@ -15,33 +15,50 @@ import (
 
 // EventInfo describes an event's direction, acknowledgement mode and payload schema.
 type EventInfo struct {
-	ID                      EventID         `json:"id"`
-	Direction               Direction       `json:"direction"`
-	Dynamic                 bool            `json:"dynamic"`
-	AcceptedAcknowledgement bool            `json:"accepted_acknowledgement"`
-	Payload                 contract.Schema `json:"payload,omitzero"`
+	// ID is the event's ID within its channel.
+	ID EventID `json:"id"`
+	// Direction says which side sends the event.
+	Direction Direction `json:"direction"`
+	// Dynamic marks a raw JSON event, which has no payload schema.
+	Dynamic bool `json:"dynamic"`
+	// AcceptedAcknowledgement is true when the hub sends an accepted frame before it runs the handler.
+	AcceptedAcknowledgement bool `json:"accepted_acknowledgement"`
+	// Payload is the schema of the event's JSON; zero for a dynamic event.
+	Payload contract.Schema `json:"payload,omitzero"`
 }
 
 // ChannelInfo describes a channel's rooms, authentication, presence, replay and event
 // contracts.
 type ChannelInfo struct {
-	ID         ChannelID                 `json:"id"`
-	Room       foundryhttp.URLScalarInfo `json:"room"`
-	Private    bool                      `json:"private"`
-	OwnedRooms bool                      `json:"owned_rooms"`
-	Guard      auth.GuardName            `json:"guard,omitempty"`
-	Provider   auth.ProviderName         `json:"provider,omitempty"`
+	// ID is the channel's ID on the wire.
+	ID ChannelID `json:"id"`
+	// Room describes the text form of the channel's room key.
+	Room foundryhttp.URLScalarInfo `json:"room"`
+	// Private is true when subscribing needs an authenticated subject and authorization.
+	Private bool `json:"private"`
+	// OwnedRooms is true when a subject may subscribe only to the room equal to its own key.
+	OwnedRooms bool `json:"owned_rooms"`
+	// Guard names the guard that authenticates subscribers; empty on a public channel.
+	Guard auth.GuardName `json:"guard,omitempty"`
+	// Provider names the guard's model provider; empty on a public channel.
+	Provider auth.ProviderName `json:"provider,omitempty"`
 	// RequiredScopes lists the sorted credential access scopes required to subscribe to this private channel.
 	RequiredScopes []auth.AccessScopeName `json:"required_scopes,omitempty"`
-	Presence       *contract.Schema       `json:"presence,omitempty"`
-	Replay         ReplayConfig           `json:"replay,omitzero"`
-	Events         []EventInfo            `json:"events"`
+	// Presence is the schema of one member's data; nil when the channel has no presence.
+	Presence *contract.Schema `json:"presence,omitempty"`
+	// Replay holds the history bounds; zero when the channel keeps no history.
+	Replay ReplayConfig `json:"replay,omitzero"`
+	// Events lists the registered events, sorted by ID.
+	Events []EventInfo `json:"events"`
 }
 
 // Registration holds a channel declaration for inclusion in a registry.
 type Registration struct{ definition *channelDefinition }
 
+// MaxChannels is the most channels one registry holds; NewRegistry refuses more, and also none.
 const MaxChannels = 256
+
+// MaxChannelEvents is the most events one channel may register; NewRegistry refuses more.
 const MaxChannelEvents = 256
 
 type channelDefinition struct {

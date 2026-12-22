@@ -112,26 +112,67 @@ var foundryCapturedRequestDetailJSON = sync.OnceValue(func() foundrycontract.JSO
 // Example: CapturedRequestDetailValidationFields()
 type CapturedRequestDetailValidationFieldSet struct {
 	// Body validates the declared JSON property "body".
+	//
+	// Body holds what Request.BodyState describes: the exact bytes or a redacted
+	// JSON rendering. It is empty for BodyEmpty and BodyOmitted.
+	//
 	Body foundryvalidation.Field[CapturedRequestDetail, []byte]
 	// ContentEncoding validates the declared JSON property "content_encoding".
+	//
+	// ContentEncoding is the request Content-Encoding, cut at 256 bytes; empty
+	// when absent.
+	//
 	ContentEncoding foundryvalidation.Field[CapturedRequestDetail, string]
 	// ContentType validates the declared JSON property "content_type".
+	//
+	// ContentType is the request Content-Type, cut at 256 bytes; empty when absent.
+	//
 	ContentType foundryvalidation.Field[CapturedRequestDetail, string]
 	// Headers validates the declared JSON property "headers".
+	//
+	// Headers are the request headers in name order, with credential values masked,
+	// within the capture bounds of 128 names and 16 KiB.
+	//
 	Headers foundryvalidation.Field[CapturedRequestDetail, []CapturedField]
 	// Omissions validates the declared JSON property "omissions".
+	//
+	// Omissions lists what was cut or left out apart from the request body, which
+	// Request.BodyOmission describes; empty when nothing was.
+	//
 	Omissions foundryvalidation.Field[CapturedRequestDetail, []CaptureOmission]
 	// Query validates the declared JSON property "query".
+	//
+	// Query holds the decoded query parameters in first-appearance order, with
+	// credential values masked; it is empty when the query was malformed.
+	//
 	Query foundryvalidation.Field[CapturedRequestDetail, []CapturedField]
 	// Request validates the declared JSON property "request".
+	//
+	// Request is the summary the list returns for this capture.
+	//
 	Request foundryvalidation.Field[CapturedRequestDetail, CapturedRequest]
 	// ResponseBytes validates the declared JSON property "response_bytes".
+	//
+	// ResponseBytes counts the response body bytes the server accepted for writing,
+	// including those beyond ResponseHead.
+	//
 	ResponseBytes foundryvalidation.Field[CapturedRequestDetail, int64]
 	// ResponseContentType validates the declared JSON property "response_content_type".
+	//
+	// ResponseContentType is the Content-Type set when the response was committed,
+	// cut at 256 bytes; empty when the application set none.
+	//
 	ResponseContentType foundryvalidation.Field[CapturedRequestDetail, string]
 	// ResponseEncoding validates the declared JSON property "response_encoding".
+	//
+	// ResponseEncoding is the Content-Encoding set when the response was committed,
+	// cut at 256 bytes; empty when the application set none.
+	//
 	ResponseEncoding foundryvalidation.Field[CapturedRequestDetail, string]
 	// ResponseHead validates the declared JSON property "response_head".
+	//
+	// ResponseHead is the start of the response body; it is empty for a HEAD request.
+	//
 	ResponseHead foundryvalidation.Field[CapturedRequestDetail, []byte]
 	// ResponseHeaders validates the declared JSON property "response_headers".
 	//

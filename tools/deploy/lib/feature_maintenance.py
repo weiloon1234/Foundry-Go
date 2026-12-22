@@ -106,7 +106,9 @@ def selection(host, entry, inventory, enabled, running, action, *, allow_start=T
     running = set(running) - holds
     while any(not inventory.prerequisites({name}) <= running for name in running):
         running = {name for name in running if inventory.prerequisites({name}) <= running}
-    holds |= (prior_holds & set(enabled) & inventory.units.keys()) - running
+    if down:
+        # An up application keeps no hold merely because the copy was not running; it stays stopped.
+        holds |= (prior_holds & set(enabled) & inventory.units.keys()) - running
     value = {"operation_id": None, "holds": sorted(unit_selection_names(holds)), "enabled": sorted(unit_selection_names(enabled)),
              "running": sorted(unit_selection_names(prior_running | (set(running) if down else set()))),
              "restore_holds": sorted(unit_selection_names(prior_holds - holds))}
@@ -178,8 +180,8 @@ def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=No
         if "deployment_selection" not in entry:
             return
         store = admission.AdmissionStore(host, profile["instance_id"])
-        if (store.durable / "configuration-hold.json").exists():
-            return
+        if (store.durable / "configuration-hold.json").exists() or not store.maintainable():
+            return  # The next operation on the whole instance recomputes the holds.
         observed = live(host, entry)
         if observed is None:
             return  # Unavailable shared state never clears a hold.

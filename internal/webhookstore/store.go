@@ -13,8 +13,6 @@ import (
 
 //foundry:model table=foundry_webhook_endpoints var=Endpoints key=ID identity=false
 type Endpoint struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Endpoints.Query()).
-	//
 	// ID binds Endpoint.ID.
 	// Example: orm.Set(Endpoints.ID, id).
 	ID model.ID[Endpoint] `foundry:"member=ID"`
@@ -46,8 +44,6 @@ func (Endpoint) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("webhook end
 //
 //foundry:model table=foundry_webhook_secrets var=Secrets key=ID identity=false
 type Secret struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Secrets.Query()).
-	//
 	// ID binds Secret.ID.
 	// Example: orm.Set(Secrets.ID, id).
 	ID model.ID[Secret] `foundry:"member=ID"`
@@ -72,8 +68,6 @@ func (Secret) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("webhook signi
 //
 //foundry:model table=foundry_webhook_deliveries var=Deliveries key=ID identity=false
 type Delivery struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Deliveries.Query()).
-	//
 	// ID binds Delivery.ID.
 	// Example: orm.Set(Deliveries.ID, id).
 	ID model.ID[Delivery] `foundry:"member=ID"`

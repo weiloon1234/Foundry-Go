@@ -22,15 +22,43 @@ type bucket struct {
 	Metric   http.RequestMetric
 }
 
-// batch owns its contents permanently. Storage consumes copies from accessors,
-// retaining this identity at the FIFO head until receipt reconciliation. No
-// accessor exposes a retained slice, and later captures never mutate this value.
+// trafficTotals is the input of the latency and HTTP errors rules: the requests
+// and server errors of routes alert evaluation includes, with their durations.
+type trafficTotals struct {
+	count, failed uint64
+	buckets       []uint64
+}
+
+func newTrafficTotals() trafficTotals {
+	return trafficTotals{buckets: make([]uint64, len(observability.DurationBuckets()))}
+}
+
+func (t *trafficTotals) add(count, failed uint64, buckets []uint64) {
+	t.count = saturatingAdd(t.count, count)
+	t.failed = saturatingAdd(t.failed, failed)
+	for i, n := range buckets {
+		t.buckets[i] = saturatingAdd(t.buckets[i], n)
+	}
+}
+
+// capturedTraffic is the traffic one capture drained, without earlier requests.
+type capturedTraffic struct {
+	at      time.Time
+	traffic trafficTotals
+}
+
+// batch owns its contents permanently: later captures never mutate it, and storage
+// only reads it, retaining this identity at the FIFO head until receipt
+// reconciliation. runtimeSnapshot returns a copy for encoding.
 type batch struct {
 	id model.ID[batch]
 	at temporal.DateTime
 	// admitted retains time.Now's monotonic reading; it is never persisted.
-	admitted  time.Time
-	buckets   []bucket
+	admitted time.Time
+	buckets  []bucket
+	// recent totals the captures less than a minute old, this one included. It
+	// only feeds incident evaluation and is never persisted.
+	recent    trafficTotals
 	issues    []observedIssue
 	runtime   Runtime
 	poolUsage float64
@@ -94,6 +122,7 @@ func (c *Collector) captureRuntime(recorder *observability.Recorder, health Heal
 			c.mergeLocked(now.UTC(), interval, metric)
 		}
 	}
+	recent := c.recentTraffic(now.UTC(), snapshot.Series)
 	if len(c.pending) >= c.config.MaxPendingBatches {
 		for _, metric := range snapshot.Series {
 			c.dropLocked(metric.Count)
@@ -104,7 +133,7 @@ func (c *Collector) captureRuntime(recorder *observability.Recorder, health Heal
 		return nil
 	}
 	health.Dependencies = slices.Clone(health.Dependencies)
-	b := batch{id: id, at: now, admitted: elapsed, issues: c.issues, poolUsage: poolUsage, runtime: Runtime{Health: health, Samples: samples, Dropped: c.dropped, StorageFailures: c.failures, Pending: len(c.pending)}}
+	b := batch{id: id, at: now, admitted: elapsed, recent: recent, issues: c.issues, poolUsage: poolUsage, runtime: Runtime{Health: health, Samples: samples, Dropped: c.dropped, StorageFailures: c.failures, Pending: len(c.pending)}}
 	c.issues = nil
 	clear(c.issueCounts)
 	for _, entry := range c.buckets {
@@ -114,6 +143,33 @@ func (c *Collector) captureRuntime(recorder *observability.Recorder, health Heal
 	slices.SortFunc(b.buckets, func(a, b bucket) int { return strings.Compare(a.Key, b.Key) })
 	c.pending = append(c.pending, b)
 	return nil
+}
+
+// recentTraffic retains what this capture drained and totals the captures less
+// than a minute old. Unlike minute buckets, the total does not restart at a
+// minute boundary. The caller holds captureMu.
+func (c *Collector) recentTraffic(at time.Time, series []http.RequestMetric) trafficTotals {
+	drained := newTrafficTotals()
+	for _, metric := range series {
+		if c.config.Routes.excludesRoute(metric.Route) {
+			continue
+		}
+		var failed uint64
+		if metric.Result.Status >= 500 {
+			failed = metric.Count
+		}
+		drained.add(metric.Count, failed, metric.Buckets)
+	}
+	c.recent = slices.DeleteFunc(c.recent, func(entry capturedTraffic) bool { return !entry.at.After(at.Add(-time.Minute)) })
+	if len(c.recent) >= maxRecentCaptures {
+		c.recent = slices.Delete(c.recent, 0, 1)
+	}
+	c.recent = append(c.recent, capturedTraffic{at: at, traffic: drained})
+	total := newTrafficTotals()
+	for _, entry := range c.recent {
+		total.add(entry.traffic.count, entry.traffic.failed, entry.traffic.buckets)
+	}
+	return total
 }
 
 func captureSamples(input []observability.MetricSample) ([]Sample, uint64) {

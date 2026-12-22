@@ -24,12 +24,21 @@ const MaxSurfaces = 64
 // manifest; the realtime runtime is imported only when it has channels.
 type Surface struct {
 	// Name names the surface and appears in its file name; it follows the same pattern as the artifact prefix, is unique ignoring case, and cannot be "manifest", "openapi" or start with "runtime".
-	Name     string
-	Routes   []foundryhttp.RouteID
+	Name string
+	// Routes lists route IDs or dotted namespaces of them; generation fails when an entry matches no route or is repeated.
+	Routes []foundryhttp.RouteID
+	// Channels lists channel IDs or dotted namespaces of them; generation fails when an entry matches no channel or is
+	// repeated.
 	Channels []websocket.ChannelID
-	Paths    []string
-	Guards   []auth.GuardName
-	Auth     *SurfaceAuth
+	// Paths lists literal path prefixes, without parameters or a trailing slash, that add the routes below them by whole
+	// segments; "/" adds every route. Generation fails when a prefix matches no route or is repeated.
+	Paths []string
+	// Guards adds every channel declared for each guard, but no routes. Each guard must guard some route or channel of
+	// the application, or generation fails; it need not have a channel.
+	Guards []auth.GuardName
+	// Auth adds a createPortalSession sign-in helper to this surface's entry; nil adds none. The routes it names must be
+	// part of this surface.
+	Auth *SurfaceAuth
 }
 
 // SurfaceAuth explicitly declares the routes and credentials of a portal's

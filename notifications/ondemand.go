@@ -26,13 +26,18 @@ var onDemandToken = &declarationToken{}
 // an email address and/or an opaque address for custom channels (for example a
 // phone number or webhook URL). It is stored with the notification as its
 // identity, so treat it as private data. Routes have no inbox, preferences or
-// eligibility check: the caller chose the destination explicitly.
+// eligibility check: the caller chose the destination explicitly. A Route has
+// no redacting formatter: printing or logging one shows Address, and a JSON log
+// handler also shows Email.
 type Route struct {
-	Email   email.Address `json:"email,omitzero"`
-	Address string        `json:"address,omitempty"`
+	// Email is the destination for email channels; it may be zero when Address is set.
+	Email email.Address `json:"email,omitzero"`
+	// Address is an opaque destination for custom channels, such as a phone number: at most
+	// MaxRouteAddressBytes of UTF-8 without ASCII control characters. It may be empty when Email is set.
+	Address string `json:"address,omitempty"`
 }
 
-// Validate checks that the route has a valid email or bounded address without control characters.
+// Validate checks that the route has a valid email or bounded address without ASCII control characters.
 func (r Route) Validate() error {
 	if r.Email == (email.Address{}) && r.Address == "" {
 		return safeerror.NewFault(fault.Invalid, "notification route requires an email or address")
@@ -91,9 +96,9 @@ func routeFromIdentity(identity model.Identity) (Route, error) {
 
 // BindOnDemand binds definition to on-demand routes. Channels receive the
 // Route as their model: use Email with a renderer addressing route.Email, or a
-// Custom transport using route.Address. Database (inbox) channels are rejected.
-// Capture with route.Reference(); storage, retries, delivery jobs and operator
-// resolution work as for model recipients.
+// Custom transport using route.Address. Database (inbox) and realtime channels
+// are rejected. Capture with route.Reference(); storage, retries, delivery jobs
+// and operator resolution work as for model recipients.
 func BindOnDemand[P any](definition Definition[P], channels ...Channel[Route, P]) Binding[Route, string, P] {
 	channels = slices.Clone(channels)
 	r := &registration{recipientToken: onDemandToken, definitionToken: definition.token,

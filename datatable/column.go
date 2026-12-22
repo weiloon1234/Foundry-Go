@@ -53,15 +53,25 @@ func NullableCell[V any](codec foundryhttp.QueryCodec[V]) Cell[value.Nullable[V]
 //
 // Example: datatable.ColumnInfo{Name: "email", Label: "members.email"}
 type ColumnInfo struct {
-	Name           string                  `json:"name"`
-	Label          i18n.MessageKey         `json:"label"`
-	Kind           ColumnKind              `json:"kind"`
-	Value          contract.ScalarProperty `json:"value"`
-	Sortable       bool                    `json:"sortable"`
-	Searchable     bool                    `json:"searchable"`
-	SearchOperator Operator                `json:"search_operator,omitempty"`
-	Exportable     bool                    `json:"exportable"`
-	Filter         *FilterInfo             `json:"filter,omitempty"`
+	// Name is the row's JSON property, the spelling a request uses in Sort.Column and Filter.Column.
+	Name string `json:"name"`
+	// Label is the message key of the column title; an export resolves its heading from it.
+	Label i18n.MessageKey `json:"label"`
+	// Kind is derived from the property's wire type, so a client can pick a cell formatter and filter input.
+	Kind ColumnKind `json:"kind"`
+	// Value describes the row property: its JSON name, scalar type, nullability, enum cases and string quoting.
+	Value contract.ScalarProperty `json:"value"`
+	// Sortable reports that a request may sort by this column.
+	Sortable bool `json:"sortable"`
+	// Searchable reports that Request.Search is matched against this column.
+	Searchable bool `json:"searchable"`
+	// SearchOperator is the match the search applies: icontains when the filter offers it, otherwise
+	// contains. It is empty unless Searchable.
+	SearchOperator Operator `json:"search_operator,omitempty"`
+	// Exportable reports that the column has a cell formatter. Files hold it only when the table enables Exports.
+	Exportable bool `json:"exportable"`
+	// Filter describes the comparisons a request may apply to this column; nil when it cannot be filtered.
+	Filter *FilterInfo `json:"filter,omitempty"`
 }
 
 type filterDeclaration[S any] struct {
@@ -132,8 +142,10 @@ func FilterBy[S, V any](source FilterSource[S, V]) ColumnOption[S, V] {
 }
 
 // Searchable marks the column searchable and infers scope and value from its row expression.
+// The column also needs a FilterBy whose source offers contains or icontains;
+// without one, table declaration validation fails.
 //
-// Example: datatable.Column(w.Username, "users.fields.username", expr.AsSelected(name), datatable.Searchable(name))
+// Example: datatable.Column(w.Username, "users.fields.username", expr.AsSelected(name), datatable.FilterBy(datatable.Where(text, expr.TextFilter(name))), datatable.Searchable(name))
 func Searchable[S, V any](_ expr.RowValue[S, V]) ColumnOption[S, V] {
 	return ColumnOption[S, V]{kind: optionSearchable}
 }

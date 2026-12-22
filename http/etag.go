@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// ETagMiddlewareID is the ID under which route metadata lists the ETags middleware.
 const ETagMiddlewareID MiddlewareID = "foundry.etag"
 
 // ETags computes a validator for bounded, complete successful GET responses. HEAD and

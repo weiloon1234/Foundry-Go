@@ -15,13 +15,23 @@ import (
 type PresentationKind string
 
 const (
-	TextPresentation      PresentationKind = "text"
+	// TextPresentation hints a single-line text control. It requires a string without a format or enum cases.
+	TextPresentation PresentationKind = "text"
+	// MultilinePresentation hints a multi-line text control. It requires a string without a format or enum cases.
 	MultilinePresentation PresentationKind = "multiline"
-	PasswordPresentation  PresentationKind = "password"
-	EmailPresentation     PresentationKind = "email"
-	URLPresentation       PresentationKind = "url"
-	MoneyPresentation     PresentationKind = "money"
-	FilePresentation      PresentationKind = "file"
+	// PasswordPresentation hints a password control on a plain string. It is input-only: URL parameters, server
+	// output and body examples refuse it.
+	PasswordPresentation PresentationKind = "password"
+	// EmailPresentation hints an email control on a plain string. The manifest refuses it beside the URL validation
+	// rule.
+	EmailPresentation PresentationKind = "email"
+	// URLPresentation hints a URL control on a plain string. The manifest refuses it beside the email validation
+	// rule.
+	URLPresentation PresentationKind = "url"
+	// MoneyPresentation hints a money control. It requires a decimal string and implies no currency or scale.
+	MoneyPresentation PresentationKind = "money"
+	// FilePresentation hints a file control. Only a multipart file part accepts it.
+	FilePresentation PresentationKind = "file"
 )
 
 var presentationKinds = []PresentationKind{TextPresentation, MultilinePresentation, PasswordPresentation, EmailPresentation, URLPresentation, MoneyPresentation, FilePresentation}
@@ -34,9 +44,13 @@ func PresentationKinds() []PresentationKind { return slices.Clone(presentationKi
 // locale messages; there are deliberately no values, defaults or examples.
 // Declare separate DTOs when input and output need different presentation.
 type Presentation struct {
-	Kind     PresentationKind `json:"kind,omitempty"`
-	LabelKey i18n.MessageKey  `json:"label_key,omitempty"`
-	HelpKey  i18n.MessageKey  `json:"help_key,omitempty"`
+	// Kind is the control hint; empty leaves the choice to the client, based on the type and rules.
+	Kind PresentationKind `json:"kind,omitempty"`
+	// LabelKey is the message key of the field's label. The manifest build refuses a key the catalogue cannot
+	// render in every enabled locale.
+	LabelKey i18n.MessageKey `json:"label_key,omitempty"`
+	// HelpKey is the message key of the field's help text; the manifest build checks it like LabelKey.
+	HelpKey i18n.MessageKey `json:"help_key,omitempty"`
 }
 
 // MaxPresentationKeyBytes bounds each public translation key independently. It
@@ -106,10 +120,10 @@ func (p Presentation) ValidateSchema(schema Schema) error {
 }
 
 // RejectPasswordOutput refuses an output schema whose root value can contain a
-// property hinted as a password. Every output owner (HTTP responses and event
-// streams, table rows, notification payloads, presence members and server
-// events) calls it when a declaration registers, whether or not clients are
-// exported; output names the owner's kind in the error.
+// property hinted as a password. Every output owner (HTTP responses, event
+// streams and error details, table rows, notification payloads, presence members
+// and server events) calls it when a declaration is built or registers, whether
+// or not clients are exported; output names the owner's kind in the error.
 func RejectPasswordOutput(schema Schema, output string) error {
 	if PasswordTypes(schema.Types)[schema.Root] {
 		return safeerror.NewFault(fault.Invalid, "password presentation is input-only; it cannot be "+output+" output")

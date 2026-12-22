@@ -22,7 +22,8 @@ type Completeness struct {
 	Messages []MessageDefinition
 	// BuiltIn are declared messages whose English text is built into Go code,
 	// such as application.MessageDefinitions(). Other languages need a template
-	// for each of them; English needs none. A key listed in both fields is built in.
+	// for each of them; an English locale needs none unless a default locale in
+	// another language has one. A key listed in both fields is built in.
 	BuiltIn []MessageDefinition
 	// Templates holds the templates of one catalogue by locale and key, merged
 	// from every tree that the catalogue loads, as ReadTemplates returns them.
@@ -36,8 +37,9 @@ type Completeness struct {
 // another locale. An English locale may omit a built-in message unless the
 // default locale is another language that would answer for it instead.
 //
-// The error holds one finding per missing locale and key, sorted by key and then
-// locale, at most 100 of them. It names only keys and locales, never template
+// The error holds one finding per unconfigured template locale, then findings
+// per locale and key, sorted by key and then locale. At most 100 are listed and
+// a last one counts the rest. It names only keys and locales, never template
 // text. Use it in an application's tests; the browser tree can be checked
 // against the definitions DiscoverDefinitions returns for it.
 // Example: err := i18n.CheckComplete(ctx, i18n.Completeness{Locales: set, Messages: own, BuiltIn: builtIn, Templates: templates})

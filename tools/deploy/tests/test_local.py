@@ -491,6 +491,33 @@ class LocalDeploymentTests(unittest.TestCase):
             cli.main()
             deploy.assert_called_once_with(project, profile, {})
 
+    def test_log_follow_and_server_shell_leave_the_checkout_unlocked(self):
+        project, profile = fixture()
+
+        def other_operation(*_):
+            with cli.lock(self.root / ".deploy" / "operation.lock"):
+                pass
+
+        for environment, locked in (({"ACTION": "logs", "FOLLOW": "yes"}, False), ({"ACTION": "shell"}, False),
+                                    ({"ACTION": "logs"}, True), ({"ACTION": "status"}, True)):
+            with self.subTest(environment=environment), \
+                    patch.object(cli.sys, "argv", ["cli.py", "deploy"]), \
+                    patch.dict(os.environ, environment, clear=True), \
+                    patch.object(cli, "resolve_app_root", return_value=self.root), \
+                    patch.object(cli, "ROOT", self.root), \
+                    patch.object(cli, "local_settings", return_value={}), \
+                    patch.object(cli, "project_config", return_value=project), \
+                    patch.object(cli, "select_environment", return_value=profile["environment"]), \
+                    patch.object(cli, "profile_config", return_value=(profile, False)), \
+                    patch.object(cli, "edge_findings", return_value=[]), \
+                    patch.object(cli, "deploy", side_effect=other_operation) as deploy:
+                if locked:
+                    with self.assertRaisesRegex(cli.LocalError, "owns this lock"):
+                        cli.main()
+                else:
+                    cli.main()
+                deploy.assert_called_once_with(project, profile, {})
+
     def test_follow_logs_interrupt_and_remote_exit_are_quiet_but_ssh_failure_is_not(self):
         from topology import validate_topology
         project, profile = fixture()
@@ -1411,6 +1438,19 @@ class LocalDeploymentTests(unittest.TestCase):
                 cli.secret_input("backup_s3", "Backup", structured=True)
             self.assertNotIn("credential-canary", str(error.exception))
 
+    def test_bootstrap_configuration_limit_counts_application_settings_only(self):
+        count = cli.MAX_CONFIGURATION_CHANGES + 1
+        secrets = {cli.SERVICE_SECRET_PREFIX + f"TOKEN_{n}": "value" for n in range(count)}
+        settings = {f"SETTING_{n}": "value" for n in range(count)}
+        for configuration, accepted in ((secrets, True), (settings, False)):
+            with self.subTest(accepted=accepted), patch.object(
+                    cli, "secret_input", side_effect=lambda name, *args, **kwargs: configuration if name == "config" else None):
+                if accepted:
+                    self.assertEqual(cli.bootstrap_secrets(False)["configuration"], secrets)
+                else:
+                    with self.assertRaisesRegex(cli.LocalError, "16 application settings"):
+                        cli.bootstrap_secrets(False)
+
     def test_bootstrap_private_envelope_requires_all_recovery_inputs(self):
         values = {"cloudflare_dns_token": "token-canary",
                   "app_storage": {"credentials": {}, "disks": {}},
@@ -1543,14 +1583,24 @@ class LocalDeploymentTests(unittest.TestCase):
                         self.assertEqual(bundle.extractfile(name).read(), content.encode())
                 self.assertFalse((snapshot / ".env").exists())
 
+    def test_source_snapshots_carry_declared_platform_binaries(self):
+        name, content = "deploy/bin/relay-linux-amd64", "binary\n"
+        for production in (False, True):
+            with self.subTest(production=production):
+                snapshot, archive = self.snapshot_with_links(production, extra_files={name: content})
+                self.assertEqual((snapshot / name).read_text(), content)
+                with tarfile.open(archive) as bundle:
+                    self.assertEqual(bundle.extractfile(name).read(), content.encode())
+
     def test_source_policy_retains_pre_validate_lane_path_decisions(self):
         # Boundary examples from 166d3813, including paths the declaration reader refuses.
         for name in ("internal/secrets/provider.go", "internal/.secrets/provider.go", "deploy/value.secret",
-                     "deploy/secrets.json", "config/APP.toml", ".DEPLOY/settings.json"):
+                     "deploy/secrets.json", "config/APP.toml", ".DEPLOY/settings.json", "deploy/bin/relay-linux-amd64"):
             with self.subTest(accepted=name):
                 self.assertTrue(cli.source_allowed(name))
         for name in (".deploy/settings.json", ".aws/credentials", ".ssh/config", ".env", "config/app.toml",
-                     "config/staging.local.toml", "deploy/value.key", "internal/bin/helper", "node_modules/module.js"):
+                     "config/staging.local.toml", "deploy/value.key", "internal/bin/helper", "node_modules/module.js",
+                     "bin/relay", "deploy/bin/.env", "deploy/bin/relay.key"):
             with self.subTest(excluded=name):
                 self.assertFalse(cli.source_allowed(name))
 

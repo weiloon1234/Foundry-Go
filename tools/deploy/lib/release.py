@@ -146,10 +146,14 @@ def persist_declaration(host, entry, manifest, topology, profile, archive_sha256
     path = root / archive_key / (topology.sha256 + ".json")
     value = {"schema": 1, "archive_sha256": archive_sha256, "manifest_sha256": manifest_sha256,
              "topology_sha256": topology.sha256, "topology": topology.projection(), "profile": profile.projection()}
+    # A standard rollback compares only the topology, so its record follows a later profile edit.
+    # A feature review reads the recorded profile, which therefore never changes.
+    follows_profile = topology.schema == 1
     protected_directory(host, path.parent, 0o700)
-    if path.exists():
-        require(read_owned(host, path, lambda v: v) == value, "release_conflict", "Persisted release declaration differs.")
-    else:
+    saved = read_owned(host, path, lambda v: v) if path.exists() else None
+    if saved != value:
+        require(saved is None or follows_profile and {**saved, "profile": value["profile"]} == value,
+                "release_conflict", "Persisted release declaration differs.")
         atomic_json(path, value, mode=0o600)
     index = declaration_index(host, entry, manifest)
     protected_directory(host, index.parent, 0o700)
@@ -157,7 +161,7 @@ def persist_declaration(host, entry, manifest, topology, profile, archive_sha256
         previous = read_owned(host, index, lambda v: v)
         previous_path = root / previous["archive_key"] / (previous["topology_sha256"] + ".json")
         saved = read_owned(host, previous_path, lambda v: v)
-        require(saved["topology"] == value["topology"] and saved["profile"] == value["profile"]
+        require(saved["topology"] == value["topology"] and (follows_profile or saved["profile"] == value["profile"])
                 and previous["manifest_sha256"] == manifest_sha256 and previous["topology_sha256"] == topology.sha256,
                 "release_conflict", "Release identity already belongs to different bytes or topology.")
     atomic_json(index, {"archive_key": archive_key, "manifest_sha256": manifest_sha256,
@@ -448,6 +452,17 @@ def narrow_redis_grants(host, registry, entry, inventory, state=None):
 
 def queue_redis_narrowing(state, inventory):
     state["last_attempt"].update(redis_target=copy.deepcopy(inventory), redis_pending=True)
+
+
+def discard_queued_narrowing(state):
+    """Drop the narrowing queued for a release that does not stay live; grants keep the widened union.
+
+    A deploy or a rollback queues one only in its health phase. A target pending from an earlier
+    phase is an interrupted widening, which the Redis ACL owner requires to be resumed before any other target.
+    """
+    if state["last_attempt"]["phase"] == "health":
+        state["last_attempt"].pop("redis_pending", None)
+        state["last_attempt"].pop("redis_target", None)
 
 
 def cleanup_configuration_candidate(host, entry, state):
@@ -1037,6 +1052,15 @@ def service(host, unit, timeout=5):
         time.sleep(min(.05, remaining))
 
 
+def settle_restarts(host, units):
+    """Count the automatic restarts of running units from now. systemd counts them since the last
+    manual start, and one made before an operation says nothing about the operation."""
+    observed = {unit: service(host, unit) for unit in units}
+    restarted = [unit for unit, live in observed.items() if live["ActiveState"] == "active" and live["NRestarts"] != "0"]
+    if restarted:
+        host.run(["systemctl", "reset-failed", *restarted], check=False, timeout=5)
+
+
 def _matches_executable(observation, executable):
     process = observation.get("process")
     if not process or observation["LoadState"] != "loaded" or observation["ActiveState"] != "active":
@@ -1165,7 +1189,7 @@ def native_runtime(host, entry):
 
 def require_idle(state):
     previous = state.get("last_attempt")
-    require(not previous or previous.get("outcome") not in ("running", "needs_reconciliation"), "reconciliation_required", "An operation was interrupted; inspect status and reconcile before retrying.")
+    require(not previous or previous.get("outcome") not in ("running", "needs_reconciliation"), "reconciliation_required", "An operation was interrupted; inspect ACTION=status, then run ACTION=reconcile before retrying.")
 
 
 def begin(host, entry, state, action, version, metadata=None, *, persist=True):
@@ -1325,12 +1349,18 @@ def copy_runtime_maps(source, destination):
     destination = check_path(destination, "directory")
     destination.mkdir(mode=0o700, exist_ok=True)
     destination.chmod(0o700)
+    # An existing version is never copied again, so it gets its name only when complete.
+    # The host lock allows one copy at a time: any temporary left here is from an interrupted one.
+    for leftover in destination.glob(".copy-*"):
+        shutil.rmtree(check_path(leftover, "directory"))
     for maps in source.iterdir():
         target = check_path(destination / maps.name, "directory")
         if not target.exists():
-            shutil.copytree(maps, target)
-            for path in [target, *target.rglob("*")]:
+            partial = destination / (".copy-" + maps.name)
+            shutil.copytree(maps, partial)
+            for path in [partial, *partial.rglob("*")]:
                 path.chmod(0o700 if path.is_dir() else 0o600)
+            os.rename(partial, target)
 
 
 def prune_runtime_maps(destination, protected, *, only=None):
@@ -1430,6 +1460,8 @@ def activate_recovered(host, registry, entry, archive, checksum, *, http_only=Fa
         protect_maps(host, entry, release)
         app(host, entry, release, "config:check")
         require_recovered_schema(host, entry, release)
+        # Rollback resolves a target only from its persisted declaration.
+        persist_declaration(host, entry, manifest, entry["topology"], entry["profile"], checksum)
         inventory = release_redis_inventory(host, entry, release)
         widen_redis_grants(host, registry, entry, inventory)
         state = host.load_state(entry)
@@ -1486,6 +1518,7 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
                 if state["status"] in ("healthy", "rolled_back") and set(prior_roles) == set(instance_units(entry)):
                     release = verified_release(host, entry, state["current"])
                     write_runtime_descriptor(host, entry, release)
+                    settle_restarts(host, instance_units(entry).values())
                     require(ready(host, entry, timeout=10), "readiness_failed", "Current release is no longer ready; inspect it before retrying.")
                     warnings = backup.initial_backup(host, entry)
                     return {"ok": True, "unchanged": True, "instance": entry["name"], "version": version,
@@ -1547,6 +1580,7 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
                     state["status"] = "unknown"
                     finish(host, entry, state, "needs_reconciliation", "role_enablement_pending")
                     raise DeployError("role_enablement_pending", "The release passed readiness but role enablement or completion is uncertain; reconcile this deploy before another change.") from None
+                discard_queued_narrowing(state)
                 state["status"] = role_status(entry, prior_roles, "failed") if prior_current else "failed"
                 try:
                     if failure_phase in ("switch", "health"):
@@ -1633,6 +1667,7 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
         write_runtime_descriptor(host, entry, release)
         roles = enabled_roles(host, entry)
         if target == expected_current:
+            settle_restarts(host, selected_units(entry, "all", roles=roles).values())
             require(ready(host, entry, roles=roles), "rollback_readiness", "Selected target is not ready.")
         original_current, original_previous = state["current"], state["previous"]
         resume_terminal_obligations(host, registry, entry, state)
@@ -1659,6 +1694,7 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
             finish(host, entry, state, "succeeded")
         except (DeployError, OSError) as error:
             code = error.code if isinstance(error, DeployError) else "filesystem_failed"
+            discard_queued_narrowing(state)
             try:
                 restore_code(host, entry, state, original_current, original_previous, "healthy", roles=roles)
             except (DeployError, OSError):
@@ -1790,11 +1826,11 @@ def reconcile(host, project, profile):
         return result
 
 
-def require_configuration_keys(host, entry, release, env_file, keys):
+def configuration_names(host, entry, release, env_file):
     # The pinned loader ignores unrelated environment variables. Inspect the
-    # validated candidate's own generated schema instead of maintaining a list.
+    # release's own generated schema instead of maintaining a list.
     entries = parse_json(app(host, entry, release, "config:inspect", env_file).stdout)
-    code, detail = "configuration_metadata", "Candidate configuration metadata is invalid; no settings were changed."
+    code, detail = "configuration_metadata", "Release configuration metadata is invalid; no settings were changed."
     require(isinstance(entries, list) and 0 < len(entries) <= 10000, code, detail)
     names = set()
     for item in entries:
@@ -1807,7 +1843,40 @@ def require_configuration_keys(host, entry, release, env_file, keys):
         name = item["Name"].replace(".", "__").upper()
         require(name not in names, code, detail)
         names.add(name)
-    require(all(key.removesuffix("_FILE") in names for key in keys), "unknown_configuration", "The candidate does not declare this configuration key; no settings were changed.")
+    return names
+
+
+def newer_upload(host, entry, release):
+    """Return the uploaded release built last, when it is newer than the given one.
+
+    A deploy that stops at its configuration check leaves the release here."""
+    root = check_path(host.paths.opt(entry["name"]) / "releases", "directory")
+    version = max((path.name for path in root.iterdir() if valid_version(path.name)), default="")
+    if version <= release.name:
+        return None
+    try:
+        manifest = read_json(release_path(host, entry, version) / "manifest.json")
+    except FileNotFoundError:
+        return None  # An interrupted removal can leave its directory behind.
+    return verified_release(host, entry, manifest, reviewed=is_feature(entry))
+
+
+def require_configuration_keys(host, entry, release, env_file, keys):
+    """Require that the given release declares each key, or that a newer uploaded one does.
+
+    A release that requires a new setting cannot start before the setting is stored,
+    and the running release ignores a setting it does not declare."""
+    missing = {key.removesuffix("_FILE") for key in keys} - configuration_names(host, entry, release, env_file)
+    upload = newer_upload(host, entry, release) if missing else None
+    if upload is not None:
+        try:
+            missing -= configuration_names(host, entry, upload, env_file)
+        except DeployError:
+            raise DeployError("configuration_rejected", "The newer uploaded release cannot load with these settings; no settings were changed. "
+                              "Check the names, and set every setting it newly requires in one change.") from None
+    require(not missing, "unknown_configuration", "Neither the running release nor a newer uploaded one declares this configuration key; "
+            "no settings were changed. For a setting that only a new release declares, start its deploy first: it uploads the release "
+            "and stops at the configuration check.")
 
 
 def config_set(host, project, profile, changes, *, outer_operation_id=None):

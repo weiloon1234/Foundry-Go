@@ -14,34 +14,80 @@ import (
 // BrowserGuardSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type BrowserGuardSettingsConfigKeySet struct {
 	// Cookie selects cookie. Set accepts http.CookieName.
-	Cookie  config.Key[BrowserGuardSettings, http.CookieName]
+	//
+	// Cookie names the session cookie (default __Host-foundry_<guard>, which needs Secure, no Domain and Path
+	// "/"). Two guards must not share name, domain and path.
+	//
+	Cookie config.Key[BrowserGuardSettings, http.CookieName]
+	//
+	// Options are the cookie attributes. HTTPOnly must stay true, and MaxAge and Expires must be zero because
+	// the issued session sets them.
+	//
 	Options BrowserGuardSettingsOptionsConfigKeySet
-	CSRF    BrowserGuardSettingsCSRFConfigKeySet
+	//
+	// CSRF lists the origins, besides the request's own, that may send unsafe requests to this guard's
+	// session routes.
+	//
+	CSRF BrowserGuardSettingsCSRFConfigKeySet
 }
 
 // BrowserGuardSettingsOptionsConfigKeySet exposes compiler-checked configuration overrides.
 type BrowserGuardSettingsOptionsConfigKeySet struct {
 	// Path selects options.path. Set accepts string.
+	//
+	// Path limits the URL paths that receive the cookie. It is required, starts with "/" and is at most 1024 bytes.
+	//
 	Path config.Key[BrowserGuardSettings, string]
 	// Domain selects options.domain. Set accepts string.
+	//
+	// Domain also sends the cookie to subdomains of the named host; empty keeps it on the host that set it.
+	// A leading dot is removed.
+	//
 	Domain config.Key[BrowserGuardSettings, string]
 	// Secure selects options.secure. Set accepts bool.
+	//
+	// Secure limits the cookie to HTTPS. SameSite=None, Partitioned and the __Secure- and __Host- name
+	// prefixes require it.
+	//
 	Secure config.Key[BrowserGuardSettings, bool]
 	// HTTPOnly selects options.http_only. Set accepts bool.
+	//
+	// HTTPOnly hides the cookie from page JavaScript.
+	//
 	HTTPOnly config.Key[BrowserGuardSettings, bool]
 	// SameSite selects options.same_site. Set accepts http1.SameSite.
+	//
+	// SameSite controls whether cross-site requests carry the cookie. Zero and SameSiteDefaultMode send no
+	// attribute, which leaves the choice to the browser.
+	//
 	SameSite config.Key[BrowserGuardSettings, http1.SameSite]
 	// Partitioned selects options.partitioned. Set accepts bool.
+	//
+	// Partitioned asks the browser to keep a separate cookie for each top-level site (CHIPS). It requires Secure.
+	//
 	Partitioned config.Key[BrowserGuardSettings, bool]
 	// MaxAge selects options.max_age. Set accepts time.Duration.
+	//
+	// MaxAge is how long the browser keeps the cookie; zero omits Max-Age, and a negative or fractional-second
+	// value is refused. SignedCookie and EncryptedCookie also enforce it as an expiry inside the value.
+	//
 	MaxAge config.Key[BrowserGuardSettings, time.Duration]
 	// Expires selects options.expires. Set accepts time.Time.
+	//
+	// Expires is the time at which the browser drops the cookie; zero omits it, and MaxAge wins when both are
+	// set. The year must be 1601 to 9999. SignedCookie and EncryptedCookie enforce it inside the value only
+	// when MaxAge is zero.
+	//
 	Expires config.Key[BrowserGuardSettings, time.Time]
 }
 
 // BrowserGuardSettingsCSRFConfigKeySet exposes compiler-checked configuration overrides.
 type BrowserGuardSettingsCSRFConfigKeySet struct {
 	// TrustedOrigins selects csrf.trusted_origins. Set accepts []http.Origin.
+	//
+	// TrustedOrigins lists exact HTTP(S) origins, besides the request's own, that may send unsafe requests.
+	// At most 256; "null" and repeats are refused.
+	//
 	TrustedOrigins config.Key[BrowserGuardSettings, []http.Origin]
 }
 

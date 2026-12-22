@@ -25,21 +25,33 @@ func (a Area) Validate() error {
 	return nil
 }
 
-// DefaultMaxValueBytes is the per-value threshold used when Config leaves
-// MaxValueBytes zero. ValueBytesFloor and ValueBytesCeiling bound explicit settings.
 const (
+	// DefaultMaxValueBytes is the 64 KiB per-value threshold used when
+	// Config.MaxValueBytes is zero.
 	DefaultMaxValueBytes = 64 << 10
-	ValueBytesFloor      = 256
-	ValueBytesCeiling    = record.MaxCapturedValueBytes
+	// ValueBytesFloor is the smallest nonzero Config.MaxValueBytes accepted.
+	ValueBytesFloor = 256
+	// ValueBytesCeiling is the largest Config.MaxValueBytes accepted, equal to the
+	// most any one captured model value can keep before it becomes a digest.
+	ValueBytesCeiling = record.MaxCapturedValueBytes
 )
 
 // Config is immutable after recorder construction. Zero RetentionDays disables
-// configured pruning. Nothing runs retention automatically. A captured value
-// larger than MaxValueBytes (zero selects DefaultMaxValueBytes) is stored as a
-// size and SHA-256 digest marker instead of failing the business write.
+// configured pruning. The recorder never runs retention itself; an application's
+// maintenance schedule applies it when that feature is enabled. A captured model
+// value larger than MaxValueBytes (zero selects DefaultMaxValueBytes) is stored
+// as a size and SHA-256 digest marker instead of failing the business write.
 type Config struct {
-	Area          Area
+	// Area is the namespace of audit writes and history reads when the context
+	// selects none with WithArea. It is required and must be a semantic identifier.
+	Area Area
+	// RetentionDays is the age, in days of 24 hours, beyond which retention removes
+	// entries. With zero, RetentionCutoff and PruneRetention return fault.Missing and
+	// no scheduled audit pruning is registered; PruneBefore still works.
 	RetentionDays uint16
+	// MaxValueBytes is the largest captured model value, in bytes, stored whole.
+	// Zero selects DefaultMaxValueBytes; other values must be from ValueBytesFloor
+	// to ValueBytesCeiling. It does not apply to the subject key or action payloads.
 	MaxValueBytes int
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
@@ -98,6 +99,38 @@ func TestInsertSelectUsesSharedSourceCompilerAndBindings(t *testing.T) {
 	fromCTE := FoundryInsertFrom[transferSource](d.Query(), input, sqlowner.Queries()).Select(mapping).Values(Set(d.Tag, "outside"))
 	statement, err = fromCTE.plan.compile(false)
 	if err != nil || !strings.HasPrefix(statement.SQLText, `WITH "picked"`) || !reflect.DeepEqual(statement.Bindings, []any{"in cte", "outside"}) {
+		t.Fatal(statement.SQLText, statement.Bindings, err)
+	}
+}
+
+type transferMood string
+type transferMoodArchive struct {
+	ID     int64 `foundry:"default=database"`
+	Name   string
+	State  transferMood
+	Opaque string
+	Plain  string
+}
+type transferMoodArchiveTable struct {
+	Table[transferMoodArchive, int64]
+	Name   Text[transferMoodArchive, string]
+	State  Column[transferMoodArchive, transferMood]
+	Opaque Column[transferMoodArchive, string]
+	Plain  Text[transferMoodArchive, string]
+}
+
+func TestInsertSelectLeavesFixedInputsOfCustomColumnTypesToPostgres(t *testing.T) {
+	s, _ := sourceTransferTables()
+	d := Define("mood_archives", func(b Builder[transferMoodArchive], m *transferMoodArchive) transferMoodArchiveTable {
+		// A native enum column and a custom codec without a parameter type.
+		opaque := codec.New(func(v string) (driver.Value, error) { return v, nil }, func(source any) (string, error) { return fmt.Sprint(source), nil })
+		return transferMoodArchiveTable{TableOf(b, &m.ID), TextOf(b, &m.Name), ColumnOf(b, &m.State, Codec(codec.String[transferMood]().WithoutCollation())), ColumnOf(b, &m.Opaque, Codec(opaque)), TextOf(b, &m.Plain)}
+	})
+	name := FoundryInsertMapping[transferSource, transferMoodArchive](transferMapping(d.Name, s.Name), sqlowner.Expressions())
+	plan := FoundryInsertFrom[transferSource](d.Query(), transferSourceMetadata(s.Query()), sqlowner.Queries()).Select(name).Values(Set(d.State, "calm"), Set(d.Opaque, "raw"), Set(d.Plain, "text"))
+	statement, err := plan.plan.compile(false)
+	want := `INSERT INTO "mood_archives" ("name", "state", "opaque", "plain") SELECT "source_records"."name" AS "name", $1 AS "state", $2 AS "opaque", CAST($3 AS text) AS "plain" FROM "source_records"`
+	if err != nil || statement.SQLText != want || !reflect.DeepEqual(statement.Bindings, []any{"calm", "raw", "text"}) {
 		t.Fatal(statement.SQLText, statement.Bindings, err)
 	}
 }

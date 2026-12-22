@@ -1,4 +1,4 @@
-"""DNS-01 ownership and A03 refusals without ACME or host service mutations."""
+"""DNS-01 ownership and refusals without ACME or host service mutations."""
 import json
 from pathlib import Path
 import subprocess

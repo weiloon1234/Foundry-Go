@@ -27,15 +27,17 @@ import (
 type Action string
 
 const (
+	// QueryAction is passed to Authorize by Query, SimpleQuery, Count and Compile, and so by the query route.
 	QueryAction Action = "query"
 	// ExportAction is passed to Authorize when an export ticket is requested and when an export file is generated.
-	ExportAction  Action = "export"
+	ExportAction Action = "export"
+	// InspectAction is passed to Authorize when Table.Inspect asks for the table's description.
 	InspectAction Action = "inspect"
 )
 
 // Spec binds one row contract to server-owned authorization and row scope.
 // Columns declare every row field: displayed columns, Hidden fields and
-// DynamicColumn slots, each bound once in Dynamic. Source must return the
+// DynamicColumn fields, whose slots are each bound once in Dynamic. Source must return the
 // complete unpaginated base source, before any selection, with mandatory tenant,
 // visibility and soft-delete policy already applied; the table selects its
 // columns from it. Authorize is mandatory even for explicitly public/system
@@ -94,9 +96,12 @@ type tableDefinition[S, R, A any] struct {
 //
 // Example: datatable.NamedFilterInfo{Name: "email", Label: "members.email"}
 type NamedFilterInfo struct {
-	Name   string          `json:"name"`
-	Label  i18n.MessageKey `json:"label"`
-	Filter FilterInfo      `json:"filter"`
+	// Name is what a request puts in Filter.Column to apply this filter; it is never a displayed column.
+	Name string `json:"name"`
+	// Label is the message key a client shows on the filter control.
+	Label i18n.MessageKey `json:"label"`
+	// Filter describes the phase, value codec and operators this filter accepts.
+	Filter FilterInfo `json:"filter"`
 }
 
 // Description is the table contribution to the shared client manifest. Row and

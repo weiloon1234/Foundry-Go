@@ -6,9 +6,12 @@ const (
 	// MigrationOrigin is the migration origin of every definition Migrations returns.
 	MigrationOrigin migrate.Origin = "foundry.countries"
 	// CreateCountries is the ID, under MigrationOrigin, of the migration that creates the countries table.
-	CreateCountries      migrate.ID      = "000001_create_countries"
-	SingleDefaultCountry migrate.ID      = "000002_single_default_country"
-	Introduced           migrate.Version = "v0.1.0"
+	CreateCountries migrate.ID = "000001_create_countries"
+	// SingleDefaultCountry is the ID, under MigrationOrigin, of the migration that allows at most one default country.
+	SingleDefaultCountry migrate.ID = "000002_single_default_country"
+	// Introduced is the Version of every definition Migrations returns. It is part of each migration's recorded
+	// identity and is not the installed framework version.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations returns the country table history. The second migration allows at

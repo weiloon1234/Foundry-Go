@@ -34,7 +34,9 @@ func (k Key) String() string { return k.address.String(KeyFeature) }
 
 // Duration bounds keep expiry finite and leave room for client validity margins.
 const (
+	// MinDuration is the shortest lease TTL accepted; a shorter one is refused with fault.Invalid.
 	MinDuration = 10 * time.Millisecond
+	// MaxDuration is the longest TTL accepted by one acquisition or renewal. Renew a guard, or use With, to hold longer.
 	MaxDuration = 24 * time.Hour
 )
 
@@ -83,5 +85,5 @@ var ErrLost = safeerror.Sentinel(fault.Conflict, "lease ownership lost")
 // ErrReleased marks explicit release of a guard's work context.
 var ErrReleased = safeerror.Sentinel(fault.Closed, "lease released")
 
-// KeyFeature is the physical address family owned by this adapter.
+// KeyFeature is the physical address family of lease keys.
 const KeyFeature keyspace.Feature = "lease"

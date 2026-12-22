@@ -55,10 +55,15 @@ type Command struct {
 // --database selection must match. Leave DatabaseName empty for resources that
 // were not assembled for a named selection; such resources accept none.
 type Resources struct {
-	Migrations       *migrate.Postgres
+	// Migrations is the single runner of the migrate commands. Set it or MigrationTargets, not both; --schema is
+	// refused with it.
+	Migrations *migrate.Postgres
+	// MigrationTargets are per-schema runners, taken in schema order. Migrate status, up and show cover all of them
+	// unless --schema picks one; rollback needs exactly one.
 	MigrationTargets []MigrationTarget
 	// Seeders is the seeder registry that seed list and seed run use; those commands fail when it is nil.
-	Seeders   *seed.Registry
+	Seeders *seed.Registry
+	// Prunables is the registry that prune list and prune run use; those commands fail when it is nil.
 	Prunables *prune.Registry
 	// Database is the pool that seed run and prune run use; those commands fail when it is nil.
 	Database *database.DB
@@ -68,7 +73,10 @@ type Resources struct {
 
 // MigrationTarget is the runner of one schema's migration history.
 type MigrationTarget struct {
+	// Schema is what --schema matches and what reports print for this target. It must be a simple SQL identifier,
+	// unique among the targets.
 	Schema string
+	// Runner reads and applies this target's migration history; a nil runner is refused.
 	Runner *migrate.Postgres
 }
 

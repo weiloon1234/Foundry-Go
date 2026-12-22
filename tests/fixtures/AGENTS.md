@@ -31,8 +31,9 @@ See the [consumer guide](consumer/README.md) for existing scenario families.
 - Test the actual API, transport and persisted effect. Use production middleware,
   authentication and codecs; a fake that bypasses these cannot prove integration.
 - Add compile-fail cases for promised owner/value/scope restrictions using the
-  [existing catalog and harness](consumer/compiler_batch_test.go). Verify the intended
-  type failure, not any unrelated compiler error or an invented success stub.
+  [existing case catalog](consumer/types_test.go) and
+  [harness](consumer/compiler_batch_test.go). Verify the intended type failure, not
+  any unrelated compiler error or an invented success stub.
 - Edit only owned compile-fail cases; explain merges or obsolescence with replacement evidence.
   Never replace a compile-time rejection with a runtime check or a missing generated symbol.
 - The captures under `tests/oracle/testdata` and `goway/testdata/oracles` are the golden

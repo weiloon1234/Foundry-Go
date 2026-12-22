@@ -12,9 +12,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 )
 
-// Matching returns a bounded materialized predicate for owners with a ready
-// attachment in this collection and exact locale. The later owner query retains
-// its normal visibility and authorization filters; this is not a live subquery.
+// matchingKeys returns the keys of owners with a ready attachment in this
+// collection and exact locale, for Matching. It refuses a result beyond
+// MaxBatchFiles files or querycore.MaxIdentityBatch owners.
 func (c Collection[M, K]) matchingKeys(ctx context.Context, m *Manager) ([]K, error) {
 	if err := c.check(m); err != nil {
 		return nil, err

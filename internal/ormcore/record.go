@@ -12,8 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 )
 
-// Record keeps an ordered complete decoder bound to its declaration and Go type.
-// Scan receives memory only after the typed adapter validates Type.
+// RecordField reads one declared field from a decoded record or a cursor token.
 type RecordField struct {
 	Name      string
 	Sensitive bool
@@ -21,6 +20,8 @@ type RecordField struct {
 	Decode    func(any) (driver.Value, error)
 }
 
+// Record keeps an ordered complete decoder bound to its declaration and Go type.
+// Scan receives memory only after the typed adapter validates Type.
 type Record struct {
 	Primary   string // Model-owned primary column; empty for declared projections.
 	Fields    func() []RecordField
@@ -33,7 +34,7 @@ type Record struct {
 	Err       error
 }
 
-// RecordSource returns SQL, result metadata and executor kind in one operation.
+// RecordSource carries SQL, result metadata and executor kind together.
 type RecordSource struct {
 	Source        Source
 	Record        Record

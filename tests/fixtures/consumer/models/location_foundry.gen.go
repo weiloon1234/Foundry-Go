@@ -11,6 +11,7 @@ import (
 
 // LocationTable binds the declared fields of Location.
 type LocationTable struct {
+	// Table provides Location queries and writes. Example: Locations.Query().Limit(10).
 	// See [Location.Code].
 	orm.Table[Location, LocationCode]
 	// See [Location.Code].

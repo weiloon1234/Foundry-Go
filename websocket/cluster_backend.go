@@ -28,9 +28,12 @@ type InstanceID = model.ID[Instance]
 // Scope distinguishes whole-channel membership from an exact room. Adapters use
 // its opaque Hash; applications retain Channel/Target rather than constructing it.
 type Scope struct {
+	// Channel is the declared channel the scope belongs to.
 	Channel ChannelID `json:"channel"`
-	Room    string    `json:"room"`
-	HasRoom bool      `json:"has_room"`
+	// Room is the canonical text of the room key; empty when HasRoom is false.
+	Room string `json:"room"`
+	// HasRoom is true for one room and false for the whole channel.
+	HasRoom bool `json:"has_room"`
 }
 
 // Validate checks the channel and the distinction between a whole channel and an exact
@@ -58,14 +61,27 @@ func (s Scope) key() subscriptionKey {
 // ClusterLimits are immutable authority policy, shared by every process in one
 // namespace. Metadata lives as long as connections or replay can remain live.
 type ClusterLimits struct {
-	Connections           int           `json:"connections"`
-	ConnectionsPerSubject int           `json:"connections_per_subject"`
-	Subscriptions         int           `json:"subscriptions"`
-	PresenceMembers       int           `json:"presence_members"`
-	MemberBytes           int           `json:"member_bytes"`
-	FrameBytes            int           `json:"frame_bytes"`
-	ConnectionTTL         time.Duration `json:"connection_ttl"`
-	Retention             time.Duration `json:"retention"`
+	// Connections is how many live connection leases the namespace admits, from
+	// ClusterConfig.MaxConnections.
+	Connections int `json:"connections"`
+	// ConnectionsPerSubject is how many connections may hold private-channel memberships of one
+	// subject, from ClusterConfig.MaxConnectionsPerSubject.
+	ConnectionsPerSubject int `json:"connections_per_subject"`
+	// Subscriptions is how many memberships one connection may hold, from Config.MaxSubscriptions.
+	Subscriptions int `json:"subscriptions"`
+	// PresenceMembers is how many distinct subjects one presence scope may hold, from
+	// Config.MaxPresenceMembers.
+	PresenceMembers int `json:"presence_members"`
+	// MemberBytes is the largest encoded data of one presence member, from Config.MaxMemberBytes.
+	MemberBytes int `json:"member_bytes"`
+	// FrameBytes is the largest event frame, from Config.MaxFrameBytes.
+	FrameBytes int `json:"frame_bytes"`
+	// ConnectionTTL is the lease of a connection: it and its memberships expire unless renewed within
+	// it.
+	ConnectionTTL time.Duration `json:"connection_ttl"`
+	// Retention is how long idle namespace metadata is kept: twice ConnectionTTL or the longest replay
+	// TTL, whichever is larger, and at most 24 hours.
+	Retention time.Duration `json:"retention"`
 }
 
 // Validate checks connection, subscription, presence, frame and lease bounds.
@@ -164,10 +180,15 @@ func validDigest(s string) bool {
 // ClusterMembership is an adapter boundary. Data contains only the channel's safe
 // member DTO. Subject is an opaque guard/provider/stored-identity digest.
 type ClusterMembership struct {
-	Scope    Scope
-	Subject  MemberID
+	// Scope is the whole channel or the room being joined.
+	Scope Scope
+	// Subject is a digest of the guard, provider and stored identity; empty on a public channel and
+	// required when Presence is true.
+	Subject MemberID
+	// Presence is true when the channel lists its members.
 	Presence bool
-	Data     json.RawMessage
+	// Data is the member DTO as JSON; empty unless Presence is true.
+	Data json.RawMessage
 }
 
 // Validate checks the scope, subject digest and bounded presence JSON; non-presence
@@ -195,8 +216,11 @@ func (m ClusterMembership) Validate(limits ClusterLimits) error {
 // PresenceSnapshot carries authority order so concurrent refreshes cannot replace
 // newer counts with an older result. Revisions are bounded positive Redis integers.
 type PresenceSnapshot struct {
-	Revision uint64        `json:"revision"`
-	Members  []MemberFrame `json:"members"`
+	// Revision orders snapshots of the authority, from 1 to 2^53-1. The hub ignores one that is not
+	// higher than the revision it holds.
+	Revision uint64 `json:"revision"`
+	// Members holds one entry for each subject with a live lease in the scope.
+	Members []MemberFrame `json:"members"`
 }
 
 // ClusterBackend borrows the existing live pub/sub transport and adds bounded

@@ -35,8 +35,9 @@ configuration revision.
 | `/var/lib/foundry/apps/<name>/` | Application-owned durable working directory |
 
 Mutating operations take the host lock before the instance lock. A second
-deployment, scheduled backup or certificate renewal waits up to 10 minutes for
-the running one, then fails with `operation_locked` without changing anything.
+deployment or scheduled backup waits up to 10 minutes for the running one, then
+fails with `operation_locked` without changing anything. The certificate renewal
+timer runs Certbot directly, without these locks.
 
 The Linux account is `<project>-<environment>`. Database names use `f_` followed
 by the instance UUID's 32 hexadecimal digits. Redis usernames use
@@ -199,9 +200,10 @@ renderable for recovery. No server-side network fetch updates the range file.
 
 The token needs Zone Read and DNS Edit for exactly one active zone containing
 the profile domain. Bootstrap resolves that zone and stores its token at
-`/etc/foundry/cloudflare/zones/<zone-id>.ini`, root-owned mode 0600. Existing
-credentials are immutable during ordinary bootstrap; rotation requires an
-explicit operator procedure.
+`/etc/foundry/cloudflare/zones/<zone-id>.ini`, root-owned mode 0600. After an
+instance of the zone completes its certificate step, bootstrap does not replace
+the token; use `ACTION=dns-token-rotate`. Before that, a corrected token that
+resolves the same zone replaces the stored one.
 
 Certbot uses DNS-01 with `python3-certbot-dns-cloudflare`. The owned lineage is
 named for the domain. Reuse checks instance ownership, hostname, expiry, renewal
@@ -213,8 +215,8 @@ renewal, and the renewal dry-run. The `foundry-certbot-renew.timer` and service
 renew these isolated lineages. An explicit private `cli.ini` excludes inherited
 Certbot options; owned renewal files may not contain pre/post hooks. The deploy
 hook runs `nginx -t` before gracefully reloading nginx. Foundry never reads or
-changes `/etc/letsencrypt` or manages the distro `certbot.timer`. A03 readiness
-checks apply only inside Foundry's certificate namespace. Provisioning requires
+changes `/etc/letsencrypt` or manages the distro `certbot.timer`. Certificate
+readiness checks apply only inside Foundry's namespace. Provisioning requires
 a renewal dry-run with deploy hooks. After valid production issuance, a failed
 dry-run is deferred only when a separate probe of the Let's Encrypt staging
 directory fails to connect, times out, or returns HTTP 5xx. Other dry-run failures
@@ -223,7 +225,8 @@ on the instance certificate entry. The renewal timer continues unchanged.
 
 While deferred, the host report raises `certificate_renewal_unverified` and sets
 `complete` to false. The certificate output includes the last check time and safe
-failure detail. The next deploy retries, including an unchanged-release deploy.
+failure detail. The next deploy retries, including an unchanged-release deploy; a
+[feature instance](host-capabilities.md) retries after its deploy succeeds.
 A successful retry clears the marker. A failed retry preserves the problem and
 updates its detail without failing deployment. `dns-token-rotate` still requires
 successful dry-runs for every affected instance.
@@ -238,12 +241,12 @@ acceptance.
 
 - **Symptom:** The application HTTP unit stays active and `/health/live` succeeds,
   but `/health/ready` returns HTTP 503. `ACTION=report` shows
-  `shared_services.postgresql.active` as `inactive` (or `failed`) and, on hosts
-  running the updated tool bundle, both `ACTION=report` and `ACTION=status` include
-  a `shared_service_inactive` problem naming `postgresql` and
-  `postgresql@<major>-foundry.service`. Hosts still on the earlier tool bundle do
-  not show `shared_service_inactive`, and an unattended `postgresql-<major>` point
-  upgrade on those hosts can leave the `manual` cluster stopped.
+  `shared_services.postgresql.active` as `inactive` (or `failed`). With a tool
+  bundle that contains the APT hook, both `ACTION=report` and `ACTION=status`
+  include a `shared_service_inactive` problem naming `postgresql` and
+  `postgresql@<major>-foundry.service`. A bundle without the hook does not report
+  `shared_service_inactive`, and an unattended `postgresql-<major>` point upgrade
+  on such a host can leave the `manual` cluster stopped.
 - **Check:** Run `ENVIRONMENT=production ACTION=report make deploy` (or
   `ENVIRONMENT=production ACTION=status make deploy`) and inspect
   `systemctl status postgresql@<major>-foundry.service` and
@@ -258,7 +261,7 @@ acceptance.
 
   Verify `ENVIRONMENT=production ACTION=report make deploy` clears the PostgreSQL
   `shared_service_inactive` finding (leaving any unrelated service findings intact)
-  and readiness returns 200. If the host still runs an older tool bundle without
-  the APT hook, apply the current bundle via `ACTION=tools-plan` and
+  and readiness returns 200. If the host's tool bundle has no APT hook, apply the
+  bundle of your framework pin with `ACTION=tools-plan` and
   `ACTION=tools-apply` (see
   [tool protocol and upgrades](deployment-releases.md#recipe-upgrade-tools)).

@@ -248,7 +248,8 @@ func (c Collection[M, K]) prepareAdmitted(ctx context.Context, m *Manager, owner
 // commits. A failure, including a rollback, leaves the prepared upload for
 // Discard or ReconcilePending. Old-object cleanup and unqueued variant
 // generation run after tx commits; their failure is the transaction's
-// after-commit error and leaves work for ReconcilePending.
+// after-commit error. ReconcilePending finishes cleanup, but missing variants
+// need GenerateVariants or RegenerateVariants.
 // A capped Multiple collection requires READ COMMITTED to check its file cap.
 func (c Collection[M, K]) AddIn(ctx context.Context, tx *database.Tx, m *Manager, owner model.Reference[M, K], prepared Prepared[M, K]) (Result[M, K], error) {
 	return c.publishPrepared(ctx, tx, m, owner, prepared, false)

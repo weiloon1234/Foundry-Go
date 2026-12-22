@@ -16,7 +16,9 @@ import (
 // passes through without a validator. Worst-case large-capture memory is
 // MaxConcurrent*MaxBytes. Buffering reserves memory only as bytes arrive.
 type ETagConfig struct {
-	MaxBytes      int64
+	// MaxBytes is the largest body that gets a validator, 1 byte to 64 MiB; zero is refused.
+	MaxBytes int64
+	// MaxConcurrent is how many captures over 32 KiB one assembled middleware holds at once, 1 to 1024.
 	MaxConcurrent int
 	// AdmissionWait bounds the wait for a large-capture slot, from zero (no
 	// wait) through five seconds. The request context also ends the wait.

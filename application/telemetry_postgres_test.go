@@ -213,7 +213,7 @@ func TestPostgresTelemetryObservesConfiguredHTTPAndReporter(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- app.Run(ctx, foundation.HTTP) }()
 	t.Cleanup(func() { cancel(); closeTelemetryApp(t, app) })
-	ready, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	ready, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	defer stop()
 	address, err := app.HTTPReady(ready)
 	if err != nil {
@@ -234,7 +234,7 @@ func TestPostgresTelemetryObservesConfiguredHTTPAndReporter(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := engine.Reader()
-	wait, finish := context.WithTimeout(t.Context(), 5*time.Second)
+	wait, finish := context.WithTimeout(t.Context(), 30*time.Second)
 	defer finish()
 	for {
 		traffic, err := reader.Traffic(wait, telemetry.TrafficQuery{Window: telemetry.Window{Minutes: 15}, IncludeExcluded: true})

@@ -106,10 +106,15 @@ document itself. A projection of a manifest contains:
 - the closure of types reachable from those operations (parameters, bodies,
   responses), channels (rooms, presence, event payloads), the error type and the
   explicit roots;
-- tables whose row or request type is in that closure, and notifications with a
-  channel whose realtime delivery names a selected channel;
-- the application-wide label metadata unchanged: error definitions, locales,
-  enums and permissions.
+- tables that a selected operation's `TableOperation` binding names, with the
+  types they reach;
+- notifications' inbox deliveries and their realtime deliveries on selected
+  channels, with their payload types; a notification with no delivery left is
+  omitted;
+- the built-in errors and the application definitions that selected operations
+  reference, with their details types;
+- the application-wide locales, enums, permissions and public configuration,
+  unchanged.
 
 A projection is validated like any decoded manifest. A per-surface OpenAPI
 document can reuse it later; this milestone does not emit one.
@@ -130,8 +135,8 @@ document can reuse it later; this milestone does not emit one.
 - Entry modules export deterministic readable type names (`<Model>ID`, `List_<T>`,
   `Array_<N>_<T>`, `Map_<K>_<V>`, `LocaleMap_<V>`, `Nullable_<T>`, `GoString`, `GoError`),
   a frozen `tables` registry for surfaces registering datatables, surface-filtered
-  `schemas` mapping type names to Go `TypeID` strings, an application-wide `ErrorCode`
-  const object and union type, `FrontendMessageKey` and `FrontendMessageArguments`,
+  `schemas` mapping type names to Go `TypeID` strings, an `ErrorCode`
+  const object and union type of the entry's errors, `FrontendMessageKey` and `FrontendMessageArguments`,
   enum `cases` and `labels` mappings, and public configuration (`PublicEnv`).
 - The metadata, descriptor and form runtime stay inlined in each entry: their
   types and caches belong to that entry's operations and embedded manifest.
@@ -164,7 +169,8 @@ Acceptance covers:
 - measured gzip sizes of the full SDK and each surface, with minified bundle sizes
   when a bundler is available, recorded as evidence with their conditions.
 
-The client fixture covers these with two surfaces, `members` (seven operations)
-and `live` (one operation and two channels), compiled with `isolatedModules` and
+The client fixture covers these with three surfaces, `browser` (session `Auth`),
+`members` (the `/members` path prefix) and `live` (one route, the `updates`
+channel and the `client_accounts` guard), compiled with `isolatedModules` and
 `verbatimModuleSyntax`. Its bundle check uses the pinned development esbuild and
 asserts which runtime features each application keeps.

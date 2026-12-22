@@ -10,6 +10,7 @@ from contracts import DeployError, check_path, now, require
 
 MINIMUM_MEMORY_MIB = 1536
 MIB = 1024 * 1024
+MAX_CONNECTIONS = 200
 
 
 def memory_mib(host):
@@ -48,7 +49,7 @@ def _memory(value):
 
 def postgres(memory):
     shared = min(memory // 256 * 64, 8192)
-    connections = max(40, min(memory // 40, 200))
+    connections = max(40, min(memory // 40, MAX_CONNECTIONS))
     work = max(4, min(memory // (8 * connections), 16))
     maintenance = max(64, min(memory // 256 * 16, 1024))
     return {'shared_buffers': _memory(shared), 'effective_cache_size': _memory(memory // 128 * 64),
@@ -80,8 +81,8 @@ def postgres_valid(value):
     connections, budget = value['max_connections'], value['budget_mib']
     if not (shared and 128 <= shared <= 8192 and shared % 64 == 0
             and work and 4 <= work <= 16 and maintenance and 64 <= maintenance <= 1024 and maintenance % 16 == 0
-            and type(connections) is int and 40 <= connections <= 200 and type(budget) is int
-            and shared + maintenance + connections * work <= budget <= 8192 + 1024 + 200 * 16):
+            and type(connections) is int and 40 <= connections <= MAX_CONNECTIONS and type(budget) is int
+            and shared + maintenance + connections * work <= budget <= 8192 + 1024 + MAX_CONNECTIONS * 16):
         return False
     cache = _mib(value['effective_cache_size']) if 'effective_cache_size' in value else None
     return 'effective_cache_size' not in value or bool(cache and shared <= cache <= 16777215 and cache % 64 == 0)

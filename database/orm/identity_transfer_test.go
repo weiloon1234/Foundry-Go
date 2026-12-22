@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"context"
 	"errors"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
@@ -26,10 +27,33 @@ type identityTransferTable struct {
 	DeletedAt SoftDelete[identityTransferRecord, temporal.DateTime]
 }
 
-func identityTransferFields() identityTransferTable {
+func identityTransferFields(options ...Option) identityTransferTable {
 	return Define("identity_records", func(b Builder[identityTransferRecord], m *identityTransferRecord) identityTransferTable {
 		return identityTransferTable{TableOf(b, &m.ID), TextOf(b, &m.Name), SoftDeleteOf(b, &m.DeletedAt)}
-	})
+	}, options...)
+}
+func TestRetainedKeysSeeRowsThatGlobalScopesHide(t *testing.T) {
+	noTenant := errors.New("no tenant in context")
+	d := identityTransferFields(WithGlobalScopes(func(d identityTransferTable) []GlobalScope[identityTransferRecord] {
+		return []GlobalScope[identityTransferRecord]{
+			Scope(d.Table, "published", func(context.Context) (Predicate[identityTransferRecord], error) {
+				return Eq(d.Name, "published"), nil
+			}),
+			Scope(d.Table, "tenant", func(context.Context) (Predicate[identityTransferRecord], error) {
+				return Predicate[identityTransferRecord]{}, noTenant
+			}),
+		}
+	}))
+	identity := IdentityOf(d.Table, d.Key())
+	capture := errors.New("capture SQL")
+	ex := &uniqueTransferExecutor{cause: capture}
+	if _, e := identity.RetainedKeys(t.Context(), ex, []int64{1}); !errors.Is(e, capture) || strings.Contains(ex.sql, `"name"`) || strings.Contains(ex.sql, `"deleted_at"`) {
+		t.Fatal("a scope or soft deletion hides an existing row from maintenance", ex.sql, e)
+	}
+	ex = &uniqueTransferExecutor{cause: capture}
+	if _, e := identity.ActiveKeys(t.Context(), ex, []int64{1}); !errors.Is(e, noTenant) || ex.calls != 0 {
+		t.Fatal("a visible-key read lost its global scopes", e)
+	}
 }
 func TestIdentityDescriptorRejectsNonPrimaryAndScopedQueries(t *testing.T) {
 	d := identityTransferFields()

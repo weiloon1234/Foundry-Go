@@ -14,6 +14,7 @@ import (
 
 // UserTable binds the declared fields of User.
 type UserTable struct {
+	// Table provides User queries and writes. Example: Users.Query().Limit(10).
 	//
 	// ID owns the persisted user identity.
 	//
@@ -83,6 +84,7 @@ var _ = foundryUserFields(User{}) // Struct changed: run foundry generate.
 
 // AdminTypeTable binds the declared fields of AdminType.
 type AdminTypeTable struct {
+	// Table provides AdminType queries and writes. Example: AdminTypes.Query().Limit(10).
 	// See [AdminType.Code].
 	orm.Table[AdminType, Status]
 }
@@ -103,6 +105,7 @@ var _ = foundryAdminTypeFields(AdminType{}) // Struct changed: run foundry gener
 
 // AdminTable binds the declared fields of Admin.
 type AdminTable struct {
+	// Table provides Admin queries and writes. Example: Admins.Query().Limit(10).
 	// See [Admin.ID].
 	orm.Table[Admin, model.ID[Admin]]
 	// See [Admin.Username].

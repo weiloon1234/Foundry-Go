@@ -12,10 +12,17 @@ import (
 // Address is an infrastructure boundary. Models retain their concrete key type
 // in public flows; only persistence serializes identity.
 type Address struct {
+	// Namespace is the Store's application and environment; it keeps their challenges apart in shared
+	// storage.
 	Namespace keyspace.Namespace
-	Provider  auth.ProviderName
-	Model     string
-	Purpose   Kind
+	// Provider names the auth provider that resolves the subject; a link issued through one provider cannot
+	// be consumed through another.
+	Provider auth.ProviderName
+	// Model is the provider's model name; an identity of another model is refused.
+	Model string
+	// Purpose is ResetPassword or VerifyEmail; any other value is refused, and a link of one purpose cannot
+	// be consumed as the other.
+	Purpose Kind
 }
 
 // Validate checks the recovery purpose, namespace, provider and model.

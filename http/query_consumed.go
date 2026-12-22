@@ -25,7 +25,7 @@ func consumedQueryParameters(ctx context.Context) []string {
 	return names
 }
 
-// withoutConsumed removes consumed parameters this declaration does not itself
+// queryWithoutConsumed removes consumed parameters this declaration does not itself
 // declare; a declared parameter of the same name keeps its value.
 func queryWithoutConsumed[Q any](d Query[Q], ctx context.Context, raw string) string {
 	names := consumedQueryParameters(ctx)

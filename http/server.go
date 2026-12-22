@@ -14,7 +14,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/observability"
-	"golang.org/x/net/netutil"
 )
 
 // Server owns one listener and the synchronous lifetime of each admitted
@@ -170,8 +169,7 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 	if connectionLimit == 0 {
 		connectionLimit = DefaultServerConfig().MaxConnections
 	}
-	listener = netutil.LimitListener(listener, connectionLimit)
-	listener = httpdeadline.Listener{Listener: listener}
+	listener = httpdeadline.NewListener(listener, connectionLimit)
 
 	// Preserve application values but defer request cancellation until the grace
 	// expires. Cancelling the kernel should first let active work finish normally.

@@ -7,7 +7,9 @@ import (
 	"strings"
 )
 
-// CountSymbols is shared by the live footprint gate and the legacy recorder.
+// CountSymbols reads `go tool nm` output for the footprint gate in
+// tests/fixtures/goway. It counts text symbols, all defined symbols and the
+// audit text symbols.
 func CountSymbols(data []byte) (functions int, definedSymbols int, auditFunctions int, err error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)

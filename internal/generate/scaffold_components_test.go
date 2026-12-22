@@ -1,10 +1,13 @@
 package generate
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 )
 
 func TestComponentScaffoldsGenerateAndCompileInFreshConsumer(t *testing.T) {
@@ -52,7 +55,7 @@ func TestComponentScaffoldsGenerateAndCompileInFreshConsumer(t *testing.T) {
 	}
 	// A migration file is named after its ID, dots included, so listings sort by ID.
 	migration, err := os.ReadFile(filepath.Join(dir, "notes.create_table_migration.go"))
-	if err != nil || !strings.Contains(string(migration), "CREATE TABLE notes (") {
+	if err != nil || !strings.Contains(string(migration), `CREATE TABLE "notes" (`) {
 		t.Fatal("create-table migration template missing", err)
 	}
 	write(t, dir, "components_test.go", `package sample
@@ -126,5 +129,41 @@ func TestHTTPScaffoldsRejectFrameworkModuleBeforeWriting(t *testing.T) {
 				t.Fatalf("rejected scaffold left files: %v %v", entries, err)
 			}
 		})
+	}
+}
+
+// Model queries quote the table name, so an unquoted name would create another
+// table or be rejected as a reserved word.
+func TestCreateTableScaffoldQuotesTheTableName(t *testing.T) {
+	t.Parallel()
+	for table, want := range map[string]string{
+		"Notes":         `CREATE TABLE "Notes" (`,
+		"order":         `CREATE TABLE "order" (`,
+		"billing.order": `CREATE TABLE "billing"."order" (`,
+	} {
+		if got := createTableSQL(table); !strings.Contains(got, want) {
+			t.Errorf("createTableSQL(%q) = %s, want %s", table, got, want)
+		}
+	}
+}
+
+func TestContractScaffoldRefusesAMismatchedToolBeforeWriting(t *testing.T) {
+	t.Parallel()
+	dir := fixture(t, "package sample\n")
+	// The consumer selects a release that differs from the running tool's.
+	list := func(g *packageGraph, ctx context.Context, arguments []string, receive func(listedPackage)) error {
+		return fixtureExports.list(g, ctx, arguments, func(pkg listedPackage) {
+			if pkg.ImportPath == framework+"/value" {
+				pkg.Module = &listedModule{Path: framework, Version: "v0.2.0"}
+			}
+			receive(pkg)
+		})
+	}
+	_, err := Scaffold(t.Context(), ScaffoldOptions{Dir: dir, Kind: EndpointScaffold, Name: "CreateNote", ID: "notes.create", Method: "POST", Path: "/notes", Framework: frameworkinfo.Build{Version: "v0.3.0"}, listExports: list})
+	if err == nil || !strings.Contains(err.Error(), "go tool foundry") {
+		t.Fatalf("mismatched tool accepted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "create_note_request_dto.go")); !os.IsNotExist(err) {
+		t.Fatalf("refused scaffold left its DTO file: %v", err)
 	}
 }

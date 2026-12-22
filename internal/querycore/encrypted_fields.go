@@ -53,7 +53,7 @@ func SealAssignments(ctx context.Context, keys *encryption.Keyring, table string
 	return result, nil
 }
 
-// assignedKey is an insert's primary key: its own explicit assignment.
+// AssignedKey is an insert's primary key, read from the row's own assignments, including a generated one.
 func AssignedKey(primary string, assignments []MutationAssignment) func() (driver.Value, error) {
 	return func() (driver.Value, error) {
 		for _, assignment := range assignments {

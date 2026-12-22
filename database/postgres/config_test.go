@@ -51,7 +51,7 @@ func TestURLDecodingIsExplicitStrictAndSecretSafe(t *testing.T) {
 
 func TestConfigurationMasksAmbientCredentialsAndSessionSettings(t *testing.T) {
 	t.Setenv("PGSERVICE", "")
-	for _, key := range []string{"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGAPPNAME", "PGCONNECT_TIMEOUT", "PGSSLMODE", "PGSSLKEY", "PGSSLCERT", "PGSSLSNI", "PGSSLROOTCERT", "PGSSLPASSWORD", "PGSSLNEGOTIATION", "PGTARGETSESSIONATTRS", "PGSERVICEFILE", "PGTZ", "PGOPTIONS", "PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION", "PGCHANNELBINDING", "PGREQUIREAUTH"} {
+	for _, key := range []string{"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGAPPNAME", "PGCONNECT_TIMEOUT", "PGSSLMODE", "PGSSLKEY", "PGSSLCERT", "PGSSLCERTMODE", "PGSSLSNI", "PGSSLROOTCERT", "PGSSLPASSWORD", "PGSSLNEGOTIATION", "PGTARGETSESSIONATTRS", "PGSERVICEFILE", "PGTZ", "PGOPTIONS", "PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION", "PGCHANNELBINDING", "PGREQUIREAUTH"} {
 		t.Setenv(key, "ambient-invalid")
 	}
 	config := explicitConfig()
@@ -72,6 +72,20 @@ func TestConfigurationMasksAmbientCredentialsAndSessionSettings(t *testing.T) {
 	t.Setenv("PGSERVICE", "ambient-service")
 	if _, err := New(config); !errors.Is(err, fault.Invalid) {
 		t.Fatal("ambient service file accepted")
+	}
+}
+
+func TestAmbientCertificateModeDoesNotChangeClientCertificateUse(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+	for _, ambient := range []string{"disable", "require", "", "ambient-invalid"} {
+		t.Setenv("PGSSLCERTMODE", ambient)
+		parsed, err := connectionConfig(explicitConfig())
+		if err != nil {
+			t.Fatalf("PGSSLCERTMODE=%q: %v", ambient, err)
+		}
+		if parsed.SSLCertMode != "allow" {
+			t.Fatalf("PGSSLCERTMODE=%q selected certificate mode %q", ambient, parsed.SSLCertMode)
+		}
 	}
 }
 

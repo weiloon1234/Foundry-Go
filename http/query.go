@@ -30,7 +30,8 @@ type Query[Q any] struct {
 // DefineQuery declares case-sensitive query names and case-insensitive header
 // names in separate namespaces. Brackets and dots in query names are literal
 // characters, not implicit nesting. Declaration order does not
-// affect encoding or field diagnostics. Call Validate during route registration.
+// affect encoding or field diagnostics. Route registration validates the
+// declaration; ValidateQueryDescriptor checks it on demand.
 func DefineQuery[Q any](parameters ...QueryParameter[Q]) Query[Q] {
 	d := Query[Q]{parameters: slices.Clone(parameters), indexes: make(map[string]int), headerIndexes: make(map[string]int)}
 	slices.SortFunc(d.parameters, func(a, b QueryParameter[Q]) int {
@@ -118,7 +119,14 @@ func validateBodyQuery[Q any](d Query[Q]) error {
 
 // QueryLimits bounds encoded bytes, parameter slots and returned diagnostics.
 // All fields must be positive. HTTP endpoint adapters own their default limits.
-type QueryLimits struct{ Bytes, Pairs, Issues int }
+type QueryLimits struct {
+	// Bytes is the most encoded bytes of the query string or form body.
+	Bytes int
+	// Pairs is the most name=value pairs; while parsing, empty slots between ampersands count too.
+	Pairs int
+	// Issues is the most field diagnostics one failure returns.
+	Issues int
+}
 
 func (l QueryLimits) wire() httpquery.Limits { return httpquery.Limits{Bytes: l.Bytes, Pairs: l.Pairs} }
 
@@ -200,7 +208,7 @@ func DecodeQuery[Q any](d Query[Q], ctx context.Context, raw string, limits Quer
 	return queryDecodeValues(d, ctx, values, limits.Issues)
 }
 
-// decodeValues hydrates already bounded, decoded scalar values. URL and multipart
+// queryDecodeValues hydrates already bounded, decoded scalar values. URL and multipart
 // framing both reuse these cardinality, codec, selector and failure rules.
 func queryDecodeValues[Q any](d Query[Q], ctx context.Context, values url.Values, issueLimit int) (Q, error) {
 	var issues []contract.Issue

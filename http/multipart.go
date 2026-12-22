@@ -110,8 +110,11 @@ func InspectMultipart[B any](d Multipart[B]) (MultipartInfo, error) {
 type MultipartKind string
 
 const (
+	// MultipartText is a text field decoded by a URL scalar codec, declared with TextPart.
 	MultipartText MultipartKind = "text"
+	// MultipartFile is an uploaded file: a part with a filename, captured to a temporary file.
 	MultipartFile MultipartKind = "file"
+	// MultipartJSON is an application/json part decoded by its declared JSON contract.
 	MultipartJSON MultipartKind = "json"
 )
 
@@ -119,13 +122,17 @@ const (
 // Scalar and DefaultURL apply only to text parts; JSON parts supply Schema.
 // A file has neither a scalar codec nor a JSON schema.
 type MultipartPartInfo struct {
+	// QueryParameterInfo holds the part's wire name and cardinality and, for a text part, its scalar codec.
 	QueryParameterInfo
-	Kind   MultipartKind    `json:"kind"`
+	// Kind says whether the part is sent as text, a file or JSON.
+	Kind MultipartKind `json:"kind"`
+	// Schema describes a JSON part; nil for text and file parts.
 	Schema *contract.Schema `json:"schema,omitempty"`
 }
 
 // MultipartInfo describes the declared parts of a multipart request.
 type MultipartInfo struct {
+	// Parts lists the declared parts, sorted by wire name.
 	Parts []MultipartPartInfo `json:"parts"`
 }
 

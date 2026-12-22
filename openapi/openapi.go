@@ -20,6 +20,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// SpecificationVersion is the OpenAPI version that Render writes.
 const SpecificationVersion = "3.1.1"
 
 // Options describe the consumer API. Servers are optional base URLs, either
@@ -30,12 +31,16 @@ type Options struct {
 	Title string
 	// APIVersion is the document's info.version; it is required and must not be blank.
 	APIVersion string
-	Servers    []Server
+	// Servers fills the document's servers list; empty leaves the list out. At most MaxServers entries.
+	Servers []Server
 }
 
 // Server is one OpenAPI server entry.
 type Server struct {
-	URL         string
+	// URL is an http(s) URL or a path starting with "/", at most 2048 bytes, without credentials, query or
+	// fragment.
+	URL string
+	// Description is the optional text shown for the server.
 	Description string
 }
 

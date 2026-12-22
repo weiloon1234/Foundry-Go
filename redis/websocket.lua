@@ -25,24 +25,28 @@ local function unsigned(text, maximum)
     if not integer(number, 0, maximum) then bad = true; return 0 end
     return number
 end
--- ARGV[5] is the history gate: '0' keeps the namespace exactly as it was before
--- history existed (four metadata fields, no epoch, no scope keys); '1' selects
--- layout 2 with per-scope history, the epoch hash and publication. ARGV[6..10]
--- are used by the history operations only: topic, candidate epoch, envelope
--- head, envelope tail and the per-channel scope cap.
+-- ARGV[5] is the history gate: '0' selects the layout without history (four
+-- metadata fields, no epoch, no scope keys); '1' selects layout 2 with per-scope
+-- history, the epoch hash and publication. ARGV[6..10] are used by the history
+-- operations only: topic, candidate epoch, envelope head, envelope tail and the
+-- per-channel scope cap.
 local history = ARGV[5] == '1'
 if not history and ARGV[5] ~= '0' then return {-1} end
 local epoch_key = base .. ':epoch'
 local fields = history and 5 or 4
 if not kind(metadata, 'hash') or not kind(connections, 'zset') then return {-1} end
-if redis.call('HLEN', metadata) > fields or redis.call('ZCARD', connections) > limits.connections then return {-1} end
+-- Metadata of another layout is named before any policy comparison and is
+-- never written: the fleet that wrote it must be replaced, not mixed. Only
+-- layout 2 has the layout field.
+if not history and redis.call('HSTRLEN', metadata, 'layout') > 0 then return {-9} end
+if redis.call('HLEN', metadata) > fields then return {-1} end
 if redis.call('HSTRLEN',metadata,'policy')>64 or redis.call('HSTRLEN',metadata,'limits')>2048 or redis.call('HSTRLEN',metadata,'time')>16 or redis.call('HSTRLEN',metadata,'revision')>16 or (history and redis.call('HSTRLEN',metadata,'layout')>1) then return {-1} end
 local previous = redis.call('HGET', metadata, 'policy')
--- Metadata of another layout is named before any policy comparison and is
--- never written: the previous release's fleet must be replaced, not mixed.
 if previous and history and redis.call('HGET', metadata, 'layout') ~= '2' then return {-9} end
 if previous and (redis.call('HLEN',metadata)~=fields or not redis.call('HGET',metadata,'time') or not redis.call('HGET',metadata,'revision')) then return {-1} end
 if previous and (previous ~= policy or redis.call('HGET', metadata, 'limits') ~= ARGV[3]) then return {-2} end
+-- After the policy comparison: connections stored under a higher limit are a conflict, not corrupt state.
+if redis.call('ZCARD', connections) > limits.connections then return {-1} end
 if not previous and (redis.call('EXISTS', metadata) ~= 0 or redis.call('EXISTS', connections) ~= 0) then return {-1} end
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
@@ -557,6 +561,15 @@ if request.op == 'touch' then
     if restored then next_revision() end
     commit_metadata();return {0}
 end
+-- Loading a presence scope removes its expired entries, and a script has no
+-- rollback: the revision of that removal is committed once the loaded state
+-- passes validation, so a request that is refused after that, or that changes
+-- no presence, still advances it.
+local function commit_removal()
+    if not next_revision() then return false end
+    commit_metadata()
+    return true
+end
 local groups, subjects = {}, {}
 -- Validate every referenced structure before mutating a live connection.
 for scope, member in pairs(record.records) do
@@ -571,6 +584,12 @@ for scope, member in pairs(record.records) do
     end
 end
 if bad then return {-1} end
+for _, group in pairs(groups) do
+    if group.pruned then
+        if not commit_removal() then return {-5} end
+        break
+    end
+end
 if request.op == 'close' then
     if next(groups) and revision >= max_revision then return {-5} end
     for _, key in pairs(subjects) do redis.call('ZREM', key, request.connection) end
@@ -612,7 +631,10 @@ if request.op == 'join' then
     if request.presence then
         group=load_presence(request.scope)
         if bad then return {-1} end
-        if not group.members[request.subject] and group.count >= limits.members then return {-3} end
+        if not group.members[request.subject] and group.count >= limits.members then
+            if group.pruned and not commit_removal() then return {-5} end
+            return {-3}
+        end
         if revision >= max_revision then return {-5} end
     end
     local encoded = cjson.encode({subject=request.subject,presence=request.presence,data=request.data})

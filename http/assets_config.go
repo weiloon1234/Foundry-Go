@@ -59,12 +59,25 @@ func (s AssetSource) validate() error {
 // DefaultAssetsConfig. Constructors snapshot Media; unknown suffixes use
 // application/octet-stream, without consulting host MIME files or global state.
 type AssetsConfig struct {
-	Source       AssetSource
-	Index        AssetPath
-	Media        map[AssetExtension]MediaType
+	// Source is where files are read from, built with DirectoryAssets or
+	// FilesystemAssets. The zero value is refused.
+	Source AssetSource
+	// Index is the file served for a directory request: one file name without a
+	// slash that the hidden-path policy allows. Empty treats a directory as missing.
+	Index AssetPath
+	// Media maps a lowercase extension to its Content-Type, with at most 64
+	// entries. A file's extension is matched without regard to case.
+	Media map[AssetExtension]MediaType
+	// CacheControl is the Cache-Control value of files and directory redirects
+	// served by a mount or asset fallback; empty sends none. A SPA uses
+	// SPAConfig.CacheControl instead.
 	CacheControl HeaderValue
-	Limits       FileResponseLimits
-	AllowHidden  bool
+	// Limits bounds the files and Range headers that mounts and SPAs serve. A larger
+	// file answers 500, too many or too long ranges 400. The zero value is refused.
+	Limits FileResponseLimits
+	// AllowHidden serves paths that have a component starting with a dot. When
+	// false they answer 404, except for a leading .well-known component itself.
+	AllowHidden bool
 }
 
 // DefaultAssetsConfig returns an index.html policy with no-cache headers, default file

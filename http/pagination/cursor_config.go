@@ -9,9 +9,18 @@ import (
 // CursorConfig declares two exclusive directions and a bounded page size.
 // The endpoint's ordinary total query-byte limit still applies to cursor tokens.
 type CursorConfig struct {
-	AfterParam, BeforeParam, SizeParam string
-	DefaultSize, MaximumSize           int
-	Links                              LinkMode
+	// AfterParam is the query parameter whose cursor token asks for the page following that position.
+	AfterParam string
+	// BeforeParam is the query parameter whose cursor token asks for the page preceding that position.
+	BeforeParam string
+	// SizeParam is the query parameter for the page size; the three parameter names must differ.
+	SizeParam string
+	// DefaultSize is the page size of a request that omits SizeParam, from 1 to MaximumSize.
+	DefaultSize int
+	// MaximumSize is the largest page size a request may ask for, from 1 to orm.MaxPageSize.
+	MaximumSize int
+	// Links selects RelativeLinks or PublicLinks for the next and prev URLs; zero is refused.
+	Links LinkMode
 }
 
 // DefaultCursorConfig returns after and before cursor parameters with default page-size

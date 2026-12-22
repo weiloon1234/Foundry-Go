@@ -24,9 +24,16 @@ import (
 
 // Config configures SES HTTP transport, region, credentials, and configuration set.
 type Config struct {
-	HTTP             email.HTTPConfig
-	Region           string
-	Credentials      aws.CredentialsProvider
+	// HTTP sets the endpoint, request timeout and transport; an empty endpoint selects the SES address of
+	// Region.
+	HTTP email.HTTPConfig
+	// Region is the AWS region that signs and receives requests, for example us-east-1. It is required.
+	Region string
+	// Credentials signs each send and is required; WithCredentials adapts a framework provider. A retrieval
+	// error is Transient; an empty access key or secret is Construction.
+	Credentials aws.CredentialsProvider
+	// ConfigurationSet names an SES configuration set, at most 64 letters, digits, hyphens or underscores;
+	// empty sends none.
 	ConfigurationSet string
 }
 

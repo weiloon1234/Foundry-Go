@@ -15,7 +15,15 @@ import (
 // CoordinationConfig sets the renewable fill lease and the maximum time a miss
 // waits while another instance fills (polling both the lease and the cache at
 // the lease manager's PollInterval). Loaders are bounded by LoadTimeout.
-type CoordinationConfig struct{ LeaseDuration, Wait time.Duration }
+type CoordinationConfig struct {
+	// LeaseDuration is the TTL of the fill lease, renewed while the loader runs; it also limits how long a
+	// dead instance can block others. It must be 10ms to 24h; DefaultCoordinationConfig uses 30s.
+	LeaseDuration time.Duration
+	// Wait is the longest a miss waits while another instance fills the key, after which it returns
+	// fault.Timeout. Zero does not wait and returns fault.Conflict on contention. It may not be negative
+	// or exceed the lease manager's MaxWait; DefaultCoordinationConfig uses 2s.
+	Wait time.Duration
+}
 
 // DefaultCoordinationConfig returns a 30-second lease duration and a two-second fill wait.
 func DefaultCoordinationConfig() CoordinationConfig {
@@ -88,6 +96,7 @@ func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TT
 	deadline := time.Now().Add(coordination.config.Wait)
 	for waiting := false; ; waiting = true {
 		if waiting && !time.Now().Before(deadline) {
+			outcome.contended = true
 			return nil, fillWaitTimeout()
 		}
 		var data []byte
@@ -96,6 +105,7 @@ func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TT
 			var waitDeadline time.Time
 			if waiting {
 				if !time.Now().Before(deadline) {
+					outcome.contended = true
 					return fillWaitTimeout()
 				}
 				waitDeadline = deadline
@@ -125,6 +135,7 @@ func (c Cache[K, V]) fill(ctx, owner context.Context, access entryAccess, ttl TT
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
+			outcome.contended = true
 			if coordination.config.Wait == 0 {
 				return nil, safeerror.NewFault(fault.Conflict, "cache fill lease is contended")
 			}

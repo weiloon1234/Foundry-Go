@@ -18,7 +18,7 @@ type ReadCallbacks struct {
 }
 
 // Collect closes a complete batch before dispatch, retaining the originating
-// owner's callback lease across closure. Both model APIs use this lifetime owner.
+// owner's callback lease across closure. orm and orm/rows reads share this owner.
 // Empty, incomplete, canceled or unsuccessfully closed batches skip dispatch.
 func Collect(ctx context.Context, rows *database.Rows, scan func(database.Row) error, callbacks *ReadCallbacks) (err error) {
 	defer func() { err = safeerror.Join("operation failed", err, rows.Close()) }()

@@ -55,7 +55,19 @@ func (c Channel) String() string {
 
 // Limits bound a subscription's payloads and pending messages. Queue bytes count
 // payload bytes; fixed-size message metadata is additionally bounded by Messages.
-type Limits struct{ Messages, Bytes, PayloadBytes, Channels int }
+type Limits struct {
+	// Messages is the most payloads one subscription holds unread, 1 to 65536 (default 64). One more ends it
+	// with ErrOverflow.
+	Messages int
+	// Bytes is the most unread payload bytes one subscription holds, up to 64 MiB and not below PayloadBytes
+	// (default 4 MiB). Exceeding it ends the subscription with ErrOverflow.
+	Bytes int
+	// PayloadBytes is the largest single payload, 1 byte to 1 MiB (default 64 KiB). Publish refuses a larger
+	// one, and a larger one arriving ends the subscription.
+	PayloadBytes int
+	// Channels is the most channels (keys) one subscription may name, 1 to 1024 (default 64).
+	Channels int
+}
 
 // DefaultLimits returns the default per-subscription buffer and channel bounds.
 func DefaultLimits() Limits {
@@ -73,8 +85,10 @@ func (l Limits) Validate() error {
 // Message owns its payload. Adapter streams may multiplex exact channels; the
 // typed application API retains its concrete topic and resource key boundary.
 type Message struct {
+	// Channel is the address the payload was published to, one of those the stream subscribed.
 	Channel Channel
-	Data    []byte
+	// Data is the payload as published. A Topic publishes it as JSON text.
+	Data []byte
 }
 
 // Stream is ready when Subscribe returns. Next cancellation stops that wait;
@@ -105,8 +119,15 @@ type Backend interface {
 	Subscribe(context.Context, []Channel, Limits) (Stream, error)
 }
 
+// ErrClosed reports that the subscription, broker or adapter was closed. Supervise does not retry it.
 var ErrClosed = safeerror.Sentinel(fault.Closed, "pub/sub subscription closed")
+
+// ErrOverflow ends a subscription whose unread payloads exceeded Limits.Messages or Limits.Bytes. The queued
+// payloads are discarded, so subscribe again and reload the state from its source.
 var ErrOverflow = safeerror.Sentinel(fault.Conflict, "pub/sub subscription lost messages because its buffer filled")
+
+// ErrDisconnected reports that the adapter's subscription connection failed or could not be set up, so payloads
+// may have been lost. Subscribe again and reload the state, or use Topic.Supervise.
 var ErrDisconnected = safeerror.Sentinel(fault.Conflict, "pub/sub subscription disconnected; delivery may have been lost")
 
 // ValidatePublish checks cancellation, channel validity, and nonempty transport payload bounds.

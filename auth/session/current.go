@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/secret"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 type verifiedSession[M, K any] struct {
@@ -45,19 +46,56 @@ func (s *Sessions[M, K]) CurrentProof(ctx context.Context) (auth.Proof[M, K], er
 }
 
 // Logout revokes a presented session secret and reports EventLogout when it
-// removed a session. Browser adapters use it for the cookie's own logout. With
-// an error, it returns true and reports the event only when the error confirms
-// the commit.
+// removed a session. The event names the owner of that session, which need not
+// be the caller of this request, and has no Subject when the owner cannot be
+// read, such as for an expired session. Browser adapters use it for the cookie's
+// own logout. With an error, it returns true and reports the event only when the
+// error confirms the commit.
 func (s *Sessions[M, K]) Logout(ctx context.Context, credential secret.String) (bool, error) {
+	owner := s.presented(ctx, credential)
 	removed, err := s.Revoke(ctx, credential)
 	if removed && s.observer != nil {
-		if info, current := s.Current(ctx); current == nil {
+		if info, known := owner.Get(); known {
 			s.notify(ctx, auth.EventLogout, info, 0)
 		} else {
 			auth.Notify(ctx, s.observer, auth.Event{Kind: auth.EventLogout, Guard: s.address.Guard, Provider: s.address.Provider})
 		}
 	}
 	return removed, err
+}
+
+// presented reads the session a secret names, so an observed logout can report
+// its owner after the record is gone. It is omitted without an observer and when
+// no live record can be read; revocation never depends on it.
+func (s *Sessions[M, K]) presented(ctx context.Context, credential secret.String) value.Optional[Info[M, K]] {
+	var result value.Optional[Info[M, K]]
+	if s == nil || s.observer == nil || s.Validate() != nil {
+		return result
+	}
+	hash, err := HashSecret(credential)
+	if err != nil {
+		return result
+	}
+	err = s.store.execute(ctx, func(op context.Context) error {
+		found, err := s.store.backend.Lookup(op, s.address, hash, false)
+		if err != nil {
+			return err
+		}
+		record, present := found.Get()
+		if !present || !record.Hash.Equal(hash) {
+			return nil
+		}
+		info, err := s.info(record)
+		if err != nil {
+			return err
+		}
+		result = value.Set(info)
+		return nil
+	})
+	if err != nil {
+		return value.Optional[Info[M, K]]{}
+	}
+	return result
 }
 
 // RevokeCurrent revokes the session that authenticated this request, for API
@@ -102,8 +140,8 @@ func (s *Sessions[M, K]) RevokeOthers(ctx context.Context) (uint64, error) {
 		if err != nil {
 			return err
 		}
-		// The revocation has committed: its count is reported, never turned
-		// into an error that would hide a completed logout.
+		// The count is kept beside an error; the check below decides whether to
+		// report it.
 		count, err = backend.RevokeOthers(op, s.address, identity, info.ID().value)
 		return err
 	})
@@ -174,8 +212,9 @@ func (s *Sessions[M, K]) RequireNotImpersonating(ctx context.Context) error {
 }
 
 // RequireConfirmed returns auth.ConfirmationRequired unless the current session
-// confirmed its password within the given duration, checked against the
-// backend's current time rather than the scope's cached metadata.
+// confirmed its password within the given duration on the backend's clock. A
+// session with no confirmation when this scope authenticated is refused without
+// asking the backend, so ConfirmCurrent in the same scope does not satisfy it.
 func (s *Sessions[M, K]) RequireConfirmed(ctx context.Context, within time.Duration) error {
 	if within <= 0 {
 		return safeerror.NewFault(fault.Invalid, "password confirmation window must be positive")

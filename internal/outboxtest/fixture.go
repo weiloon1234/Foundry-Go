@@ -1,4 +1,5 @@
-// Package outboxtest owns isolated, retained schemas for publication acceptance.
+// Package outboxtest owns isolated test schemas for publication acceptance.
+// testkit/postgres removes a schema after its test passes.
 package outboxtest
 
 import (

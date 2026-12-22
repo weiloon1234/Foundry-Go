@@ -25,11 +25,15 @@ import (
 )
 
 // Config explicitly selects the schema used by both migrations and runtime.
-// Clock is server-side application time, sampled after taking a subject lock.
-// Instances sharing a store need synchronized clocks. Tests may inject testkit.Clock.
+// Clock is server-side application time, sampled after any subject lock the
+// operation takes. Instances sharing a store need synchronized clocks. Tests may inject testkit.Clock.
 type Config struct {
+	// Schema is the PostgreSQL schema holding the session tables; apply Migrations in the same one. It must be a
+	// valid SQL name, and DefaultConfig sets "public".
 	Schema string
-	Clock  clock.Clock
+	// Clock is the time source for issuance, expiry and confirmation. A nil clock is refused; DefaultConfig
+	// sets clock.System.
+	Clock clock.Clock
 }
 
 // DefaultConfig returns the public schema and system clock.

@@ -33,8 +33,16 @@ var foundryPresentationJSON = sync.OnceValue(func() foundrycontract.JSON[Present
 // Example: PresentationValidationFields()
 type PresentationValidationFieldSet struct {
 	// Locale validates the declared JSON property "locale".
+	//
+	// Locale selects the language of export headings. Empty means the catalog's default; a locale the
+	// catalog does not contain is refused.
+	//
 	Locale foundryvalidation.Field[Presentation, i18n.LocaleID]
 	// TimeZone validates the declared JSON property "time_zone".
+	//
+	// TimeZone is an IANA name or a fixed offset such as +08:00, used for XLSX date-time cells.
+	// Empty in ExportOptions means Config.TimeZone.
+	//
 	TimeZone foundryvalidation.Field[Presentation, string]
 }
 

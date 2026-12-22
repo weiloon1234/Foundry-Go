@@ -97,7 +97,7 @@ A service reads the page with the ORM and maps it:
 
 <!-- compiled-source: tests/fixtures/consumer/httppagination/pagination.go#paginated-list-service -->
 ```go
-// DatabaseService reads pages with the handwritten ORM declarations and the framework's
+// DatabaseService reads pages through the generated member table and the framework's
 // parsed page request. The endpoint owns page metadata, JSON contracts and links.
 type DatabaseService struct{ DB database.Executor }
 
@@ -214,10 +214,12 @@ count and a bounded number of items. Invalid service results fail before success
 bytes are sent. Counts and rows can observe different database states; use the
 ORM's documented transaction isolation when a consistent snapshot is required.
 
-`DefineSimple` expects `orm.SimplePage[DTO]`. Use `rows.Read(query).SimplePaginate` in the service
-and `MapSimplePage` to choose DTO values. Its metadata contains `current_page`,
-`per_page` and `has_more`; it does not claim totals. `HasMore` requires a full page,
-as defined by the ORM's lookahead read.
+`DefineSimple` expects `orm.SimplePage[DTO]`. In the service, read a model query with
+`orm.SimplePaginate(ctx, s.DB, query, in.Page)` (a projection uses
+`rows.Read(query).SimplePaginate`) and call `MapSimplePage` to choose DTO values.
+Its metadata contains `current_page`, `per_page` and `has_more`; it does not
+claim totals. `HasMore` requires a full page, as defined by the ORM's lookahead
+read.
 
 Links preserve declared filters and use the endpoint's current route scope and
 query codecs. They are navigation hints, not guarantees that data will survive a

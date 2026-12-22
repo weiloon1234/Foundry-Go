@@ -54,7 +54,7 @@ var summaryColumns = rows.Define(func(b rows.Builder[Summary], r *Summary) summa
 	}
 })
 
-// Summaries selects only the narrow list fields. Example: Summaries(Captures.Query()).All(ctx, tx).
+// Summaries selects only the narrow list fields. Example: rows.Read(Summaries(Captures.Query())).All(ctx, tx).
 func Summaries(q orm.Query[Capture]) rows.Query[Capture, Summary] {
 	c, s := Captures, summaryColumns
 	return rows.Select(rows.From(q), s,

@@ -13,6 +13,7 @@ import (
 
 // AccountTable binds the declared fields of Account.
 type AccountTable struct {
+	// Table provides Account queries and writes. Example: AccountRecords.Query().Limit(10).
 	//
 	// Table owns the concrete account key. Example: orm.Eq(AccountRecords.Key(), id).
 	//

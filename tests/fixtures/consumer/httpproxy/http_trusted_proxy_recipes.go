@@ -16,7 +16,6 @@ func proxyHandler(router http.Handler) (http.Handler, error) {
 				netip.MustParsePrefix("10.20.0.0/24"),
 			},
 			Headers: []foundryhttp.ProxyHeader{
-				foundryhttp.ForwardedHeader(),
 				foundryhttp.XForwardedForHeader(),
 			},
 		}),

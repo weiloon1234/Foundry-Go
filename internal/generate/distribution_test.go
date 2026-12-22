@@ -299,6 +299,36 @@ func TestDistributionRecoveryUsesOwnershipProofAndSurvivesRepeatedRecovery(t *te
 	}
 }
 
+func TestDistributionRecoveryAcceptsADroppedFileThatWasAlreadyDeleted(t *testing.T) {
+	t.Parallel()
+	for phase, count := range map[string]int{"interrupted": 0, "complete": -1} {
+		t.Run(phase, func(t *testing.T) {
+			root := t.TempDir()
+			old := map[string][]byte{"a.txt": []byte("before"), "b.txt": []byte("retire")}
+			if _, err := PublishDistribution(t.Context(), root, distributionOwner("1.0.0"), old, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(root, "b.txt")); err != nil {
+				t.Fatal(err)
+			}
+			before := distributionSnapshot(t, root)
+			plan := stageDistribution(t, root, distributionOwner("1.1.0"), map[string][]byte{"a.txt": []byte("after")})
+			applyDistributionPart(t, root, plan, count)
+			complete := count < 0
+			recovery, err := Recover(t.Context(), root)
+			if err != nil || recovery.Kept != complete || recovery.RolledBack == complete {
+				t.Fatal(recovery, err)
+			}
+			if !complete && !reflect.DeepEqual(before, distributionSnapshot(t, root)) {
+				t.Fatal("rollback did not restore the interrupted set")
+			}
+			if _, err := os.Stat(filepath.Join(root, lockName)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("recovery retained staging", err)
+			}
+		})
+	}
+}
+
 func TestDistributionRecoveryRefusesTamperedOwnershipBeforeRestoring(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

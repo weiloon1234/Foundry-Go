@@ -19,8 +19,9 @@ type MiddlewareID string
 type presentationMiddleware = routecontract.PresentationMiddleware
 
 // Middleware is an immutable native HTTP wrapper declaration. Its factory runs
-// once during assembly and must not start I/O or goroutines. Request handling
-// remains synchronous; wrappers must not retain a writer after ServeHTTP ends.
+// during assembly, once for each chain that holds it (so once per route for scope
+// middleware), and must not start I/O or goroutines. Request handling remains
+// synchronous; wrappers must not retain a writer after ServeHTTP ends.
 type Middleware struct {
 	_          [0]func() // A declaration contains a constructor and cannot be compared.
 	id         MiddlewareID

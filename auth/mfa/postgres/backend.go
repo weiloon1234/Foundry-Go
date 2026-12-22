@@ -25,8 +25,13 @@ import (
 // Config's schema applies to factor and domain-model callbacks. Instances must
 // use synchronized clocks. All callbacks use this backend's supplied transaction.
 type Config struct {
+	// Schema is the PostgreSQL schema of the factor table (DefaultConfig: "public"). The adapter's
+	// transactions set search_path to it and pg_temp only, so model callbacks must find their tables there
+	// or qualify them. It must be a valid SQL name.
 	Schema string
-	Clock  clock.Clock
+	// Clock supplies the server time for enrollment deadlines and TOTP steps (DefaultConfig: the system
+	// clock). It must not be nil.
+	Clock clock.Clock
 }
 
 // DefaultConfig returns the public schema and system clock.

@@ -14,21 +14,53 @@ import (
 // JobConnectionSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type JobConnectionSettingsConfigKeySet struct {
 	// Driver selects driver. Set accepts JobDriver.
+	//
+	// Driver selects MemoryJobs (the default), RedisJobs or SyncJobs.
+	//
 	Driver config.Key[JobConnectionSettings, JobDriver]
 	// Redis selects redis. Set accepts redis.ConnectionName.
+	//
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. Other drivers
+	// ignore it.
+	//
 	Redis config.Key[JobConnectionSettings, redis.ConnectionName]
 	// AllowMemory selects allow_memory. Set accepts bool.
+	//
+	// AllowMemory permits the memory or sync driver outside the local, development, dev, test and testing
+	// environments, judged by Dispatch.Namespace.Environment. The redis driver ignores it.
+	//
 	AllowMemory config.Key[JobConnectionSettings, bool]
 	// DefaultQueue selects default_queue. Set accepts jobs.Queue.
+	//
+	// DefaultQueue (default "default") receives a dispatch bound with Definition.On whose options set no queue,
+	// also when the definition's Policy names one. Plan.Worker subscribes to it when its config lists no queue.
+	//
 	DefaultQueue config.Key[JobConnectionSettings, jobs.Queue]
-	Dispatch     JobConnectionSettingsDispatchConfigKeySet
-	Queue        JobConnectionSettingsQueueConfigKeySet
+	//
+	// Dispatch sets the job namespace and the concurrent dispatch limit. An empty Namespace becomes the
+	// application namespace with ".jobs.<connection>" added to its application.
+	//
+	Dispatch JobConnectionSettingsDispatchConfigKeySet
+	//
+	// Queue bounds the unfinished and the finished jobs the backend retains, and how long finished ones are kept.
+	//
+	Queue JobConnectionSettingsQueueConfigKeySet
 }
 
 // JobConnectionSettingsDispatchConfigKeySet exposes compiler-checked configuration overrides.
 type JobConnectionSettingsDispatchConfigKeySet struct {
+	//
+	// Namespace scopes queue addresses to one application and environment, and workers must use the
+	// same one. It is required; in application settings zero takes the application namespace with a
+	// ".jobs.<connection>" suffix.
+	//
 	Namespace JobConnectionSettingsDispatchNamespaceConfigKeySet
 	// MaxInFlight selects dispatch.max_in_flight. Set accepts int.
+	//
+	// MaxInFlight is the most dispatcher operations that run at once, from 1 to 65536;
+	// DefaultDispatchConfig sets 256. Further callers wait up to 5 seconds, or until their context
+	// ends, and then get fault.Overloaded.
+	//
 	MaxInFlight config.Key[JobConnectionSettings, int]
 }
 
@@ -49,14 +81,33 @@ type JobConnectionSettingsDispatchNamespaceConfigKeySet struct {
 // JobConnectionSettingsQueueConfigKeySet exposes compiler-checked configuration overrides.
 type JobConnectionSettingsQueueConfigKeySet struct {
 	// MaxEntries selects queue.max_entries. Set accepts int.
+	//
+	// MaxEntries is the most unfinished jobs, from 1 to 1<<20; an enqueue above it gets ErrQueueFull.
+	// It also caps open uniqueness windows and unfinished workflows.
+	//
 	MaxEntries config.Key[JobConnectionSettings, int]
 	// MaxBytes selects queue.max_bytes. Set accepts int64.
+	//
+	// MaxBytes bounds the stored bytes of unfinished jobs and, separately, of terminal records, from 1
+	// to 1<<40.
+	//
 	MaxBytes config.Key[JobConnectionSettings, int64]
 	// MaxHistory selects queue.max_history. Set accepts int.
+	//
+	// MaxHistory is the most state changes kept for one job, from 1 to 4096; older ones are dropped.
+	//
 	MaxHistory config.Key[JobConnectionSettings, int]
 	// Retention selects queue.retention. Set accepts time.Duration.
+	//
+	// Retention is how long a terminal record is kept, counted for a workflow member from the
+	// workflow's finish: whole milliseconds from 1ms to MaxDelay. Capacity limits can evict it
+	// earlier.
+	//
 	Retention config.Key[JobConnectionSettings, time.Duration]
 	// MaxRetained selects queue.max_retained. Set accepts int.
+	//
+	// MaxRetained is the most terminal records kept, up to 1<<24; zero means MaxEntries.
+	//
 	MaxRetained config.Key[JobConnectionSettings, int]
 }
 

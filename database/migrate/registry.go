@@ -42,7 +42,11 @@ type Key struct {
 type ExecutionMode string
 
 const (
-	Transactional    ExecutionMode = ""
+	// Transactional, the zero value, runs all statements and writes the history row in one transaction, so a failed
+	// statement leaves none of them applied.
+	Transactional ExecutionMode = ""
+	// NonTransactional runs each SQL entry outside a transaction with a recorded checkpoint, for statements that
+	// PostgreSQL refuses inside one. Keep one statement per entry; Down is refused.
 	NonTransactional ExecutionMode = "nontransactional"
 )
 
@@ -85,7 +89,9 @@ type Definition struct {
 	history *Registry
 	// Availability is deployment metadata, excluded from the checksum.
 	Availability Availability
-	Mode         ExecutionMode
+	// Mode selects how SQL runs: Transactional (zero) or NonTransactional. It is part of the checksum, so changing it
+	// on an applied migration is drift.
+	Mode ExecutionMode
 	// Key identifies the migration and must be unique among the registered definitions.
 	Key Key
 	// Version is the release that introduced the migration, a semantic identifier. It is part of the checksum, so changing it changes the migration's recorded identity.
@@ -108,7 +114,8 @@ func (d Definition) Clone() Definition {
 }
 
 // Entry is immutable migration metadata, returned as a caller-owned snapshot.
-// Checksum covers origin, ID, introduced version, ordered SQL and dependencies.
+// Checksum covers origin, ID, introduced version, ordered SQL, dependencies and
+// a nontransactional execution mode.
 type Entry struct {
 	Availability Availability  `json:"availability,omitempty"`
 	Mode         ExecutionMode `json:"mode,omitempty"`

@@ -52,19 +52,52 @@ type SettingsConfigKeySet struct {
 // SettingsAppConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppConfigKeySet struct {
 	// TimeZone selects app.time_zone. Set accepts temporal.ZoneName.
-	TimeZone    config.Key[Settings, temporal.ZoneName]
-	Services    SettingsAppServicesConfigKeySet
-	HTTP        SettingsAppHTTPConfigKeySet
-	Worker      SettingsAppWorkerConfigKeySet
-	Scheduler   SettingsAppSchedulerConfigKeySet
-	Realtime    SettingsAppRealtimeConfigKeySet
-	Features    SettingsAppFeaturesConfigKeySet
-	Image       SettingsAppImageConfigKeySet
-	Log         SettingsAppLogConfigKeySet
+	//
+	// TimeZone is the application time zone behind Services.Time, Services.Calendar and log timestamps; empty
+	// means UTC.
+	//
+	TimeZone config.Key[Settings, temporal.ZoneName]
+	//
+	// Services declares the namespace and the infrastructure connections: databases, Redis, storage, caches,
+	// mail, jobs and more.
+	//
+	Services SettingsAppServicesConfigKeySet
+	//
+	// HTTP configures the HTTP kernel, enabled by default.
+	//
+	HTTP SettingsAppHTTPConfigKeySet
+	//
+	// Worker configures the job worker and the failed-job archive.
+	//
+	Worker SettingsAppWorkerConfigKeySet
+	//
+	// Scheduler configures the scheduler kernel.
+	//
+	Scheduler SettingsAppSchedulerConfigKeySet
+	//
+	// Realtime configures the WebSocket hub or the standalone publisher.
+	//
+	Realtime SettingsAppRealtimeConfigKeySet
+	//
+	// Features switches on authentication, events, the outbox, audit and the other framework features.
+	//
+	Features SettingsAppFeaturesConfigKeySet
+	//
+	// Image configures the engine behind Services.Image.
+	//
+	Image SettingsAppImageConfigKeySet
+	//
+	// Log declares the logging channels and statement logging.
+	//
+	Log SettingsAppLogConfigKeySet
+	//
+	// Maintenance configures the shared pause state and what stays reachable while paused.
+	//
 	Maintenance SettingsAppMaintenanceConfigKeySet
 	//
 	// Encryption is the application key ring (active key plus retained
-	// previous keys) used for MFA factors and encrypted cookies.
+	// previous keys) used for MFA factors, encrypted model fields and encrypted
+	// cookies, including maintenance bypass cookies.
 	//
 	Encryption SettingsAppEncryptionConfigKeySet
 	// ShutdownTimeout selects app.shutdown_timeout. Set accepts time.Duration.
@@ -89,18 +122,56 @@ type SettingsAppConfigKeySet struct {
 
 // SettingsAppServicesConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesConfigKeySet struct {
-	Namespace    SettingsAppServicesNamespaceConfigKeySet
-	Database     SettingsAppServicesDatabaseConfigKeySet
-	Redis        SettingsAppServicesRedisConfigKeySet
-	Storage      SettingsAppServicesStorageConfigKeySet
-	Cache        SettingsAppServicesCacheConfigKeySet
-	Mail         SettingsAppServicesMailConfigKeySet
-	Jobs         SettingsAppServicesJobsConfigKeySet
-	HTTPClients  SettingsAppServicesHTTPClientsConfigKeySet
-	PubSub       SettingsAppServicesPubSubConfigKeySet
-	Realtime     SettingsAppServicesRealtimeConfigKeySet
+	//
+	// Namespace is the application and environment (default app and development) from which backend namespaces are
+	// derived. Its environment also decides whether a job connection without its own namespace may use a
+	// process-local driver.
+	//
+	Namespace SettingsAppServicesNamespaceConfigKeySet
+	//
+	// Database configures the named PostgreSQL connections.
+	//
+	Database SettingsAppServicesDatabaseConfigKeySet
+	//
+	// Redis configures the named Redis connections, which the redis drivers of other families borrow.
+	//
+	Redis SettingsAppServicesRedisConfigKeySet
+	//
+	// Storage configures the named disks.
+	//
+	Storage SettingsAppServicesStorageConfigKeySet
+	//
+	// Cache configures the named cache stores.
+	//
+	Cache SettingsAppServicesCacheConfigKeySet
+	//
+	// Mail configures the named mailers.
+	//
+	Mail SettingsAppServicesMailConfigKeySet
+	//
+	// Jobs configures the named job connections.
+	//
+	Jobs SettingsAppServicesJobsConfigKeySet
+	//
+	// HTTPClients configures the named outbound HTTP clients.
+	//
+	HTTPClients SettingsAppServicesHTTPClientsConfigKeySet
+	//
+	// PubSub configures the named pub/sub brokers.
+	//
+	PubSub SettingsAppServicesPubSubConfigKeySet
+	//
+	// Realtime configures the named realtime connections.
+	//
+	Realtime SettingsAppServicesRealtimeConfigKeySet
+	//
+	// Coordination configures the optional lease manager.
+	//
 	Coordination SettingsAppServicesCoordinationConfigKeySet
 	// Credentials selects app.services.credentials. Set accepts infrastructure.CredentialSources.
+	//
+	// Credentials holds the named cloud credential sources that cloud disks and SES mailers refer to.
+	//
 	Credentials config.Key[Settings, infrastructure.CredentialSources]
 	//
 	// RateLimits configures the store behind Services.RateLimits; off by default.
@@ -129,106 +200,223 @@ type SettingsAppServicesNamespaceConfigKeySet struct {
 // SettingsAppServicesDatabaseConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesDatabaseConfigKeySet struct {
 	// Default selects app.services.database.default. Set accepts database.ConnectionName.
+	//
+	// Default names the connection that Services.Database returns and that an empty database reference selects; it
+	// must be a key of a non-empty Connections.
+	//
 	Default config.Key[Settings, database.ConnectionName]
 	// MaxConnections selects app.services.database.max_connections. Set accepts int.
+	//
+	// MaxConnections is the budget for the MaxConnections of all connections together, from 1 to 65536 (default
+	// 128); assembly refuses to exceed it.
+	//
 	MaxConnections config.Key[Settings, int]
 	// Connections selects app.services.database.connections. Set accepts infrastructure.DatabaseConnections.
+	//
+	// Connections holds the named PostgreSQL connections; an empty map disables the database and leaves
+	// Services.Databases nil.
+	//
 	Connections config.Key[Settings, infrastructure.DatabaseConnections]
 }
 
 // SettingsAppServicesRedisConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesRedisConfigKeySet struct {
 	// Default selects app.services.redis.default. Set accepts redis.ConnectionName.
+	//
+	// Default names the connection that Services.RedisConnection returns and that an empty Redis reference
+	// selects; it must be a key of a non-empty Connections.
+	//
 	Default config.Key[Settings, redis.ConnectionName]
 	// MaxConnections selects app.services.redis.max_connections. Set accepts int.
+	//
+	// MaxConnections is the budget for the MaxConnections plus MaxSubscriptions of all connections together, from
+	// 1 to 65536 (default 1024); assembly refuses to exceed it.
+	//
 	MaxConnections config.Key[Settings, int]
 	// Connections selects app.services.redis.connections. Set accepts infrastructure.RedisConnections.
+	//
+	// Connections holds the named Redis connections; an empty map disables Redis and leaves Services.Redis nil.
+	//
 	Connections config.Key[Settings, infrastructure.RedisConnections]
 }
 
 // SettingsAppServicesStorageConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesStorageConfigKeySet struct {
 	// Default selects app.services.storage.default. Set accepts storage.DiskID.
+	//
+	// Default names the disk that Services.Disk returns; it must be a key of a non-empty Disks.
+	//
 	Default config.Key[Settings, storage.DiskID]
 	// Disks selects app.services.storage.disks. Set accepts infrastructure.Disks.
+	//
+	// Disks holds the named disks; an empty map disables storage and leaves Services.Storage nil.
+	//
 	Disks config.Key[Settings, infrastructure.Disks]
 }
 
 // SettingsAppServicesCacheConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesCacheConfigKeySet struct {
 	// Default selects app.services.cache.default. Set accepts cache.StoreName.
+	//
+	// Default names the store that Services.Cache returns; it must be a key of a non-empty Stores.
+	//
 	Default config.Key[Settings, cache.StoreName]
 	// Stores selects app.services.cache.stores. Set accepts infrastructure.CacheStores.
+	//
+	// Stores holds the named cache stores; an empty map disables caching and leaves Services.Caches nil.
+	//
 	Stores config.Key[Settings, infrastructure.CacheStores]
 }
 
 // SettingsAppServicesMailConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesMailConfigKeySet struct {
 	// Default selects app.services.mail.default. Set accepts email.MailerName.
+	//
+	// Default names the mailer that Services.Mailer returns; it must be a key of a non-empty Mailers.
+	//
 	Default config.Key[Settings, email.MailerName]
 	// Mailers selects app.services.mail.mailers. Set accepts infrastructure.Mailers.
+	//
+	// Mailers holds the named mailers; an empty map disables email and leaves Services.Mailers nil.
+	//
 	Mailers config.Key[Settings, infrastructure.Mailers]
 }
 
 // SettingsAppServicesJobsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesJobsConfigKeySet struct {
 	// Default selects app.services.jobs.default. Set accepts jobs.ConnectionName.
+	//
+	// Default names the connection that Services.JobConnection returns; it must be a key of a non-empty
+	// Connections.
+	//
 	Default config.Key[Settings, jobs.ConnectionName]
 	// Connections selects app.services.jobs.connections. Set accepts infrastructure.JobConnections.
+	//
+	// Connections holds the named job connections; an empty map disables jobs and leaves Services.Jobs nil.
+	//
 	Connections config.Key[Settings, infrastructure.JobConnections]
 }
 
 // SettingsAppServicesHTTPClientsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesHTTPClientsConfigKeySet struct {
 	// Default selects app.services.http_clients.default. Set accepts httpclient.Name.
+	//
+	// Default names the client that Services.HTTPClient returns; it must be a key of a non-empty Clients.
+	//
 	Default config.Key[Settings, httpclient.Name]
 	// Clients selects app.services.http_clients.clients. Set accepts infrastructure.HTTPClients.
+	//
+	// Clients holds the named HTTP clients; an empty map disables them and leaves Services.HTTPClients nil.
+	//
 	Clients config.Key[Settings, infrastructure.HTTPClients]
 }
 
 // SettingsAppServicesPubSubConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesPubSubConfigKeySet struct {
 	// Default selects app.services.pub_sub.default. Set accepts pubsub.ConnectionName.
+	//
+	// Default names the connection that Services.Broker returns; it must be a key of a non-empty Connections.
+	//
 	Default config.Key[Settings, pubsub.ConnectionName]
 	// Connections selects app.services.pub_sub.connections. Set accepts infrastructure.Brokers.
+	//
+	// Connections holds the named brokers; an empty map disables pub/sub and leaves Services.Brokers nil.
+	//
 	Connections config.Key[Settings, infrastructure.Brokers]
 }
 
 // SettingsAppServicesRealtimeConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesRealtimeConfigKeySet struct {
 	// Default selects app.services.realtime.default. Set accepts websocket.ConnectionName.
+	//
+	// Default names the connection that Services.RealtimeConnection returns; it must be a key of a non-empty
+	// Connections.
+	//
 	Default config.Key[Settings, websocket.ConnectionName]
 	// Connections selects app.services.realtime.connections. Set accepts infrastructure.RealtimeConnections.
+	//
+	// Connections holds the named realtime connections; an empty map disables them and leaves Services.Realtime
+	// nil.
+	//
 	Connections config.Key[Settings, infrastructure.RealtimeConnections]
 }
 
 // SettingsAppServicesCoordinationConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesCoordinationConfigKeySet struct {
 	// Enabled selects app.services.coordination.enabled. Set accepts bool.
+	//
+	// Enabled turns coordination on; when false the other fields are ignored and Services.Leases returns
+	// fault.Missing.
+	//
 	Enabled config.Key[Settings, bool]
 	// Driver selects app.services.coordination.driver. Set accepts infrastructure.CoordinationDriver.
+	//
+	// Driver selects MemoryCoordination (the default) or RedisCoordination.
+	//
 	Driver config.Key[Settings, infrastructure.CoordinationDriver]
 	// Redis selects app.services.coordination.redis. Set accepts redis.ConnectionName.
-	Redis  config.Key[Settings, redis.ConnectionName]
+	//
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. The memory
+	// driver ignores it.
+	//
+	Redis config.Key[Settings, redis.ConnectionName]
+	//
+	// Config holds the lease limits. An empty Config.Namespace becomes the application namespace with
+	// ".coordination" added to its application.
+	//
 	Config SettingsAppServicesCoordinationConfigConfigKeySet
 	// MaxEntries selects app.services.coordination.max_entries. Set accepts int.
+	//
+	// MaxEntries caps the leases the memory driver holds at once, from 1 to 1048576 (default 4096); acquiring
+	// above it fails with fault.Conflict. The redis driver ignores it.
+	//
 	MaxEntries config.Key[Settings, int]
 }
 
 // SettingsAppServicesCoordinationConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppServicesCoordinationConfigConfigKeySet struct {
+	//
+	// Namespace is the application and environment in every lease key; managers that share a backend and namespace
+	// contend for the same leases. It is required, and infrastructure assembly derives a zero one from the
+	// application namespace.
+	//
 	Namespace SettingsAppServicesCoordinationConfigNamespaceConfigKeySet
 	// MaxActive selects app.services.coordination.config.max_active. Set accepts int.
+	//
+	// MaxActive is the number of slots shared by acquisitions in progress, live guards, With callbacks and forced
+	// releases. A further operation queues briefly, then fails with fault.Overloaded. It must be positive;
+	// DefaultConfig uses 128.
+	//
 	MaxActive config.Key[Settings, int]
 	// MaxDeclarations selects app.services.coordination.config.max_declarations. Set accepts int.
+	//
+	// MaxDeclarations is the most family names the manager binds; binding a further name fails with fault.Invalid.
+	// It must be positive; DefaultConfig uses 256.
+	//
 	MaxDeclarations config.Key[Settings, int]
 	// MaxKeyBytes selects app.services.coordination.config.max_key_bytes. Set accepts int.
+	//
+	// MaxKeyBytes is the longest encoded resource key in bytes, including a semaphore's slot suffix; a longer key
+	// fails with fault.Invalid. It ranges from 1 through keyspace.MaxKeyBytes; DefaultConfig uses 1024.
+	//
 	MaxKeyBytes config.Key[Settings, int]
 	// OperationTimeout selects app.services.coordination.config.operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout is the deadline of each backend command and of a zero-wait acquisition. The wait for a
+	// MaxActive slot lasts at most this long, capped at five seconds. It must be positive; DefaultConfig uses 5s.
+	//
 	OperationTimeout config.Key[Settings, time.Duration]
 	// MaxWait selects app.services.coordination.config.max_wait. Set accepts time.Duration.
+	//
+	// MaxWait is the longest wait an acquisition may ask for; a longer or negative wait is refused with
+	// fault.Invalid. It must be positive; DefaultConfig uses 5 minutes.
+	//
 	MaxWait config.Key[Settings, time.Duration]
 	// PollInterval selects app.services.coordination.config.poll_interval. Set accepts time.Duration.
+	//
+	// PollInterval spaces the attempts of an acquisition that waits on a held lease: each delay is random, from
+	// half of it up to all of it. It must be positive and no greater than MaxWait; DefaultConfig uses 50ms.
+	//
 	PollInterval config.Key[Settings, time.Duration]
 }
 
@@ -256,7 +444,7 @@ type SettingsAppServicesRateLimitsConfigKeySet struct {
 	// Connection selects app.services.rate_limits.connection. Set accepts redis.ConnectionName.
 	//
 	// Connection names the Redis connection of the redis driver; empty selects
-	// the default. Other drivers refuse it.
+	// the default. The memory driver refuses it, and none ignores it.
 	//
 	Connection config.Key[Settings, redis.ConnectionName]
 	// Capacity selects app.services.rate_limits.capacity. Set accepts int.
@@ -278,7 +466,7 @@ type SettingsAppServicesLockoutsConfigKeySet struct {
 	// Connection selects app.services.lockouts.connection. Set accepts redis.ConnectionName.
 	//
 	// Connection names the Redis connection of the redis driver; empty selects
-	// the default. Other drivers refuse it.
+	// the default. The memory driver refuses it, and none ignores it.
 	//
 	Connection config.Key[Settings, redis.ConnectionName]
 	// Capacity selects app.services.lockouts.capacity. Set accepts int.
@@ -292,37 +480,82 @@ type SettingsAppServicesLockoutsConfigKeySet struct {
 
 // SettingsAppHTTPConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPConfigKeySet struct {
-	Uploads           SettingsAppHTTPUploadsConfigKeySet
+	//
+	// Uploads holds large upload values. When enabled, Build applies its attachment sublimit and local
+	// staging limits; the application's routes take the rest.
+	//
+	Uploads SettingsAppHTTPUploadsConfigKeySet
+	//
+	// StatementDetector warns about repeated statements within one request; off by default.
+	//
 	StatementDetector SettingsAppHTTPStatementDetectorConfigKeySet
 	//
 	// FailureText adds error text to local request failure logs; off by default.
 	//
 	FailureText SettingsAppHTTPFailureTextConfigKeySet
 	// Enabled selects app.http.enabled. Set accepts bool.
+	//
+	// Enabled builds the router and server (default true). When false, routes, fallbacks, SPAs, middleware,
+	// observers and webhook captures fail Build.
+	//
 	Enabled config.Key[Settings, bool]
-	Server  SettingsAppHTTPServerConfigKeySet
+	//
+	// Server configures the listener, timeouts and limits; it defaults to 127.0.0.1:8080 with the access log
+	// on.
+	//
+	Server SettingsAppHTTPServerConfigKeySet
 	// SecurityHeaders selects app.http.security_headers. Set accepts bool.
+	//
+	// SecurityHeaders applies http.DefaultSecurityHeadersConfig outside the application's middleware (default
+	// true).
+	//
 	SecurityHeaders config.Key[Settings, bool]
 	//
 	// CSPAllowlist supplies opt-in hosts for http.ApplyCSPAllowlist. It does not
 	// install a policy; applications retain their explicit CSP middleware.
 	//
 	CSPAllowlist SettingsAppHTTPCSPAllowlistConfigKeySet
-	Probes       SettingsAppHTTPProbesConfigKeySet
+	//
+	// Probes mounts public liveness and readiness routes; both are off by default.
+	//
+	Probes SettingsAppHTTPProbesConfigKeySet
 }
 
 // SettingsAppHTTPUploadsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPUploadsConfigKeySet struct {
 	// Enabled selects app.http.uploads.enabled. Set accepts bool.
+	//
+	// Enabled turns on validation of these settings and lets application assembly apply
+	// AttachmentMaxActive, Staging and StorageTimeout; false ignores them all.
+	//
 	Enabled config.Key[Settings, bool]
 	// SmallDirectory selects app.http.uploads.small_directory. Set accepts string.
+	//
+	// SmallDirectory is the capture directory for small uploads, passed to MultipartDirectory by the
+	// application. It must be absolute and differ from Request.Directory.
+	//
 	SmallDirectory config.Key[Settings, string]
-	Request        SettingsAppHTTPUploadsRequestConfigKeySet
+	//
+	// Request configures the pool for large uploads; the application passes it to NewUploadPool.
+	//
+	Request SettingsAppHTTPUploadsRequestConfigKeySet
 	// BodyBytes selects app.http.uploads.body_bytes. Set accepts int64.
+	//
+	// BodyBytes is the encoded body ceiling of a large upload route, for BodyLimit and Multipart.Bytes,
+	// which the application sets. It must exceed FileBytes and fit Request.MaxBytes.
+	//
 	BodyBytes config.Key[Settings, int64]
 	// FileBytes selects app.http.uploads.file_bytes. Set accepts int64.
+	//
+	// FileBytes is the largest file of a large upload route, for Multipart.FileBytes, which the
+	// application sets. It must be positive.
+	//
 	FileBytes config.Key[Settings, int64]
 	// Timeout selects app.http.uploads.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the total deadline of a large upload route, for the Timeout option, which the
+	// application sets. It must be positive and at most MaxRouteTimeout.
+	//
 	Timeout config.Key[Settings, time.Duration]
 	// AttachmentMaxActive selects app.http.uploads.attachment_max_active. Set accepts int.
 	//
@@ -345,37 +578,78 @@ type SettingsAppHTTPUploadsConfigKeySet struct {
 // SettingsAppHTTPUploadsRequestConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPUploadsRequestConfigKeySet struct {
 	// Directory selects app.http.uploads.request.directory. Set accepts string.
+	//
+	// Directory is the absolute path of an existing directory. A pool built from it owns it alone
+	// while serving, and refuses a symlink or a group- or world-writable directory.
+	//
 	Directory config.Key[Settings, string]
 	// MaxActive selects app.http.uploads.request.max_active. Set accepts int.
+	//
+	// MaxActive is the most uploads admitted at once, from 1 to 1048576; a request above it gets 503.
+	//
 	MaxActive config.Key[Settings, int]
 	// MaxBytes selects app.http.uploads.request.max_bytes. Set accepts int64.
+	//
+	// MaxBytes is the most bytes reserved at once, and must be positive. In a multipart pool each
+	// request reserves its endpoint's whole Multipart.Bytes.
+	//
 	MaxBytes config.Key[Settings, int64]
 }
 
 // SettingsAppHTTPUploadsStagingConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPUploadsStagingConfigKeySet struct {
 	// Directory selects app.http.uploads.staging.directory. Set accepts string.
+	//
+	// Directory is the absolute path of an existing directory. A pool built from it owns it alone
+	// while serving, and refuses a symlink or a group- or world-writable directory.
+	//
 	Directory config.Key[Settings, string]
 	// MaxActive selects app.http.uploads.staging.max_active. Set accepts int.
+	//
+	// MaxActive is the most uploads admitted at once, from 1 to 1048576; a request above it gets 503.
+	//
 	MaxActive config.Key[Settings, int]
 	// MaxBytes selects app.http.uploads.staging.max_bytes. Set accepts int64.
+	//
+	// MaxBytes is the most bytes reserved at once, and must be positive. In a multipart pool each
+	// request reserves its endpoint's whole Multipart.Bytes.
+	//
 	MaxBytes config.Key[Settings, int64]
 }
 
 // SettingsAppHTTPStatementDetectorConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPStatementDetectorConfigKeySet struct {
 	// Enabled selects app.http.statement_detector.enabled. Set accepts bool.
+	//
+	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	//
 	Enabled config.Key[Settings, bool]
 	// AllowNonDevelopment selects app.http.statement_detector.allow_non_development. Set accepts bool.
+	//
+	// AllowNonDevelopment permits detection when the namespace environment is not "development", "testing"
+	// included.
+	//
 	AllowNonDevelopment config.Key[Settings, bool]
-	Limits              SettingsAppHTTPStatementDetectorLimitsConfigKeySet
+	//
+	// Limits sets how often one statement shape may run in a scope (default 10) and how many shapes it counts
+	// (default 128).
+	//
+	Limits SettingsAppHTTPStatementDetectorLimitsConfigKeySet
 }
 
 // SettingsAppHTTPStatementDetectorLimitsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPStatementDetectorLimitsConfigKeySet struct {
 	// Threshold selects app.http.statement_detector.limits.threshold. Set accepts int.
+	//
+	// Threshold is how often one statement shape may run in a scope; a higher count is reported as a violation.
+	// From 1 to 1,000,000; DefaultStatementDetectorConfig sets 10.
+	//
 	Threshold config.Key[Settings, int]
 	// MaxShapes selects app.http.statement_detector.limits.max_shapes. Set accepts int.
+	//
+	// MaxShapes is how many distinct shapes one scope counts, from 1 to 1,024; further shapes are not counted
+	// and set StatementReport.Overflow. DefaultStatementDetectorConfig sets 128.
+	//
 	MaxShapes config.Key[Settings, int]
 }
 
@@ -471,9 +745,10 @@ type SettingsAppHTTPServerConfigKeySet struct {
 	// MaintenanceReadPaths selects app.http.server.maintenance_read_paths. Set accepts []string.
 	//
 	// MaintenanceReadPaths permits GET/HEAD on at most 16 exact static paths
-	// while paused or draining. Use URLs derived from protected diagnostics
-	// routes. This bypasses only maintenance admission: normal route auth,
-	// policies, request limits and actual server shutdown still apply.
+	// while paused; a draining server admits nothing. Use URLs derived from
+	// protected diagnostics routes. This bypasses only maintenance admission:
+	// normal route auth, policies, request limits and actual server shutdown
+	// still apply.
 	//
 	MaintenanceReadPaths config.Key[Settings, []string]
 	// AccessLog selects app.http.server.access_log. Set accepts bool.
@@ -486,26 +761,55 @@ type SettingsAppHTTPServerConfigKeySet struct {
 // SettingsAppHTTPCSPAllowlistConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPCSPAllowlistConfigKeySet struct {
 	// Presets selects app.http.csp_allowlist.presets. Set accepts []http.CSPPreset.
+	//
+	// Presets adds framework-owned origin sets, such as Cloudflare Web Analytics. An unknown preset is refused.
+	//
 	Presets config.Key[Settings, []http.CSPPreset]
 	// ScriptOrigins selects app.http.csp_allowlist.script_origins. Set accepts []http.Origin.
+	//
+	// ScriptOrigins adds HTTPS origins to script-src, which the policy being extended must declare.
+	//
 	ScriptOrigins config.Key[Settings, []http.Origin]
 	// ConnectOrigins selects app.http.csp_allowlist.connect_origins. Set accepts []http.Origin.
+	//
+	// ConnectOrigins adds HTTPS origins to connect-src (fetch and XHR targets), which the policy must declare.
+	//
 	ConnectOrigins config.Key[Settings, []http.Origin]
 	// ImageOrigins selects app.http.csp_allowlist.image_origins. Set accepts []http.Origin.
+	//
+	// ImageOrigins adds HTTPS origins to img-src, which the policy being extended must declare.
+	//
 	ImageOrigins config.Key[Settings, []http.Origin]
 	// FrameOrigins selects app.http.csp_allowlist.frame_origins. Set accepts []http.Origin.
+	//
+	// FrameOrigins adds HTTPS origins the page may embed (frame-src), which the policy must declare.
+	// It does not change who may frame the page.
+	//
 	FrameOrigins config.Key[Settings, []http.Origin]
 }
 
 // SettingsAppHTTPProbesConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppHTTPProbesConfigKeySet struct {
 	// Liveness selects app.http.probes.liveness. Set accepts bool.
+	//
+	// Liveness mounts the liveness route at LivenessPath; off by default.
+	//
 	Liveness config.Key[Settings, bool]
 	// LivenessPath selects app.http.probes.liveness_path. Set accepts string.
+	//
+	// LivenessPath is a canonical static path distinct from ReadinessPath (default "/up").
+	//
 	LivenessPath config.Key[Settings, string]
 	// Readiness selects app.http.probes.readiness. Set accepts bool.
+	//
+	// Readiness mounts the readiness route at ReadinessPath; off by default. Without features.health it
+	// checks lifecycle and maintenance only.
+	//
 	Readiness config.Key[Settings, bool]
 	// ReadinessPath selects app.http.probes.readiness_path. Set accepts string.
+	//
+	// ReadinessPath is a canonical static path distinct from LivenessPath (default "/ready").
+	//
 	ReadinessPath config.Key[Settings, string]
 	// ReadinessCache selects app.http.probes.readiness_cache. Set accepts time.Duration.
 	//
@@ -518,11 +822,25 @@ type SettingsAppHTTPProbesConfigKeySet struct {
 // SettingsAppWorkerConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppWorkerConfigKeySet struct {
 	// Enabled selects app.worker.enabled. Set accepts bool.
+	//
+	// Enabled registers the job worker, which consumes when the process runs foundation.Worker.
+	//
 	Enabled config.Key[Settings, bool]
 	// Connection selects app.worker.connection. Set accepts jobs.ConnectionName.
+	//
+	// Connection is the job connection of this worker and of the failed-job archive; empty selects
+	// services.jobs.default.
+	//
 	Connection config.Key[Settings, jobs.ConnectionName]
-	Config     SettingsAppWorkerConfigConfigKeySet
-	Archive    SettingsAppWorkerArchiveConfigKeySet
+	//
+	// Config tunes the worker: a zero Namespace takes the connection's (another one is refused), empty Queues
+	// its default queue. DrainTimeout plus OperationTimeout must fit in ShutdownTimeout minus StopDelay.
+	//
+	Config SettingsAppWorkerConfigConfigKeySet
+	//
+	// Archive keeps terminally failed jobs in PostgreSQL; off by default.
+	//
+	Archive SettingsAppWorkerArchiveConfigKeySet
 	//
 	// StatementDetector warns about repeated statements in one job attempt; off by default.
 	//
@@ -532,27 +850,74 @@ type SettingsAppWorkerConfigKeySet struct {
 // SettingsAppWorkerConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppWorkerConfigConfigKeySet struct {
 	// FailureLog selects app.worker.config.failure_log. Set accepts bool.
+	//
+	// FailureLog writes failed attempts and backend failures to the worker's logger;
+	// DefaultWorkerConfig sets true.
+	//
 	FailureLog config.Key[Settings, bool]
 	// RetryUnregistered selects app.worker.config.retry_unregistered. Set accepts bool.
+	//
+	// RetryUnregistered retries a job that has no handler here, using the job's own attempts and
+	// backoff; false fails it at once with reason Unregistered. DefaultWorkerConfig sets true.
+	//
 	RetryUnregistered config.Key[Settings, bool]
-	Namespace         SettingsAppWorkerConfigNamespaceConfigKeySet
+	//
+	// Namespace must equal the dispatcher's namespace. In application settings zero takes the job
+	// connection's.
+	//
+	Namespace SettingsAppWorkerConfigNamespaceConfigKeySet
 	// Queues selects app.worker.config.queues. Set accepts []jobs.Subscription.
+	//
+	// Queues lists the 1 to 64 queues to consume. In application settings an empty list takes the
+	// connection's default queue.
+	//
 	Queues config.Key[Settings, []jobs.Subscription]
 	// Concurrency selects app.worker.config.concurrency. Set accepts int.
+	//
+	// Concurrency is the most jobs handled at once, from 1 to 4096; DefaultWorkerConfig sets 4.
+	//
 	Concurrency config.Key[Settings, int]
 	// LeaseDuration selects app.worker.config.lease_duration. Set accepts time.Duration.
+	//
+	// LeaseDuration is how long a reservation lasts without renewal, from 10ms to 24h;
+	// DefaultWorkerConfig sets 30s. A crashed worker's job is redelivered after it ends.
+	//
 	LeaseDuration config.Key[Settings, time.Duration]
 	// HeartbeatInterval selects app.worker.config.heartbeat_interval. Set accepts time.Duration.
+	//
+	// HeartbeatInterval is how often the lease of a job in progress is renewed: above zero and at most
+	// a third of LeaseDuration; DefaultWorkerConfig sets 5s.
+	//
 	HeartbeatInterval config.Key[Settings, time.Duration]
 	// OperationTimeout selects app.worker.config.operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout bounds each backend call of the worker and each failure sink call: above zero
+	// and at most a third of LeaseDuration; DefaultWorkerConfig sets 5s.
+	//
 	OperationTimeout config.Key[Settings, time.Duration]
 	// PollInterval selects app.worker.config.poll_interval. Set accepts time.Duration.
+	//
+	// PollInterval is the wait after the first empty reservation: above zero and at most 1m;
+	// DefaultWorkerConfig sets 100ms.
+	//
 	PollInterval config.Key[Settings, time.Duration]
 	// MaxPollInterval selects app.worker.config.max_poll_interval. Set accepts time.Duration.
+	//
+	// MaxPollInterval caps the doubling idle wait: zero keeps PollInterval, otherwise from
+	// PollInterval to 1m; DefaultWorkerConfig sets 1s.
+	//
 	MaxPollInterval config.Key[Settings, time.Duration]
 	// DrainTimeout selects app.worker.config.drain_timeout. Set accepts time.Duration.
+	//
+	// DrainTimeout is how long admitted handlers may run after a drain begins, from 0 (cancel at once)
+	// to 1h; DefaultWorkerConfig sets 5s.
+	//
 	DrainTimeout config.Key[Settings, time.Duration]
 	// FailureBackoff selects app.worker.config.failure_backoff. Set accepts time.Duration.
+	//
+	// FailureBackoff caps the growing wait after backend failures, from 0 to 10m; DefaultWorkerConfig
+	// sets 30s. Each wait lasts at least PollInterval.
+	//
 	FailureBackoff config.Key[Settings, time.Duration]
 }
 
@@ -573,51 +938,118 @@ type SettingsAppWorkerConfigNamespaceConfigKeySet struct {
 // SettingsAppWorkerArchiveConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppWorkerArchiveConfigKeySet struct {
 	// Enabled selects app.worker.archive.enabled. Set accepts bool.
+	//
+	// Enabled registers the store behind Services.JobArchive, its migrations and the failure sink of
+	// worker.connection.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.worker.archive.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection of the archive table; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.worker.archive.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of the archive table; empty selects public.
+	//
 	Schema config.Key[Settings, string]
 }
 
 // SettingsAppWorkerStatementDetectorConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppWorkerStatementDetectorConfigKeySet struct {
 	// Enabled selects app.worker.statement_detector.enabled. Set accepts bool.
+	//
+	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	//
 	Enabled config.Key[Settings, bool]
 	// AllowNonDevelopment selects app.worker.statement_detector.allow_non_development. Set accepts bool.
+	//
+	// AllowNonDevelopment permits detection when the namespace environment is not "development", "testing"
+	// included.
+	//
 	AllowNonDevelopment config.Key[Settings, bool]
-	Limits              SettingsAppWorkerStatementDetectorLimitsConfigKeySet
+	//
+	// Limits sets how often one statement shape may run in a scope (default 10) and how many shapes it counts
+	// (default 128).
+	//
+	Limits SettingsAppWorkerStatementDetectorLimitsConfigKeySet
 }
 
 // SettingsAppWorkerStatementDetectorLimitsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppWorkerStatementDetectorLimitsConfigKeySet struct {
 	// Threshold selects app.worker.statement_detector.limits.threshold. Set accepts int.
+	//
+	// Threshold is how often one statement shape may run in a scope; a higher count is reported as a violation.
+	// From 1 to 1,000,000; DefaultStatementDetectorConfig sets 10.
+	//
 	Threshold config.Key[Settings, int]
 	// MaxShapes selects app.worker.statement_detector.limits.max_shapes. Set accepts int.
+	//
+	// MaxShapes is how many distinct shapes one scope counts, from 1 to 1,024; further shapes are not counted
+	// and set StatementReport.Overflow. DefaultStatementDetectorConfig sets 128.
+	//
 	MaxShapes config.Key[Settings, int]
 }
 
 // SettingsAppSchedulerConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppSchedulerConfigKeySet struct {
 	// Enabled selects app.scheduler.enabled. Set accepts bool.
+	//
+	// Enabled registers the scheduler, which runs under foundation.Scheduler. It requires
+	// services.coordination, and Builder.Schedules declarations require it.
+	//
 	Enabled config.Key[Settings, bool]
 	// Group selects app.scheduler.group. Set accepts schedule.Group.
+	//
+	// Group names the leader election: replicas that share the coordination store and Group elect one leader
+	// (default "default").
+	//
 	Group config.Key[Settings, schedule.Group]
 	// Concurrency selects app.scheduler.concurrency. Set accepts int.
+	//
+	// Concurrency is how many scheduled runs execute at once in this process, 1 to 4096 (default 16).
+	//
 	Concurrency config.Key[Settings, int]
 	// MaxHistory selects app.scheduler.max_history. Set accepts int.
+	//
+	// MaxHistory is how many run records the scheduler keeps in memory, 1 to 65536 (default 1024).
+	//
 	MaxHistory config.Key[Settings, int]
 	// MaxPerTick selects app.scheduler.max_per_tick. Set accepts int.
+	//
+	// MaxPerTick is the most runs one tick starts or skips, 1 to 4096 (default 256).
+	//
 	MaxPerTick config.Key[Settings, int]
 	// PollInterval selects app.scheduler.poll_interval. Set accepts time.Duration.
+	//
+	// PollInterval is how often the leader looks for due runs: above zero, at most 1 minute (default 100
+	// milliseconds).
+	//
 	PollInterval config.Key[Settings, time.Duration]
 	// LeadershipTTL selects app.scheduler.leadership_ttl. Set accepts time.Duration.
+	//
+	// LeadershipTTL is the leadership lease duration, renewed while held: 10 milliseconds to 24 hours
+	// (default 30 seconds).
+	//
 	LeadershipTTL config.Key[Settings, time.Duration]
 	// Grace selects app.scheduler.grace. Set accepts time.Duration.
+	//
+	// Grace is how late a schedule without catch-up may still start before the run is skipped, 0 to 24 hours
+	// (default 1 second).
+	//
 	Grace config.Key[Settings, time.Duration]
 	// CapacityWait selects app.scheduler.capacity_wait. Set accepts time.Duration.
+	//
+	// CapacityWait is how long a due run waits for a free slot before it is skipped, 0 to 1 hour (default 5
+	// seconds).
+	//
 	CapacityWait config.Key[Settings, time.Duration]
 	// DrainTimeout selects app.scheduler.drain_timeout. Set accepts time.Duration.
+	//
+	// DrainTimeout is how long shutdown lets running tasks finish before canceling them, 0 to 1 hour (default
+	// 5 seconds). It must be shorter than ShutdownTimeout minus StopDelay. A catch-up run still waiting for
+	// its overlap lease is canceled when the drain starts.
+	//
 	DrainTimeout config.Key[Settings, time.Duration]
 	//
 	// StatementDetector warns about repeated statements in one scheduled run; off by default.
@@ -628,23 +1060,46 @@ type SettingsAppSchedulerConfigKeySet struct {
 // SettingsAppSchedulerStatementDetectorConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppSchedulerStatementDetectorConfigKeySet struct {
 	// Enabled selects app.scheduler.statement_detector.enabled. Set accepts bool.
+	//
+	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	//
 	Enabled config.Key[Settings, bool]
 	// AllowNonDevelopment selects app.scheduler.statement_detector.allow_non_development. Set accepts bool.
+	//
+	// AllowNonDevelopment permits detection when the namespace environment is not "development", "testing"
+	// included.
+	//
 	AllowNonDevelopment config.Key[Settings, bool]
-	Limits              SettingsAppSchedulerStatementDetectorLimitsConfigKeySet
+	//
+	// Limits sets how often one statement shape may run in a scope (default 10) and how many shapes it counts
+	// (default 128).
+	//
+	Limits SettingsAppSchedulerStatementDetectorLimitsConfigKeySet
 }
 
 // SettingsAppSchedulerStatementDetectorLimitsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppSchedulerStatementDetectorLimitsConfigKeySet struct {
 	// Threshold selects app.scheduler.statement_detector.limits.threshold. Set accepts int.
+	//
+	// Threshold is how often one statement shape may run in a scope; a higher count is reported as a violation.
+	// From 1 to 1,000,000; DefaultStatementDetectorConfig sets 10.
+	//
 	Threshold config.Key[Settings, int]
 	// MaxShapes selects app.scheduler.statement_detector.limits.max_shapes. Set accepts int.
+	//
+	// MaxShapes is how many distinct shapes one scope counts, from 1 to 1,024; further shapes are not counted
+	// and set StatementReport.Overflow. DefaultStatementDetectorConfig sets 128.
+	//
 	MaxShapes config.Key[Settings, int]
 }
 
 // SettingsAppRealtimeConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppRealtimeConfigKeySet struct {
 	// Enabled selects app.realtime.enabled. Set accepts bool.
+	//
+	// Enabled runs the hub in this process from the Builder.Realtime declarations. Without Shared it has its
+	// own listener under foundation.WebSocket.
+	//
 	Enabled config.Key[Settings, bool]
 	// Shared selects app.realtime.shared. Set accepts bool.
 	//
@@ -661,22 +1116,57 @@ type SettingsAppRealtimeConfigKeySet struct {
 	//
 	Publisher config.Key[Settings, bool]
 	// Connection selects app.realtime.connection. Set accepts websocket.ConnectionName.
+	//
+	// Connection names the realtime connection of the hub or publisher; empty selects
+	// services.realtime.default.
+	//
 	Connection config.Key[Settings, websocket.ConnectionName]
-	Config     SettingsAppRealtimeConfigConfigKeySet
-	HTTP       SettingsAppRealtimeHTTPConfigKeySet
+	//
+	// Config holds the hub's limits and timeouts, also used by a publisher; Build validates it when either is
+	// enabled.
+	//
+	Config SettingsAppRealtimeConfigConfigKeySet
+	//
+	// HTTP configures the dedicated listener; Shared and Publisher ignore it. Its default address equals
+	// HTTP.Server's, so change one when a process serves both.
+	//
+	HTTP SettingsAppRealtimeHTTPConfigKeySet
 	// Path selects app.realtime.path. Set accepts string.
+	//
+	// Path is the upgrade route, a canonical static path (default "/ws").
+	//
 	Path config.Key[Settings, string]
 }
 
 // SettingsAppRealtimeConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppRealtimeConfigConfigKeySet struct {
 	// MaxPresenceScopes selects app.realtime.config.max_presence_scopes. Set accepts int.
+	//
+	// MaxPresenceScopes is how many channels and rooms may have presence members on this hub: 1 to
+	// 4096, default 256. MaxPresenceScopes x MaxPresenceMembers x (MaxMemberBytes+128) must stay
+	// within 128 MiB. A subscribe that needs one more gets capacity_exceeded.
+	//
 	MaxPresenceScopes config.Key[Settings, int]
 	// MaxConnections selects app.realtime.config.max_connections. Set accepts int.
+	//
+	// MaxConnections is how many connections this hub process holds: 1 to 1048576, default 10000. A
+	// further upgrade gets 503. MaxConnections x DeduplicationEntries x 64 must stay within 1 GiB, or
+	// construction fails.
+	//
 	MaxConnections config.Key[Settings, int]
 	// MaxSubscriptions selects app.realtime.config.max_subscriptions. Set accepts int.
+	//
+	// MaxSubscriptions is how many subscriptions one connection may hold: 1 to 1024, default 64. One
+	// more gets capacity_exceeded. Every process of a distributed namespace must use the same value.
+	//
 	MaxSubscriptions config.Key[Settings, int]
 	// MaxFrameBytes selects app.realtime.config.max_frame_bytes. Set accepts int.
+	//
+	// MaxFrameBytes is the largest frame in either direction: 4 KiB to 1 MiB, default 64 KiB. A larger
+	// inbound frame closes the connection. A distributed hub also needs
+	// ClusterConfig.Buffer.PayloadBytes to hold it. Every process of a distributed namespace must use
+	// the same value.
+	//
 	MaxFrameBytes config.Key[Settings, int]
 	// InboundQueue selects app.realtime.config.inbound_queue. Set accepts int.
 	//
@@ -686,15 +1176,23 @@ type SettingsAppRealtimeConfigConfigKeySet struct {
 	InboundQueue config.Key[Settings, int]
 	// OutboundQueue selects app.realtime.config.outbound_queue. Set accepts int.
 	//
-	// OutboundQueue bounds queued frames per connection. MaxQueuedBytes bounds
-	// their actual bytes, including inbound frames and pending-admission
-	// buffers; MaxTotalQueuedBytes bounds all connections together. Exceeding
-	// either disconnects the slow connection instead of blocking publishers.
+	// OutboundQueue bounds queued frames per connection. A connection that exceeds
+	// it is disconnected instead of blocking publishers.
 	//
 	OutboundQueue config.Key[Settings, int]
 	// MaxQueuedBytes selects app.realtime.config.max_queued_bytes. Set accepts int.
+	//
+	// MaxQueuedBytes bounds the bytes one connection holds in its inbound, outbound and
+	// pending-subscription queues: MaxFrameBytes to 64 MiB, default 1 MiB. A connection that exceeds
+	// it is disconnected.
+	//
 	MaxQueuedBytes config.Key[Settings, int]
 	// MaxTotalQueuedBytes selects app.realtime.config.max_total_queued_bytes. Set accepts int64.
+	//
+	// MaxTotalQueuedBytes bounds the queued bytes of all connections together: MaxQueuedBytes to 16
+	// GiB, default 256 MiB. When it is exhausted, the connections holding the most are disconnected
+	// first.
+	//
 	MaxTotalQueuedBytes config.Key[Settings, int64]
 	// MaxOperations selects app.realtime.config.max_operations. Set accepts int.
 	//
@@ -703,42 +1201,99 @@ type SettingsAppRealtimeConfigConfigKeySet struct {
 	//
 	MaxOperations config.Key[Settings, int]
 	// MaxPresenceMembers selects app.realtime.config.max_presence_members. Set accepts int.
+	//
+	// MaxPresenceMembers is how many distinct subjects one presence scope may hold: 1 to 4096, default
+	// 64. MaxPresenceMembers x (MaxMemberBytes+256) + 4096 must fit MaxFrameBytes. Every process of a
+	// distributed namespace must use the same value.
+	//
 	MaxPresenceMembers config.Key[Settings, int]
 	// MaxMemberBytes selects app.realtime.config.max_member_bytes. Set accepts int.
+	//
+	// MaxMemberBytes is the largest encoded data of one presence member: 2 bytes to 1 MiB and at most
+	// Payload.Bytes, default 512. Every process of a distributed namespace must use the same value.
+	//
 	MaxMemberBytes config.Key[Settings, int]
 	// OperationTimeout selects app.realtime.config.operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout bounds one socket request, leave hook, authorization refresh, or server-side
+	// publication, presence or disconnect call: above 0 up to 1m, default 10s.
+	//
 	OperationTimeout config.Key[Settings, time.Duration]
 	// WriteTimeout selects app.realtime.config.write_timeout. Set accepts time.Duration.
+	//
+	// WriteTimeout bounds writing one frame to a socket: above 0 up to 1m, default 10s. A write that
+	// exceeds it closes the connection.
+	//
 	WriteTimeout config.Key[Settings, time.Duration]
 	// HeartbeatInterval selects app.realtime.config.heartbeat_interval. Set accepts time.Duration.
+	//
+	// HeartbeatInterval is the time between server pings: 10ms to 5m, default 15s.
+	//
 	HeartbeatInterval config.Key[Settings, time.Duration]
 	// PongTimeout selects app.realtime.config.pong_timeout. Set accepts time.Duration.
+	//
+	// PongTimeout is how long a ping waits for its pong before the connection is closed: 10ms to 1m,
+	// default 5s.
+	//
 	PongTimeout config.Key[Settings, time.Duration]
 	// AuthRefreshInterval selects app.realtime.config.auth_refresh_interval. Set accepts time.Duration.
+	//
+	// AuthRefreshInterval is how often a connection resolves its credentials again and re-runs private
+	// channel authorization, within 10% either way: 10ms to 5m, default 30s. A failed refresh closes
+	// the connection.
+	//
 	AuthRefreshInterval config.Key[Settings, time.Duration]
 	// DrainTimeout selects app.realtime.config.drain_timeout. Set accepts time.Duration.
+	//
+	// DrainTimeout is the time a connection closed by shutdown, a lost fan-out stream or an
+	// unconfirmed leave has to write its queued frames: 1ms to 1m, default 1s.
+	//
 	DrainTimeout config.Key[Settings, time.Duration]
 	// MaxConnectionsPerIP selects app.realtime.config.max_connections_per_ip. Set accepts int.
+	//
+	// MaxConnectionsPerIP is how many connections one client IP may have on this hub process: 1 to
+	// 65536, default 64. A further upgrade gets 503. Behind a proxy, resolve the client IP with
+	// trusted-proxy middleware.
+	//
 	MaxConnectionsPerIP config.Key[Settings, int]
 	// MaxConnectionsPerSubject selects app.realtime.config.max_connections_per_subject. Set accepts int.
+	//
+	// MaxConnectionsPerSubject is how many connections of this hub process one subject may hold
+	// private subscriptions on: 1 to 65536, default 8. A subscribe on one more gets capacity_exceeded.
+	// A distributed hub also applies ClusterConfig.MaxConnectionsPerSubject.
+	//
 	MaxConnectionsPerSubject config.Key[Settings, int]
 	// DeduplicationEntries selects app.realtime.config.deduplication_entries. Set accepts int.
+	//
+	// DeduplicationEntries is how many delivered message IDs a connection remembers to drop
+	// duplicates: 1 to 65536, default 256, and at least every channel's ReplayConfig.Messages.
+	//
 	DeduplicationEntries config.Key[Settings, int]
 	// MaxHistoryScopes selects app.realtime.config.max_history_scopes. Set accepts int.
 	//
 	// MaxHistoryScopes caps the scopes (a channel's rooms and its whole-channel
 	// scope) that retain history, per channel. A scope created beyond it evicts
 	// the scope whose newest event expires first.
+	// Only a local hub uses it; a distributed hub uses ClusterConfig.MaxHistoryScopes.
 	//
 	MaxHistoryScopes config.Key[Settings, int]
 	// MaxHistoryBytes selects app.realtime.config.max_history_bytes. Set accepts int64.
 	//
 	// MaxHistoryBytes is the budget of every channel's retained history.
 	// Construction refuses a registry whose worst case exceeds it.
+	// Only a local hub uses it; a distributed hub uses ClusterConfig.MaxHistoryBytes.
 	//
 	MaxHistoryBytes config.Key[Settings, int64]
-	MessageRate     SettingsAppRealtimeConfigMessageRateConfigKeySet
-	Payload         SettingsAppRealtimeConfigPayloadConfigKeySet
+	//
+	// MessageRate is the inbound frame budget of one connection, with a burst of Requests; default 128
+	// per second. Every frame counts, and one over the budget is dropped with rate_limited.
+	//
+	MessageRate SettingsAppRealtimeConfigMessageRateConfigKeySet
+	//
+	// Payload holds the JSON limits of each event payload, incoming and outgoing; default 32 KiB and
+	// depth 32. Its Bytes may be at most MaxFrameBytes-4096.
+	//
+	Payload SettingsAppRealtimeConfigPayloadConfigKeySet
 	// AdditionalOrigins selects app.realtime.config.additional_origins. Set accepts []http.Origin.
 	//
 	// AdditionalOrigins are exact HTTP(S) origins, never wildcard patterns.
@@ -747,6 +1302,10 @@ type SettingsAppRealtimeConfigConfigKeySet struct {
 	//
 	AdditionalOrigins config.Key[Settings, []http.Origin]
 	// AllowOriginless selects app.realtime.config.allow_originless. Set accepts bool.
+	//
+	// AllowOriginless accepts an upgrade without an Origin header, as non-browser clients may send.
+	// The default refuses it with 403.
+	//
 	AllowOriginless config.Key[Settings, bool]
 }
 
@@ -876,9 +1435,10 @@ type SettingsAppRealtimeHTTPConfigKeySet struct {
 	// MaintenanceReadPaths selects app.realtime.http.maintenance_read_paths. Set accepts []string.
 	//
 	// MaintenanceReadPaths permits GET/HEAD on at most 16 exact static paths
-	// while paused or draining. Use URLs derived from protected diagnostics
-	// routes. This bypasses only maintenance admission: normal route auth,
-	// policies, request limits and actual server shutdown still apply.
+	// while paused; a draining server admits nothing. Use URLs derived from
+	// protected diagnostics routes. This bypasses only maintenance admission:
+	// normal route auth, policies, request limits and actual server shutdown
+	// still apply.
 	//
 	MaintenanceReadPaths config.Key[Settings, []string]
 	// AccessLog selects app.realtime.http.access_log. Set accepts bool.
@@ -890,20 +1450,64 @@ type SettingsAppRealtimeHTTPConfigKeySet struct {
 
 // SettingsAppFeaturesConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesConfigKeySet struct {
-	Idempotency      SettingsAppFeaturesIdempotencyConfigKeySet
-	Auth             SettingsAppFeaturesAuthConfigKeySet
-	Events           SettingsAppFeaturesEventsConfigKeySet
-	Outbox           SettingsAppFeaturesOutboxConfigKeySet
-	Audit            SettingsAppFeaturesAuditConfigKeySet
-	Locales          SettingsAppFeaturesLocalesConfigKeySet
-	Extensions       SettingsAppFeaturesExtensionsConfigKeySet
+	//
+	// Idempotency configures the store behind idempotent operations; off by default.
+	//
+	Idempotency SettingsAppFeaturesIdempotencyConfigKeySet
+	//
+	// Auth configures the authorization registry, the session, token and MFA stores and the guard defaults.
+	//
+	Auth SettingsAppFeaturesAuthConfigKeySet
+	//
+	// Events configures the event bus and queued listeners; off by default.
+	//
+	Events SettingsAppFeaturesEventsConfigKeySet
+	//
+	// Outbox configures the transactional outbox publisher; off by default.
+	//
+	Outbox SettingsAppFeaturesOutboxConfigKeySet
+	//
+	// Audit configures audit history; off by default.
+	//
+	Audit SettingsAppFeaturesAuditConfigKeySet
+	//
+	// Locales configures the locale catalog; off by default.
+	//
+	Locales SettingsAppFeaturesLocalesConfigKeySet
+	//
+	// Extensions configures the store behind application settings, model metadata, translations and
+	// attachments; off by default.
+	//
+	Extensions SettingsAppFeaturesExtensionsConfigKeySet
+	//
+	// ExtensionCleanup chooses how extension data is cleaned up after a delete on another database
+	// connection.
+	//
 	ExtensionCleanup SettingsAppFeaturesExtensionCleanupConfigKeySet
-	Notifications    SettingsAppFeaturesNotificationsConfigKeySet
-	Attachments      SettingsAppFeaturesAttachmentsConfigKeySet
-	Reports          SettingsAppFeaturesReportsConfigKeySet
-	Health           SettingsAppFeaturesHealthConfigKeySet
-	Observability    SettingsAppFeaturesObservabilityConfigKeySet
-	Telemetry        SettingsAppFeaturesTelemetryConfigKeySet
+	//
+	// Notifications configures the notification manager and its store; off by default.
+	//
+	Notifications SettingsAppFeaturesNotificationsConfigKeySet
+	//
+	// Attachments configures model file attachments; off by default.
+	//
+	Attachments SettingsAppFeaturesAttachmentsConfigKeySet
+	//
+	// Reports configures datatable reports; off by default.
+	//
+	Reports SettingsAppFeaturesReportsConfigKeySet
+	//
+	// Health configures the readiness registry and its built-in probes; off by default.
+	//
+	Health SettingsAppFeaturesHealthConfigKeySet
+	//
+	// Observability configures metrics, traces and error reporting; off by default.
+	//
+	Observability SettingsAppFeaturesObservabilityConfigKeySet
+	//
+	// Telemetry configures persisted process telemetry; off by default, and its limits have no defaults.
+	//
+	Telemetry SettingsAppFeaturesTelemetryConfigKeySet
 	//
 	// Maintenance schedules framework housekeeping (features.maintenance).
 	//
@@ -921,83 +1525,213 @@ type SettingsAppFeaturesConfigKeySet struct {
 // SettingsAppFeaturesIdempotencyConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesIdempotencyConfigKeySet struct {
 	// Enabled selects app.features.idempotency.enabled. Set accepts bool.
+	//
+	// Enabled registers the idempotency store and its migrations; idempotent operations need it.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.idempotency.database. Set accepts database.ConnectionName.
+	//
+	// Database holds claims and outcomes; an operation writes through this store's transaction. Empty selects
+	// the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
-	Config   SettingsAppFeaturesIdempotencyConfigConfigKeySet
+	//
+	// Config bounds claims, sizes and retention, and names the table's schema (default public).
+	//
+	Config SettingsAppFeaturesIdempotencyConfigConfigKeySet
 }
 
 // SettingsAppFeaturesIdempotencyConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesIdempotencyConfigConfigKeySet struct {
 	// Schema selects app.features.idempotency.config.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema that holds the migrated foundry_idempotency table. It must be a plain SQL
+	// identifier; DefaultConfig uses public and an empty value is refused.
+	//
 	Schema config.Key[Settings, string]
 	// MaxActive selects app.features.idempotency.config.max_active. Set accepts int.
+	//
+	// MaxActive is how many Run and Prune calls this store instance admits at once, 1 to 1024 (default 32). A call
+	// beyond it queues for at most five seconds; Run then returns a retryable Unavailable.
+	//
 	MaxActive config.Key[Settings, int]
 	// MaxRetainedPerCaller selects app.features.idempotency.config.max_retained_per_caller. Set accepts int.
+	//
+	// MaxRetainedPerCaller is one scope's quota of unexpired outcomes, 1 to 100000 (default 1000). At the quota a
+	// key without a stored outcome returns Capacity and its handler does not run.
+	//
 	MaxRetainedPerCaller config.Key[Settings, int]
 	// MaxKeyBytes selects app.features.idempotency.config.max_key_bytes. Set accepts int.
+	//
+	// MaxKeyBytes is the longest key this store accepts, from MinKeyBytes to the constant MaxKeyBytes (its default).
+	// A longer key returns BadKey. The keys http.VerifyWebhook sets are 64 bytes.
+	//
 	MaxKeyBytes config.Key[Settings, int]
 	// MaxInputBytes selects app.features.idempotency.config.max_input_bytes. Set accepts int.
+	//
+	// MaxInputBytes bounds the encoded input of one submission, 1 byte to 1 MiB (default 256 KiB); larger input fails
+	// before anything is claimed. An HTTP endpoint also lowers its body limit to it.
+	//
 	MaxInputBytes config.Key[Settings, int]
 	// MaxResultBytes selects app.features.idempotency.config.max_result_bytes. Set accepts int.
+	//
+	// MaxResultBytes bounds the encoded result, 1 byte to 1 MiB (default 256 KiB); over HTTP it covers the stored
+	// envelope with a base64 body. A larger result rolls the operation back.
+	//
 	MaxResultBytes config.Key[Settings, int]
 	// Timeout selects app.features.idempotency.config.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the deadline of one admitted operation and its PostgreSQL statement timeout, 1ms to 5 minutes
+	// (default 15s).
+	//
 	Timeout config.Key[Settings, time.Duration]
 	// DuplicateWait selects app.features.idempotency.config.duplicate_wait. Set accepts time.Duration.
+	//
+	// DuplicateWait is how long a submission waits for an uncommitted one with the same key before InProgress, 1ms to
+	// Timeout (default 1s). HTTP endpoints also send it as Retry-After.
+	//
 	DuplicateWait config.Key[Settings, time.Duration]
 	// Retention selects app.features.idempotency.config.retention. Set accepts time.Duration.
+	//
+	// Retention is how long after completion an outcome expires, 1 hour to 365 days (default 7 days). An expired
+	// outcome still replays until it is pruned.
+	//
 	Retention config.Key[Settings, time.Duration]
 	// PruneInterval selects app.features.idempotency.config.prune_interval. Set accepts time.Duration.
+	//
+	// PruneInterval is the time between automatic pruning sweeps, 1s to 24 hours (default 10 minutes); zero disables
+	// automatic pruning.
+	//
 	PruneInterval config.Key[Settings, time.Duration]
 	// PruneBatch selects app.features.idempotency.config.prune_batch. Set accepts int.
+	//
+	// PruneBatch is how many expired outcomes one sweep statement deletes, 1 to MaxPrune (default 500). Zero is
+	// accepted only when PruneInterval is zero.
+	//
 	PruneBatch config.Key[Settings, int]
 }
 
 // SettingsAppFeaturesAuthConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthConfigKeySet struct {
+	//
+	// Registry bounds the concurrency and time of the guard and policy callbacks of the AuthorizationKey
+	// registry; every build validates it.
+	//
 	Registry SettingsAppFeaturesAuthRegistryConfigKeySet
+	//
+	// Sessions configures the cookie session store; off by default.
+	//
 	Sessions SettingsAppFeaturesAuthSessionsConfigKeySet
-	Tokens   SettingsAppFeaturesAuthTokensConfigKeySet
-	MFA      SettingsAppFeaturesAuthMFAConfigKeySet
-	Browser  SettingsAppFeaturesAuthBrowserConfigKeySet
+	//
+	// Tokens configures the bearer token store; off by default.
+	//
+	Tokens SettingsAppFeaturesAuthTokensConfigKeySet
+	//
+	// MFA configures multi-factor authentication; off by default.
+	//
+	MFA SettingsAppFeaturesAuthMFAConfigKeySet
+	//
+	// Browser names the browser guards and their cookie policies; it is checked only when sessions are
+	// enabled.
+	//
+	Browser SettingsAppFeaturesAuthBrowserConfigKeySet
 	// DefaultTokenGuard selects app.features.auth.default_token_guard. Set accepts auth.GuardName.
+	//
+	// DefaultTokenGuard is the guard name NewTokenGuard uses for an empty name (default "api").
+	//
 	DefaultTokenGuard config.Key[Settings, auth.GuardName]
 }
 
 // SettingsAppFeaturesAuthRegistryConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthRegistryConfigKeySet struct {
 	// MaxConcurrent selects app.features.auth.registry.max_concurrent. Set accepts int.
+	//
+	// MaxConcurrent is how many outermost guard, policy and hook callbacks may run at once; nested ones
+	// reuse their parent's slot. NewPasswordLogin applies it separately to its own operations. It must be
+	// 1 to 65536: zero is refused, and DefaultConfig uses 128.
+	//
 	MaxConcurrent config.Key[Settings, int]
 	// Timeout selects app.features.auth.registry.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the context deadline of each guard resolution, policy or hook callback, and of each
+	// PasswordLogin operation. It must be positive: zero is refused, and DefaultConfig uses 5s.
+	//
 	Timeout config.Key[Settings, time.Duration]
 }
 
 // SettingsAppFeaturesAuthSessionsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthSessionsConfigKeySet struct {
 	// Enabled selects app.features.auth.sessions.enabled. Set accepts bool.
+	//
+	// Enabled registers the session store and its migrations; NewBrowserGuard needs it.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.auth.sessions.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds the session table; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.auth.sessions.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of the session table (default public); an empty or invalid name is
+	// refused.
+	//
 	Schema config.Key[Settings, string]
+	//
+	// Config sets lifetimes, per-subject limits and operation bounds. A zero Namespace becomes the
+	// application's, with ".auth.sessions" added.
+	//
 	Config SettingsAppFeaturesAuthSessionsConfigConfigKeySet
 }
 
 // SettingsAppFeaturesAuthSessionsConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthSessionsConfigConfigKeySet struct {
-	Namespace  SettingsAppFeaturesAuthSessionsConfigNamespaceConfigKeySet
-	Regular    SettingsAppFeaturesAuthSessionsConfigRegularConfigKeySet
+	//
+	// Namespace is the application and environment the sessions belong to; other namespaces do not see them. With
+	// application.New, a zero value becomes the application's namespace with ".auth.sessions" added to Application.
+	//
+	Namespace SettingsAppFeaturesAuthSessionsConfigNamespaceConfigKeySet
+	//
+	// Regular is the lifetime of sessions issued without IssueOptions.Remember. Impersonation sessions take their
+	// Sliding setting from it, and at most its Idle.
+	//
+	Regular SettingsAppFeaturesAuthSessionsConfigRegularConfigKeySet
+	//
+	// Remembered is the lifetime of sessions issued with IssueOptions.Remember.
+	//
 	Remembered SettingsAppFeaturesAuthSessionsConfigRememberedConfigKeySet
-	Pending    SettingsAppFeaturesAuthSessionsConfigPendingConfigKeySet
+	//
+	// Pending is the lifetime of pending-MFA sessions. Its Sliding must be false.
+	//
+	Pending SettingsAppFeaturesAuthSessionsConfigPendingConfigKeySet
 	// MaxPerSubject selects app.features.auth.sessions.config.max_per_subject. Set accepts int.
+	//
+	// MaxPerSubject caps one subject's live full sessions in one guard: at least 1. DefaultConfig sets 32.
+	//
 	MaxPerSubject config.Key[Settings, int]
 	// MaxPendingPerSubject selects app.features.auth.sessions.config.max_pending_per_subject. Set accepts int.
+	//
+	// MaxPendingPerSubject caps one subject's pending-MFA sessions and, separately, its impersonation sessions:
+	// at least 1. A session over the cap replaces the oldest of its class. DefaultConfig sets 8.
+	//
 	MaxPendingPerSubject config.Key[Settings, int]
 	// Limit selects app.features.auth.sessions.config.limit. Set accepts auth.LimitPolicy.
+	//
+	// Limit is what a full login at MaxPerSubject does: auth.EvictOldest (DefaultConfig) or auth.RejectNew.
+	// An empty value is refused.
+	//
 	Limit config.Key[Settings, auth.LimitPolicy]
 	// MaxConcurrent selects app.features.auth.sessions.config.max_concurrent. Set accepts int.
+	//
+	// MaxConcurrent is how many store operations run at once, from 1 to 65536; DefaultConfig sets 128. A further
+	// one waits at most the shorter of Timeout and five seconds, then fails with fault.Overloaded.
+	//
 	MaxConcurrent config.Key[Settings, int]
 	// Timeout selects app.features.auth.sessions.config.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the context deadline of each store operation, not counting the wait for a slot. It must be
+	// positive; DefaultConfig sets five seconds.
+	//
 	Timeout config.Key[Settings, time.Duration]
 }
 
@@ -1018,69 +1752,175 @@ type SettingsAppFeaturesAuthSessionsConfigNamespaceConfigKeySet struct {
 // SettingsAppFeaturesAuthSessionsConfigRegularConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthSessionsConfigRegularConfigKeySet struct {
 	// Idle selects app.features.auth.sessions.config.regular.idle. Set accepts time.Duration.
+	//
+	// Idle is how long a session lasts without recorded activity: at least one millisecond, whole microseconds, at most
+	// Absolute. Without Sliding, the session ends Idle after it is created.
+	//
 	Idle config.Key[Settings, time.Duration]
 	// Absolute selects app.features.auth.sessions.config.regular.absolute. Set accepts time.Duration.
+	//
+	// Absolute is the total lifetime from creation, which activity and rotation never extend: at least Idle,
+	// at most MaxLifetime, whole microseconds.
+	//
 	Absolute config.Key[Settings, time.Duration]
 	// Sliding selects app.features.auth.sessions.config.regular.sliding. Set accepts bool.
+	//
+	// Sliding lets authenticated requests move the idle expiry forward, up to the absolute expiry. Requests write
+	// activity at most once per TouchInterval.
+	//
 	Sliding config.Key[Settings, bool]
 }
 
 // SettingsAppFeaturesAuthSessionsConfigRememberedConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthSessionsConfigRememberedConfigKeySet struct {
 	// Idle selects app.features.auth.sessions.config.remembered.idle. Set accepts time.Duration.
+	//
+	// Idle is how long a session lasts without recorded activity: at least one millisecond, whole microseconds, at most
+	// Absolute. Without Sliding, the session ends Idle after it is created.
+	//
 	Idle config.Key[Settings, time.Duration]
 	// Absolute selects app.features.auth.sessions.config.remembered.absolute. Set accepts time.Duration.
+	//
+	// Absolute is the total lifetime from creation, which activity and rotation never extend: at least Idle,
+	// at most MaxLifetime, whole microseconds.
+	//
 	Absolute config.Key[Settings, time.Duration]
 	// Sliding selects app.features.auth.sessions.config.remembered.sliding. Set accepts bool.
+	//
+	// Sliding lets authenticated requests move the idle expiry forward, up to the absolute expiry. Requests write
+	// activity at most once per TouchInterval.
+	//
 	Sliding config.Key[Settings, bool]
 }
 
 // SettingsAppFeaturesAuthSessionsConfigPendingConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthSessionsConfigPendingConfigKeySet struct {
 	// Idle selects app.features.auth.sessions.config.pending.idle. Set accepts time.Duration.
+	//
+	// Idle is how long a session lasts without recorded activity: at least one millisecond, whole microseconds, at most
+	// Absolute. Without Sliding, the session ends Idle after it is created.
+	//
 	Idle config.Key[Settings, time.Duration]
 	// Absolute selects app.features.auth.sessions.config.pending.absolute. Set accepts time.Duration.
+	//
+	// Absolute is the total lifetime from creation, which activity and rotation never extend: at least Idle,
+	// at most MaxLifetime, whole microseconds.
+	//
 	Absolute config.Key[Settings, time.Duration]
 	// Sliding selects app.features.auth.sessions.config.pending.sliding. Set accepts bool.
+	//
+	// Sliding lets authenticated requests move the idle expiry forward, up to the absolute expiry. Requests write
+	// activity at most once per TouchInterval.
+	//
 	Sliding config.Key[Settings, bool]
 }
 
 // SettingsAppFeaturesAuthTokensConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthTokensConfigKeySet struct {
 	// Enabled selects app.features.auth.tokens.enabled. Set accepts bool.
+	//
+	// Enabled registers the token store and its migrations; NewTokenGuard needs it.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.auth.tokens.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds the token tables; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.auth.tokens.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of the token tables (default public); an empty or invalid name is
+	// refused.
+	//
 	Schema config.Key[Settings, string]
+	//
+	// Config sets lifetimes, per-subject limits and operation bounds. A zero Namespace becomes the
+	// application's, with ".auth.tokens" added.
+	//
 	Config SettingsAppFeaturesAuthTokensConfigConfigKeySet
 }
 
 // SettingsAppFeaturesAuthTokensConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthTokensConfigConfigKeySet struct {
+	//
+	// Namespace is the application and environment the tokens belong to; other namespaces do not see them. With
+	// application.New, a zero value becomes the application's namespace with ".auth.tokens" added to Application.
+	//
 	Namespace SettingsAppFeaturesAuthTokensConfigNamespaceConfigKeySet
-	Personal  SettingsAppFeaturesAuthTokensConfigPersonalConfigKeySet
+	//
+	// Personal is the lifetime of tokens issued without refresh: Access equals Absolute and RefreshIdle is zero.
+	// DefaultConfig sets 30 days.
+	//
+	Personal SettingsAppFeaturesAuthTokensConfigPersonalConfigKeySet
+	//
+	// Renewable is the lifetime of access and refresh pairs. DefaultConfig sets 15 minutes of access, 7 days of
+	// refresh idle and 30 days in total.
+	//
 	Renewable SettingsAppFeaturesAuthTokensConfigRenewableConfigKeySet
+	//
+	// Challenge is the lifetime of pending-MFA tokens: Access equals Absolute, at most 15 minutes. DefaultConfig
+	// sets five minutes.
+	//
 	Challenge SettingsAppFeaturesAuthTokensConfigChallengeConfigKeySet
 	// MaxPerSubject selects app.features.auth.tokens.config.max_per_subject. Set accepts int.
+	//
+	// MaxPerSubject caps one subject's live personal and renewable families in one guard: at least 1.
+	// DefaultConfig sets 32.
+	//
 	MaxPerSubject config.Key[Settings, int]
 	// MaxPendingPerSubject selects app.features.auth.tokens.config.max_pending_per_subject. Set accepts int.
+	//
+	// MaxPendingPerSubject caps one subject's live challenge tokens: at least 1. One over the cap replaces the
+	// oldest. DefaultConfig sets 8.
+	//
 	MaxPendingPerSubject config.Key[Settings, int]
 	// Limit selects app.features.auth.tokens.config.limit. Set accepts auth.LimitPolicy.
+	//
+	// Limit is what issuance at MaxPerSubject does: auth.RejectNew (DefaultConfig) or auth.EvictOldest. An empty
+	// value is refused.
+	//
 	Limit config.Key[Settings, auth.LimitPolicy]
 	// MaxRotations selects app.features.auth.tokens.config.max_rotations. Set accepts int.
+	//
+	// MaxRotations is how often a family can refresh, from 1 to the MaxRotations constant; the refresh after the
+	// last one revokes the family. It is fixed at issuance, and DefaultConfig sets the maximum.
+	//
 	MaxRotations config.Key[Settings, int]
 	// AccessGrace selects app.features.auth.tokens.config.access_grace. Set accepts time.Duration.
+	//
+	// AccessGrace is how long the previous access token keeps authenticating after a refresh, with a GraceBackend
+	// such as the PostgreSQL one; zero disables it. Whole microseconds, at most Renewable.Access; default 30 seconds.
+	//
 	AccessGrace config.Key[Settings, time.Duration]
 	// Prefix selects app.features.auth.tokens.config.prefix. Set accepts string.
+	//
+	// Prefix is put before issued access, refresh and ticket secrets: lowercase letters, digits and underscores,
+	// at most MaxPrefixBytes. Empty, the default, adds none.
+	//
 	Prefix config.Key[Settings, string]
 	// MaxConcurrent selects app.features.auth.tokens.config.max_concurrent. Set accepts int.
+	//
+	// MaxConcurrent is how many store operations run at once, from 1 to 65536; DefaultConfig sets 128. A further
+	// one waits at most the shorter of Timeout and five seconds, then fails with fault.Overloaded.
+	//
 	MaxConcurrent config.Key[Settings, int]
 	// Timeout selects app.features.auth.tokens.config.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the context deadline of each store operation, not counting the wait for a slot. It must be
+	// positive; DefaultConfig sets five seconds.
+	//
 	Timeout config.Key[Settings, time.Duration]
 	// TicketLifetime selects app.features.auth.tokens.config.ticket_lifetime. Set accepts time.Duration.
+	//
+	// TicketLifetime is how long an IssueTicket ticket stays redeemable: zero disables tickets, otherwise one
+	// second to MaxTicketLifetime in whole microseconds. DefaultConfig sets 30 seconds.
+	//
 	TicketLifetime config.Key[Settings, time.Duration]
 	// MaxTicketsPerFamily selects app.features.auth.tokens.config.max_tickets_per_family. Set accepts int.
+	//
+	// MaxTicketsPerFamily caps one family's unexpired tickets, dropping the oldest: 1 to MaxFamilyTickets while
+	// tickets are enabled. DefaultConfig sets 8.
+	//
 	MaxTicketsPerFamily config.Key[Settings, int]
 }
 
@@ -1158,28 +1998,72 @@ type SettingsAppFeaturesAuthTokensConfigChallengeConfigKeySet struct {
 // SettingsAppFeaturesAuthMFAConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthMFAConfigKeySet struct {
 	// Enabled selects app.features.auth.mfa.enabled. Set accepts bool.
+	//
+	// Enabled registers the store behind Services.MFA and its migrations; off by default.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.auth.mfa.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds the factor table; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.auth.mfa.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema on that connection (default public); an empty or invalid name is
+	// refused.
+	//
 	Schema config.Key[Settings, string]
+	//
+	// Config sets the issuer, TOTP window, recovery codes and operation bounds. A zero Namespace becomes the
+	// application's, with ".auth.mfa" added.
+	//
 	Config SettingsAppFeaturesAuthMFAConfigConfigKeySet
 }
 
 // SettingsAppFeaturesAuthMFAConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthMFAConfigConfigKeySet struct {
+	//
+	// Namespace separates this application's and environment's factors in shared storage. It is required;
+	// configured application assembly fills a zero value from the service namespace, adding ".auth.mfa" to
+	// Application.
+	//
 	Namespace SettingsAppFeaturesAuthMFAConfigNamespaceConfigKeySet
 	// Issuer selects app.features.auth.mfa.config.issuer. Set accepts string.
+	//
+	// Issuer is the service name shown in authenticator apps, under the same rules as Model.AccountLabel.
+	// It is required; configured application assembly uses the application name when empty.
+	//
 	Issuer config.Key[Settings, string]
 	// EnrollmentLifetime selects app.features.auth.mfa.config.enrollment_lifetime. Set accepts time.Duration.
+	//
+	// EnrollmentLifetime is how long Confirm accepts an enrollment: 1ms to MaxEnrollmentLifetime in whole
+	// microseconds (DefaultConfig: 10 minutes). Zero is refused.
+	//
 	EnrollmentLifetime config.Key[Settings, time.Duration]
 	// Window selects app.features.auth.mfa.config.window. Set accepts int.
+	//
+	// Window is how many 30-second TOTP steps before and after the server's step are accepted: 0 or 1
+	// (DefaultConfig: 1). Zero accepts only the server's step.
+	//
 	Window config.Key[Settings, int]
 	// RecoveryCodes selects app.features.auth.mfa.config.recovery_codes. Set accepts int.
+	//
+	// RecoveryCodes is how many recovery codes Confirm and RegenerateRecovery issue, from 1 to
+	// MaxRecoveryCodes (DefaultConfig: 10).
+	//
 	RecoveryCodes config.Key[Settings, int]
 	// MaxConcurrent selects app.features.auth.mfa.config.max_concurrent. Set accepts int.
+	//
+	// MaxConcurrent is how many factor operations run at once across the store's bindings, from 1 to 65536
+	// (DefaultConfig: 128). Excess calls queue for at most min(Timeout, 5s), then fail with
+	// fault.Overloaded.
+	//
 	MaxConcurrent config.Key[Settings, int]
 	// Timeout selects app.features.auth.mfa.config.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one admitted operation, including its model callbacks and lockout calls
+	// (DefaultConfig: 15s). Zero or negative is refused.
+	//
 	Timeout config.Key[Settings, time.Duration]
 }
 
@@ -1200,29 +2084,63 @@ type SettingsAppFeaturesAuthMFAConfigNamespaceConfigKeySet struct {
 // SettingsAppFeaturesAuthBrowserConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuthBrowserConfigKeySet struct {
 	// Default selects app.features.auth.browser.default. Set accepts auth.GuardName.
+	//
+	// Default is the guard NewBrowserGuard uses for an empty name (default "web"); it must be a key of Guards
+	// when sessions are enabled.
+	//
 	Default config.Key[Settings, auth.GuardName]
 	// Guards selects app.features.auth.browser.guards. Set accepts application.BrowserGuards.
+	//
+	// Guards holds one cookie and CSRF policy per guard name, 1 to 128 entries. A guard decoded from
+	// configuration starts from DefaultBrowserGuardSettings of its name.
+	//
 	Guards config.Key[Settings, application.BrowserGuards]
 }
 
 // SettingsAppFeaturesEventsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesEventsConfigKeySet struct {
 	// Enabled selects app.features.events.enabled. Set accepts bool.
+	//
+	// Enabled builds the bus behind Services.Events; Builder.Events declarations require it. Off by default.
+	//
 	Enabled config.Key[Settings, bool]
-	Config  SettingsAppFeaturesEventsConfigConfigKeySet
+	//
+	// Config limits concurrent dispatch work and the depth of nested dispatch; both must be positive
+	// (defaults 256 and 32).
+	//
+	Config SettingsAppFeaturesEventsConfigConfigKeySet
 	// QueuedListeners selects app.features.events.queued_listeners. Set accepts bool.
+	//
+	// QueuedListeners registers the delivery job that application.ListenQueued listeners need.
+	//
 	QueuedListeners config.Key[Settings, bool]
 	// ListenerConnection selects app.features.events.listener_connection. Set accepts jobs.ConnectionName.
+	//
+	// ListenerConnection is the job connection of the delivery jobs; empty selects the default job connection.
+	// Build reads it only when QueuedListeners is on and refuses a name that is not configured.
+	//
 	ListenerConnection config.Key[Settings, jobs.ConnectionName]
 	// ListenerQueue selects app.features.events.listener_queue. Set accepts jobs.Queue.
+	//
+	// ListenerQueue receives delivery jobs under jobs.DefaultPolicy; empty uses "default". A worker with empty
+	// worker.config.queues consumes only the connection's default queue.
+	//
 	ListenerQueue config.Key[Settings, jobs.Queue]
 }
 
 // SettingsAppFeaturesEventsConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesEventsConfigConfigKeySet struct {
 	// MaxInFlight selects app.features.events.config.max_in_flight. Set accepts int.
+	//
+	// MaxInFlight is how many dispatches, outbox enqueues and reloads, and listener deliveries the bus runs at once.
+	// It must be positive; zero is refused, not defaulted. DefaultConfig uses 256.
+	//
 	MaxInFlight config.Key[Settings, int]
 	// MaxDepth selects app.features.events.config.max_depth. Set accepts int.
+	//
+	// MaxDepth is how many dispatches can be active in one context chain, such as a listener dispatching again.
+	// The dispatch beyond it fails with fault.Cycle. It must be positive; DefaultConfig uses 32.
+	//
 	MaxDepth config.Key[Settings, int]
 }
 
@@ -1258,6 +2176,10 @@ type SettingsAppFeaturesOutboxConfigKeySet struct {
 	//
 	Events config.Key[Settings, map[outbox.Destination]jobs.ConnectionName]
 	// Kernels selects app.features.outbox.kernels. Set accepts []foundation.KernelKind.
+	//
+	// Kernels lists kernel kinds, such as foundation.Worker, each at most once; empty publishes under every
+	// kernel. With a list, a process running only unlisted kernels enqueues but never publishes.
+	//
 	Kernels config.Key[Settings, []foundation.KernelKind]
 	// MaxAttempts selects app.features.outbox.max_attempts. Set accepts uint32.
 	//
@@ -1265,16 +2187,40 @@ type SettingsAppFeaturesOutboxConfigKeySet struct {
 	//
 	MaxAttempts config.Key[Settings, uint32]
 	// RetryDelay selects app.features.outbox.retry_delay. Set accepts time.Duration.
+	//
+	// RetryDelay is the wait after a row's first failed attempt, doubling with each further one: above zero,
+	// at most 24 hours (default 1 second).
+	//
 	RetryDelay config.Key[Settings, time.Duration]
 	// OperationTimeout selects app.features.outbox.operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout is the time shared by the publications of one claimed batch: above zero, at most 1
+	// hour (default 10 seconds).
+	//
 	OperationTimeout config.Key[Settings, time.Duration]
 	// PollInterval selects app.features.outbox.poll_interval. Set accepts time.Duration.
+	//
+	// PollInterval is the pause after no row was due or a publication failed: above zero, at most 1 minute
+	// (default 100 milliseconds).
+	//
 	PollInterval config.Key[Settings, time.Duration]
 	// MaxRetryDelay selects app.features.outbox.max_retry_delay. Set accepts time.Duration.
+	//
+	// MaxRetryDelay caps the doubling retry delay: zero keeps RetryDelay, else RetryDelay to 24 hours
+	// (default 5 minutes).
+	//
 	MaxRetryDelay config.Key[Settings, time.Duration]
 	// Jitter selects app.features.outbox.jitter. Set accepts time.Duration.
+	//
+	// Jitter adds a random wait of up to the larger of this and a fifth of the retry delay; zero adds none,
+	// at most 1 hour (default 1 second).
+	//
 	Jitter config.Key[Settings, time.Duration]
 	// MaxPollInterval selects app.features.outbox.max_poll_interval. Set accepts time.Duration.
+	//
+	// MaxPollInterval caps the doubling pause of an idle publisher: zero keeps PollInterval, else
+	// PollInterval to 1 minute (default 1 second).
+	//
 	MaxPollInterval config.Key[Settings, time.Duration]
 	// MaxInFlight selects app.features.outbox.max_in_flight. Set accepts int.
 	//
@@ -1286,45 +2232,99 @@ type SettingsAppFeaturesOutboxConfigKeySet struct {
 // SettingsAppFeaturesAuditConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuditConfigKeySet struct {
 	// Enabled selects app.features.audit.enabled. Set accepts bool.
+	//
+	// Enabled registers the recorder (Services.Audit), the bound scope (Services.AuditScope) and the audit
+	// migrations.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.audit.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds the history; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.audit.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of the history table (default public); an empty or invalid name is
+	// refused.
+	//
 	Schema config.Key[Settings, string]
+	//
+	// Config sets the audit area, the retention in days (zero keeps everything) and the per-value byte limit.
+	//
 	Config SettingsAppFeaturesAuditConfigConfigKeySet
 }
 
 // SettingsAppFeaturesAuditConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAuditConfigConfigKeySet struct {
 	// Area selects app.features.audit.config.area. Set accepts audit.Area.
+	//
+	// Area is the namespace of audit writes and history reads when the context
+	// selects none with WithArea. It is required and must be a semantic identifier.
+	//
 	Area config.Key[Settings, audit.Area]
 	// RetentionDays selects app.features.audit.config.retention_days. Set accepts uint16.
+	//
+	// RetentionDays is the age, in days of 24 hours, beyond which retention removes
+	// entries. With zero, RetentionCutoff and PruneRetention return fault.Missing and
+	// no scheduled audit pruning is registered; PruneBefore still works.
+	//
 	RetentionDays config.Key[Settings, uint16]
 	// MaxValueBytes selects app.features.audit.config.max_value_bytes. Set accepts int.
+	//
+	// MaxValueBytes is the largest captured model value, in bytes, stored whole.
+	// Zero selects DefaultMaxValueBytes; other values must be from ValueBytesFloor
+	// to ValueBytesCeiling. It does not apply to the subject key or action payloads.
+	//
 	MaxValueBytes config.Key[Settings, int]
 }
 
 // SettingsAppFeaturesLocalesConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesLocalesConfigKeySet struct {
 	// Enabled selects app.features.locales.enabled. Set accepts bool.
+	//
+	// Enabled builds the catalog behind Services.Locales and adds http.Locale to the HTTP middleware unless
+	// it is there.
+	//
 	Enabled config.Key[Settings, bool]
 	// Default selects app.features.locales.default. Set accepts i18n.LocaleID.
+	//
+	// Default is the catalog's fallback locale (default "en"); it must be listed in Locales.
+	//
 	Default config.Key[Settings, i18n.LocaleID]
 	// Locales selects app.features.locales.locales. Set accepts []i18n.LocaleID.
+	//
+	// Locales lists the supported locales, 1 to 64 without repeats (default "en").
+	//
 	Locales config.Key[Settings, []i18n.LocaleID]
 }
 
 // SettingsAppFeaturesExtensionsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesExtensionsConfigKeySet struct {
 	// Enabled selects app.features.extensions.enabled. Set accepts bool.
+	//
+	// Enabled turns on the feature that holds this block (extensions or notifications) and its migrations.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.extensions.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds the feature's tables; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.extensions.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of those tables (default public); an empty or invalid name is refused.
+	//
 	Schema config.Key[Settings, string]
 	// MaxActive selects app.features.extensions.max_active. Set accepts int.
+	//
+	// MaxActive caps concurrent store operations, 1 to 1024 (default 64 for extensions, 128 for
+	// notifications).
+	//
 	MaxActive config.Key[Settings, int]
 	// Timeout selects app.features.extensions.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one store operation: above zero, at most 10 minutes (default 1 minute).
+	//
 	Timeout config.Key[Settings, time.Duration]
 }
 
@@ -1343,22 +2343,46 @@ type SettingsAppFeaturesExtensionCleanupConfigKeySet struct {
 // SettingsAppFeaturesNotificationsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesNotificationsConfigKeySet struct {
 	// Enabled selects app.features.notifications.enabled. Set accepts bool.
+	//
+	// Enabled turns on the feature that holds this block (extensions or notifications) and its migrations.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.notifications.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds the feature's tables; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.notifications.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of those tables (default public); an empty or invalid name is refused.
+	//
 	Schema config.Key[Settings, string]
 	// MaxActive selects app.features.notifications.max_active. Set accepts int.
+	//
+	// MaxActive caps concurrent store operations, 1 to 1024 (default 64 for extensions, 128 for
+	// notifications).
+	//
 	MaxActive config.Key[Settings, int]
 	// Timeout selects app.features.notifications.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one store operation: above zero, at most 10 minutes (default 1 minute).
+	//
 	Timeout config.Key[Settings, time.Duration]
 }
 
 // SettingsAppFeaturesAttachmentsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesAttachmentsConfigKeySet struct {
 	// Enabled selects app.features.attachments.enabled. Set accepts bool.
+	//
+	// Enabled builds the manager behind Services.Attachments. It requires features.extensions and at least
+	// one storage disk.
+	//
 	Enabled config.Key[Settings, bool]
-	Config  SettingsAppFeaturesAttachmentsConfigConfigKeySet
+	//
+	// Config bounds the manager's concurrency, timeouts and cleanup delays; enabled http.uploads replaces its
+	// MaxLargeActive.
+	//
+	Config SettingsAppFeaturesAttachmentsConfigConfigKeySet
 }
 
 // SettingsAppFeaturesAttachmentsConfigConfigKeySet exposes compiler-checked configuration overrides.
@@ -1370,6 +2394,10 @@ type SettingsAppFeaturesAttachmentsConfigConfigKeySet struct {
 	//
 	TempDirectory config.Key[Settings, string]
 	// MaxActive selects app.features.attachments.config.max_active. Set accepts int.
+	//
+	// MaxActive is the number of uploads and other mutations running at once, from 1 to 256. Zero is refused;
+	// DefaultConfig uses 8.
+	//
 	MaxActive config.Key[Settings, int]
 	// MaxLargeActive selects app.features.attachments.config.max_large_active. Set accepts int.
 	//
@@ -1378,26 +2406,58 @@ type SettingsAppFeaturesAttachmentsConfigConfigKeySet struct {
 	//
 	MaxLargeActive config.Key[Settings, int]
 	// MaxReads selects app.features.attachments.config.max_reads. Set accepts int.
+	//
+	// MaxReads is the number of reads running at once, at most 4096; zero selects DefaultMaxReads.
+	//
 	MaxReads config.Key[Settings, int]
 	// Timeout selects app.features.attachments.config.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the deadline of one admitted operation, including its storage transfers, counted once it has a slot.
+	// It is required and at most 30 minutes; DefaultConfig uses two minutes.
+	//
 	Timeout config.Key[Settings, time.Duration]
 	// CleanupTimeout selects app.features.attachments.config.cleanup_timeout. Set accepts time.Duration.
+	//
+	// CleanupTimeout bounds journal recovery and storage deletion that continue after the caller's context ends.
+	// It is required and at most one minute; DefaultConfig uses 10 seconds.
+	//
 	CleanupTimeout config.Key[Settings, time.Duration]
 	// CleanupGrace selects app.features.attachments.config.cleanup_grace. Set accepts time.Duration.
+	//
+	// CleanupGrace is how long a retired or replaced object is kept, counted from retirement. Zero, the DefaultConfig
+	// value, deletes right after commit. Set it longer than the interval of your object backups.
+	//
 	CleanupGrace config.Key[Settings, time.Duration]
 	// StoredGrace selects app.features.attachments.config.stored_grace. Set accepts time.Duration.
+	//
+	// StoredGrace is how old a stored, unpublished upload, such as a Prepare result, must be before Reconcile or
+	// ReconcilePending retires it. It is required, from one minute to 24 hours; DefaultConfig uses five minutes.
+	//
 	StoredGrace config.Key[Settings, time.Duration]
 	// SettleAfter selects app.features.attachments.config.settle_after. Set accepts time.Duration.
+	//
+	// SettleAfter is the time allowed for a storage provider to finish a request it already received. Zero selects
+	// DefaultSettleAfter; otherwise from one minute to seven days.
+	//
 	SettleAfter config.Key[Settings, time.Duration]
 }
 
 // SettingsAppFeaturesReportsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesReportsConfigKeySet struct {
 	// Enabled selects app.features.reports.enabled. Set accepts bool.
+	//
+	// Enabled builds the datatable manager behind Services.Reports.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.reports.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection report queries run on; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
-	Config   SettingsAppFeaturesReportsConfigConfigKeySet
+	//
+	// Config bounds pages and exports. An empty TimeZone takes the application's time zone.
+	//
+	Config SettingsAppFeaturesReportsConfigConfigKeySet
 }
 
 // SettingsAppFeaturesReportsConfigConfigKeySet exposes compiler-checked configuration overrides.
@@ -1417,18 +2477,47 @@ type SettingsAppFeaturesReportsConfigConfigKeySet struct {
 	//
 	TextCollation config.Key[Settings, expr.Collation]
 	// Schema selects app.features.reports.config.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema set as search_path in the manager's transactions. It is
+	// required; DefaultConfig uses "public".
+	//
 	Schema config.Key[Settings, string]
 	// MaxActive selects app.features.reports.config.max_active. Set accepts int.
+	//
+	// MaxActive bounds concurrent queries, counts, inspections and other calls apart from export
+	// generation, 1 to 1024 (default 32). A call that gets no slot within 5 seconds, or within
+	// Timeout if shorter, fails with fault.Overloaded.
+	//
 	MaxActive config.Key[Settings, int]
 	// Timeout selects app.features.reports.config.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the deadline of each call MaxActive admits, above zero and at most 10 minutes
+	// (default 1 minute).
+	//
 	Timeout config.Key[Settings, time.Duration]
 	// MaxPageSize selects app.features.reports.config.max_page_size. Set accepts int.
+	//
+	// MaxPageSize is the largest Request.Size accepted, from DefaultPageSize to orm.MaxPageSize,
+	// which is the default.
+	//
 	MaxPageSize config.Key[Settings, int]
 	// MaxOffset selects app.features.reports.config.max_offset. Set accepts int.
+	//
+	// MaxOffset is the most rows a page may skip, 0 to 10,000,000 (default 10,000). Zero allows only
+	// the first page.
+	//
 	MaxOffset config.Key[Settings, int]
 	// MaxRowBytes selects app.features.reports.config.max_row_bytes. Set accepts int.
+	//
+	// MaxRowBytes bounds one row, as encoded JSON in a query and as formatted cell text in an export,
+	// 1 byte to 4 MiB (default 256 KiB). A larger row fails the call.
+	//
 	MaxRowBytes config.Key[Settings, int]
 	// MaxPageBytes selects app.features.reports.config.max_page_bytes. Set accepts int.
+	//
+	// MaxPageBytes bounds the encoded rows of one page, from MaxRowBytes to 64 MiB (default 4 MiB).
+	// A larger page fails the call.
+	//
 	MaxPageBytes config.Key[Settings, int]
 	// MaxExports selects app.features.reports.config.max_exports. Set accepts int.
 	//
@@ -1443,63 +2532,152 @@ type SettingsAppFeaturesReportsConfigConfigKeySet struct {
 	//
 	MaxArtifacts config.Key[Settings, int]
 	// ExportTimeout selects app.features.reports.config.export_timeout. Set accepts time.Duration.
+	//
+	// ExportTimeout bounds the generation of one export, above zero and at most 1 hour (default 10
+	// minutes). An ExportHandler delivery ends at the same deadline.
+	//
 	ExportTimeout config.Key[Settings, time.Duration]
 	// MaxExportRows selects app.features.reports.config.max_export_rows. Set accepts int.
+	//
+	// MaxExportRows is the most data rows of one export, 1 to 1,048,575 (default 50,000). More rows
+	// fail the export; the file is not truncated.
+	//
 	MaxExportRows config.Key[Settings, int]
 	// MaxExportBytes selects app.features.reports.config.max_export_bytes. Set accepts int64.
+	//
+	// MaxExportBytes bounds the finished export file, 1 byte to 1 GiB (default 64 MiB).
+	//
 	MaxExportBytes config.Key[Settings, int64]
 	// MaxXMLBytes selects app.features.reports.config.max_xml_bytes. Set accepts int64.
+	//
+	// MaxXMLBytes bounds the uncompressed XML of an XLSX export, 1 byte to 1 GiB (default 256 MiB).
+	// It must be in range even when only CSV is used.
+	//
 	MaxXMLBytes config.Key[Settings, int64]
 	// MaxCellBytes selects app.features.reports.config.max_cell_bytes. Set accepts int.
+	//
+	// MaxCellBytes bounds one exported cell or heading, 64 bytes to 128 KiB (default 64 KiB). Longer
+	// text is cut and marked, not refused.
+	//
 	MaxCellBytes config.Key[Settings, int]
 	// TempDir selects app.features.reports.config.temp_dir. Set accepts string.
+	//
+	// TempDir is the existing absolute directory that holds export files until they are closed.
+	// Empty uses the operating system's temporary directory.
+	//
 	TempDir config.Key[Settings, string]
 }
 
 // SettingsAppFeaturesHealthConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesHealthConfigKeySet struct {
 	// Enabled selects app.features.health.enabled. Set accepts bool.
+	//
+	// Enabled builds the readiness registry behind Services.Health; declared readiness probes require it.
+	//
 	Enabled config.Key[Settings, bool]
-	Config  SettingsAppFeaturesHealthConfigConfigKeySet
+	//
+	// Config bounds the number of probes, their concurrency and their deadlines.
+	//
+	Config SettingsAppFeaturesHealthConfigConfigKeySet
 	// ConfiguredConnections selects app.features.health.configured_connections. Set accepts bool.
+	//
+	// ConfiguredConnections is on by default. Its probe IDs are database.<name>.primary, redis.<name>,
+	// database.<name>.read (only with a read pool) and realtime (only with realtime.enabled).
+	//
 	ConfiguredConnections config.Key[Settings, bool]
 	// ConfiguredStorage selects app.features.health.configured_storage. Set accepts bool.
+	//
+	// ConfiguredStorage adds one storage.<disk> probe for each disk; off by default.
+	//
 	ConfiguredStorage config.Key[Settings, bool]
 	// ConfiguredMail selects app.features.health.configured_mail. Set accepts bool.
+	//
+	// ConfiguredMail adds one mail.<name> probe for each mailer; off by default.
+	//
 	ConfiguredMail config.Key[Settings, bool]
 }
 
 // SettingsAppFeaturesHealthConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesHealthConfigConfigKeySet struct {
 	// MaxProbes selects app.features.health.config.max_probes. Set accepts int.
+	//
+	// MaxProbes is the most probes NewRegistry accepts, from 1 to 256.
+	// DefaultConfig uses 64; zero is refused.
+	//
 	MaxProbes config.Key[Settings, int]
 	// MaxConcurrent selects app.features.health.config.max_concurrent. Set accepts int.
+	//
+	// MaxConcurrent is the most Check callbacks running at once across all
+	// readiness requests, from 1 to 64. DefaultConfig uses 8; zero is refused.
+	//
 	MaxConcurrent config.Key[Settings, int]
 	// CheckTimeout selects app.features.health.config.check_timeout. Set accepts time.Duration.
+	//
+	// CheckTimeout bounds one whole Registry.Check call. It must be above zero and
+	// at most one minute. DefaultConfig uses 3 seconds.
+	//
 	CheckTimeout config.Key[Settings, time.Duration]
 	// ProbeTimeout selects app.features.health.config.probe_timeout. Set accepts time.Duration.
+	//
+	// ProbeTimeout bounds each probe, including its wait for a MaxConcurrent slot.
+	// It must be above zero and at most CheckTimeout. DefaultConfig uses 1 second.
+	//
 	ProbeTimeout config.Key[Settings, time.Duration]
 }
 
 // SettingsAppFeaturesObservabilityConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesObservabilityConfigKeySet struct {
 	// Enabled selects app.features.observability.enabled. Set accepts bool.
+	//
+	// Enabled builds the recorder behind Services.Observability, and the limits here are checked only then. A
+	// recorder passed with WithObservability replaces it; ErrorLog and telemetry are then refused.
+	//
 	Enabled config.Key[Settings, bool]
 	// Maintenance selects app.features.observability.maintenance. Set accepts bool.
+	//
+	// Maintenance starts this process with admission paused, even when Enabled is false; a state stored in
+	// maintenance.store replaces it at the first successful read. Build refuses it beside WithObservability.
+	//
 	Maintenance config.Key[Settings, bool]
 	// MaxSeries selects app.features.observability.max_series. Set accepts int.
+	//
+	// MaxSeries caps distinct metric series, 1 to 4096 (default 512); observations of further series are
+	// counted as dropped.
+	//
 	MaxSeries config.Key[Settings, int]
 	// MaxRecent selects app.features.observability.max_recent. Set accepts int.
+	//
+	// MaxRecent is how many finished operations are kept for inspection, 0 to 4096 (default 128).
+	//
 	MaxRecent config.Key[Settings, int]
 	// MaxActive selects app.features.observability.max_active. Set accepts int.
+	//
+	// MaxActive caps unfinished spans, 1 to 1048576 (default 65536); further spans are refused and counted as
+	// dropped.
+	//
 	MaxActive config.Key[Settings, int]
 	// ErrorQueue selects app.features.observability.error_queue. Set accepts int.
+	//
+	// ErrorQueue holds error reports waiting for reporters, 1 to 4096 (default 128); a full queue drops the
+	// report.
+	//
 	ErrorQueue config.Key[Settings, int]
 	// ReporterConcurrency selects app.features.observability.reporter_concurrency. Set accepts int.
+	//
+	// ReporterConcurrency is the number of report workers, 1 to 16 (default 2).
+	//
 	ReporterConcurrency config.Key[Settings, int]
 	// ReporterTimeout selects app.features.observability.reporter_timeout. Set accepts time.Duration.
+	//
+	// ReporterTimeout is the context deadline of one reporter call: above zero, at most 1 minute (default 3
+	// seconds).
+	//
 	ReporterTimeout config.Key[Settings, time.Duration]
 	// SampleTraces selects app.features.observability.sample_traces. Set accepts bool.
+	//
+	// SampleTraces turns local trace sampling on (default true); false samples no trace, whatever
+	// TraceSampleRatio says.
+	//
 	SampleTraces config.Key[Settings, bool]
 	// TraceSampleRatio selects app.features.observability.trace_sample_ratio. Set accepts float64.
 	//
@@ -1507,27 +2685,63 @@ type SettingsAppFeaturesObservabilityConfigKeySet struct {
 	//
 	TraceSampleRatio config.Key[Settings, float64]
 	// TraceQueue selects app.features.observability.trace_queue. Set accepts int.
+	//
+	// TraceQueue holds spans waiting for trace exporters, 1 to 4096 (default 512). application.New declares
+	// no exporter, so the Trace limits are checked but unused.
+	//
 	TraceQueue config.Key[Settings, int]
 	// TraceConcurrency selects app.features.observability.trace_concurrency. Set accepts int.
+	//
+	// TraceConcurrency is the number of export workers, 1 to 16 (default 2); it needs a trace exporter to
+	// matter.
+	//
 	TraceConcurrency config.Key[Settings, int]
 	// TraceBatchSize selects app.features.observability.trace_batch_size. Set accepts int.
+	//
+	// TraceBatchSize caps the spans of one batch exporter call, up to 512 (zero selects 64); it needs a batch
+	// exporter to matter.
+	//
 	TraceBatchSize config.Key[Settings, int]
 	// TraceTimeout selects app.features.observability.trace_timeout. Set accepts time.Duration.
+	//
+	// TraceTimeout is the context deadline of one exporter call: above zero, at most 1 minute (default 3
+	// seconds).
+	//
 	TraceTimeout config.Key[Settings, time.Duration]
-	ErrorLog     SettingsAppFeaturesObservabilityErrorLogConfigKeySet
+	//
+	// ErrorLog configures the built-in reporter that logs failed operations; off by default.
+	//
+	ErrorLog SettingsAppFeaturesObservabilityErrorLogConfigKeySet
 }
 
 // SettingsAppFeaturesObservabilityErrorLogConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesObservabilityErrorLogConfigKeySet struct {
 	// Enabled selects app.features.observability.error_log.enabled. Set accepts bool.
+	//
+	// Enabled logs failed operations to the default logger. It requires observability.enabled.
+	//
 	Enabled config.Key[Settings, bool]
 	// Window selects app.features.observability.error_log.window. Set accepts time.Duration.
+	//
+	// Window is how long repeats of one failure are suppressed, at most 24 hours (default 1 minute); zero logs
+	// every report.
+	//
 	Window config.Key[Settings, time.Duration]
 	// MaxFingerprints selects app.features.observability.error_log.max_fingerprints. Set accepts int.
+	//
+	// MaxFingerprints caps the distinct failures remembered for suppression, 1 to 4096 (default 256); the
+	// least recently logged is forgotten.
+	//
 	MaxFingerprints config.Key[Settings, int]
 	// DontReportFaults selects app.features.observability.error_log.dont_report_faults. Set accepts []foundryfault.Code.
+	//
+	// DontReportFaults lists up to 64 fault codes; a report carrying any of them is not logged.
+	//
 	DontReportFaults config.Key[Settings, []foundryfault.Code]
 	// DontReportStatuses selects app.features.observability.error_log.dont_report_statuses. Set accepts []int.
+	//
+	// DontReportStatuses lists up to 64 HTTP statuses, each from 100 to 599, that are not logged.
+	//
 	DontReportStatuses config.Key[Settings, []int]
 }
 
@@ -1717,8 +2931,10 @@ type SettingsAppFeaturesTelemetryConfigRetentionConfigKeySet struct {
 	Security config.Key[Settings, time.Duration]
 	// MaxRuns selects app.features.telemetry.config.retention.max_runs. Set accepts int.
 	//
-	// MaxRuns bounds the stored process runs. At the bound, a new run is stored only if enough empty runs (quiet for
-	// EmptyRunQuietPeriod) can be reclaimed; otherwise its batch is refused as overloaded. It must be 100..10,000.
+	// MaxRuns bounds the stored process runs. At the bound, a new run is stored only if enough empty runs whose
+	// stored state is stopping (quiet for EmptyRunQuietPeriod) can be reclaimed; otherwise its batch is refused as
+	// overloaded. A run records that state only with a readiness runtime (Dependencies.Readiness, or
+	// Builder.TelemetryReadiness in configured assembly). It must be 100..10,000.
 	//
 	MaxRuns config.Key[Settings, int]
 	// MaxReceiptRows selects app.features.telemetry.config.retention.max_receipt_rows. Set accepts int.
@@ -1807,15 +3023,16 @@ type SettingsAppFeaturesTelemetryConfigAlertsThresholdsConfigKeySet struct {
 	ErrorRatio config.Key[Settings, float64]
 	// PoolUsageRatio selects app.features.telemetry.config.alerts.thresholds.pool_usage_ratio. Set accepts float64.
 	//
-	// PoolUsageRatio is the database connection pool usage (open connections in use over the pool's
-	// maximum, the higher of the primary and read pools) at or over which the pool pressure rule is bad.
+	// PoolUsageRatio is the telemetry database's connection pool usage (open connections in use over the
+	// pool's maximum, the higher of the primary and read pools) at or over which the pool pressure rule is bad.
 	// It must be finite and in (0,1].
 	//
 	PoolUsageRatio config.Key[Settings, float64]
 	// MinimumRequests selects app.features.telemetry.config.alerts.thresholds.minimum_requests. Set accepts int.
 	//
 	// MinimumRequests is the request count a capture needs before the latency and HTTP errors rules are
-	// judged; below it those rules neither worsen nor recover. It must be 1..1,000,000.
+	// judged; below it those rules neither worsen nor recover. A capture judges the requests of its
+	// current minute or, while that holds fewer, of the captures of the last minute. It must be 1..1,000,000.
 	//
 	MinimumRequests config.Key[Settings, int]
 	// AuthFailures selects app.features.telemetry.config.alerts.thresholds.auth_failures. Set accepts int.
@@ -1880,7 +3097,15 @@ type SettingsAppFeaturesTelemetryConfigReadsConfigKeySet struct {
 // SettingsAppFeaturesMaintenanceConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesMaintenanceConfigKeySet struct {
 	// Enabled selects app.features.maintenance.enabled. Set accepts bool.
-	Enabled  config.Key[Settings, bool]
+	//
+	// Enabled turns the schedules on; off by default. Every process validates the settings, but only a process
+	// with scheduler.enabled registers the schedules.
+	//
+	Enabled config.Key[Settings, bool]
+	//
+	// Defaults supplies what a task leaves at zero: Interval (1 hour), Batch (500), MaxBatches (20), Timeout
+	// (5 minutes) and Retention.
+	//
 	Defaults SettingsAppFeaturesMaintenanceDefaultsConfigKeySet
 	//
 	// Outbox removes published outbox rows completed before Retention; pending
@@ -1908,14 +3133,26 @@ type SettingsAppFeaturesMaintenanceConfigKeySet struct {
 	//
 	Notifications SettingsAppFeaturesMaintenanceNotificationsConfigKeySet
 	// NotificationsUnread selects app.features.maintenance.notifications_unread. Set accepts bool.
+	//
+	// NotificationsUnread also removes unread inbox records older than the Notifications retention.
+	//
 	NotificationsUnread config.Key[Settings, bool]
 	//
 	// Sessions, Tokens, Models and Custom tune declared Pruning of each kind.
 	//
 	Sessions SettingsAppFeaturesMaintenanceSessionsConfigKeySet
-	Tokens   SettingsAppFeaturesMaintenanceTokensConfigKeySet
-	Models   SettingsAppFeaturesMaintenanceModelsConfigKeySet
-	Custom   SettingsAppFeaturesMaintenanceCustomConfigKeySet
+	//
+	// Tokens tunes the PruneTokens tasks; their Batch is at most 1024.
+	//
+	Tokens SettingsAppFeaturesMaintenanceTokensConfigKeySet
+	//
+	// Models tunes the PruneModels tasks, each named models.<connection>.
+	//
+	Models SettingsAppFeaturesMaintenanceModelsConfigKeySet
+	//
+	// Custom tunes the PruneWith and PruneService tasks; Batch must fit the maxBatch of every one of them.
+	//
+	Custom SettingsAppFeaturesMaintenanceCustomConfigKeySet
 }
 
 // SettingsAppFeaturesMaintenanceDefaultsConfigKeySet exposes compiler-checked configuration overrides.
@@ -1933,11 +3170,15 @@ type SettingsAppFeaturesMaintenanceDefaultsConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.defaults.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.defaults.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.defaults.timeout. Set accepts time.Duration.
 	//
@@ -1967,11 +3208,15 @@ type SettingsAppFeaturesMaintenanceOutboxConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.outbox.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.outbox.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.outbox.timeout. Set accepts time.Duration.
 	//
@@ -2001,11 +3246,15 @@ type SettingsAppFeaturesMaintenanceIdempotencyConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.idempotency.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.idempotency.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.idempotency.timeout. Set accepts time.Duration.
 	//
@@ -2035,11 +3284,15 @@ type SettingsAppFeaturesMaintenanceAuditConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.audit.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.audit.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.audit.timeout. Set accepts time.Duration.
 	//
@@ -2069,11 +3322,15 @@ type SettingsAppFeaturesMaintenanceJobArchiveConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.job_archive.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.job_archive.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.job_archive.timeout. Set accepts time.Duration.
 	//
@@ -2103,11 +3360,15 @@ type SettingsAppFeaturesMaintenanceNotificationsConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.notifications.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.notifications.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.notifications.timeout. Set accepts time.Duration.
 	//
@@ -2137,11 +3398,15 @@ type SettingsAppFeaturesMaintenanceSessionsConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.sessions.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.sessions.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.sessions.timeout. Set accepts time.Duration.
 	//
@@ -2171,11 +3436,15 @@ type SettingsAppFeaturesMaintenanceTokensConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.tokens.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.tokens.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.tokens.timeout. Set accepts time.Duration.
 	//
@@ -2205,11 +3474,15 @@ type SettingsAppFeaturesMaintenanceModelsConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.models.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.models.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.models.timeout. Set accepts time.Duration.
 	//
@@ -2239,11 +3512,15 @@ type SettingsAppFeaturesMaintenanceCustomConfigKeySet struct {
 	Interval config.Key[Settings, time.Duration]
 	// Batch selects app.features.maintenance.custom.batch. Set accepts int.
 	//
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
 	//
 	Batch config.Key[Settings, int]
 	// MaxBatches selects app.features.maintenance.custom.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
 	MaxBatches config.Key[Settings, int]
 	// Timeout selects app.features.maintenance.custom.timeout. Set accepts time.Duration.
 	//
@@ -2261,11 +3538,25 @@ type SettingsAppFeaturesMaintenanceCustomConfigKeySet struct {
 // SettingsAppFeaturesWebhookCaptureConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesWebhookCaptureConfigKeySet struct {
 	// Enabled selects app.features.webhook_capture.enabled. Set accepts bool.
+	//
+	// Enabled is true by default; it matters only for prefixes declared with Builder.CaptureWebhooks.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.webhook_capture.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds captured requests; empty selects the default connection.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.webhook_capture.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of the capture table; empty follows the connection's primary schema,
+	// else public.
+	//
 	Schema config.Key[Settings, string]
+	//
+	// Config sets body and queue limits, masking and retention. Start from capture.DefaultConfig: zero limits
+	// are refused.
+	//
 	Config SettingsAppFeaturesWebhookCaptureConfigConfigKeySet
 }
 
@@ -2279,8 +3570,9 @@ type SettingsAppFeaturesWebhookCaptureConfigConfigKeySet struct {
 	BodyBytes config.Key[Settings, int]
 	// ValueBytes selects app.features.webhook_capture.config.value_bytes. Set accepts int.
 	//
-	// ValueBytes bounds a redacted JSON string or form, query or multipart
-	// field value (64 bytes to 1 MiB); longer values read "[omitted N bytes]".
+	// ValueBytes bounds a query value in both modes and, in redacted mode, a
+	// JSON string or a form or multipart field value (64 bytes to 1 MiB);
+	// longer values read "[omitted N bytes]".
 	//
 	ValueBytes config.Key[Settings, int]
 	// ForceRedacted selects app.features.webhook_capture.config.force_redacted. Set accepts bool.
@@ -2291,9 +3583,9 @@ type SettingsAppFeaturesWebhookCaptureConfigConfigKeySet struct {
 	ForceRedacted config.Key[Settings, bool]
 	// MaskNames selects app.features.webhook_capture.config.mask_names. Set accepts []string.
 	//
-	// MaskNames adds credential names for headers, query values and body
-	// fields, matched exactly and case-insensitively (at most 64, each 1 to
-	// 128 bytes).
+	// MaskNames adds credential names for request headers, query values and,
+	// in redacted mode, body fields, matched exactly and case-insensitively (at
+	// most 64, each 1 to 128 bytes).
 	//
 	MaskNames config.Key[Settings, []string]
 	// Rate selects app.features.webhook_capture.config.rate. Set accepts int.
@@ -2326,7 +3618,8 @@ type SettingsAppFeaturesWebhookCaptureConfigConfigKeySet struct {
 	// MaxRows selects app.features.webhook_capture.config.max_rows. Set accepts int.
 	//
 	// MaxRows keeps about this many newest captures in the table (1,000 to
-	// 10,000,000). Pruning catches up every minute while over the cap.
+	// 10,000,000). Pruning runs every 10 minutes, and every minute while a
+	// pass stops at its batch bound.
 	//
 	MaxRows config.Key[Settings, int]
 }
@@ -2334,11 +3627,26 @@ type SettingsAppFeaturesWebhookCaptureConfigConfigKeySet struct {
 // SettingsAppFeaturesOutboundCaptureConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppFeaturesOutboundCaptureConfigKeySet struct {
 	// Enabled selects app.features.outbound_capture.enabled. Set accepts bool.
+	//
+	// Enabled is true by default; it has no effect in an application without a database.
+	//
 	Enabled config.Key[Settings, bool]
 	// Database selects app.features.outbound_capture.database. Set accepts database.ConnectionName.
+	//
+	// Database is the connection that holds captured calls; empty selects the default connection, and an
+	// unknown name fails Build.
+	//
 	Database config.Key[Settings, database.ConnectionName]
 	// Schema selects app.features.outbound_capture.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of the capture table; empty follows the connection's primary schema,
+	// else public.
+	//
 	Schema config.Key[Settings, string]
+	//
+	// Config sets body and queue limits, masking, exclusions and retention. Start from
+	// outboundcapture.DefaultConfig: zero limits are refused.
+	//
 	Config SettingsAppFeaturesOutboundCaptureConfigConfigKeySet
 }
 
@@ -2352,8 +3660,8 @@ type SettingsAppFeaturesOutboundCaptureConfigConfigKeySet struct {
 	BodyBytes config.Key[Settings, int]
 	// ValueBytes selects app.features.outbound_capture.config.value_bytes. Set accepts int.
 	//
-	// ValueBytes bounds a redacted string or field value (64 bytes to 1 MiB);
-	// longer values read "[omitted N bytes]".
+	// ValueBytes bounds a redacted string or field value, and a query value in
+	// every mode (64 bytes to 1 MiB); longer values read "[omitted N bytes]".
 	//
 	ValueBytes config.Key[Settings, int]
 	// ForceRedacted selects app.features.outbound_capture.config.force_redacted. Set accepts bool.
@@ -2364,9 +3672,9 @@ type SettingsAppFeaturesOutboundCaptureConfigConfigKeySet struct {
 	ForceRedacted config.Key[Settings, bool]
 	// MaskNames selects app.features.outbound_capture.config.mask_names. Set accepts []string.
 	//
-	// MaskNames adds credential names for headers, query values and body
-	// fields, matched exactly and case-insensitively (at most 64, each 1 to
-	// 128 bytes).
+	// MaskNames adds credential names for headers, query values and, in
+	// redacted mode, body fields, matched exactly and case-insensitively (at
+	// most 64, each 1 to 128 bytes).
 	//
 	MaskNames config.Key[Settings, []string]
 	// Exclude selects app.features.outbound_capture.config.exclude. Set accepts []capture.Exclusion.
@@ -2406,7 +3714,8 @@ type SettingsAppFeaturesOutboundCaptureConfigConfigKeySet struct {
 	// MaxRows selects app.features.outbound_capture.config.max_rows. Set accepts int.
 	//
 	// MaxRows keeps about this many newest captures per client (1,000 to
-	// 10,000,000). Pruning catches up every minute while over the cap.
+	// 10,000,000). Pruning runs every 10 minutes, and every minute while a
+	// pass stops at its batch bound.
 	//
 	MaxRows config.Key[Settings, int]
 }
@@ -2414,44 +3723,102 @@ type SettingsAppFeaturesOutboundCaptureConfigConfigKeySet struct {
 // SettingsAppImageConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppImageConfigKeySet struct {
 	// Enabled selects app.image.enabled. Set accepts bool.
+	//
+	// Enabled builds the engine; without it Services.Image fails with fault.Missing.
+	//
 	Enabled config.Key[Settings, bool]
-	Config  SettingsAppImageConfigConfigKeySet
+	//
+	// Config sets the codec backend, input limits, concurrency and timeout of the engine.
+	//
+	Config SettingsAppImageConfigConfigKeySet
 }
 
 // SettingsAppImageConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppImageConfigConfigKeySet struct {
 	// Backend selects app.image.config.backend. Set accepts imaging.Backend.
+	//
+	// Backend selects codec discovery: AutoBackend, PortableBackend or LibvipsBackend. An empty value
+	// is refused.
+	//
 	Backend config.Key[Settings, imaging.Backend]
-	Limits  SettingsAppImageConfigLimitsConfigKeySet
+	//
+	// Limits bounds each operation separately. A zero field is refused, so start from DefaultLimits.
+	//
+	Limits SettingsAppImageConfigLimitsConfigKeySet
 	// MaxActive selects app.image.config.max_active. Set accepts int.
+	//
+	// MaxActive is how many operations run at once, from 1 to 64; DefaultConfig uses 2. Further calls
+	// wait up to the smaller of Timeout and 5 seconds, then fail with fault.Overloaded.
+	//
 	MaxActive config.Key[Settings, int]
 	// Timeout selects app.image.config.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the deadline of each admitted operation, above zero and at most 10 minutes;
+	// DefaultConfig uses 1 minute. A running codec call can overrun it and keeps its slot until it returns.
+	//
 	Timeout config.Key[Settings, time.Duration]
 }
 
 // SettingsAppImageConfigLimitsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppImageConfigLimitsConfigKeySet struct {
 	// InputBytes selects app.image.config.limits.input_bytes. Set accepts int64.
+	//
+	// InputBytes is the largest encoded input of one operation in bytes: the source plus every layer,
+	// font, text and path of the plan. From 1 to 1 GiB; DefaultLimits sets 50 MiB.
+	//
 	InputBytes config.Key[Settings, int64]
 	// OutputBytes selects app.image.config.limits.output_bytes. Set accepts int64.
+	//
+	// OutputBytes is the largest encoded result in bytes, also reserved in full against WorkingBytes
+	// while encoding. From 1 to 1 GiB; DefaultLimits sets 50 MiB.
+	//
 	OutputBytes config.Key[Settings, int64]
 	// Width selects app.image.config.limits.width. Set accepts int.
+	//
+	// Width is the widest the input and every intermediate and output canvas may be, in pixels. From 1
+	// to 65535; DefaultLimits sets 12000.
+	//
 	Width config.Key[Settings, int]
 	// Height selects app.image.config.limits.height. Set accepts int.
+	//
+	// Height is the tallest the input and every intermediate and output canvas may be, in pixels. From
+	// 1 to 65535; DefaultLimits sets 12000.
+	//
 	Height config.Key[Settings, int]
 	// Pixels selects app.image.config.limits.pixels. Set accepts int64.
+	//
+	// Pixels is the largest area of one canvas (resize intermediates included) and of all animation
+	// frames, TIFF pages or ICO images added together. AVIF input also adds up every coded picture, the
+	// alpha picture included. From 1 to 1<<30; DefaultLimits sets 25,000,000.
+	//
 	Pixels config.Key[Settings, int64]
 	// Frames selects app.image.config.limits.frames. Set accepts int.
+	//
+	// Frames is the most animation frames, TIFF pages or ICO images one input may hold. From 1 to 1024;
+	// DefaultLimits sets 64.
+	//
 	Frames config.Key[Settings, int]
 	// WorkingBytes selects app.image.config.limits.working_bytes. Set accepts int64.
+	//
+	// WorkingBytes is the admission ceiling in bytes for each processing phase of one operation; every
+	// concurrent operation gets the full amount. From 1 to 16 GiB; DefaultLimits sets 640 MiB.
+	//
 	WorkingBytes config.Key[Settings, int64]
 }
 
 // SettingsAppLogConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppLogConfigKeySet struct {
 	// Default selects app.log.default. Set accepts logging.ChannelName.
+	//
+	// Default names the channel behind Services.Logger and the framework's records (default "default"); it
+	// must be a key of Channels.
+	//
 	Default config.Key[Settings, logging.ChannelName]
 	// Channels selects app.log.channels. Set accepts application.LogChannels.
+	//
+	// Channels holds the named channels, read through Services.Logs. A sink without its own time zone uses
+	// Settings.TimeZone.
+	//
 	Channels config.Key[Settings, application.LogChannels]
 	//
 	// Statements logs every database statement for local diagnosis; off by default.
@@ -2471,24 +3838,54 @@ type SettingsAppLogStatementsConfigKeySet struct {
 // SettingsAppMaintenanceConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppMaintenanceConfigKeySet struct {
 	// Store selects app.maintenance.store. Set accepts cache.StoreName.
+	//
+	// Store is checked by Build: an unknown cache store name and the null driver are refused. The down and up
+	// commands need it.
+	//
 	Store config.Key[Settings, cache.StoreName]
 	// PollInterval selects app.maintenance.poll_interval. Set accepts time.Duration.
+	//
+	// PollInterval is how often Store is read, 100 milliseconds to 10 minutes (default 5 seconds); ignored
+	// without Store.
+	//
 	PollInterval config.Key[Settings, time.Duration]
 	// Exempt selects app.maintenance.exempt. Set accepts []maintenance.Rule.
+	//
+	// Exempt may hold 64 rules in total with the GET and HEAD rules Build adds for the enabled public probes.
+	//
 	Exempt config.Key[Settings, []maintenance.Rule]
 	// Allow selects app.maintenance.allow. Set accepts []netip.Prefix.
+	//
+	// Allow lists at most 64 canonical CIDR prefixes. Behind a proxy, add http.TrustedProxy with Builder.Use
+	// so that the client address is matched.
+	//
 	Allow config.Key[Settings, []netip.Prefix]
 	// BypassTTL selects app.maintenance.bypass_ttl. Set accepts time.Duration.
+	//
+	// BypassTTL is the lifetime of a maintenance bypass cookie, in whole seconds up to 7 days; zero selects
+	// 12 hours.
+	//
 	BypassTTL config.Key[Settings, time.Duration]
 }
 
 // SettingsAppEncryptionConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsAppEncryptionConfigKeySet struct {
 	// KeyID selects app.encryption.key_id. Set accepts encryption.KeyID.
+	//
+	// KeyID is the semantic name stored with everything the active key encrypts. Never give an existing ID
+	// other material.
+	//
 	KeyID config.Key[Settings, encryption.KeyID]
 	// Key selects app.encryption.key. Set accepts secret.String.
+	//
+	// Key is the secret material of KeyID. Setting it without a KeyID fails Build.
+	//
 	Key config.Key[Settings, secret.String]
 	// Previous selects app.encryption.previous. Set accepts application.EncryptionKeys.
+	//
+	// Previous maps at most 31 retired key IDs to their material. It must not repeat KeyID, and entries
+	// without a KeyID fail Build.
+	//
 	Previous config.Key[Settings, application.EncryptionKeys]
 }
 

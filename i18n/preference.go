@@ -16,10 +16,18 @@ import (
 type PreferenceSource string
 
 const (
-	ContextSource        PreferenceSource = "context"
+	// ContextSource reports that ContextLocale selected the locale already
+	// recorded on the context, or its supported parent.
+	ContextSource PreferenceSource = "context"
+	// AcceptLanguageSource reports that AcceptLanguage selected the locale from
+	// the header value.
 	AcceptLanguageSource PreferenceSource = "accept_language"
-	DefaultSource        PreferenceSource = "default"
-	MaxPreferences                        = 16
+	// DefaultSource reports that no step selected a locale, so the catalog
+	// default was used.
+	DefaultSource PreferenceSource = "default"
+	// MaxPreferences is the most steps NewLocaleResolver accepts; more are
+	// refused with fault.Invalid.
+	MaxPreferences = 16
 )
 
 // Preference is one ordered locale-selection step for a typed subject, such as
@@ -62,13 +70,13 @@ func ContextLocale[S any]() Preference[S] {
 
 // Preferred adapts an explicit or stored preference, such as a user's profile
 // locale. The lookup returns false when the subject has no preference. A stored
-// locale that is no longer supported falls back to its nearest supported parent
-// or defers to the next step. A malformed stored value, such as en_US, is no
-// preference: the step defers and Resolution.Ignored names it, so one bad
-// profile value never breaks every request of that user. Lookup errors stop
-// resolution and never select the default. The lookup is application code:
-// panics are contained without a goroutine, it must honor ctx and be safe for
-// concurrent use.
+// locale that is not supported falls back to its nearest supported parent or
+// defers to the next step. A stored value that is malformed or not canonical,
+// such as en_US or en-us, is no preference: the step defers and
+// Resolution.Ignored names the first such step, so one bad profile value never
+// breaks every request of that user. Lookup errors stop resolution and never select the
+// default. The lookup is application code: panics are contained without a
+// goroutine, it must honor ctx and be safe for concurrent use.
 func Preferred[S any](source PreferenceSource, lookup func(context.Context, S) (LocaleID, bool, error)) Preference[S] {
 	if lookup == nil || !identifier.Semantic(string(source)) || reservedSource(source) {
 		return Preference[S]{}

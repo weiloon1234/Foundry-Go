@@ -27,6 +27,9 @@ type fillOutcome struct {
 	retry bool
 	// unpublished marks a loaded value that could not be stored.
 	unpublished bool
+	// contended marks a fill that ended only because another instance held the
+	// fill lease past this fill's wait.
+	contended bool
 }
 type fillContextKey struct{}
 

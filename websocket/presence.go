@@ -130,7 +130,7 @@ type presenceMember struct {
 	connections map[ConnectionID]bool
 }
 
-// All presence helpers below run under Hub.mu and copy data at public boundaries.
+// memberFrames runs under Hub.mu and returns a copy of the member data.
 func (h *Hub) memberFrames(key subscriptionKey) []MemberFrame {
 	group := h.presence[key]
 	result := make([]MemberFrame, 0, len(group))

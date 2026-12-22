@@ -1,4 +1,4 @@
-// Package command supplies outbound webhook delivery inspection and replay.
+// Package command supplies outbound webhook delivery inspection, replay and pruning.
 // Parse before boot; Run borrows the application's configured delivery queue.
 package command
 

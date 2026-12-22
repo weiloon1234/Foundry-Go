@@ -28,10 +28,16 @@ type ExecutionID = model.ID[Execution]
 // The same namespace/group/schedule/UTC instant has the same ID after failover.
 // It is an idempotency key, not proof of exactly-once business effects.
 type Invocation struct {
-	Schedule   ID
+	// Schedule is the ID of the declaration being run.
+	Schedule ID
+	// Occurrence identifies this schedule at IntendedAt within one namespace and group; job targets use it as the
+	// job execution ID.
 	Occurrence OccurrenceID
+	// IntendedAt is the UTC instant the run was due, not when it started. Under RunNow it is the call time,
+	// truncated to the millisecond.
 	IntendedAt time.Time
-	Origin     attribution.Origin
+	// Origin is the system attribution named after the schedule ID; the run context carries it.
+	Origin attribution.Origin
 }
 
 func occurrence(namespace keyspace.Namespace, group Group, id ID, at time.Time) Invocation {

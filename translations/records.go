@@ -72,9 +72,9 @@ func validateOwnerIndex[M any, K comparable](rows extensionrow.Rows[M, K], row s
 	return rows.Validate(extensionrow.Identity{Key: row.Key, Owner: row.Owner, Scope: row.Scope, SubjectKey: row.SubjectKey, Identity: row.Identity}, row.Field, row.Locale)
 }
 
-// All deliberately includes retained translations for locales no longer present
-// in the catalog, and unregistered fields, for administrative migration. It
-// requires a currently active owner and never bypasses the row/byte limits.
+// All deliberately includes retained translations for locales that are not in
+// the catalog, and unregistered fields, for administrative migration. It
+// requires an active owner and never bypasses the row/byte limits.
 func All[M any, K comparable](ctx context.Context, m *Manager, owner extensions.Owner[M, K], reference model.Reference[M, K]) ([]Record[M], error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
@@ -119,8 +119,9 @@ func All[M any, K comparable](ctx context.Context, m *Manager, owner extensions.
 	return result, nil
 }
 
-// Matching creates a bounded materialized owner scope for one exact translation.
-// The following model query owns fresh visibility and authorization constraints.
+// matchingKeys reads the bounded owner keys that Matching scopes, for one exact
+// translation. The following model query owns fresh visibility and authorization
+// constraints.
 func (f Field[M, K]) matchingKeys(ctx context.Context, m *Manager, locale i18n.LocaleID, text string) ([]K, error) {
 	if err := f.check(m); err != nil {
 		return nil, err
@@ -234,7 +235,8 @@ func deleteRows(ctx context.Context, tx *database.Tx, q orm.Query[store.Translat
 }
 
 // Cleanup cleans up an owner's translations for delete or force-delete operations; soft deletion
-// retains them.
+// retains them and returns nil. For the other two, call it in the deleting transaction after the
+// owner row is gone: an owner that still exists fails with fault.Conflict.
 func Cleanup[M any, K comparable](ctx context.Context, tx *database.Tx, m *Manager, owner extensions.Owner[M, K], reference model.Reference[M, K], operation lifecycle.Operation) error {
 	if err := m.Validate(); err != nil {
 		return err

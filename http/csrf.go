@@ -8,6 +8,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// CSRFMiddlewareID identifies the CSRF middleware. A configured application refuses a cookie-authenticated
+// route without its own origin protection unless this middleware is global or on the route.
 const CSRFMiddlewareID MiddlewareID = "foundry.csrf"
 
 // CSRFConfig lists exact additional origins trusted to submit browser requests.
@@ -15,6 +17,8 @@ const CSRFMiddlewareID MiddlewareID = "foundry.csrf"
 // Fetch Metadata or Origin evidence fail closed. Configure bearer API routes
 // separately; CORS permission does not automatically grant CSRF trust.
 type CSRFConfig struct {
+	// TrustedOrigins lists exact HTTP(S) origins, besides the request's own, that may send unsafe requests.
+	// At most 256; "null" and repeats are refused.
 	TrustedOrigins []Origin `config:",json"`
 }
 

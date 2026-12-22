@@ -1,8 +1,10 @@
 package cache_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -461,4 +463,69 @@ func TestCoordinatedWaiterGrantedBeforeWaitDoesNotLoadAfterItsWait(t *testing.T)
 			t.Fatal("waiter started its loader after its wait expired", got, loads.Load())
 		}
 	})
+}
+
+// docs/guides/caching.md "Stale-while-revalidate with Flexible": a refresh that
+// another instance already owns is not a failed refresh.
+func TestCoordinatedRefreshOwnedElsewhereIsNotLoggedAsAFailure(t *testing.T) {
+	for _, wait := range []time.Duration{0, 2 * time.Second} {
+		t.Run(wait.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				clock := testkit.NewClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+				values, err := cachememory.New(cachememory.DefaultConfig(), clock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				leases, err := leasememory.New(64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = values.Close(context.Background()); _ = leases.Close() })
+				authority := coordinatedMemory{Backend: values, leases: leases}
+				coordination := cache.DefaultCoordinationConfig()
+				coordination.Wait = wait
+				bind := func(options ...cache.StoreOption) cache.Cache[userKey, profile] {
+					manager, err := lease.NewManager(authority, lease.DefaultConfig(namespace))
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = manager.Close(context.Background()) })
+					s, err := cache.NewCoordinatedStore(manager, cache.DefaultConfig(namespace), coordination, options...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					c, err := profiles.Bind(s)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return c
+				}
+				var logs bytes.Buffer
+				first, second := bind(), bind(cache.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
+				if _, err := first.Flexible(t.Context(), "key", time.Minute, time.Hour, func(context.Context) (profile, error) { return profile{Name: "old"}, nil }); err != nil {
+					t.Fatal(err)
+				}
+				clock.Advance(2 * time.Minute)
+				release := make(chan struct{})
+				defer close(release)
+				slow := func(context.Context) (profile, error) {
+					<-release
+					return profile{Name: "new"}, nil
+				}
+				if value, err := first.Flexible(t.Context(), "key", time.Minute, time.Hour, slow); err != nil || value.Name != "old" {
+					t.Fatal(value, err)
+				}
+				synctest.Wait()
+				if value, err := second.Flexible(t.Context(), "key", time.Minute, time.Hour, noLoad); err != nil || value.Name != "old" {
+					t.Fatal(value, err)
+				}
+				// Let the second store's refresh outlast its contention wait.
+				time.Sleep(2*wait + time.Second)
+				synctest.Wait()
+				if record := logs.String(); record != "" {
+					t.Fatal("contended refresh was reported as a failure", record)
+				}
+			})
+		})
+	}
 }

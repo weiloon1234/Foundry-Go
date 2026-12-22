@@ -26,7 +26,9 @@ type Request struct {
 	body          Body
 	retry         RetryPolicy
 	withoutBodies bool
-	err           error
+	// successOnly is set by Download, whose consumer reads only a 2xx body.
+	successOnly bool
+	err         error
 }
 
 // Request declares a request using the client's base URL, copied default headers and

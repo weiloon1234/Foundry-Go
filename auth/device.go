@@ -19,7 +19,11 @@ const MaxDeviceUserAgentBytes = 512
 // token, for "your devices" listings. It is captured from the trusted request
 // attribution at issuance and is never used to authenticate or authorize.
 type Device struct {
-	ClientIP  netip.Addr
+	// ClientIP is the client address from the request attribution, with an IPv4-mapped address unmapped.
+	// It is the zero Addr when unknown, and Validate refuses an IPv6 zone.
+	ClientIP netip.Addr
+	// UserAgent is the client's User-Agent text, empty when unknown. Validate refuses control characters,
+	// invalid UTF-8 and more than MaxDeviceUserAgentBytes bytes.
 	UserAgent string
 }
 

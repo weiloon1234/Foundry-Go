@@ -18,7 +18,11 @@ import (
 type Provider uint8
 
 const (
+	// AWS selects Amazon S3: HTTPS, the standard credential chain unless Credentials or Profile is
+	// set, conditional operations and versions.
 	AWS Provider = iota + 1
+	// R2 selects Cloudflare R2: explicit Credentials, region "auto", NFC keys, conditional writes,
+	// and no conditional delete or versions.
 	R2
 	// Compatible is a generic S3-compatible service such as MinIO, DigitalOcean
 	// Spaces or Backblaze B2. Nothing is inferred from its endpoint: optional
@@ -35,17 +39,39 @@ const (
 // url-encoded listing keys instead of AWS form encoding ('+' as space).
 // FormUploads declares support for browser POST-policy uploads.
 type CompatibleCapabilities struct {
-	ConditionalCreate, ConditionalReplace, ConditionalDelete bool
-	Versions                                                 bool
-	SingleRequestConditions                                  bool
-	RequiresNFCKeys                                          bool
-	ServerCopy                                               bool
-	ListingPathEncoding                                      bool
-	FormUploads                                              bool
+	// ConditionalCreate declares that the service enforces create-only writes (If-None-Match),
+	// which IfAbsent needs.
+	ConditionalCreate bool
+	// ConditionalReplace declares that the service enforces If-Match on writes.
+	ConditionalReplace bool
+	// ConditionalDelete declares that the service enforces If-Match on deletes, which MoveTo needs.
+	ConditionalDelete bool
+	// Versions declares retained object versions that can be selected by version ID.
+	Versions bool
+	// SingleRequestConditions limits conditional writes to a declared Size of at most PartBytes,
+	// for a service without conditional multipart completion.
+	SingleRequestConditions bool
+	// RequiresNFCKeys refuses keys and prefixes that are not Unicode NFC, for a service that
+	// normalizes names.
+	RequiresNFCKeys bool
+	// ServerCopy lets a copy within this adapter use CopyObject; without it the bytes stream
+	// through the application.
+	ServerCopy bool
+	// ListingPathEncoding decodes listed keys as URL paths, where '+' stays a plus sign, instead of
+	// the AWS form encoding.
+	ListingPathEncoding bool
+	// FormUploads enables TemporaryUploadForm; without it that call is Unsupported.
+	FormUploads bool
 }
 
+// MinPartBytes is the smallest accepted Config.PartBytes (5 MiB).
 const MinPartBytes int64 = 5 << 20
+
+// MaxPartBytes is the largest accepted Config.PartBytes (64 MiB).
 const MaxPartBytes int64 = 64 << 20
+
+// MaxParts is the most parts of one multipart upload, so Config.MaxObjectBytes may not exceed
+// PartBytes times MaxParts.
 const MaxParts = 10000
 
 // Config describes one bucket namespace. AWS uses its standard credential chain
@@ -69,29 +95,58 @@ const MaxParts = 10000
 // the acknowledged publication is returned with the response Date as Modified.
 type Config struct {
 	// PublicBase points to the bucket root; Namespace is appended automatically.
-	PublicBase     storage.PublicBase
-	Provider       Provider
-	Bucket         string
-	Region         string
-	Endpoint       string
-	Namespace      storage.Prefix
-	Profile        string
-	Credentials    aws.CredentialsProvider
-	HTTPClient     aws.HTTPClient
-	PathStyle      bool
-	PartBytes      int64
-	MaxUploads     int
+	PublicBase storage.PublicBase
+	// Provider is AWS, R2 or Compatible; the zero value is refused.
+	Provider Provider
+	// Bucket names an existing general-purpose bucket (3 to 63 lowercase letters, digits, '-' or
+	// '.'); it is never created.
+	Bucket string
+	// Region is the required signing region; R2 takes only "auto".
+	Region string
+	// Endpoint is an HTTPS origin without a path (plain HTTP only with AllowHTTP). R2 requires its
+	// account endpoint and Compatible requires one; empty on AWS uses the regional endpoint.
+	Endpoint string
+	// Namespace is put before every key in the bucket; it is empty or ends in "/".
+	Namespace storage.Prefix
+	// Profile selects an AWS shared config profile; only AWS accepts it.
+	Profile string
+	// Credentials is a borrowed provider; nil on AWS uses the SDK chain or Profile, and R2 and
+	// Compatible require one.
+	Credentials aws.CredentialsProvider
+	// HTTPClient is a borrowed transport; nil uses one owned by the adapter that does not follow
+	// redirects.
+	HTTPClient aws.HTTPClient
+	// PathStyle puts the bucket in the URL path instead of the host name; R2Config and
+	// CompatibleConfig set it.
+	PathStyle bool
+	// PartBytes is the multipart part size, from MinPartBytes to MaxPartBytes (DefaultConfig: 8
+	// MiB); an object above it is uploaded in parts.
+	PartBytes int64
+	// MaxUploads is how many uploads run at once on this adapter, from 1 to 64 (DefaultConfig: 4);
+	// more wait up to 5s, then fail as overload.
+	MaxUploads int
+	// MaxObjectBytes caps one object, from 1 to PartBytes*MaxParts (DefaultConfig: 1 GiB).
+	// Application disk settings copy the disk's limit here.
 	MaxObjectBytes int64
-	ReadAttempts   int
-	PartAttempts   int
-	AbortTimeout   time.Duration
+	// ReadAttempts is the total tries of a read or listing request, from 1 to 5 (DefaultConfig: 3).
+	ReadAttempts int
+	// PartAttempts is the total tries of a part upload or multipart abort, from 1 to 5
+	// (DefaultConfig: 3).
+	PartAttempts int
+	// AbortTimeout bounds the cleanup of a failed multipart upload, above zero up to 1m
+	// (DefaultConfig: 15s).
+	AbortTimeout time.Duration
 	// PartConcurrency bounds concurrent multipart part uploads per object.
-	PartConcurrency   int
+	PartConcurrency int
+	// VerifyPublication sends a HEAD after an upload to check size and type and take the provider's
+	// modification time; DefaultConfig turns it on.
 	VerifyPublication bool
-	AllowHTTP         bool
-	Compatible        CompatibleCapabilities
-	rehearsal         storage.Rehearsal
-	rehearsalDisk     storage.DiskID
+	// AllowHTTP accepts a plain HTTP Endpoint for local development; only Compatible allows it.
+	AllowHTTP bool
+	// Compatible declares what a Compatible provider enforces; it must be zero for AWS and R2.
+	Compatible    CompatibleCapabilities
+	rehearsal     storage.Rehearsal
+	rehearsalDisk storage.DiskID
 }
 
 // DefaultConfig returns an AWS profile with bounded multipart uploads, retries and

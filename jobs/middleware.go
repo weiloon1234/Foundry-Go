@@ -18,8 +18,12 @@ import (
 // Every callback is owned until it exits and panic/Goexit become ordinary errors.
 // Failed also runs when After fails. Errors join without embedding them in history.
 type Middleware[P any] struct {
+	// Before runs ahead of the handler, in registration order. An error stops the attempt without
+	// running the handler. Nil is skipped.
 	Before Handler[P]
-	After  Handler[P]
+	// After runs only when every Before and the handler succeeded, in reverse order. An error fails
+	// the attempt although the handler's effects happened. Nil is skipped.
+	After Handler[P]
 	// Failed runs, for each entered middleware in reverse order, when a Before, the handler or an After fails or the context ends, receiving the failure so far. An error it returns joins the failure.
 	Failed func(context.Context, P, error) error
 }
@@ -42,10 +46,18 @@ type Skip[P any] func(context.Context, P) (bool, error)
 type HandlerOptions[P any] struct {
 	// Middleware wraps the handler: each Before runs in registration order, and each After and Failed unwinds in reverse.
 	Middleware []Middleware[P]
-	Admission  Admission[P]
-	Skip       Skip[P]
-	Overlap    Overlap[P]
-	Throttle   Throttle[P]
+	// Admission can delay a job before an attempt starts, for example with RateLimit; nil admits every
+	// job.
+	Admission Admission[P]
+	// Skip completes a job as succeeded, without running middleware or the handler, when it returns
+	// true; nil skips nothing.
+	Skip Skip[P]
+	// Overlap stops jobs with the same key from running at the same time; build it with
+	// WithoutOverlapping. The zero value is disabled.
+	Overlap Overlap[P]
+	// Throttle delays jobs while their key has too many recent errors; build it with
+	// ThrottleExceptions. The zero value is disabled.
+	Throttle Throttle[P]
 }
 
 // RateLimit reuses a typed shared limiter. Each admitted attempt costs one unit;
@@ -161,8 +173,16 @@ func (d Definition[P]) DeclareWith(handler Handler[P], options HandlerOptions[P]
 				}
 				return err
 			}
-			if err != nil && options.Throttle.enabled() && ctx.Err() == nil {
-				options.Throttle.record(ctx, payload)
+			if err != nil && options.Throttle.enabled() {
+				if ctx.Err() == nil {
+					options.Throttle.record(ctx, payload)
+				} else if frame != nil && callback.ErrorIs(context.Cause(ctx), context.DeadlineExceeded) {
+					// A timed-out attempt is an exception too. Its context has
+					// ended, so the limiter call gets its own bound.
+					bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), frame.worker.config.OperationTimeout)
+					options.Throttle.record(bounded, payload)
+					cancel()
+				}
 			}
 			return err
 		}

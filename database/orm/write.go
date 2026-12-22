@@ -556,6 +556,7 @@ func (p writePlan) compileBatch(c querycore.Compiler) (querycore.Statement, erro
 }
 
 // InsertMany inserts one bounded atomic batch and hydrates RETURNING rows.
+// Mutators run; per-model hooks, observers and audit are skipped.
 func InsertMany[M any, K comparable](ctx context.Context, tx database.Transactor, t Table[M, K], rows [][]Assignment[M]) ([]M, error) {
 	return insertMany[M](ctx, tx, newQuery(t.core), rows, nil)
 }

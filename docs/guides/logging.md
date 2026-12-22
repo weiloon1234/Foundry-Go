@@ -133,9 +133,10 @@ delivery and file control. A full notice queue or stalled stderr can lose
 notices. `Close` waits up to 100 ms for notice delivery, or until the application
 shutdown deadline if it comes sooner.
 
-The sink and handler still return the destination error. Go's `slog.Logger`
-methods discard handler errors, so read failure counts instead: `Sink.Stats()`
-returns `logging.SinkStats` (`Records`, `Failures`, `Fallbacks`, `Dropped`,
+The sink and handler still return the destination error; an asynchronous sink
+returns only the queue admission error. Go's `slog.Logger` methods discard
+handler errors, so read failure counts instead: `Sink.Stats()` returns
+`logging.SinkStats` (`Driver`, `Records`, `Failures`, `Fallbacks`, `Dropped`,
 `Queued`, `RotationFailures`, `PruneFailures`) and `ChannelSet.Stats()` returns
 one `logging.ChannelStats` per owned leaf channel in name order. Stacks report
 through their leaves and a borrowed default logger is not reported; a custom
@@ -153,7 +154,7 @@ Any file, stream or syslog sink can move destination writes to one owned writer:
 [log.channels.default.sink.async]
 enabled = true
 queue = 1024          # pending records; zero selects 1,024 (maximum 65,536)
-max_bytes = 4194304   # pending record bytes; zero selects 4 MiB
+max_bytes = 4194304   # pending record bytes; zero selects 4 MiB (1 KiB-256 MiB)
 ```
 
 Records are copied into the bounded queue. When either bound is full the newest
@@ -166,9 +167,9 @@ and stacks cannot select them; configure each leaf.
 
 ## Syslog
 
-On macOS/Linux (not Windows or Plan 9) `driver = 'syslog'` writes each JSON record
-to syslog using Go's `log/syslog`. Record levels map to `debug`, `info`, `warning`
-and `err` severities:
+On macOS/Linux (not Windows or Plan 9) `driver = 'syslog'` writes each record
+(JSON, or text with `format = 'text'`) to syslog using Go's `log/syslog`. Record
+levels map to `debug`, `info`, `warning` and `err` severities:
 
 ```toml
 [log.channels.syslog.sink]
@@ -219,9 +220,9 @@ application default. It bypasses the selected channel's wrapper, so the
 configured minimum level does not apply and that channel has no delivery
 counters in the application's channel set. An INFO-accepting handler emits INFO
 even when the selected channel is configured at WARN. `WithLogger` does not add
-a channel declaration. A handler on an undeclared
-default channel fails preparation with
-`default log channel is not configured` until that channel is declared.
+a channel declaration. A borrowed logger for an undeclared default channel fails
+preparation with `default log channel is not configured` until that channel is
+declared.
 Borrowing a logger also leaves its lifecycle with its owner.
 
 A custom channel accepts only `level`, which is applied before the handler's own
@@ -229,8 +230,9 @@ A custom channel accepts only `level`, which is applied before the handler's own
 handler, a nil handler or the same name twice fails during preparation. Custom channels can
 be stack children. The handler is borrowed and never closed by the application,
 and it receives records unchanged: wrap it with `logging.Correlate` to add the
-correlation and context groups. Framework redaction applies only to the JSON
-sinks, so a custom handler owns its own redaction.
+correlation and context groups. Framework redaction applies only to the
+framework's own JSON and text encoders, so a custom handler owns its own
+redaction.
 
 Default/named loggers are `services.Logger` and `services.Logs.Channel(name)`.
 Use `InfoContext`/`ErrorContext` to retain request/trace correlation. Common
@@ -242,7 +244,9 @@ objects still require explicit safe logging contracts. See
 
 `logging.WithAttrs(ctx, attrs...)` returns a child context whose fields are added
 to every record logged with it, under the reserved `context` group, next to the
-`correlation` group (`request_id`, `trace_id`, `span_id`):
+`correlation` group (`request_id`, `trace_id`, `span_id`). The framework's JSON
+and text loggers and `logging.Correlate` handlers add both groups; an unwrapped
+custom or borrowed handler adds neither:
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_logging.go#tenant-log-identity -->
 ```go
@@ -308,8 +312,9 @@ Resolve `Services.LogFiles` at composition, then borrow an existing owner with
 streams, custom/borrowed loggers and nonrotating files are unavailable. The
 framework grants no HTTP authority: applications must authorize every read and
 maintenance action, apply their confirmation policy before destructive actions,
-and persist separate audit intent and outcome records. Retain the process run ID
-with each operation so requests cannot target another owner after a restart.
+and persist separate audit intent and outcome records. A `FileID` belongs to the
+owner that listed it, so an operation that reaches another process, or the same
+application after a restart, fails with a conflict.
 
 <!-- compiled-source: tests/fixtures/consumer/developeroperations/operations.go#inspect-log-files -->
 ```go

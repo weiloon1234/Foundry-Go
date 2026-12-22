@@ -54,10 +54,10 @@ type descriptor struct {
 	WorkDir  string `json:"work_dir"`
 }
 
-// Detect reads the role descriptor selected by BindingsEnvironment, or the
-// descriptor beside the resolved executable when that variable is absent.
-// An absent legacy descriptor returns ok=false; an invalid or unreadable
-// descriptor returns an error without falling back.
+// Detect reads the role descriptor selected by BindingsEnvironment or, when that
+// variable is absent, RuntimeDescriptor below the resolved executable's
+// directory. An absent RuntimeDescriptor file returns ok=false; an invalid or
+// unreadable descriptor returns an error without falling back.
 func Detect() (Runtime, bool, error) { return detect(os.Executable) }
 
 func resolvedExecutable(executable func() (string, error)) (string, error) {

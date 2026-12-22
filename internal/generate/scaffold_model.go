@@ -76,7 +76,7 @@ func renderORMModel(pkg string, o ScaffoldOptions) (string, error) {
 	if o.Disk != "" {
 		fmt.Fprintf(&s, "\n// %s names the attachment disk; configure it in storage settings.\n// Example: %s.ID().\nvar %s=storage.DefineDisk(%q)\n", names.disk, names.disk, names.disk, o.Disk)
 	}
-	fmt.Fprintf(&s, "\n// %s pins the persisted owner identity. Keep it stable when renaming tables.\n// Example: %s.Reference(id).\nvar %s=extensions.DefineORMOwner(%q,%s,extensions.OwnerOptions{StorageModel:%q})\n", names.owner, names.owner, names.owner, o.Table, modelmeta.IdentityVariable(table), o.Table)
+	fmt.Fprintf(&s, "\n// %s pins the persisted owner identity. Keep it stable when renaming tables.\n// Example: extensions.ORMIdentity(%s).Reference(id).\nvar %s=extensions.DefineORMOwner(%q,%s,extensions.OwnerOptions{StorageModel:%q})\n", names.owner, names.owner, names.owner, o.Table, modelmeta.IdentityVariable(table), o.Table)
 	fmt.Fprintf(&s, "\n// %s groups typed external-store handles. Example: %s.From(runtime).\ntype %s struct {\n", names.extensionType, names.extensions, names.extensionType)
 	for _, slot := range slots {
 		typ := "translations.TextHandle[" + name + "," + key + "]"

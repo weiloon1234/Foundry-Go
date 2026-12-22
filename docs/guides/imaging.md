@@ -248,11 +248,14 @@ features. The portable backend reports no color management, metadata preservatio
 or smart cropping. Native snapshots reflect the loaded libvips operations; native
 writers are probed with a small image, including their actual codec availability
 and a separate ICC round trip before advertising `WriteMetadata`.
-GIF output retains exact colors when the animation fits one 256-entry palette,
-otherwise uses dithering, with binary transparency and centisecond timing;
-conversion to GIF rounds frame delays to the nearest centisecond. Loop counts or
-delays that GIF cannot represent reject. PNG animation retains fractional delays
-and 8-bit RGBA canvases. APNG's optional separate poster is not an animation frame;
+GIF output, still or animated, retains exact colors when all its frames fit one
+256-entry palette, otherwise uses dithering, with binary transparency.
+Conversion to GIF rounds frame delays to the nearest centisecond. Loop counts or
+delays that GIF cannot represent reject. Set `Background` to choose the color
+behind transparent pixels. PNG animation retains fractional delays and writes
+RGBA frames:
+8-bit, except that an untransformed 10/12-bit AVIF sequence stays 16-bit. APNG's
+optional separate poster is not an animation frame;
 preservation emits its actual first animation frame as the output default image.
 The `.apng` extension parses as `imaging.PNG`, with the PNG media type.
 APNG reduces timing fractions when needed to fit its 16-bit fields; fractions
@@ -291,11 +294,11 @@ An automatically discovered libvips runtime adds the capabilities described belo
 | JPEG | Yes | Quality 85 by default; `JPEGQuality(1..100)` |
 | PNG | Yes; APNG requires an explicit frame policy | Lossless PNG/APNG; default, uncompressed, fastest or best compression |
 | WebP | Static/animated lossy or lossless; animation requires a frame policy | Static/animated lossless (default) or lossy with exact alpha |
-| GIF | Yes; animation requires an explicit frame policy | Static/animated, dithered palette |
+| GIF | Yes; animation requires an explicit frame policy | Static/animated, 256-color palette with binary transparency |
 | BMP | Supported Windows BMP encodings | BMP |
 | TIFF | Supported baseline encodings; multiple pages require `FirstFrame` | Deflate TIFF |
-| ICO | Embedded PNG or uncompressed Windows DIB; largest representation | One PNG representation, at most 256×256 |
-| AVIF | Still/sequence, 8/10/12-bit, alpha and grids; sequences require a frame policy | Still 8-bit 4:2:0 AVIF; default speed 10 and quality 60; configurable color/alpha quality and speed |
+| ICO | Embedded PNG or uncompressed Windows DIB; largest representation, the most bits per pixel among equal sizes | One PNG representation, at most 256×256 |
+| AVIF | Still/sequence, 8/10/12-bit, alpha and grids; sequences require a frame policy | Still 8-bit 4:2:0 AVIF (monochrome for an untouched 8-bit grayscale input); default speed 10 and quality 60; configurable color/alpha quality and speed |
 
 TIFF/ICO variants
 unsupported by their underlying codec fail rather than being guessed. Filenames,
@@ -336,13 +339,14 @@ See the executable [encoding plans](../../tests/fixtures/consumer/profiles/image
 
 `Background(color.NRGBA{...})` (opaque) flattens the result over a solid color
 before encoding, so transparent pixels do not turn black in JPEG output; it
-applies to every output format when set. GIF first-frame output
+applies to every output format when set. GIF first-frame decoding
 uses the logical canvas with transparent space outside the first frame. Normal
 pixel transforms use 8-bit non-premultiplied RGBA. Untouched decoded images may
 retain higher precision where the output codec supports it.
 
 EXIF orientation is applied before user transforms by default; use
-`Orientation(IgnoreOrientation)` explicitly to ignore it. AVIF clean-aperture
+`Orientation(IgnoreOrientation)` explicitly to ignore it. An EXIF or TIFF
+orientation value outside 1 to 8 is undefined and is read as 1. AVIF clean-aperture
 cropping, rotation and mirroring follow the same policy. Re-encoding strips
 EXIF/GPS, XMP, comments and ICC metadata. This is not color-profile conversion.
 The portable backend supports this stripping policy. The optional native backend
@@ -355,7 +359,8 @@ pixel allocation; conflicting headers are rejected.
 The processing pipeline inspects first, validates every planned output and
 intermediate resampling allocation and admits each phase's working memory, then
 decodes and transforms. Brightness, contrast and grayscale operate on 8-bit
-pixel rows (per-channel lookup tables), adjusting pipeline-owned images in place.
+pixel rows (brightness and contrast through per-channel lookup tables),
+adjusting pipeline-owned images in place.
 
 Limits cover input bytes, encoded output bytes, width, height, pixels, frames and
 admitted working memory. All limits are positive; there is no unbounded mode.
@@ -379,7 +384,7 @@ the live pixel buffers for each phase.
 | --- | --- |
 | Decode | JPEG 20 (progressive coefficient blocks), WebP 12, PNG 9, GIF 6, TIFF and AVIF separately below, others 8 |
 | Decoded image | 8 for PNG/TIFF/AVIF, otherwise 4 |
-| Transform | input image + 4 per output pixel; resize/fit/blur add 8 per peak-canvas pixel, fill/padding add 12, sharpen adds 16 |
+| Transform | input image + 4 per output pixel; resize/fit/blur add 8 per peak-canvas pixel, fill/padding add 12, sharpen adds 16, vector paths add 10, text adds 5 |
 | Encode | Final image, the `OutputBytes` allowance, and 4 more bytes per pixel with `Background`. Codec workspace adds 128 bytes per pixel for lossless WebP or 192 bytes per pixel after padding to 16×16 blocks for lossy WebP, plus 16 MiB for either mode. AVIF adds 6 bytes per pixel, ICO adds 8, and other formats add 2. |
 
 Resampling weights and filter pixel rows/columns are admitted in addition to
@@ -395,7 +400,10 @@ When a padded tile exceeds the source image, the bound uses that tile's size
 for the uncompressed buffer.
 
 AVIF admission counts coded frame headers (including hidden pictures), grid
-canvases and selected sequence samples before calling the decoder. It reserves
+canvases and selected sequence samples before calling the decoder. Every coded
+picture, the separate alpha picture included, counts at the largest coded size,
+and together with the grid canvases must fit `Limits.Pixels`: a still AVIF with
+alpha is admitted only up to half that limit. Admission reserves
 128 bytes per largest permitted coded pixel, 16 per potentially retained decoded
 pixel, gathered compressed bytes, three input-sized metadata/copy buffers and
 2 MiB of metadata workspace. This conservative AV1 allowance can reject large
@@ -421,7 +429,10 @@ default two concurrent operations admit at most 1.25 GiB of image work.
 
 Each engine admits two operations by default. Further work waits in FIFO order
 for at most `min(Timeout, 5s)` and then fails as retryable overload
-(`fault.Overloaded`); there is no unbounded queue. Filters run without their own parallel fan-out.
+(`fault.Overloaded`); there is no unbounded queue. `Config.Timeout` (default one
+minute, at most ten) is the deadline of each admitted operation. Filters run
+without their own parallel fan-out; the portable AVIF decoder does start several
+goroutines, sized from `GOMAXPROCS`, inside one operation.
 Context cancellation is observed while reading, between codec/filter calls, on
 pixel-adjustment rows, and while publishing output. Synchronous codec calls and
 an uncooperative reader may delay cancellation; the engine retains their actual
@@ -467,10 +478,12 @@ When the runtime is missing, unloadable or incompatible:
 Use `settings.Image.Config.Backend = imaging.LibvipsBackend` to require the native
 runtime and fail construction/startup if it cannot load. Use `PortableBackend`
 to disable discovery deliberately and suppress the missing-runtime warning.
-Configuration files use the enum names:
+Configuration files use the enum names. The keys below are those of
+`application.Settings`; a settings struct that holds it in a field named `App`
+prefixes them with `app.`, as in `[app.image.config]`:
 
 ```toml
-[app.image.config]
+[image.config]
 backend = "portable" # or "libvips" or "auto" (default)
 ```
 
@@ -536,14 +549,19 @@ plan := imaging.NewPlan().
   Writers without ICC round-trip support reject preservation; for example, the
   libvips 8.18 JPEG 2000 writer strips profiles.
   EXIF orientation and dimensions are normalized and old EXIF thumbnails removed.
+  The orientation is reset even with `IgnoreOrientation`, which leaves the
+  pixels unturned: the output of an input whose EXIF turns or mirrors it then
+  displays differently from that input.
   XMP/IPTC payloads remain opaque, including application-specific original-image tags.
 - ICC conversion replaces the old profile with sRGB when retaining a profile.
   Preserving a non-RGB profile also requires conversion to match the renderer's
   RGB output. Ordinary RGB profile preservation keeps the profile and its pixels.
 
-ICC and metadata processing require still images. Their native loaders
-cover JPEG, PNG, WebP, TIFF, AVIF and the additional formats above; portable-only
-source encodings may reject these operations. Libvips always applies HEIF/AVIF
+ICC conversion and metadata preservation take one still image: an animated or
+multipage input needs `FirstFrame`, and an AVIF sequence is refused even then.
+Their native loaders cover JPEG, PNG, WebP, GIF, TIFF, AVIF and the additional
+formats above; BMP and ICO sources reject these
+operations. Libvips always applies HEIF/AVIF
 container orientation, so `IgnoreOrientation` rejects on those native paths.
 Native AVIF metadata output cannot select independent `AVIFAlphaQuality`.
 These combinations fail explicitly rather than silently dropping the request.

@@ -13,8 +13,12 @@ import (
 // These limits are independent of buffered JSON response limits. Buffering does
 // not grow with Bytes: the response streams through the native fixed copy buffer.
 type FileResponseLimits struct {
-	Bytes      int64
-	Ranges     int
+	// Bytes is the largest file or stream sent, and must be positive; a larger one fails as an internal error, or
+	// aborts the connection once the response has started.
+	Bytes int64
+	// Ranges is the most byte ranges one Range header may request, 1 to 128; more is refused with BadRequest.
+	Ranges int
+	// RangeBytes is the longest accepted Range header value in bytes, 1 to 65536; longer is refused with BadRequest.
 	RangeBytes int
 }
 

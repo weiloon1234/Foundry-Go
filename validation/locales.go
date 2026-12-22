@@ -9,7 +9,7 @@ import (
 // Locales checks a locale-keyed map, such as translated text, against one
 // locale catalog snapshot per check. Every key must be a supported locale
 // (foundry.supported_locale at the entry path, such as /title/fr), and every
-// locale require selects must be present with nonempty content
+// locale require selects must be present with nonblank content
 // (foundry.required at its entry path, such as /title/ms). The catalog is
 // runtime configuration, so the rule is server-only metadata.
 func Locales[M ~map[i18n.LocaleID]V, V ~string](catalog i18n.LocaleCatalog, require i18n.LocaleRequirement) Rule[M] {

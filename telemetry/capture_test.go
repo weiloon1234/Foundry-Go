@@ -103,8 +103,9 @@ func gaugeRecorder(t *testing.T) *observability.Recorder {
 	return recorder
 }
 
-// Config.MaxPendingBatches: "when that many are pending a new capture is dropped and
-// counted". A capture whose only observation is a runtime gauge sample is still dropped.
+// CollectorConfig.MaxPendingBatches: "when that many are pending a new capture is
+// dropped and counted". A capture whose only observation is a runtime gauge sample is
+// still dropped.
 func TestRejectedCaptureCountsRuntimeSamples(t *testing.T) {
 	config := collectorConfig()
 	config.MaxPendingBatches = 1
@@ -127,8 +128,8 @@ func TestRejectedCaptureCountsRuntimeSamples(t *testing.T) {
 	}
 }
 
-// Config.PendingRetention: a batch that waits too long "is discarded as expired"; the
-// loss is counted like every other dropped observation.
+// CollectorConfig.PendingRetention: a batch that waits too long "is discarded as
+// expired"; the loss is counted like every other dropped observation.
 func TestExpiredBatchCountsRuntimeSamples(t *testing.T) {
 	config := collectorConfig()
 	config.PendingRetention = time.Minute

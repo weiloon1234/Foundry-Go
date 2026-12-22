@@ -39,15 +39,18 @@ Apply `sessionpg.Migrations()` explicitly with the ordinary
 [migration runner](migrations-and-seeding.md) in the same schema selected by
 `sessionpg.Config.Schema`. The default is `public`. Do not run these migrations
 in a request or automatically synchronize schemas at startup. Application session
-code needs no raw SQL. The backend reads request credentials, lists, enforces
-capacity and prunes with explicit schema-qualified statements, and uses
-ORM declarations for other mutations. Migrations
+code needs no raw SQL. The backend reads request credentials, records activity
+and password confirmation, inserts sessions, enforces capacity, lists, revokes all
+or all other sessions and prunes with explicit schema-qualified statements. It
+uses ORM declarations for the subject rows, rotation, resume, consumption and
+single revocation. Migrations
 `000002_session_device_confirmation` and `000003_session_impersonation` add
 nullable columns with `NOT VALID` checks (metadata-only, no table scan under an
 exclusive lock); `000004_validate_session_state` validates those checks in its
 own transaction, which does not block reads or writes.
 `000005_bind_session_impersonator` adds a nullable actor credential digest
-for new impersonations without rewriting existing rows.
+for new impersonations without rewriting existing rows. It validates its check
+in the same transaction, so it scans the table under an exclusive lock.
 
 The namespace, guard name, provider name and stored model namespace form the
 credential address. Guards for one model can share a provider and store while
@@ -98,7 +101,7 @@ request attribution. Device data never authenticates or authorizes.
 
 `session.Config` owns regular, remembered and pending-MFA lifetimes. Each has idle
 and absolute deadlines. Sliding activity can extend idle expiry, never the
-original absolute deadline. Activity is written only when the stored last-seen
+original absolute deadline. A request writes activity only when the stored last-seen
 time is at least `Lifetime.TouchInterval()` old, max(1 minute, idle/20) but never
 more than half the idle lifetime (so a 60-second idle window still slides), with one
 conditional update that cannot revive a removed, rotated or expired session.
@@ -131,7 +134,9 @@ absolute limits and credential renewal follow the
 [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
 The PostgreSQL adapter samples its injectable server clock after taking the
-subject lock for mutations, and after the read for request authentication.
+subject lock for issuance, rotation, resume and consumption, and after the read
+for request authentication. Listing, password confirmation and pruning take
+no subject lock and sample it before their statement.
 Instances sharing a store need synchronized clocks. Use
 `testkit.Clock` in deterministic tests. A backward clock reading does not move
 stored activity backward; clock synchronization remains an operational concern.
@@ -163,8 +168,9 @@ are read in one statement without taking the subject lock.
 sessions so a new login succeeds, or `auth.RejectNew`, which fails issuance with
 `auth.CredentialLimit` (HTTP 409 `conflict`). Pending-MFA and impersonation
 sessions never count toward that cap: each class has its own
-`MaxPendingPerSubject` (default 8) and a new one always replaces the oldest of its
-class, so `MaxPerSubject + 2*MaxPendingPerSubject` must not exceed
+`MaxPendingPerSubject` (default 8), and a new one in a full class replaces the
+oldest of that class whatever `Limit` says, so
+`MaxPerSubject + 2*MaxPendingPerSubject` must not exceed
 `session.MaxSessions`. Expired rows are removed
 during issuance under the same lock and never count. Listings are bounded by the
 hard limit and never silently truncate a subject.
@@ -183,8 +189,10 @@ Password confirmation for sensitive actions uses the session itself. After
 re-verifying the password with `login.Confirm(ctx, user, password)`, call
 `web.ConfirmCurrent(ctx)` to record `ConfirmedAt`. Then
 `web.RequireConfirmed(ctx, 15*time.Minute)` returns `auth.ConfirmationRequired`
-(HTTP 403) unless that session confirmed within the window, checked against the
-backend's clock rather than the scope's cached metadata. Both calls use the
+(HTTP 403) unless that session confirmed within the window, measured on the
+backend's clock. A session that had no confirmation when the request
+authenticated is refused at once, so `ConfirmCurrent` does not satisfy
+`RequireConfirmed` later in the same request. Both calls use the
 optional `session.ConfirmationBackend` (`Confirm` and `ConfirmedWithin`), which
 the PostgreSQL backend supplies; with a backend that lacks it they return
 `fault.Invalid` when they reach the capability check. Only a custom adapter
@@ -219,17 +227,19 @@ func impersonate(ctx context.Context, web *session.Sessions[Account, int64], cus
 ```
 
 `Start` issues a session for the target, marked with the actor's identity, guard
-and own session. It is fully authenticated, never remembered, and expires after
-the requested duration. It counts against `MaxPendingPerSubject` apart from the
+and own session. It is fully authenticated, never remembered, and its absolute
+lifetime is the requested duration. The idle lifetime and sliding setting of
+`Config.Regular` also apply, so inactivity can end it sooner. It counts against
+`MaxPendingPerSubject` apart from the
 target's own sessions, so impersonation never evicts or is rejected by them.
-Nested impersonation (`auth.ImpersonationForbidden`), impersonating yourself and
-missing or ineligible targets are refused. The actor's own session is kept.
+Nested impersonation (`auth.ImpersonationForbidden`), impersonating yourself
+through the actors' own binding and missing or ineligible targets are refused.
+The actor's own session is kept.
 
 In the impersonated request, `Info().Impersonated()` and `Info().Impersonator()`
 expose the marker, and `support.Actor(ctx)` loads the original actor through its
-provider. An impersonation session acts as its subject but never mints another
-credential or changes the subject's credentials. The following refuse it with
-`auth.ImpersonationForbidden` (HTTP 403):
+provider. An impersonation session acts as its subject. The following refuse it
+with `auth.ImpersonationForbidden` (HTTP 403):
 
 - `web.CurrentProof(ctx)` and `auth.CurrentProof`, so no token or remembered
   session without the impersonation marker can be minted for the subject;
@@ -238,11 +248,18 @@ credential or changes the subject's credentials. The following refuse it with
 - `web.RequireNotImpersonating(ctx)`: call it before changing the password,
   email or MFA factors or deleting the account.
 
+`Rotate`, `Revoke`, `RevokeID`, `RevokeAll` and `RevokeAllIn` do not check for
+impersonation.
+Call `RequireNotImpersonating` first in any handler that revokes the subject's
+sessions with them.
+
 An impersonation session ends when the actor's own session ends: Lookup and
 `List` require the recorded actor session to still exist and be live, so the
 actor's logout, `RevokeAll` (including a password reset joining
-`RevokeAllIn`) or expiry ends every impersonation it started. Actors and
-targets must therefore share one session store; `NewImpersonation` rejects
+`RevokeAllIn`) or expiry ends every impersonation it started. Requests made with
+the impersonation session record no activity on the actor session, so a sliding
+actor session that no other request uses still reaches its idle expiry and ends
+the impersonation. Actors and targets must therefore share one session store; `NewImpersonation` rejects
 bindings on different stores.
 
 `support.Resume(ctx)` ends the impersonation and returns to the actor session
@@ -271,7 +288,8 @@ stopped, and they end with the actor's session.
 `support.WithObserver(observer)` reports `auth.EventImpersonationStarted` and
 `auth.EventImpersonationStopped` with both `Subject` and `Impersonator`; events a
 session binding emits from an impersonation session (such as `EventLogout`) also
-carry `Impersonator`. Record them through an audit or outbox observer.
+carry `Impersonator`, except a `Logout` event without a
+`Subject`. Record them through an audit or outbox observer.
 
 Resume requires `session.ResumptionBackend` (provided by PostgreSQL). Its
 `ResumeActor` runs the actor eligibility check, then locks and revalidates the
@@ -308,7 +326,8 @@ Call `web.Prune(ctx, limit)` in a maintenance task to remove a bounded page of
 expired sessions for this address in one set-based, index-backed statement. Rows
 locked by concurrent work are skipped and expiry is rechecked on the row actually
 deleted, so a session touched meanwhile survives. `web.PruneExpired(ctx, batch,
-maxBatches)` prunes in batches until a short batch and reports the removed count.
+maxBatches)` prunes in batches until a short batch or `maxBatches` and reports the
+removed count.
 Call it from a [scheduler](scheduler.md) handler; the auth packages do not import
 the scheduler:
 
@@ -320,7 +339,8 @@ return calendar.Hourly("auth.sessions.prune", func(ctx context.Context, _ schedu
 })
 ```
 
-Configured applications can instead return `application.PruneSessions(guard)` in
+Configured applications can instead return `application.PruneSessions(guard)`,
+with the `application.BrowserGuard` from `NewBrowserGuard`, in
 `FeatureDeclarations.Pruning` to let the [housekeeping schedule](production-operations.md#housekeeping-schedule) prune each guard.
 
 The small subject rows remain after session pruning because they provide stable

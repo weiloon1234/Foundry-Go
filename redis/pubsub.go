@@ -289,10 +289,6 @@ func (s *subscription) stop(reason error) {
 // deliver queues a confirmed message; a full or over-bound queue ends only
 // this stream, explicitly, never silently dropping and continuing.
 func (s *subscription) deliver(channel pubsub.Channel, payload []byte) {
-	if len(payload) > s.payloadLimit {
-		s.stop(safeerror.NewFault(fault.Invalid, "Redis pub/sub payload exceeds its bound"))
-		return
-	}
 	if err := s.buffer.Push(pubsub.Message{Channel: channel, Data: payload}); err != nil {
 		s.stop(err)
 	}
@@ -538,6 +534,11 @@ func (h *hub) deliver(message *driver.Message) error {
 	var payload []byte
 	for s := range channel.streams {
 		if !s.confirmed[message.Channel] {
+			continue
+		}
+		// The bound is checked first, so a refused payload is never copied.
+		if len(message.Payload) > s.payloadLimit {
+			s.stop(safeerror.NewFault(fault.Invalid, "Redis pub/sub payload exceeds its bound"))
 			continue
 		}
 		if payload == nil {

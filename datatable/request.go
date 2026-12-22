@@ -21,25 +21,44 @@ type Operator string
 
 const (
 	// Equal matches rows whose column equals the single filter value.
-	Equal               Operator = "eq"
-	NotEqual            Operator = "ne"
-	In                  Operator = "in"
-	NotIn               Operator = "not_in"
-	Less                Operator = "lt"
-	LessEqual           Operator = "lte"
-	Greater             Operator = "gt"
-	GreaterEqual        Operator = "gte"
-	Between             Operator = "between"
-	Contains            Operator = "contains"
+	Equal Operator = "eq"
+	// NotEqual matches rows whose column differs from the single value, NULL rows included. On a Related
+	// filter one differing related row is enough; Not around Equal matches rows with no equal one.
+	NotEqual Operator = "ne"
+	// In matches rows whose column equals one of 1 to MaxFilterValues values.
+	In Operator = "in"
+	// NotIn matches rows whose column equals none of 1 to MaxFilterValues values, NULL rows included.
+	// On a Related filter one such related row is enough.
+	NotIn Operator = "not_in"
+	// Less matches rows whose column is below the single value; offered by ordered and text filters.
+	Less Operator = "lt"
+	// LessEqual matches rows whose column is at most the single value; offered by ordered and text filters.
+	LessEqual Operator = "lte"
+	// Greater matches rows whose column is above the single value; offered by ordered and text filters.
+	Greater Operator = "gt"
+	// GreaterEqual matches rows whose column is at least the single value; offered by ordered and text filters.
+	GreaterEqual Operator = "gte"
+	// Between takes a lower and an upper value, in that order, and matches both ends and all between.
+	Between Operator = "between"
+	// Contains matches text holding the single value literally and case-sensitively; % and _ are not wildcards.
+	Contains Operator = "contains"
+	// InsensitiveContains is Contains without case sensitivity, as PostgreSQL ILIKE decides it.
 	InsensitiveContains Operator = "icontains"
-	Like                Operator = "like"
+	// Like matches the value as a case-sensitive SQL LIKE pattern: % and _ are wildcards and a
+	// backslash escapes them; an unpaired backslash at the end is refused. A filter offers it only
+	// after AllowLike.
+	Like Operator = "like"
 	// IsNull matches rows whose column is SQL null; it takes no values and needs a nullable column.
 	IsNull Operator = "is_null"
 	// IsNotNull matches rows whose column is not SQL null; it takes no values and needs a nullable column.
 	IsNotNull Operator = "is_not_null"
-	All       Operator = "and"
-	Any       Operator = "or"
-	Not       Operator = "not"
+	// All is a group that holds when every filter in Children holds.
+	All Operator = "and"
+	// Any is a group that holds when at least one of Children holds; they cannot mix WHERE and HAVING.
+	Any Operator = "or"
+	// Not is a group of exactly one child that matches every row for which the child does not hold,
+	// including rows where a NULL operand keeps it from being true.
+	Not Operator = "not"
 )
 
 // Direction selects ascending or descending ordering for a declared column.
@@ -76,9 +95,14 @@ type Sort struct {
 //
 //foundry:dto
 type Filter struct {
-	Op       Operator `json:"op"`
-	Column   string   `json:"column,omitempty"`
-	Values   []string `json:"values,omitempty"`
+	// Op is a comparison, or the group operator All, Any or Not.
+	Op Operator `json:"op"`
+	// Column names a filterable column or a named filter; it must be empty on a group.
+	Column string `json:"column,omitempty"`
+	// Values are the operands as text: none for IsNull and IsNotNull, two for Between, one to
+	// MaxFilterValues for In and NotIn, otherwise one. It must be empty on a group.
+	Values []string `json:"values,omitempty"`
+	// Children are the filters of a group; it must be empty on a comparison.
 	Children []Filter `json:"children,omitempty"`
 }
 
@@ -90,21 +114,39 @@ type Filter struct {
 //
 //foundry:dto
 type Request struct {
-	Page    int      `json:"page,omitempty"`
-	Size    int      `json:"size,omitempty"`
-	Sort    []Sort   `json:"sort,omitempty"`
+	// Page is the 1-based page number, 1 when zero. A negative number, or a page that skips more than
+	// Config.MaxOffset rows, is refused.
+	Page int `json:"page,omitempty"`
+	// Size is the number of rows per page, DefaultPageSize when zero, at most Config.MaxPageSize.
+	Size int `json:"size,omitempty"`
+	// Sort orders by sortable columns, each at most once. Empty uses the table's DefaultSort, and
+	// Spec.Stable is appended either way.
+	Sort []Sort `json:"sort,omitempty"`
+	// Filters must all hold; they narrow the rows of the table's source and cannot widen it.
 	Filters []Filter `json:"filters,omitempty"`
-	Search  string   `json:"search,omitempty"`
+	// Search keeps rows where any searchable column matches it. Empty means no search, and a table
+	// without searchable columns refuses any other.
+	Search string `json:"search,omitempty"`
 }
 
 const (
+	// MaxRequestBytes bounds an encoded request given to DecodeRequest, and the total text of any
+	// request's sort columns, search, filter columns and values.
 	MaxRequestBytes = 64 << 10
-	MaxColumns      = 128
-	MaxFilters      = 128
-	MaxFilterDepth  = 8
+	// MaxColumns is the most displayed columns of a table, and separately the most named and request
+	// filters together.
+	MaxColumns = 128
+	// MaxFilters is the most filter nodes, groups and comparisons together, in one request.
+	MaxFilters = 128
+	// MaxFilterDepth is the most groups that may enclose one another around a comparison.
+	MaxFilterDepth = 8
+	// MaxFilterValues is the most values one filter may carry, which In and NotIn can reach.
 	MaxFilterValues = 100
-	MaxScalarBytes  = 4096
-	MaxSorts        = 8
+	// MaxScalarBytes is the longest single filter value or search text, in bytes.
+	MaxScalarBytes = 4096
+	// MaxSorts is the most sorts of a request or of Spec.DefaultSort, and the most Spec.Stable orders.
+	MaxSorts = 8
+	// DefaultPageSize is the page size when Request.Size is zero; Config.MaxPageSize cannot be lower.
 	DefaultPageSize = 20
 )
 

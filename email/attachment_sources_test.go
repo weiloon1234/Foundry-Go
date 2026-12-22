@@ -91,6 +91,21 @@ func TestEmailUploadSurvivesRequestCleanupWithoutStorage(t *testing.T) {
 	}
 }
 
+// A request accepts upload names up to 255 bytes, an email attachment 200.
+func TestEmailUploadShortensALongName(t *testing.T) {
+	file := mailUpload{name: strings.Repeat("報", 80) + ".pdf", open: func(context.Context) (io.ReadSeekCloser, error) {
+		return &mailUploadReader{Reader: strings.NewReader("content")}, nil
+	}}
+	attached, err := message(t).AttachUpload(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := attached.DataAttachments()[0].Filename()
+	if len(name) > 200 || !strings.HasPrefix(name, "報報") || !strings.HasSuffix(name, ".pdf") {
+		t.Fatalf("attachment name = %q (%d bytes)", name, len(name))
+	}
+}
+
 func TestEmailUploadBoundsReaderOwnershipAndFailures(t *testing.T) {
 	for _, name := range []string{"empty", "oversize", "read-error", "open-error", "nil-reader", "close-error", "panic", "goexit", "cancel"} {
 		t.Run(name, func(t *testing.T) {

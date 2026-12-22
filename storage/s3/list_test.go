@@ -91,6 +91,26 @@ func TestDelimitedListingReportsCommonPrefixesAsDirectories(t *testing.T) {
 	}
 }
 
+func TestDelimitedListingBelowAPrefixWithoutASlashReportsTheChildPrefix(t *testing.T) {
+	disk, _ := wireDisk(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("prefix") != "isolated/page" {
+			t.Error("delimited listing request changed", r.URL.Query())
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, `<ListBucketResult><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>`+
+			`<CommonPrefixes><Prefix>`+url.QueryEscape("isolated/page/")+`</Prefix></CommonPrefixes>`+
+			`</ListBucketResult>`)
+	}), func(c *s3.Config) { c.Namespace, _ = storage.ParsePrefix("isolated/") })
+	prefix, _ := storage.ParsePrefix("page")
+	page, err := disk.List(t.Context(), storage.ListOptions{Prefix: prefix, Limit: 10, Delimited: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Skipped != 0 || len(page.Directories) != 1 || page.Directories[0].String() != "page/" {
+		t.Fatal("the child prefix was dropped", page)
+	}
+}
+
 func TestRecursiveListingRejectsUnexpectedCommonPrefixes(t *testing.T) {
 	disk, _ := wireDisk(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")

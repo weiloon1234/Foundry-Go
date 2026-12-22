@@ -45,7 +45,7 @@ type ArticleSEO struct{}
 var ArticleDisk = storage.DefineDisk("public")
 
 // ArticleExtensionOwner pins the persisted owner identity. Keep it stable when renaming tables.
-// Example: ArticleExtensionOwner.Reference(id).
+// Example: extensions.ORMIdentity(ArticleExtensionOwner).Reference(id).
 var ArticleExtensionOwner = extensions.DefineORMOwner("articles", articlesIdentity, extensions.OwnerOptions{StorageModel: "articles"})
 
 // ArticleExtensionSlots groups typed external-store handles. Example: ArticleExtensions.From(runtime).

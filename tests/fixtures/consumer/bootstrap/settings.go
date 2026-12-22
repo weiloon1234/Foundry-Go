@@ -54,7 +54,8 @@ func Build(ctx context.Context, settings Settings, options ...application.Option
 	if settings.Schema == "" || len(settings.Schema) > 63 || settings.MemberID.IsZero() || settings.OperatorID.IsZero() || settings.MemberToken.IsZero() || settings.OperatorToken.IsZero() {
 		return nil, fault.New(fault.Invalid, "bootstrap acceptance needs explicit actors and schema")
 	}
-	// Schema is a SQL parameter below. It is never interpolated into domain SQL.
+	// Schema reaches SQL only as a parameter (see withinSchema). It is never
+	// interpolated into domain SQL.
 	return application.New(settings.App, append([]application.Option{application.WithTables(Tables()...)}, options...)...).HTTP(func(services application.Services) ([]http.RouteRegistration, error) {
 		return Routes(settings, services)
 	}).Build(ctx)

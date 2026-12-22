@@ -14,14 +14,18 @@ type Preparation[P, Q, B any] func(context.Context, Input[P, Q, B]) (Q, B, error
 
 // RequestAuthorization runs after preparation and before validation, handler
 // or model-binding work, as a Laravel FormRequest authorizes before its rules.
-// A denied caller never reaches database-backed rules such as Unique or Exists.
-// It receives structurally decoded, prepared input that validation has not yet
-// checked. Return a declared HTTP error to deny the request safely.
+// A denied caller never reaches database-backed rules such as Unique or Exists,
+// apart from the conditions that the prohibited-input check of a prepared
+// endpoint runs (see PrepareEndpoint). It receives structurally decoded, prepared
+// input that validation has not yet checked. Return a declared HTTP error to deny
+// the request safely.
 type RequestAuthorization[P, Q, B any] func(context.Context, Input[P, Q, B]) error
 
 // PrepareEndpoint replaces the optional preparation callback on an independent
 // endpoint. An explicitly nil callback is invalid at registration. Prohibited and
 // Absent rules also check original input before this callback can transform it.
+// That check precedes authorization and runs the When/Unless conditions and
+// Provide callbacks that enclose those rules.
 func PrepareEndpoint[P, Q, B, R any](e Endpoint[P, Q, B, R], prepare Preparation[P, Q, B]) Endpoint[P, Q, B, R] {
 	e.preparation = &prepare
 	return e
@@ -34,7 +38,7 @@ func AuthorizeEndpoint[P, Q, B, R any](e Endpoint[P, Q, B, R], authorize Request
 	return e
 }
 
-// appendAuthorization adds a request authorization stage after any endpoint
+// endpointAppendAuthorization adds a request authorization stage after any endpoint
 // authorization already configured. Both run before validation, in order.
 func endpointAppendAuthorization[P, Q, B, R any](e Endpoint[P, Q, B, R], next RequestAuthorization[P, Q, B]) Endpoint[P, Q, B, R] {
 	if e.authorization == nil {

@@ -50,7 +50,7 @@ func (s *storage) emptyRunReclaimQuery(now temporal.DateTime, limit int) (orm.Qu
 		OrderBy(orm.Asc(runs.HeartbeatAt), orm.Asc(runs.Key())).Limit(limit)
 	root := expr.JSONRoot(expr.At(rows.ModelScope(query), runs.Runtime))
 	state := expr.JSONProperty(expr.JSONProperty(expr.JSONProperty(root, runtimeData), runtimeHealth), runtimeHealthState)
-	// JSON equality avoids casting malformed legacy fields. Missing, null,
+	// JSON equality avoids casting malformed fields. Missing, null,
 	// wrong-shaped and unknown states never satisfy these predicates.
 	version, err := value.NewJSON(1)
 	if err != nil {

@@ -1,4 +1,4 @@
-"""Consumer boundaries; expand placements without lifting the profile gate."""
+"""Consumer boundaries over expanded placements."""
 import copy
 from contextlib import nullcontext
 import hashlib

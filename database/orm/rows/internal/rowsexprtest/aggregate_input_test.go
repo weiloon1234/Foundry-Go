@@ -294,7 +294,7 @@ func TestOrderedInputAggregatesUseStoredValues(t *testing.T) {
 		checkInputAggregate(t, inputAlias, storedAlias, expr.AsSelected(expr.MaxAt(rows.Scope(inputAlias), input.MaybeText)), expr.AsSelected(expr.MaxAt(rows.Scope(storedAlias), stored.MaybeText)), codec.String[aggregateName](), "Ada", aggregateName("Ada"))
 	})
 
-	// Ordered input columns also retain the pre-integration comparison capability.
+	// Ordered input columns also keep the column comparison capability.
 	comparison := expr.GreaterColumn(input.Number, input.Number)
 	if _, err := orm.Count(t.Context(), openTest(t, &driverState{columns: []string{"count"}, rows: [][]driver.Value{{int64(0)}}}), expr.Where(input.Query(), comparison)); err != nil {
 		t.Fatal(err)

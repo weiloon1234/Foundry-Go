@@ -275,6 +275,40 @@ func (d *deleter) Delete(_ context.Context, key storage.ObjectKey, _ storage.Del
 	return nil
 }
 
+type failingDeleter struct {
+	backend
+	failed map[string]storage.Outcome
+}
+
+func (d *failingDeleter) Delete(_ context.Context, key storage.ObjectKey, _ storage.DeleteOptions) error {
+	if outcome, failed := d.failed[key.String()]; failed {
+		return storage.Failure(storage.Unavailable, storage.DeleteOperation, outcome, nil)
+	}
+	return nil
+}
+
+func TestDeleteManyErrorReportsTheOutcomeOfTheWholeBatch(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		failed map[string]storage.Outcome
+		want   storage.Outcome
+	}{
+		{"nothing changed", map[string]storage.Outcome{"a": storage.Unchanged, "b": storage.Unchanged}, storage.Unchanged},
+		{"partly deleted", map[string]storage.Outcome{"b": storage.Unchanged}, storage.Unknown},
+		{"every key applied", map[string]storage.Outcome{"b": storage.Applied}, storage.Applied},
+		{"keys disagree", map[string]storage.Outcome{"a": storage.Unchanged, "b": storage.Unknown}, storage.Unknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			disk := diskFor(t, &failingDeleter{failed: test.failed}, 1)
+			_, err := disk.DeleteMany(t.Context(), []storage.ObjectKey{key(t, "a"), key(t, "b")})
+			var failure *storage.Error
+			if !errors.As(err, &failure) || failure.Outcome() != test.want {
+				t.Fatal("batch error misreported what happened", err)
+			}
+		})
+	}
+}
+
 type graphCopier struct {
 	backend
 	cause         error

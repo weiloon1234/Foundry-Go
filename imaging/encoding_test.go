@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"testing"
 
@@ -31,6 +33,45 @@ func TestEncodingOptionsValidateFormatAndPresence(t *testing.T) {
 	}
 	if base.encoding.speed() != DefaultAVIFSpeed || base.encoding.avifAlphaQuality.IsSet() || slow.encoding.speed() != 0 {
 		t.Fatal("encoding options lost omission or immutable plan semantics")
+	}
+}
+
+func TestStillGIFOutputKeepsTransparency(t *testing.T) {
+	red := color.NRGBA{R: 255, A: 255}
+	paletted := image.NewPaletted(image.Rect(0, 0, 2, 1), color.Palette{color.Transparent, red})
+	paletted.SetColorIndex(1, 0, 1)
+	var still bytes.Buffer
+	if err := gif.Encode(&still, paletted, nil); err != nil {
+		t.Fatal(err)
+	}
+	// More colors than one GIF palette holds, so the encoder has to dither.
+	rich := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 32 {
+			rich.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 8), G: uint8(y * 8), A: 255})
+		}
+	}
+	rich.SetNRGBA(0, 0, color.NRGBA{})
+	var many bytes.Buffer
+	if err := png.Encode(&many, rich); err != nil {
+		t.Fatal(err)
+	}
+	e := testEngine(t, DefaultConfig())
+	for _, input := range [][]byte{still.Bytes(), many.Bytes()} {
+		result, err := e.ProcessBytes(t.Context(), input, NewPlan().Format(GIF))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := gif.Decode(result.Reader())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, a := decoded.At(0, 0).RGBA(); a != 0 {
+			t.Fatal("transparent pixel became visible", decoded.At(0, 0))
+		}
+		if _, _, _, a := decoded.At(1, 0).RGBA(); a != 0xffff {
+			t.Fatal("opaque pixel became transparent", decoded.At(1, 0))
+		}
 	}
 }
 
@@ -71,6 +112,65 @@ func TestPNGCompressionChangesSizeWithoutChangingPixels(t *testing.T) {
 	config.Limits.OutputBytes = sizes[PNGNoCompression] - 1
 	if result, err := testEngine(t, config).ProcessBytes(t.Context(), input, base.PNGCompression(PNGNoCompression)); err == nil || result.Size() != 0 {
 		t.Fatal("uncompressed PNG bypassed output limit")
+	}
+}
+
+func TestPNGOutputKeepsEightBitSourcesAtEightBits(t *testing.T) {
+	e := testEngine(t, DefaultConfig())
+	original, err := png.Decode(bytes.NewReader(pngInput(t, 16, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input bytes.Buffer
+	if err := jpeg.Encode(&input, original, nil); err != nil {
+		t.Fatal(err)
+	}
+	source, err := jpeg.Decode(bytes.NewReader(input.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []Format{PNG, ICO} {
+		result, err := e.ProcessBytes(t.Context(), input.Bytes(), NewPlan().Format(format))
+		if err != nil {
+			t.Fatal(format, err)
+		}
+		data := result.Bytes()
+		if format == ICO {
+			data = data[22:] // One directory entry precedes the embedded PNG.
+		}
+		config, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || config.ColorModel != color.RGBAModel {
+			t.Fatal("JPEG was not written with 8 bits per channel", format, err)
+		}
+		got, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(format, err)
+		}
+		for y := range 16 {
+			for x := range 16 {
+				if got.At(x, y) != color.RGBAModel.Convert(source.At(x, y)) {
+					t.Fatal("8-bit encoding changed pixels", format, x, y)
+				}
+			}
+		}
+	}
+	bounds := image.Rect(0, 0, 2, 2)
+	for _, test := range []struct {
+		img  image.Image
+		want color.Model
+	}{
+		{image.NewCMYK(bounds), color.RGBAModel},
+		{image.NewNYCbCrA(bounds, image.YCbCrSubsampleRatio420), color.NRGBAModel}, // Transparent, so alpha is kept.
+		{image.NewNRGBA64(bounds), color.NRGBA64Model},
+	} {
+		var encoded bytes.Buffer
+		if err := (encodingOptions{}).encodePNG(&encoded, test.img); err != nil {
+			t.Fatal(err)
+		}
+		config, err := png.DecodeConfig(&encoded)
+		if err != nil || config.ColorModel != test.want {
+			t.Fatalf("%T: unexpected PNG color model: %v", test.img, err)
+		}
 	}
 }
 

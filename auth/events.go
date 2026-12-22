@@ -16,7 +16,7 @@ type EventKind string
 const (
 	// EventLogin: a full (not pending-MFA) session or token was issued.
 	EventLogin EventKind = "login"
-	// EventLogout: the current credential was revoked by its holder.
+	// EventLogout: a logout call revoked a presented or current session or token.
 	EventLogout EventKind = "logout"
 	// EventFailed: a password attempt was rejected. Subject is omitted when no
 	// account matched, so the event never confirms submitted identifiers.
@@ -27,8 +27,8 @@ const (
 	EventPasswordReset EventKind = "password_reset"
 	// EventVerified: an email verification link was consumed.
 	EventVerified EventKind = "verified"
-	// EventOtherDevicesLoggedOut: every other credential was revoked while the
-	// current one was kept. Count reports the provisional revoked total.
+	// EventOtherDevicesLoggedOut: every other credential of the guard was revoked
+	// while the current one was kept. Count reports the revoked total.
 	EventOtherDevicesLoggedOut EventKind = "other_devices_logged_out"
 	// EventImpersonationStarted: Impersonator began acting as Subject.
 	EventImpersonationStarted EventKind = "impersonation_started"
@@ -40,16 +40,28 @@ const (
 // Event is safe lifecycle metadata. It never contains a password, secret,
 // hash, submitted login key or model snapshot. Subject is the affected stored
 // identity when known; Impersonator is the original actor for impersonation
-// events and for events in an impersonated session; Request is the initiating
-// request's trusted metadata.
+// events and for events a session binding reports with a Subject from an
+// impersonated session; Request is the initiating request's trusted metadata.
 type Event struct {
-	Kind         EventKind
-	Guard        GuardName
-	Provider     ProviderName
-	Subject      value.Optional[model.Identity]
+	// Kind is the transition that happened, one of the Event constants; switch on it in an Observer.
+	Kind EventKind
+	// Guard is the guard whose session or token changed. It is empty for EventFailed, EventLockout,
+	// EventPasswordReset and EventVerified.
+	Guard GuardName
+	// Provider is the name of the model provider that the affected identity belongs to.
+	Provider ProviderName
+	// Subject is omitted when a password attempt matched no account, and can be omitted on EventLogout from
+	// a Logout call that cannot read the owner of the revoked credential, such as an expired one.
+	Subject value.Optional[model.Identity]
+	// Impersonator is set on impersonation events and on events a session binding reports from an
+	// impersonated session. It is omitted otherwise, including on a logout event that has no Subject.
 	Impersonator value.Optional[model.Identity]
-	Request      attribution.Request
-	Count        uint64
+	// Request is the request id, client IP and user agent of the attribution in Notify's context, replacing
+	// any value set by the caller. It is zero when that context carries none; a job context carries the
+	// metadata of the origin that queued the job.
+	Request attribution.Request
+	// Count is the number of credentials revoked for EventOtherDevicesLoggedOut and zero for other kinds.
+	Count uint64
 }
 
 // Format writes an event label without exposing event data.

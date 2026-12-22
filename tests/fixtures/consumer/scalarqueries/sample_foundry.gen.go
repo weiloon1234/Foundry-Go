@@ -12,6 +12,7 @@ import (
 
 // SampleTable binds the declared fields of Sample.
 type SampleTable struct {
+	// Table provides Sample queries and writes. Example: Samples.Query().Limit(10).
 	// See [Sample.ID].
 	orm.Table[Sample, int]
 	// See [Sample.ID].

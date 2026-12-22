@@ -94,10 +94,11 @@ func NewWorker(backend Backend, registry *Registry, config WorkerConfig, options
 }
 
 // Run satisfies foundation.Kernel. Parent context values are not passed to
-// handlers; only the explicit observation recorder, cancellation and the
-// envelope's captured attribution cross the boundary. Parent cancellation starts
-// a graceful drain. Backend failures are logged and retried with jittered
-// backoff; they never stop the worker or abandon an admitted handler.
+// handlers; only the observation recorder, the maintenance gate and cancellation
+// cross the boundary. Attribution and trace come from the envelope. Parent
+// cancellation starts a graceful drain. Backend failures are logged and retried
+// with jittered backoff; they never stop the worker or abandon an admitted
+// handler.
 func (w *Worker) Run(ctx context.Context) error {
 	if w == nil || w.done == nil || ctx == nil {
 		return safeerror.NewFault(fault.Invalid, "worker requires initialization and a context")

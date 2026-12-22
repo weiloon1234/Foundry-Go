@@ -16,9 +16,13 @@ import (
 // counts every execution, including the first. Waits between attempts use full
 // jitter over an exponentially growing delay capped at MaxDelay.
 type RetryPolicy struct {
-	Attempts     int
+	// Attempts is the total number of executions, the first included, from 1 (no retry) to MaxRetryAttempts.
+	Attempts int
+	// InitialDelay is the upper limit of the random wait before the second attempt; the limit doubles for each
+	// later one. It must be positive.
 	InitialDelay time.Duration
-	MaxDelay     time.Duration
+	// MaxDelay caps the doubling wait limit; it must be at least InitialDelay.
+	MaxDelay time.Duration
 }
 
 // DefaultRetryPolicy allows three attempts with short jittered waits.

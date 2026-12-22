@@ -13,6 +13,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+// MaxPlaintextBytes is the longest plaintext Encrypt accepts, in bytes. ParseCiphertext also refuses an envelope
+// whose payload would decrypt to more.
 const MaxPlaintextBytes = 1 << 20
 const version = "fg1"
 const overhead = 28 // Standard random-nonce GCM: 12 nonce bytes + 16 tag bytes.

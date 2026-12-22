@@ -50,9 +50,10 @@ func (*FilterRefusal) Is(target error) bool { return target == fault.Invalid }
 // resolver: over HTTP it is a 422 validation response whose issue has the code
 // FilterRefusedRule, the translated message, and that filter's path:
 // /body/filters/0 for a query, and /query/request/filters/0 for an export, whose
-// download carries the request in its query. Other resolver errors remain server errors.
+// download carries the request in its query. Other resolver errors pass through
+// unchanged and keep their own HTTP classification.
 //
-// Example: return expr.Predicate[Order]{}, datatable.FilterRefused(messages.TooManyOrders, args)
+// Example: return expr.Predicate[Order]{}, datatable.FilterRefused(TooManyOrdersMessage(), TooManyOrders{Limit: 1000})
 func FilterRefused[A any](translated message.Message[A], args A) error {
 	refusal := &FilterRefusal{rejection: validation.RejectWith(translated, args)}
 	return safeerror.Owned(refusal.Error(), refusal)

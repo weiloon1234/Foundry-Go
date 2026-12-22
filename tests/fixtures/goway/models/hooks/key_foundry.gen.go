@@ -13,6 +13,7 @@ import (
 
 // KeyedMemberTable binds the declared fields of KeyedMember.
 type KeyedMemberTable struct {
+	// Table provides KeyedMember queries and writes. Example: KeyedMembers.Query().Limit(10).
 	// See [KeyedMember.ID].
 	orm.Table[KeyedMember, model.ID[KeyedMember]]
 	// See [KeyedMember.DeletedAt].

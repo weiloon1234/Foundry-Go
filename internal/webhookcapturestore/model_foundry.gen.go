@@ -15,6 +15,7 @@ import (
 
 // CaptureTable binds the declared fields of Capture.
 type CaptureTable struct {
+	// Table provides Capture queries and writes. Example: Captures.Query().Limit(10).
 	//
 	// ID is the kernel's UUIDv7 request ID for the captured request.
 	//

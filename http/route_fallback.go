@@ -35,7 +35,11 @@ func (p PathPrefix) normalized() string { return strings.TrimSuffix(p.path, "/")
 // FallbackConfig declares exact methods and declaration-local exclusions.
 // GET does not implicitly add HEAD; DefaultFallbackConfig declares both.
 type FallbackConfig struct {
+	// Methods are the request methods the fallback answers: at least one Method
+	// constant, without duplicates, and only GET and HEAD for an asset fallback.
 	Methods []Method
+	// Exclude lists up to 64 prefixes this fallback declines. Such a request gets
+	// the ordinary 404 and no outer fallback or SPA is tried.
 	Exclude []PathPrefix
 }
 
@@ -129,8 +133,11 @@ func (f Fallback) Validate() error {
 
 // FallbackInfo describes unmatched ownership, without exporting a client operation.
 type FallbackInfo struct {
-	Prefix  PathPrefix
+	// Prefix is the URL prefix the fallback covers, itself and everything below it.
+	Prefix PathPrefix
+	// Methods are the only request methods the fallback answers.
 	Methods []Method
+	// Exclude lists the prefixes the fallback declines.
 	Exclude []PathPrefix
 }
 

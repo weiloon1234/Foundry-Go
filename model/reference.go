@@ -28,7 +28,7 @@ type KeyCodec[K any] interface {
 	Decode(any) (K, error)
 }
 
-// Reference retains a model and its concrete stored primary-key type. Handwritten
+// Reference retains a model and its concrete stored primary-key type. Generated
 // FoundryReference methods use orm.IdentityOf(...).ReferenceOf(...) to supply the
 // table, key and codec.
 // A reference does not hydrate a model or establish existence or authorization.
@@ -55,7 +55,7 @@ func (r Reference[M, K]) Key() K { return r.key }
 // Format writes a fixed label without exposing the reference.
 func (Reference[M, K]) Format(state fmt.State, _ rune) { _, _ = state.Write([]byte("model reference")) }
 
-// Validate checks handwritten model/key metadata without encoding a key or doing I/O.
+// Validate checks model/key metadata without encoding a key or doing I/O.
 // The reference may hold a zero key, as it does when used to parse stored identities.
 func (r Reference[M, K]) Validate() error { return r.validate() }
 
@@ -93,7 +93,7 @@ func (r Reference[M, K]) Identity() (Identity, error) {
 
 // Parse restores a serialized identity using this reference's expected model and
 // primary-key codec. Its current key is ignored. At a transport boundary use a
-// handwritten zero model's FoundryReference().Parse(identity); no lookup occurs.
+// zero model's FoundryReference().Parse(identity); no lookup occurs.
 // Parsing validates metadata, never authentication, authorization or existence.
 func (r Reference[M, K]) Parse(identity Identity) (Reference[M, K], error) {
 	if err := r.validate(); err != nil {
@@ -144,8 +144,10 @@ type Identity struct {
 	key  sqlvalue.Value
 }
 
-// Identifiable is implemented by handwritten model metadata. Framework adapters
-// capture the stored identity without another database lookup or an Actor.
+// Identifiable reports a persisted identity. The model directive generates the
+// method unless it declares identity=false; a handwritten method satisfies it too.
+// Framework adapters capture the stored identity without another database lookup
+// or an Actor.
 type Identifiable interface {
 	// FoundryIdentity returns the model's persistence identity.
 	FoundryIdentity() (Identity, error)

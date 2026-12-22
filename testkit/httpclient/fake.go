@@ -17,11 +17,24 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 )
 
+// MaxRequests is the most requests one Fake records, after which RoundTrip fails. It also bounds the
+// outcomes given to New or to one Route.
 const MaxRequests = 1024
+
+// MaxRecordedBodyBytes bounds one body. A larger request body makes RoundTrip fail without recording
+// it, and a larger response body makes Respond return an outcome that New and NewRoutes refuse.
 const MaxRecordedBodyBytes = 1 << 20
+
+// MaxRecordedBytes bounds the total size one Fake holds: its recorded requests (method, URL, headers
+// and body) and, counted separately, the headers and bodies of its scripted responses.
 const MaxRecordedBytes = 16 << 20
+
+// MaxRecordedURLBytes bounds the length of a request URL and of a Route pattern. RoundTrip and
+// NewRoutes refuse a longer one with fault.Invalid.
 const MaxRecordedURLBytes = 16 << 10
 
+// Exhausted reports a request with no scripted outcome left, in the list given to New or in the first
+// matching Route. The request is still recorded. Script one outcome for every attempt you expect.
 var Exhausted = fault.New(fault.Missing, "outbound HTTP fake has no remaining outcome")
 
 // Unmatched reports a request that matches no Route of a routed fake.
@@ -74,8 +87,9 @@ func (Request) Format(state fmt.State, _ rune) { _, _ = state.Write([]byte("reco
 
 // Route answers requests whose method and URL match, in declaration order of
 // its outcomes. The pattern uses path.Match syntax against "host/path" (scheme
-// and query excluded), for example "api.example.com/v1/users/*". An empty
-// method matches every method.
+// and query excluded), for example "api.example.com/v1/users/*". The host
+// includes an explicit port, and the path is matched in its escaped form. An
+// empty method matches every method.
 type Route struct {
 	method, pattern string
 	outcomes        []Outcome

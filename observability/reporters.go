@@ -154,7 +154,7 @@ func (r *Recorder) seal() {
 }
 
 // Close rejects new spans immediately. A deadline bounds the caller's wait;
-// Done remains open while any span or accepted reporter callback still runs.
+// Done remains open while any span, reporter or exporter callback still runs.
 func (r *Recorder) Close(ctx context.Context) error {
 	if r == nil {
 		return nil

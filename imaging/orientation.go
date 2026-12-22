@@ -9,8 +9,10 @@ import (
 
 func jpegOrientation(data []byte) (uint8, error) {
 	for p := 2; p < len(data); {
+		// The decoder ignores stray bytes before a marker, "\xff\x00" included.
 		if data[p] != 0xff {
-			return 0, unsupported()
+			p++
+			continue
 		}
 		for p < len(data) && data[p] == 0xff {
 			p++
@@ -23,7 +25,7 @@ func jpegOrientation(data []byte) (uint8, error) {
 		if marker == 0xda || marker == 0xd9 {
 			return 1, nil
 		}
-		if marker == 0x01 || marker >= 0xd0 && marker <= 0xd7 {
+		if marker == 0 || marker == 0x01 || marker >= 0xd0 && marker <= 0xd7 {
 			continue
 		}
 		if len(data)-p < 2 {
@@ -59,7 +61,8 @@ func tiffOrder(data []byte) (binary.ByteOrder, uint32, error) {
 }
 
 // Only the first IFD's orientation is read. No thumbnail, GPS pointer, nested
-// metadata tree, or attacker-controlled allocation is followed.
+// metadata tree, or attacker-controlled allocation is followed. A value outside
+// 1..8 is undefined, which cameras and editors do write, and reads as 1.
 func exifOrientation(data []byte) (uint8, error) {
 	data = bytes.TrimPrefix(data, []byte("Exif\x00\x00"))
 	order, offset, err := tiffOrder(data)
@@ -79,7 +82,7 @@ func exifOrientation(data []byte) (uint8, error) {
 		}
 		n := order.Uint16(entry[8:])
 		if n < 1 || n > 8 {
-			return 0, unsupported()
+			return 1, nil
 		}
 		return uint8(n), nil
 	}
@@ -142,10 +145,9 @@ func tiffDetails(data []byte, l Limits, config image.Config) (int, uint8, int64,
 				if len(seen) == 1 {
 					var o int
 					o, err = tiffScalar(e, order)
-					if o < 1 || o > 8 {
-						return 0, 0, 0, unsupported()
+					if o >= 1 && o <= 8 {
+						orientation = uint8(o)
 					}
-					orientation = uint8(o)
 				}
 			}
 			if err != nil {

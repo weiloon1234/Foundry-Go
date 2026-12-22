@@ -17,9 +17,17 @@ import (
 // still use asset selection; Runtime can transform selected HTML documents.
 // Declared API routes and native method errors take precedence.
 type SPAConfig struct {
-	Prefix       string
-	Index        AssetPath
-	Exclude      []string
+	// Prefix is "/" or a path without a trailing slash; the SPA covers it and
+	// everything below it. A router holds one SPA per prefix.
+	Prefix string
+	// Index is the required entry file, which the asset hidden-path policy must
+	// allow. It is looked up per request, so a missing file answers 404.
+	Index AssetPath
+	// Exclude lists up to 64 prefixes, written like Prefix and without duplicates,
+	// that the SPA does not answer, such as API namespaces.
+	Exclude []string
+	// CacheControl applies to every file and redirect the SPA serves, not only to
+	// Index; empty sends none. Documents changed by Runtime are sent no-store.
 	CacheControl HeaderValue
 	// Runtime injects public data into successful HTML documents. Zero disables it.
 	Runtime SPARuntime

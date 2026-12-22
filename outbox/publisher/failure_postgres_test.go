@@ -17,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/outboxstore"
 	"github.com/weiloon1234/Foundry-Go/internal/outboxtest"
+	"github.com/weiloon1234/Foundry-Go/internal/queuefault"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/outbox"
 	"github.com/weiloon1234/Foundry-Go/outbox/publisher"
@@ -64,6 +65,9 @@ func TestPostgresPublicationFailureInspectionReleasesRowAndRetainsRetry(t *testi
 		// A queue policy mismatch during a configuration rollout is an operator
 		// problem, never a permanent property of the row.
 		{"queue-policy", fmt.Errorf("enqueue: %w", jobs.ErrQueuePolicy), false},
+		// A queue's own refusal reaches the publisher through any route that
+		// dispatches a job, although it is fault.Invalid to a direct caller.
+		{"queue-refusal", fmt.Errorf("enqueue: %w", queuefault.ErrRefused), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			address := outboxstore.Address{Kind: "inspection", Destination: outbox.Destination(test.name), Name: "notice", Version: 1}

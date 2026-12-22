@@ -16,9 +16,9 @@ match the server architecture and the restored schema. `RELEASE` accepts the sam
 retained version or `build` selection as deployment. In both modes, recovery runs
 the selected release's own `migrate:status` and refuses pending migrations,
 applied migrations unknown to the release, or changed/incomplete history. It
-never runs migrations or seeds. New key archives record the running release's
-commit in `recovery/instance.json`; a schema refusal names that commit. For old
-archives, the commit is reported as unknown. After takeover, upgrade through
+never runs migrations or seeds. Key archives record the running release's commit
+in `recovery/instance.json`; a schema refusal names that commit. For an archive
+without it, the commit is reported as unknown. After takeover, upgrade through
 normal `make deploy`, which takes its own recovery point before migrations.
 
 Before starting roles, recovery records the selected release.
@@ -39,8 +39,8 @@ ENVIRONMENT=production ACTION=recover \
 bootstrap. The replacement uses the profile's SSH port. Optional `TARGET_TIME`
 selects a timestamp with timezone, such as `2026-11-03T07:55:00Z`. Without a target,
 recovery selects the latest completed backup and replays available archived WAL.
-A time target selects the newest completed backup preceding that time and requires
-WAL through the target.
+A time target selects the last backup that completed at or before that time and
+requires WAL through the target.
 
 `recover-plan` is read-only. It rejects existing Foundry registries, resources and
 accounts, unsupported operating systems, and missing or mismatched recovery

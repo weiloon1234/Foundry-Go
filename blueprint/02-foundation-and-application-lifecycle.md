@@ -7,7 +7,7 @@ Prerequisite: [01](01-repository-and-toolchain.md). Establish the lifecycle all 
 ## Boundaries and public contracts
 
 - `foundation` owns kernel/provider contracts and lifecycle coordination. It must not import concrete database, HTTP, auth, or storage packages.
-- Root `foundry` assembles configured feature modules. Feature packages import foundational contracts, never the root assembly package.
+- `application.New` assembles configured feature modules; root `foundry.New` is direct foundation assembly with explicit providers. Feature packages import foundational contracts, never the assembly packages.
 - `config` owns loading and source attribution; each feature owns its typed configuration struct, validation, and defaults.
 - `logging` adapts `slog` without taking ownership of a process-global logger. Embedding applications can supply their logger.
 - Focused foundational types cover semantic IDs, model-specific UUID identities, nullable/presence values, clocks, dates/times, and error classification. Use `time.Time` internally where appropriate; preserve explicit date-only and local-time semantics at boundaries.
@@ -40,7 +40,7 @@ Delivered `config/toml` uses the approved [go-toml/v2 v2.4.3](https://github.com
 
 The [foundation guide](../docs/guides/foundation.md) links the compiling external consumer. `foundry.New(options...).Register(providers...).Build(ctx)` constructs the application without booting resources. `foundation.Module` is a convenience implementation of the small `Provider`, `Dependent`, and `Booter` contracts. `foundation.NewKey[T]`, `Provide`, `Factory`, and `Resolve` preserve service types; resolution belongs in bootstrap/constructors, followed by ordinary concrete constructor injection.
 
-`App.Start` uses its first caller's context for application lifetime. `App.Run(ctx, kind)` selects one kernel and shuts down on completion or failure. `Runtime.Go` tracks critical cancellable work. `Runtime.OnShutdown` records each acquired resource immediately, including during a partially failed boot. Typed provider/task/resource identifiers are scoped structurally, so delimiters cannot create registration collisions.
+`App.Start` uses its first caller's context for application lifetime. `App.Run(ctx, kind)` selects one kernel and shuts down on completion or failure; `App.RunKernels` runs several service kernels under one lifetime. `Runtime.Go` tracks critical cancellable work. `Runtime.OnShutdown` records each acquired resource immediately, including during a partially failed boot. Typed provider/task/resource identifiers are scoped structurally, so delimiters cannot create registration collisions.
 
 A shutdown deadline bounds the caller's wait. Go cannot kill a goroutine: the application remains `Stopping` while uncooperative boot, work, or cleanup retains ownership. It drains managed tasks before closing dependencies, and closes resources in reverse acquisition order. Cleanups share the application shutdown deadline. Panic and Goexit are isolated and reported. `Done` closes only when actual cleanup finishes. A hard process-termination policy belongs to the executable host, never a library `os.Exit` call.
 

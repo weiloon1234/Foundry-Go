@@ -43,14 +43,17 @@ type Limits struct {
 	// XML token may exceed eight times MaxCellBytes plus 4 KiB, whatever this
 	// total allows. Raise it together with MaxRows for very wide sheets.
 	MaxXMLBytes int64
-	// MaxSharedStrings and MaxSharedStringBytes bound the XLSX string table,
-	// the only part that must be held in memory for random access.
-	MaxSharedStrings     int
+	// MaxSharedStrings bounds the entries of the XLSX string table, the only part
+	// held in memory for random access, 0 to 16,000,000.
+	MaxSharedStrings int
+	// MaxSharedStringBytes bounds the total text bytes of the string table, 0 to
+	// 1 GiB; exceeding it fails the import.
 	MaxSharedStringBytes int64
 	// MaxFailures bounds retained row failures; later failures are counted.
 	MaxFailures int
 	// ChunkSize is the number of valid rows passed to each handler call.
-	ChunkSize  int
+	ChunkSize int
+	// Validation bounds each run of Spec.Rules and must itself be valid, even without rules.
 	Validation validation.Limits
 }
 
@@ -142,11 +145,20 @@ func define[R, V any](heading string, codec foundryhttp.QueryCodec[V], missing b
 // instants. HeadingRow is 1-based; zero means the first row. Zero
 // Limits means DefaultLimits.
 type Spec[R any] struct {
-	Columns    []Column[R]
-	Rules      []validation.Rule[R]
+	// Columns maps file headings to row fields. At least one is required, and headings must differ
+	// ignoring case.
+	Columns []Column[R]
+	// Rules check each completely parsed row. A row they reject is reported and skipped; any other
+	// rule error stops the import.
+	Rules []validation.Rule[R]
+	// HeadingRow is the 1-based row that holds the headings; rows above it are ignored.
 	HeadingRow int
-	TimeZone   temporal.ZoneName
-	Limits     Limits
+	// TimeZone, an IANA name or an offset such as +08:00, resolves date-time cells that carry no
+	// offset of their own.
+	TimeZone temporal.ZoneName
+	// Limits bounds the import. Only the entirely zero value selects the defaults, so change fields of
+	// DefaultLimits() instead of setting a few.
+	Limits Limits
 }
 
 // Definition is an immutable, validated import declaration.
@@ -268,6 +280,7 @@ type Handler[R any] func(context.Context, []Row[R]) error
 // or the input fails: run the handler inside a caller-owned transaction and
 // inspect Report.Failed to make an import all-or-nothing. Codec, rule and
 // handler callbacks run synchronously in file order; panic/Goexit are faults.
+// The report returned with an error counts what happened before it.
 func (d Definition[R]) Run(ctx context.Context, source Source, handle Handler[R]) (Report, error) {
 	if err := d.Validate(); err != nil {
 		return Report{}, err
@@ -281,25 +294,24 @@ func (d Definition[R]) Run(ctx context.Context, source Source, handle Handler[R]
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
+	// The run fills the report in place, so a panic or Goexit keeps what was
+	// counted before it. Isolated returns only after the run's goroutine exits.
 	var report Report
 	err := callback.Isolated("datatable import", func() error {
-		var err error
-		report, err = d.definition.run(ctx, source, handle)
-		return err
+		return d.definition.run(ctx, source, handle, &report)
 	})
 	return report, err
 }
 
-func (d *definition[R]) run(ctx context.Context, source Source, handle Handler[R]) (Report, error) {
-	var report Report
+func (d *definition[R]) run(ctx context.Context, source Source, handle Handler[R], report *Report) error {
 	reader, err := source.open(ctx, d.limits)
 	if err != nil {
-		return report, err
+		return err
 	}
 	defer reader.close()
 	mapping, err := d.headings(reader)
 	if err != nil {
-		return report, err
+		return err
 	}
 	chunk := make([]Row[R], 0, d.limits.ChunkSize)
 	flush := func() error {
@@ -315,24 +327,24 @@ func (d *definition[R]) run(ctx context.Context, source Source, handle Handler[R
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return report, err
+			return err
 		}
 		number, cells, err := reader.next()
 		if callback.ErrorIs(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return report, err
+			return err
 		}
 		if blank(cells) {
 			continue
 		}
 		if report.Rows++; report.Rows > d.limits.MaxRows {
-			return report, invalid("import exceeds its row limit")
+			return invalid("import exceeds its row limit")
 		}
 		row, issues, err := d.parse(ctx, mapping, cells)
 		if err != nil {
-			return report, err
+			return err
 		}
 		if len(issues) != 0 {
 			report.Failed++
@@ -344,11 +356,11 @@ func (d *definition[R]) run(ctx context.Context, source Source, handle Handler[R
 		chunk = append(chunk, Row[R]{Number: number, Value: row})
 		if len(chunk) == d.limits.ChunkSize {
 			if err := flush(); err != nil {
-				return report, err
+				return err
 			}
 		}
 	}
-	return report, flush()
+	return flush()
 }
 
 // headings reads up to the heading row and maps each declared column to its

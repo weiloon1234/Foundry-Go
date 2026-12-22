@@ -44,8 +44,8 @@ type Preferences struct {
 	Tags []string `json:"tags"`
 }
 
-// StorageModel pins the persisted owner identity, so renaming the profiles table
-// later keeps its metadata, translations and attachments.
+// Owners pins the persisted owner identity with StorageModel, so renaming the
+// profiles table later keeps its metadata, translations and attachments.
 // doc-example:begin model-extensions-owners
 var Owners = extensions.DefineORMOwner("profiles", ProfileIdentity, extensions.OwnerOptions{StorageModel: "profiles"})
 

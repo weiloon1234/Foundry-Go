@@ -1,8 +1,8 @@
 {
   "version": 1,
   "files": {
-    "browser_guard_settings_foundry.gen.go": "00d83c504ccde3bd8c0f7aa9f65231c07dfaecb632b65ca53a042c52cd027ca1",
-    "encryption_key_settings_foundry.gen.go": "c72070f0fdb60495ea17f14707f112b928dcf1b98d4d7848e18e4deedd63fc99",
-    "settings_foundry.gen.go": "d9545f50e33b464e264eddbd83157eeb87567111182fbc9a677052d118f8123f"
+    "browser_guard_settings_foundry.gen.go": "255f1b6de6164491363f8358fe8b8bf940c5c7e63470dea1c18970ab65ed21da",
+    "encryption_key_settings_foundry.gen.go": "c4ccee93f6b7295c70b3b067a3fbdab86beba72b90172c4ee3eb8544d098d13f",
+    "settings_foundry.gen.go": "5bb4b75a69ac19f2c8c07bf78580772deb4c3a35af21ed80b796538c48e0573e"
   }
 }

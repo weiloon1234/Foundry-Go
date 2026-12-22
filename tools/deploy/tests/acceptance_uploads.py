@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real B26 uploads, only inside the guarded disposable systemd container.
+"""Real upload acceptance, only inside the guarded disposable systemd container.
 
 Use the installed fixture and production renderers. Do not run on an SSH host.
 All injected files, mounts, markers and config copies belong to this phase.
@@ -89,7 +89,7 @@ def upload(entry, identifier, *, size=FILE_BYTES, chunked=False, hold="", kind="
     conn = connection(entry, direct)
     started = time.monotonic()
     try:
-        # Scoped requests must take identity from the path, not this legacy query.
+        # Scoped requests must take identity from the path, not this query parameter.
         query_id = identifier if path is None else "unused"
         conn.putrequest("POST", f"{path or '/acceptance/uploads/' + kind}?id={query_id}&hold={hold}")
         conn.putheader("Content-Type", "multipart/form-data; boundary=acceptance")

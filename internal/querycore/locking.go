@@ -18,14 +18,18 @@ const (
 )
 
 type LockSpec struct {
+	// Strength selects the FOR clause; zero is refused.
 	Strength LockStrength
+	// Behavior selects what happens on an already locked row; zero is LockWait.
 	Behavior LockBehavior
-	Targets  []string
-	// nil targets means all eligible sources; an explicitly empty Of is invalid.
+	// Targets are the source names (alias, else table) that an explicit clause locks, each one once.
+	Targets []string
+	// Explicit writes OF Targets, which must then be non-empty. When false the lock covers every source: CTE
+	// rows stay unlocked, and a nullable join side or a set-operation source is refused.
 	Explicit bool
 }
 
-// lockSources tracks null extension introduced by every join, including a
+// LockSources tracks null extension introduced by every join, including a
 // later RIGHT/FULL JOIN that makes an earlier preserved side nullable.
 func LockSources(s SelectNode) ([]TableSource, []bool) {
 	sources := []TableSource{s.Source}

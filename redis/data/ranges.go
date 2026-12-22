@@ -11,7 +11,9 @@ import (
 type Order uint8
 
 const (
+	// Ascending reads the lowest score first, breaking ties by member bytes. It is the zero Order.
 	Ascending Order = iota
+	// Descending reads in the exact reverse of Ascending: the highest score first.
 	Descending
 )
 
@@ -26,14 +28,19 @@ func (o Order) Validate() error {
 // Window selects at most Count members after skipping Offset, in Order.
 // Count must be positive and within the collection's Limits.Entries.
 type Window struct {
-	Offset, Count int
-	Order         Order
+	// Offset is how many members to skip in Order, from 0 to MaxEntries. With a score range it skips matching
+	// members.
+	Offset int
+	// Count is the most members returned. It must be from 1 to Limits.Entries; zero is refused.
+	Count int
+	// Order is the score direction of the read; the zero value is Ascending.
+	Order Order
 }
 
-// First returns the first count members in ascending score order.
+// First returns a window over the first count members in ascending score order.
 func First(count int) Window { return Window{Count: count} }
 
-// Last returns the first count members in descending score order.
+// Last returns a window over the first count members in descending score order.
 func Last(count int) Window { return Window{Count: count, Order: Descending} }
 
 func (w Window) validate(l Limits) error {
@@ -50,8 +57,16 @@ func (w Window) validate(l Limits) error {
 // math.Inf for an open end. Negative and positive infinity select every score.
 // NaN is invalid.
 type ScoreRange struct {
-	Min, Max               float64
-	ExcludeMin, ExcludeMax bool
+	// Min is the lowest score selected, in either Order. Zero means score 0, not an open end; use math.Inf(-1)
+	// for no lower bound.
+	Min float64
+	// Max is the highest score selected and must not be below Min. Zero means score 0, not an open end; use
+	// math.Inf(1) for no upper bound.
+	Max float64
+	// ExcludeMin leaves out members whose score equals Min.
+	ExcludeMin bool
+	// ExcludeMax leaves out members whose score equals Max.
+	ExcludeMax bool
 }
 
 // Between selects scores from min through max inclusive.
@@ -77,7 +92,9 @@ func ValidateScore(score float64) error {
 type End uint8
 
 const (
+	// Front is the head of a list, used by PushFront and PopFront. It is the zero End.
 	Front End = iota
+	// Back is the tail of a list, used by Push and PopBack.
 	Back
 )
 

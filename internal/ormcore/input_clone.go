@@ -7,7 +7,7 @@ import (
 )
 
 // InputClone selects direct binary-input ownership once, without reflective writes.
-// Other custom values retain ordinary Go copy semantics, as in generated drafts.
+// Other custom values retain ordinary Go copy semantics.
 // Example: clone := InputClone[Payload]().
 func InputClone[I any]() func(I) I {
 	typ := reflect.TypeFor[I]()

@@ -10,7 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// maxEndpointResponseHeaders bounds the headers one WithHeaders callback adds.
+// maxEndpointResponseHeaders bounds the headers one EndpointHeaders callback adds.
 const maxEndpointResponseHeaders = 16
 
 // ResponseHeaders derives response metadata from a handler's successful result.
@@ -57,7 +57,7 @@ func endpointValidateHeaders[P, Q, B, R any](e Endpoint[P, Q, B, R]) error {
 	return nil
 }
 
-// responseHeaders runs after the handler succeeded; see completedContext.
+// endpointResponseHeaders runs after the handler succeeded; see completedContext.
 func endpointResponseHeaders[P, Q, B, R any](e Endpoint[P, Q, B, R], ctx context.Context, result R) ([]ResponseHeader, error) {
 	if e.headers == nil {
 		return nil, nil
@@ -132,7 +132,7 @@ func applyResponseHeaders(header stdhttp.Header, headers []ResponseHeader) {
 }
 
 // RouteLocation returns a Location header for a named route's relative URL,
-// generated from its concrete path type, for use with WithHeaders.
+// generated from its concrete path type, for use with EndpointHeaders.
 func RouteLocation[P any](route Route[P], path P) (ResponseHeader, error) {
 	location, err := RouteURL(route, path)
 	if err != nil {

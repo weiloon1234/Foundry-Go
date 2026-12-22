@@ -73,8 +73,8 @@ func Provide[T, P any](slot Slot[P], derive func(context.Context, T) (P, error),
 	return rule
 }
 
-// Requires records that rule reads slot. Validate then rejects any tree in which
-// no enclosing Provide supplies it, so a missing provider fails registration
+// Requires records that rule reads slot. ValidateRule then rejects any tree in
+// which no enclosing Provide supplies it, so a missing provider fails registration
 // instead of every check. Adapters that accept a Slot apply this themselves.
 func Requires[T, P any](slot Slot[P], rule Rule[T]) Rule[T] {
 	if slot.key == nil {

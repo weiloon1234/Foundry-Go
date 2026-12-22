@@ -12,7 +12,7 @@ import (
 // The declaration must have an ORM owner. No match produces a false predicate;
 // the subsequent owner query retains its own fresh visibility and authorization.
 // This is a snapshot of matching keys, not a live subquery.
-// Example: predicate, err := attachments.Matching(ctx, manager, Avatar.ForLocale("en")); then Owners.Query().Where(predicate).
+// Example: predicate, err := attachments.Matching(ctx, manager, Localized.ForLocale("en")); then Profiles.Query().Where(predicate).
 func Matching[M any, K comparable](ctx context.Context, manager *Manager, collection Collection[M, K]) (orm.Predicate[M], error) {
 	if err := collection.Validate(); err != nil {
 		return orm.Predicate[M]{}, err

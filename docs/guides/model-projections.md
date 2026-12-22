@@ -180,7 +180,7 @@ For outer-row correlation, see [correlated subqueries](model-correlations.md).
 
 `rows.Having(q, conditions...)` accepts `expr.HavingPredicate[S]`; conditions and
 repeated calls combine with AND. `expr.Grouped(rowPredicate)` lifts an explicitly
-grouped row condition. Use `expr.HavingAnd`/`HavingOr` and predicate `Not` to compose.
+grouped row condition. Use `expr.HavingAnd`, `expr.HavingOr` and `expr.HavingNot` to compose.
 NULL comparisons remain unknown, including after ordinary SQL negation. HAVING
 can remove the single ungrouped aggregate result.
 

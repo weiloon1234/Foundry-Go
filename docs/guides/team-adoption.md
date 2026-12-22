@@ -98,8 +98,11 @@ are required. Select persistent session/token services for production authentica
 
 Keep generated output and `.foundry-gen.json` ownership manifests alongside their
 declarations. Regenerate after declaration or framework changes. A failed
-generation check lists each stale file and whether its content, comments, formatting or ownership manifest differ. Handwritten model comments remain author-owned. Add these checks
-to the boilerplate's own CI, together with its configured integration/client tests:
+generation check names the stale files (the first 50, then a count of the rest) and
+why: content, comments or formatting differs, the file is missing or obsolete, or
+the ownership manifest differs. Handwritten model comments remain author-owned.
+Add these checks to the boilerplate's own CI, together with its configured
+integration/client tests:
 
 ```sh
 go tool foundry generate --recursive --check --dir .
@@ -118,7 +121,7 @@ setup. [Agent tooling](agent-language-tooling.md) queries the actual consumer gr
 
 PostgreSQL is the supported database. Redis connections target explicit standalone
 servers; Cluster and Sentinel routing are not implemented. MySQL/SQLite, Dart client generation,
-durable WebSocket recovery (resumable subscriptions exist; there is no event log) and Pusher/Echo compatibility are not provided.
+durable WebSocket recovery (resumable subscriptions replay bounded history; there is no durable event log) and Pusher/Echo compatibility are not provided.
 Type checking protects declared Go contracts; validation, authorization and
 database constraints still enforce runtime input and business rules.
 The local-storage and file-cache adapters require macOS or Linux.

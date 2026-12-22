@@ -1,9 +1,12 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -113,6 +116,66 @@ func TestXLSXArchiveReadDiagnosticPreservesCauseWithoutFormatting(t *testing.T) 
 				t.Fatal("archive-read error invoked application formatting")
 			}
 		})
+	}
+}
+
+// partialImportReaderAt serves the first reads from source and then fails.
+type partialImportReaderAt struct {
+	source          io.ReaderAt
+	succeeds, calls int
+	cause           error
+}
+
+func (r *partialImportReaderAt) ReadAt(p []byte, offset int64) (int, error) {
+	if r.calls++; r.calls > r.succeeds {
+		return 0, r.cause
+	}
+	return r.source.ReadAt(p, offset)
+}
+
+// The archive directory, each part header and each part body are separate
+// reads; a failure at any of them is the application's, not a bad workbook.
+func TestXLSXReadFailuresAtEveryStageKeepTheirCause(t *testing.T) {
+	data := workbook(t, workbookParts(map[string]string{"Members": `<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Ada</t></is></c></row>`}, ""))
+	definition := Define(Spec[memberImport]{Columns: []Column[memberImport]{
+		Field("Name", foundryhttp.StringQuery[string](), func(row *memberImport, v string) { row.Name = v }),
+	}})
+	cause := errors.New("private storage failure")
+	run := func(succeeds int) (int, error) {
+		source := &partialImportReaderAt{source: bytes.NewReader(data), succeeds: succeeds, cause: cause}
+		_, err := definition.Run(t.Context(), XLSXSource(source, int64(len(data))), func(context.Context, []Row[memberImport]) error { return nil })
+		return source.calls, err
+	}
+	reads, err := run(math.MaxInt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for succeeds := range reads {
+		if _, err := run(succeeds); !errors.Is(err, fault.Invalid) || !errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
+			t.Fatal("XLSX read failure lost its cause or exposed it", succeeds, reads, err)
+		}
+	}
+}
+
+// cancelingImportReaderAt cancels the import as soon as the workbook is read.
+type cancelingImportReaderAt struct {
+	io.ReaderAt
+	cancel context.CancelFunc
+}
+
+func (r cancelingImportReaderAt) ReadAt(p []byte, offset int64) (int, error) {
+	r.cancel()
+	return r.ReaderAt.ReadAt(p, offset)
+}
+
+func TestXLSXCancellationDuringWorkbookMetadataKeepsItsCause(t *testing.T) {
+	data := workbook(t, workbookParts(map[string]string{"Members": ""}, ""))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	source := cancelingImportReaderAt{ReaderAt: bytes.NewReader(data), cancel: cancel}
+	_, err := Define(memberSpec()).Run(ctx, XLSXSource(source, int64(len(data))), func(context.Context, []Row[memberImport]) error { return nil })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation was reported as a bad workbook", err)
 	}
 }
 

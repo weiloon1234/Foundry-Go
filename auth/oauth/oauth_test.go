@@ -103,6 +103,13 @@ type fakeProvider struct {
 	emails     int               // status for /user/emails
 	jwksHold   *jwksHold         // next JWKS request is held, guarded by mu
 	jwksFail   atomic.Bool       // answer /jwks with a 500
+	tokenReply *tokenReply       // fixed /token answer, guarded by mu
+}
+
+// tokenReply is one fixed answer of the fake token endpoint.
+type tokenReply struct {
+	status int
+	body   string
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -142,6 +149,14 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
 	case "/token":
+		f.mu.Lock()
+		fixed := f.tokenReply
+		f.mu.Unlock()
+		if fixed != nil {
+			w.WriteHeader(fixed.status)
+			_, _ = w.Write([]byte(fixed.body))
+			return
+		}
 		if err := r.ParseForm(); err != nil || r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("client_id") != clientID || r.PostForm.Get("client_secret") != "client-secret" || r.PostForm.Get("redirect_uri") != "https://app.test/auth/callback" {
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":"invalid_request"}`))
@@ -373,6 +388,48 @@ func TestOpenIDConnectRejectsInvalidCallbacksAndTokens(t *testing.T) {
 	callback, _ := oauth.ParseCallback(good)
 	if _, err := client.Complete(t.Context(), started.Pending, callback); !errors.Is(err, auth.Unauthenticated) {
 		t.Fatal("expired pending request accepted", err)
+	}
+}
+
+// A token reply that refuses the application's credentials or configuration is
+// an operational failure; a refused authorization code is a rejected callback.
+func TestTokenEndpointRefusalSeparatesClientFromCode(t *testing.T) {
+	f := newFakeProvider(t)
+	client, err := oauth.NewClient(googleLike(f), outbound(t, f.server), testkit.NewClock(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		reply    tokenReply
+		rejected bool // the callback is rejected with auth.Unauthenticated
+	}{
+		{"wrong client secret", tokenReply{401, `{"error":"invalid_client"}`}, false},
+		{"unauthorized without a code", tokenReply{401, `{}`}, false},
+		{"GitHub wrong client secret", tokenReply{200, `{"error":"incorrect_client_credentials"}`}, false},
+		{"unregistered redirect", tokenReply{200, `{"error":"redirect_uri_mismatch"}`}, false},
+		{"client not allowed", tokenReply{400, `{"error":"unauthorized_client"}`}, false},
+		{"grant type not allowed", tokenReply{400, `{"error":"unsupported_grant_type"}`}, false},
+		{"used or expired code", tokenReply{400, `{"error":"invalid_grant"}`}, true},
+		{"used or expired code with 401", tokenReply{401, `{"error":"invalid_grant"}`}, true},
+		{"GitHub used or expired code", tokenReply{200, `{"error":"bad_verification_code"}`}, true},
+		{"unlisted code", tokenReply{400, `{"error":"invalid_request"}`}, true},
+	} {
+		f.mu.Lock()
+		f.tokenReply = &tc.reply
+		f.mu.Unlock()
+		started, err := client.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		callback, err := oauth.ParseCallback(f.authorize(t, started.URL, "good"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.Complete(t.Context(), started.Pending, callback)
+		if err == nil || errors.Is(err, auth.Unauthenticated) != tc.rejected {
+			t.Fatal("token refusal misclassified:", tc.name, err)
+		}
 	}
 }
 

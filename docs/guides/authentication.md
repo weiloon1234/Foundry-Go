@@ -87,7 +87,8 @@ var ViewAccount = auth.DefinePermission("accounts.view", func(_ context.Context,
 })
 ```
 
-`AccountGuards` registers the user guards from a provider and a token strategy:
+`AccountGuards` registers the user guards from a provider, a token strategy and a
+session strategy:
 
 <!-- compiled-source: tests/fixtures/consumer/authenticating/accounts.go#register-guards -->
 ```go
@@ -101,9 +102,10 @@ func AccountGuards(provider auth.Provider[models.User, model.ID[models.User]], t
 
 ## Strategies and credentials
 
-`DefineStrategy[M, K](source, verify)` receives a `secret.String` from its named
-source and returns `value.Optional[auth.Proof[M, K]]`. It runs only when that
-source is present. The trusted adapter must verify credentials, expiration,
+`DefineStrategy[M, K](source, verify)` declares a strategy. Its `verify` receives
+the `secret.String` of the named source and returns
+`value.Optional[auth.Proof[M, K]]` and an error. It runs only when that source is
+present. The trusted adapter must verify credentials, expiration,
 revocation and any cryptographic checks before calling
 `auth.NewProof(reference, auth.Authenticated)`.
 
@@ -227,8 +229,9 @@ Neither method caches decisions or restores authority from token claims.
 A policy can explain a denial by returning `(false, auth.NewDenial(code,
 message))` with a stable application code and a message safe for the caller.
 `Inspect` returns an `auth.Decision` whose `Denial()` exposes it; `Authorize`
-returns the `*auth.Denial`, which still matches `errors.Is(err, auth.Forbidden)`
-and maps to HTTP 403. To publish the code, wrap it in a declared endpoint error.
+returns an error that wraps the `*auth.Denial` (read it with `errors.As`, not a
+type assertion), still matches `errors.Is(err, auth.Forbidden)` and maps to HTTP
+403. To publish the code, wrap it in a declared endpoint error.
 
 ## Authorization hooks
 
@@ -500,9 +503,10 @@ func EditorialProfile(endpoint ProfileDeclaration, binding foundryhttp.GuardBind
 
 This admits either a write-scoped credential whose actor can write or an
 approve-scoped credential whose actor can approve. A write scope combined with
-only approve permission fails. Scope checks precede permission callbacks, and
-all route requirements precede actor middleware, input decoding and resource
-lookup. Resource and tenant policies still run after route admission.
+only approve permission fails. Within a branch, scope checks precede permission
+callbacks, and all route requirements precede actor middleware, input decoding
+and resource lookup. Resource and tenant policies still run after route
+admission.
 
 Branches run in declaration order. A scope mismatch or normal permission denial
 tries the next branch. Any observed authority error stops admission immediately.
@@ -870,25 +874,33 @@ commit for persisted changes):
 | --- | --- |
 | `EventLogin` | `sessions`/`tokens` `.WithObserver`: full issuance and MFA completion |
 | `EventLogout` | `Logout`, `LogoutRefresh`, `RevokeCurrent` |
-| `EventOtherDevicesLoggedOut` | `RevokeOthers` (`EventOtherDevicesLoggedOut.Count` holds the revoked total) |
+| `EventOtherDevicesLoggedOut` | `RevokeOthers` (`Event.Count` holds the revoked total) |
 | `EventFailed` | `PasswordLogin.WithObserver`; `Subject` only when an account matched |
 | `EventLockout` | `PasswordLogin.WithObserver` when a failure starts a lock |
 | `EventPasswordReset` | `passwordreset.Reset.WithObserver` |
 | `EventVerified` | `emailverification.Verification.WithObserver` |
 | `EventImpersonationStarted`, `EventImpersonationStopped` | `session.Impersonation.WithObserver`; `Impersonator` holds the original actor |
 
-Events carry the guard/provider names, the affected stored identity when known,
+Events carry the provider name; the guard name when a session binding, token
+binding or impersonation reports them (`EventFailed`, `EventLockout`,
+`EventPasswordReset` and `EventVerified` leave `Guard` empty); the affected
+stored identity when known (for `Logout` it is the owner of the revoked
+credential, who need not be the caller, and it and `Impersonator` are omitted
+when the store does not read that credential as live, such as an expired one);
 the original actor in `Impersonator` for impersonation events and for events a
-session binding emits from an impersonation session (such as `EventLogout`), and
-the trusted request metadata; never a password, secret, hash, submitted login
-key or model snapshot. Observers run in process and cannot veto or undo the
-change; panics are contained. Beside an error, `Logout`, `LogoutRefresh`,
-`RevokeCurrent` and `RevokeOthers` return their removal report only when the
-error confirms the commit, and report the event under the same conditions as
-without an error (when an observer is configured; `RevokeOthers` beside an error
-also requires a count above zero). They are not durable delivery: publish an
-application event through the [transactional outbox](outbox.md) from the owning
-domain transaction when processing must survive a crash.
+session binding emits from an impersonation session (such as `EventLogout`); and
+the trusted request metadata.
+They never carry a password, secret, hash, submitted login key or model
+snapshot. Observers run in process and cannot veto or undo the change; panics are
+contained. Beside an error, `Logout`, `LogoutRefresh`, `RevokeCurrent` and
+`RevokeOthers` return their removal report only when the error confirms the
+commit, and report the event under the same conditions as without an error (when
+an observer is configured; `RevokeOthers` beside an error also requires a count
+above zero). `Reset.Complete` and `Verification.Complete` likewise report their
+event, and return the model, beside an error that confirms the commit. Events
+are not durable delivery: publish an application event through
+the [transactional outbox](outbox.md) from the owning domain transaction when
+processing must survive a crash.
 
 ## Social login
 

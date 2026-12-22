@@ -38,11 +38,11 @@ type walkKey struct {
 // walkRoots walks the exported API of the importable packages of one build
 // configuration. Roots: every exported function (parameters are supplied by the
 // application, results by the framework), every exported method of a type that
-// is not an interface (the same), and the type of every exported variable
-// (supplied by the application). An exported named function type or interface
-// that no root reaches is walked as application-supplied, because the
-// application writes the handlers and implementations of the public callback
-// and interface types.
+// is neither an interface nor a function type (the same), and the type of every
+// exported variable (supplied by the application). An exported named function
+// type or interface that no root reaches is walked as application-supplied,
+// because the application writes the handlers and implementations of the public
+// callback and interface types.
 func (a *analysis) walkRoots(importable []retirement.SurfacePackage) {
 	var callbacks []*types.Named
 	candidate := make(map[string]bool)

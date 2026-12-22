@@ -96,8 +96,10 @@ This is the ordinary path. A dispatch through `On` ignores the queue in the
 job's policy (`reports` above): an empty per-call queue uses the connection
 default, and an explicit `Options.Queue` wins. The advanced
 `ReportJob.Dispatch(ctx, dispatcher, ...)` retains the definition's queue. The
-application warns when built if a registered job's policy queue is not consumed
-by its connection's worker; see [queue routing](jobs.md#recipe-declare-job).
+application warns when built, in a process that enables a worker, if a job
+registered on that worker's connection has a policy queue the worker does not
+consume, or if queued event listeners use an unconsumed queue of that connection;
+see [queue routing](jobs.md#recipe-declare-job).
 Capture retains a stable job ID for intentional retry. `application.Job` accepts a
 constructor returning `jobs.Handler[ReportPayload]`; `.On(name)` chooses which
 connection receives that declaration. `Worker.Connection` selects the one worker;
@@ -141,14 +143,16 @@ permissions. See the [persistent consumer proof](../../tests/fixtures/consumer/b
 
 `Features` returns typed declarations for model-extension owners, settings keys,
 metadata, translations, attachments, notification bindings, reports, localization
-messages, custom outbox routes and readiness probes. Enable the corresponding
-feature and select its database/schema in settings. The framework reuses existing
+messages, custom outbox routes, readiness probes and maintenance pruning tasks.
+Enable the corresponding feature and select its database/schema in settings. The framework reuses existing
 registries, managers and lifecycle modules. Domain callbacks perform pure
 construction; do not call operations or resolve a manager being constructed from
 that callback's own declarations.
 
 `app.Migrations()` returns runnable definition snapshots grouped by physical
-database/schema. Passing them to `migrate.New` retains disabled-feature history. Merge them with domain definitions in an explicit migration task.
+database/schema. Passing them to `migrate.New` retains disabled-feature history.
+`Builder.Migrations(targets...)` joins domain definitions into `app.Migrations()`
+and `app.RunDatabaseCommand`.
 Normal Build/Start never applies migrations. An enabled outbox publisher expects
 its migrations to exist before startup. Job outboxes select only durable queue
 backends and reuse the connection's dispatcher. `services.JobOutbox(name)` returns
@@ -161,7 +165,8 @@ Resolve `scope, err := services.AuditScope()` inside the domain constructor and
 retain that concrete handle. Use `scope.Within(ctx, tx, callback)` for the configured audit schema and
 pool. Its child transaction shares the business commit. `services.Audit()` exposes
 the advanced recorder for callers already managing transaction/executor scope.
-Retention and maintenance operations remain explicit.
+Audit history is removed only by `audit prune --apply`, explicit retention calls
+or a configured `features.maintenance` schedule.
 
 Health can include configured database/Redis probes plus domain probes.
 Observability and maintenance state belong to each application. No administration
@@ -187,18 +192,22 @@ details and defaults.
 | `features.extension_cleanup.jobs` | The `foundry.extensions.cleanup` job and an outbox producer on every database connection, so slot cleanup after deletions through other connections is crash-safe | [Durable cleanup](model-extension-slots.md#durable-cleanup-through-the-outbox) |
 | `encryption.key_id`, `key`, `previous`; `features.auth.mfa.*` | `services.Encryption()`, `CookieEncrypter()`, `MFA()` and `application.MFACommand(firstBinding, otherBindings...)` | [Encryption](encryption.md#application-key-ring), [MFA](mfa.md) |
 | `features.health.configured_connections`, `configured_storage`, `configured_mail` | Database/Redis/realtime, disk and mailer readiness probes | [Readiness](readiness-and-maintenance.md) |
-| `features.observability.trace_sample_ratio`, `trace_batch_size`, `error_log.*` | Ratio sampling, batch export (`observability.Config.TraceBatchExporters`) and the structured error reporter; pool, queue, realtime and log metrics | [Observability](observability.md) |
+| `features.observability.trace_sample_ratio`, `error_log.*` | Ratio sampling and the structured error reporter; pool, queue, realtime and log metrics. Settings declare no trace exporter, so `trace_queue`, `trace_concurrency`, `trace_batch_size` and `trace_timeout` have no effect beyond their range checks: export needs your own recorder, passed with `application.WithObservability`, which these settings do not configure | [Observability](observability.md#otlp-export) |
 | `log.channels.<name>.sink.async`, `syslog`, `custom` driver | Asynchronous and syslog sinks; `logging.WithHandler` binds custom handlers in direct channel assembly | [Logging](logging.md) |
 | `realtime.shared`, `realtime.publisher` | Upgrades on the HTTP listener; managed publisher for processes without a hub | [Realtime assembly](application-bootstrap.md#realtime-assembly) |
 
 `application.AboutCommand(name, settings)` prints the framework and Go versions,
-platform, namespace, kernels and configured drivers without hosts or credentials,
-and `application.AuditCommand()` declares `audit prune`.
+platform, namespace, kernels and configured drivers without service hosts or
+credentials (the HTTP row shows the listen address), and
+`application.AuditCommand()` declares `audit prune`.
 
 ## Logging and ownership
 
-`Log.Default` selects `Log.Channels`. A leaf wraps the existing stderr/stdout/file
-JSON sink; a `logging.Stack` channel references other named channels. Cycles,
+`Log.Default` selects `Log.Channels`. A leaf wraps a stderr, stdout, file or
+syslog sink (JSON or text format); a `logging.Stack` channel references other
+named channels. Application assembly binds no
+[custom handler](logging.md#custom-handlers), so a `logging.Custom` channel fails
+Build unless it is the default and `WithLogger` replaces it. Cycles,
 missing children and duplicate direct children fail Build. Overlapping branches
 write each leaf once, preserving leaf levels, groups and redaction. Build performs
 no file I/O; startup appends and shutdown closes owned leaves after borrowers drain.

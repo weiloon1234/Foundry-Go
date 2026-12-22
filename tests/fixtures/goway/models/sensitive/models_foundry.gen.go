@@ -14,6 +14,7 @@ import (
 
 // VaultTable binds the declared fields of Vault.
 type VaultTable struct {
+	// Table provides Vault queries and writes. Example: Vaults.Query().Limit(10).
 	// See [Vault.ID].
 	orm.Table[Vault, model.ID[Vault]]
 	// See [Vault.Token].
@@ -54,6 +55,7 @@ var _ = foundryVaultFields(Vault{}) // Struct changed: run foundry generate.
 
 // AccountTable binds the declared fields of Account.
 type AccountTable struct {
+	// Table provides Account queries and writes. Example: Accounts.Query().Limit(10).
 	// See [Account.ID].
 	orm.Table[Account, model.ID[Account]]
 	// See [Account.Digest].

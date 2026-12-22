@@ -35,9 +35,10 @@ func (a *App) Observability() *observability.Recorder { return a.settings.observ
 // Observability returns the runtime's observability recorder.
 func (r *Runtime) Observability() *observability.Recorder { return r.core.observability }
 
-// Foundation IDs predate semantic metric names and may contain Unicode or
-// exceed their limit when qualified. Preserve every declared resource without
-// widening labels or silently dropping its lifecycle observation.
+// Foundation IDs are not limited to semantic metric names: they may contain
+// Unicode or exceed the metric limit when qualified. Preserve every declared
+// resource without widening labels or silently dropping its lifecycle
+// observation.
 func observationName(declared string) observability.Name {
 	if identifier.Semantic(declared) {
 		return observability.Name(declared)

@@ -135,11 +135,17 @@ func RequestHeaderParameters[Q any](d Query[Q]) ([]QueryParameterInfo, error) {
 // FieldBytes bounds the sum of raw value bytes for one declared name.
 // Example: limits := DefaultEndpointLimits().Headers
 type RequestHeaderLimits struct {
+	// FieldBytes is the most value bytes of one declared header, at most MaxHeaderValueBytes and
+	// Bytes. A longer value is 400.
 	FieldBytes int
-	Bytes      int
-	Fields     int
-	Values     int
-	Issues     int
+	// Bytes is the most name and value bytes over all supplied lines of the declared headers.
+	Bytes int
+	// Fields is the most headers one endpoint may declare, at most Values; more fails registration.
+	Fields int
+	// Values is the most lines of declared headers one request may send.
+	Values int
+	// Issues is the most field diagnostics one failure returns.
+	Issues int
 }
 
 // Validate requires positive, consistent bounds within the header-value ceiling.

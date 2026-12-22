@@ -30,8 +30,9 @@ import (
 // use pooled PartBytes buffers. PartConcurrency 1 uploads multipart parts
 // serially with one buffer; N > 1 keeps up to N parts in flight while one more
 // buffer fills. MaxUploads bounds active uploads across disks and queues
-// briefly before reporting overload. Only replayable UploadPart calls retry;
-// Create, PutObject and Complete never retry ambiguous mutations.
+// briefly before reporting overload. UploadPart, abort cleanup and the optional
+// verification HEAD may retry; Create, PutObject and Complete never retry
+// ambiguous mutations.
 func (b *Backend) Put(ctx context.Context, key storage.ObjectKey, source io.Reader, options storage.PutOptions) (storage.ObjectInfo, error) {
 	if err := b.ready(ctx, storage.PutOperation); err != nil {
 		return storage.ObjectInfo{}, err

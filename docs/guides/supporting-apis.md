@@ -93,11 +93,13 @@ empty-input contracts; the framework adds no mutable collection wrapper.
 
 The `str` package provides rune-safe helpers; none modifies its input.
 
-- `Slug(text)` lowercases, folds Latin diacritics to ASCII (`"Crème Brûlée"` →
-  `"creme-brulee"`), keeps letters and digits from other scripts, turns
-  whitespace/`-`/`_` runs into one `-` and removes other punctuation
-  (`"Don't stop!"` → `"dont-stop"`). The result can be empty; validate it where a
-  slug is required.
+- `Slug(text)` lowercases, removes Latin and Greek diacritics and folds letters
+  such as `ß` and `ø` to ASCII (`"Crème Brûlée"` → `"creme-brulee"`), keeps
+  letters and digits from other scripts, turns whitespace/`-`/`_` runs into one
+  `-` and removes other punctuation (`"Don't stop!"` → `"dont-stop"`). Letters
+  from scripts other than Latin and Greek keep their vowel signs and voicing
+  marks, in composed form (NFC); optional accents and vowel points are removed.
+  The result can be empty; validate it where a slug is required.
 - `Limit(text, limit, suffix)` keeps at most `limit` runes, trims trailing
   whitespace and appends `suffix` only when text was shortened.
   `Truncate(text, width, suffix)` keeps the whole result, suffix included, within
@@ -183,7 +185,7 @@ currency as separate `decimal.Decimal` and text columns; `Money` has no SQL code
 
 ## Locale number formatting
 
-`numberformat.New(locale)` derives one locale's digits, decimal and grouping
+`numberformat.New(locale)` (package `i18n/numberformat`) derives one locale's digits, decimal and grouping
 separators, grouping sizes (including Indian `12,34,567` grouping), minus sign and
 percent pattern from the CLDR data in `golang.org/x/text`, using exact integer
 probes. Retain the immutable `*Formatter`; it is safe for concurrent use. Values
@@ -201,9 +203,10 @@ are formatted from exact decimal text and never pass through float64.
 
 Symbol placement follows CLDR standard patterns for a documented table: symbol
 after the number for ar, be, bg, ca, cs, da, de, el, es, et, fi, fr, he, hr, hu,
-is, it, kk, lt, lv, nb, nn, no, pl, pt-PT, ro, ru, sk, sl, sr, sv, uk and vi; symbol
-and space before it for nl, pt, de-AT, de-CH, de-LI and it-CH; and symbol directly
-before it elsewhere. A symbol that ends in a letter, such as `CHF`, is separated by
+is, it, kk, lt, lv, nb, nn, no, pl, pt-PT, pt-AO, pt-MZ, ro, ru, sk, sl, sr, sv,
+uk and vi; symbol and space before it for nl, other pt, de-AT, de-CH, de-LI and
+it-CH; and symbol directly before it elsewhere, including es-419, es-MX and
+es-US. The regional entries override their language. A symbol that ends in a letter, such as `CHF`, is separated by
 a no-break space. `WithCurrencyPlacement` returns a copy with an explicit
 placement. The data is the CLDR version bundled with `golang.org/x/text`; for
 example it groups four-digit numbers in every locale.

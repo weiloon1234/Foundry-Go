@@ -13,11 +13,25 @@ import (
 
 // ConnectionSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type ConnectionSettingsConfigKeySet struct {
+	//
+	// Primary is the endpoint of writes and transactions, and of reads when no read endpoint applies.
+	//
 	Primary ConnectionSettingsPrimaryConfigKeySet
 	// ReadEnabled selects read_enabled. Set accepts bool.
+	//
+	// ReadEnabled adds the Read endpoint as a read pool.
+	//
 	ReadEnabled config.Key[ConnectionSettings, bool]
-	Read        ConnectionSettingsReadConfigKeySet
+	//
+	// Read is the read endpoint, used only with ReadEnabled. It is configured in full and takes nothing from
+	// Primary; an unreachable one fails startup.
+	//
+	Read ConnectionSettingsReadConfigKeySet
 	// MaxConnections selects max_connections. Set accepts int.
+	//
+	// MaxConnections caps the sum of the Primary and Read Pool.MaxOpen values (default 32). The whole value counts
+	// against DatabaseSettings.MaxConnections, also without a read endpoint.
+	//
 	MaxConnections config.Key[ConnectionSettings, int]
 	// SlowQueryThreshold selects slow_query_threshold. Set accepts time.Duration.
 	//
@@ -36,102 +50,254 @@ type ConnectionSettingsConfigKeySet struct {
 // ConnectionSettingsPrimaryConfigKeySet exposes compiler-checked configuration overrides.
 type ConnectionSettingsPrimaryConfigKeySet struct {
 	// Host selects primary.host. Set accepts string.
+	//
+	// Host is the TCP host name or IP address of the server, required; Unix sockets and host lists are refused.
+	//
 	Host config.Key[ConnectionSettings, string]
 	// Port selects primary.port. Set accepts uint16.
+	//
+	// Port is the server TCP port; zero is refused and the default is 5432.
+	//
 	Port config.Key[ConnectionSettings, uint16]
 	// Database selects primary.database. Set accepts string.
+	//
+	// Database is the name of the database to connect to, required.
+	//
 	Database config.Key[ConnectionSettings, string]
 	// User selects primary.user. Set accepts string.
+	//
+	// User is the PostgreSQL role to log in as, required; PGUSER is not read.
+	//
 	User config.Key[ConnectionSettings, string]
 	// Schema selects primary.schema. Set accepts string.
+	//
+	// Schema selects one existing application schema without a public fallback; system schemas are refused. Empty
+	// keeps the server default.
+	//
 	Schema config.Key[ConnectionSettings, string]
 	// Password selects primary.password. Set accepts secret.String.
+	//
+	// Password authenticates User; empty is accepted. PGPASSWORD and password files are not read.
+	//
 	Password config.Key[ConnectionSettings, secret.String]
 	// TLS selects primary.tls. Set accepts postgres.TLSMode.
+	//
+	// TLS is verify-full (the default), require (no certificate check) or disable; an empty value is refused.
+	//
 	TLS config.Key[ConnectionSettings, postgres.TLSMode]
 	// ApplicationName selects primary.application_name. Set accepts string.
+	//
+	// ApplicationName is sent as application_name, which pg_stat_activity shows (default foundry-go).
+	//
 	ApplicationName config.Key[ConnectionSettings, string]
-	Pool            ConnectionSettingsPrimaryPoolConfigKeySet
+	//
+	// Pool sets the connection limits and the connect, acquire, commit and startup deadlines of this endpoint; a
+	// zero value is refused.
+	//
+	Pool ConnectionSettingsPrimaryPoolConfigKeySet
 	// StatementCacheCapacity selects primary.statement_cache_capacity. Set accepts int.
+	//
+	// StatementCacheCapacity is the number of prepared statements cached per connection, from 0 (no cache) to
+	// 65536 (default 512).
+	//
 	StatementCacheCapacity config.Key[ConnectionSettings, int]
 	// MaxProtocolMessageBytes selects primary.max_protocol_message_bytes. Set accepts int.
+	//
+	// MaxProtocolMessageBytes caps one message from the server, from 1024 bytes to 1 GiB (default 64 MiB); a
+	// larger one fails the query.
+	//
 	MaxProtocolMessageBytes config.Key[ConnectionSettings, int]
 	// StatementTimeout selects primary.statement_timeout. Set accepts time.Duration.
+	//
+	// StatementTimeout is the server statement_timeout in whole milliseconds; zero keeps the server default.
+	//
 	StatementTimeout config.Key[ConnectionSettings, time.Duration]
 	// LockTimeout selects primary.lock_timeout. Set accepts time.Duration.
+	//
+	// LockTimeout is the server lock_timeout in whole milliseconds; zero keeps the server default.
+	//
 	LockTimeout config.Key[ConnectionSettings, time.Duration]
 	// IdleInTransactionSessionTimeout selects primary.idle_in_transaction_session_timeout. Set accepts time.Duration.
+	//
+	// IdleInTransactionSessionTimeout makes the server end a session left idle in a transaction for this long, in
+	// whole milliseconds; zero keeps the server default.
+	//
 	IdleInTransactionSessionTimeout config.Key[ConnectionSettings, time.Duration]
 }
 
 // ConnectionSettingsPrimaryPoolConfigKeySet exposes compiler-checked configuration overrides.
 type ConnectionSettingsPrimaryPoolConfigKeySet struct {
 	// MaxOpen selects primary.pool.max_open. Set accepts int.
+	//
+	// MaxOpen is the most connections the pool opens, not counting its one readiness probe; it must be positive
+	// and fit any combined connection limit.
+	//
 	MaxOpen config.Key[ConnectionSettings, int]
 	// MaxIdle selects primary.pool.max_idle. Set accepts int.
+	//
+	// MaxIdle is how many idle connections are kept, from zero (none) to MaxOpen.
+	//
 	MaxIdle config.Key[ConnectionSettings, int]
 	// MaxLifetime selects primary.pool.max_lifetime. Set accepts time.Duration.
+	//
+	// MaxLifetime closes a connection that reaches this age; zero never does, and a negative value is refused.
+	//
 	MaxLifetime config.Key[ConnectionSettings, time.Duration]
 	// MaxIdleTime selects primary.pool.max_idle_time. Set accepts time.Duration.
+	//
+	// MaxIdleTime closes a connection left idle this long; zero never does, and a negative value is refused.
+	//
 	MaxIdleTime config.Key[ConnectionSettings, time.Duration]
 	// ConnectTimeout selects primary.pool.connect_timeout. Set accepts time.Duration.
+	//
+	// ConnectTimeout bounds each connectivity attempt of Start, and with the PostgreSQL adapter also each dial;
+	// it must be positive.
+	//
 	ConnectTimeout config.Key[ConnectionSettings, time.Duration]
 	// AcquireTimeout selects primary.pool.acquire_timeout. Set accepts time.Duration.
+	//
+	// AcquireTimeout bounds the wait for a pool connection, including opening one; it must be positive. Expiry
+	// fails with DeadlineExceeded and fault.Overloaded before the operation starts.
+	//
 	AcquireTimeout config.Key[ConnectionSettings, time.Duration]
 	// CommitTimeout selects primary.pool.commit_timeout. Set accepts time.Duration.
+	//
+	// CommitTimeout bounds COMMIT and ROLLBACK after a transaction callback returns; it must be positive and
+	// DefaultPoolConfig sets 30 seconds. A COMMIT cut off by it has an Unknown outcome.
+	//
 	CommitTimeout config.Key[ConnectionSettings, time.Duration]
 	// StartupTimeout selects primary.pool.startup_timeout. Set accepts time.Duration.
+	//
+	// StartupTimeout is the retry budget of Start for each endpoint; zero means a single attempt, a negative
+	// value is refused, and DefaultPoolConfig sets 15 seconds.
+	//
 	StartupTimeout config.Key[ConnectionSettings, time.Duration]
 }
 
 // ConnectionSettingsReadConfigKeySet exposes compiler-checked configuration overrides.
 type ConnectionSettingsReadConfigKeySet struct {
 	// Host selects read.host. Set accepts string.
+	//
+	// Host is the TCP host name or IP address of the server, required; Unix sockets and host lists are refused.
+	//
 	Host config.Key[ConnectionSettings, string]
 	// Port selects read.port. Set accepts uint16.
+	//
+	// Port is the server TCP port; zero is refused and the default is 5432.
+	//
 	Port config.Key[ConnectionSettings, uint16]
 	// Database selects read.database. Set accepts string.
+	//
+	// Database is the name of the database to connect to, required.
+	//
 	Database config.Key[ConnectionSettings, string]
 	// User selects read.user. Set accepts string.
+	//
+	// User is the PostgreSQL role to log in as, required; PGUSER is not read.
+	//
 	User config.Key[ConnectionSettings, string]
 	// Schema selects read.schema. Set accepts string.
+	//
+	// Schema selects one existing application schema without a public fallback; system schemas are refused. Empty
+	// keeps the server default.
+	//
 	Schema config.Key[ConnectionSettings, string]
 	// Password selects read.password. Set accepts secret.String.
+	//
+	// Password authenticates User; empty is accepted. PGPASSWORD and password files are not read.
+	//
 	Password config.Key[ConnectionSettings, secret.String]
 	// TLS selects read.tls. Set accepts postgres.TLSMode.
+	//
+	// TLS is verify-full (the default), require (no certificate check) or disable; an empty value is refused.
+	//
 	TLS config.Key[ConnectionSettings, postgres.TLSMode]
 	// ApplicationName selects read.application_name. Set accepts string.
+	//
+	// ApplicationName is sent as application_name, which pg_stat_activity shows (default foundry-go).
+	//
 	ApplicationName config.Key[ConnectionSettings, string]
-	Pool            ConnectionSettingsReadPoolConfigKeySet
+	//
+	// Pool sets the connection limits and the connect, acquire, commit and startup deadlines of this endpoint; a
+	// zero value is refused.
+	//
+	Pool ConnectionSettingsReadPoolConfigKeySet
 	// StatementCacheCapacity selects read.statement_cache_capacity. Set accepts int.
+	//
+	// StatementCacheCapacity is the number of prepared statements cached per connection, from 0 (no cache) to
+	// 65536 (default 512).
+	//
 	StatementCacheCapacity config.Key[ConnectionSettings, int]
 	// MaxProtocolMessageBytes selects read.max_protocol_message_bytes. Set accepts int.
+	//
+	// MaxProtocolMessageBytes caps one message from the server, from 1024 bytes to 1 GiB (default 64 MiB); a
+	// larger one fails the query.
+	//
 	MaxProtocolMessageBytes config.Key[ConnectionSettings, int]
 	// StatementTimeout selects read.statement_timeout. Set accepts time.Duration.
+	//
+	// StatementTimeout is the server statement_timeout in whole milliseconds; zero keeps the server default.
+	//
 	StatementTimeout config.Key[ConnectionSettings, time.Duration]
 	// LockTimeout selects read.lock_timeout. Set accepts time.Duration.
+	//
+	// LockTimeout is the server lock_timeout in whole milliseconds; zero keeps the server default.
+	//
 	LockTimeout config.Key[ConnectionSettings, time.Duration]
 	// IdleInTransactionSessionTimeout selects read.idle_in_transaction_session_timeout. Set accepts time.Duration.
+	//
+	// IdleInTransactionSessionTimeout makes the server end a session left idle in a transaction for this long, in
+	// whole milliseconds; zero keeps the server default.
+	//
 	IdleInTransactionSessionTimeout config.Key[ConnectionSettings, time.Duration]
 }
 
 // ConnectionSettingsReadPoolConfigKeySet exposes compiler-checked configuration overrides.
 type ConnectionSettingsReadPoolConfigKeySet struct {
 	// MaxOpen selects read.pool.max_open. Set accepts int.
+	//
+	// MaxOpen is the most connections the pool opens, not counting its one readiness probe; it must be positive
+	// and fit any combined connection limit.
+	//
 	MaxOpen config.Key[ConnectionSettings, int]
 	// MaxIdle selects read.pool.max_idle. Set accepts int.
+	//
+	// MaxIdle is how many idle connections are kept, from zero (none) to MaxOpen.
+	//
 	MaxIdle config.Key[ConnectionSettings, int]
 	// MaxLifetime selects read.pool.max_lifetime. Set accepts time.Duration.
+	//
+	// MaxLifetime closes a connection that reaches this age; zero never does, and a negative value is refused.
+	//
 	MaxLifetime config.Key[ConnectionSettings, time.Duration]
 	// MaxIdleTime selects read.pool.max_idle_time. Set accepts time.Duration.
+	//
+	// MaxIdleTime closes a connection left idle this long; zero never does, and a negative value is refused.
+	//
 	MaxIdleTime config.Key[ConnectionSettings, time.Duration]
 	// ConnectTimeout selects read.pool.connect_timeout. Set accepts time.Duration.
+	//
+	// ConnectTimeout bounds each connectivity attempt of Start, and with the PostgreSQL adapter also each dial;
+	// it must be positive.
+	//
 	ConnectTimeout config.Key[ConnectionSettings, time.Duration]
 	// AcquireTimeout selects read.pool.acquire_timeout. Set accepts time.Duration.
+	//
+	// AcquireTimeout bounds the wait for a pool connection, including opening one; it must be positive. Expiry
+	// fails with DeadlineExceeded and fault.Overloaded before the operation starts.
+	//
 	AcquireTimeout config.Key[ConnectionSettings, time.Duration]
 	// CommitTimeout selects read.pool.commit_timeout. Set accepts time.Duration.
+	//
+	// CommitTimeout bounds COMMIT and ROLLBACK after a transaction callback returns; it must be positive and
+	// DefaultPoolConfig sets 30 seconds. A COMMIT cut off by it has an Unknown outcome.
+	//
 	CommitTimeout config.Key[ConnectionSettings, time.Duration]
 	// StartupTimeout selects read.pool.startup_timeout. Set accepts time.Duration.
+	//
+	// StartupTimeout is the retry budget of Start for each endpoint; zero means a single attempt, a negative
+	// value is refused, and DefaultPoolConfig sets 15 seconds.
+	//
 	StartupTimeout config.Key[ConnectionSettings, time.Duration]
 }
 

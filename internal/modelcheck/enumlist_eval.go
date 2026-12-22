@@ -52,7 +52,7 @@ func (t truth) passAny() bool { return t.tAny || t.nAny }
 func (t truth) isFalse() bool { return !t.passAny() }
 
 // alwaysPasses reports that no row can fail the expression: it is true or null for
-// every row, and nothing in it is unknown.
+// every row, whatever its unreadable tests give.
 func (t truth) alwaysPasses() bool { return !t.fAny }
 
 // unreadable reports that whether a row can satisfy the expression depends on a
@@ -119,7 +119,7 @@ func isTest(mode isMode, x truth) truth {
 }
 
 // binding is the value one evaluation gives a column. For a collection column
-// the column holds the one-element array of the value.
+// the column holds an array that contains the value, beside any other elements.
 type binding struct {
 	column     string
 	value      listValue
@@ -702,7 +702,7 @@ func (p *predicate) castKeepsValue(b binding) bool {
 // contains the value, and anything else": membership in a JSON array literal
 // decides <@, and equality with an array literal is true when the value is a
 // member of it. Whether another array passes is other data: <>, @> with more than
-// the value, and every length test.
+// the value, and every length test that an array of one element or more can pass.
 func (p *predicate) evalCollection(value listValue, fail func(string) truth) truth {
 	switch p.op {
 	case "null":
@@ -920,11 +920,31 @@ func (c *checkConstraint) constrains(column string) bool {
 	return compares || unread
 }
 
-// comparedLiterals returns every literal the constraint compares the column with.
+// comparedLiterals returns the literals of the constraint's positive membership
+// tests of the column (see literals).
 func (c *checkConstraint) comparedLiterals(column string, collection bool) []listValue {
 	var result []listValue
 	if c.expr != nil && c.idents[column] {
 		c.expr.walk(func(p *predicate) { p.literals(column, collection, &result) })
+	}
+	return result
+}
+
+// testedLiterals returns the literals of every test of the column, negated and
+// range tests included.
+func (c *checkConstraint) testedLiterals(column string) []listValue {
+	var result []listValue
+	if c.expr != nil && c.idents[column] {
+		c.expr.walk(func(p *predicate) {
+			if p.operand != column {
+				return
+			}
+			for _, v := range p.rhs {
+				if !v.null && !containsValue(result, v) {
+					result = append(result, v)
+				}
+			}
+		})
 	}
 	return result
 }

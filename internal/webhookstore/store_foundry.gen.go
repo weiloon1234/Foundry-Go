@@ -13,16 +13,13 @@ import (
 
 // EndpointTable binds the declared fields of Endpoint.
 type EndpointTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Endpoints.Query()).
+	// Table provides Endpoint queries and writes. Example: Endpoints.Query().Limit(10).
 	//
 	// ID binds Endpoint.ID.
 	// Example: orm.Set(Endpoints.ID, id).
 	//
 	// See [Endpoint.ID].
 	orm.Table[Endpoint, model.ID[Endpoint]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Endpoints.Query()).
 	//
 	// ID binds Endpoint.ID.
 	// Example: orm.Set(Endpoints.ID, id).
@@ -98,16 +95,13 @@ var _ = foundryEndpointFields(Endpoint{}) // Struct changed: run foundry generat
 
 // SecretTable binds the declared fields of Secret.
 type SecretTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Secrets.Query()).
+	// Table provides Secret queries and writes. Example: Secrets.Query().Limit(10).
 	//
 	// ID binds Secret.ID.
 	// Example: orm.Set(Secrets.ID, id).
 	//
 	// See [Secret.ID].
 	orm.Table[Secret, model.ID[Secret]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Secrets.Query()).
 	//
 	// ID binds Secret.ID.
 	// Example: orm.Set(Secrets.ID, id).
@@ -170,16 +164,13 @@ var _ = foundrySecretFields(Secret{}) // Struct changed: run foundry generate.
 
 // DeliveryTable binds the declared fields of Delivery.
 type DeliveryTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Deliveries.Query()).
+	// Table provides Delivery queries and writes. Example: Deliveries.Query().Limit(10).
 	//
 	// ID binds Delivery.ID.
 	// Example: orm.Set(Deliveries.ID, id).
 	//
 	// See [Delivery.ID].
 	orm.Table[Delivery, model.ID[Delivery]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Deliveries.Query()).
 	//
 	// ID binds Delivery.ID.
 	// Example: orm.Set(Deliveries.ID, id).

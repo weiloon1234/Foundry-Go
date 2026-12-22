@@ -101,7 +101,8 @@ func SessionGuard(guard auth.GuardName, reason string) AccessException {
 //
 // Routes with optional authentication are not checked: an anonymous caller passes
 // them, so they carry no scope rule. Disabled features register no routes, so
-// build the application with every guarded route enabled.
+// build the application with every guarded route enabled. An application with no
+// guarded write route fails the assertion too.
 //
 // Example: appstest.AssertWriteScopes(t, app, []appstest.ScopeSet{appstest.GuardScopes(guards.Admin, adminScopes)}, appstest.SigningOut("admins.logout", "ends the caller's session"))
 func AssertWriteScopes(t testing.TB, app *application.App, scopes []ScopeSet, exceptions ...AccessException) {

@@ -47,6 +47,8 @@ assert.deepEqual(codes({ text: "€".repeat(10) }), [], "ten code points of 30 b
 assert.deepEqual(codes({ text: "😀".repeat(10) }), ["/body/text foundry.max_bytes"], "ten emoji are ten code points (twenty UTF-16 units) but 40 bytes");
 assert.deepEqual(codes({ text: "abcdefghijk" }), ["/body/text foundry.max_length"]);
 assert.deepEqual(codes({ rows: [{ name: "", slots: [{ opens: "9" }] }] }), ["/body/rows/0/name foundry.non_blank", "/body/rows/0/slots/0/opens foundry.min_length"], "row rules reach every row");
+assert.deepEqual(codes({ tags: ["a", "a"] }), ["/body/tags foundry.distinct"]);
+assert.deepEqual(codes({ tags: null }), [], "Go reads a null list as one without elements");
 
 // Issues are matched by the descriptor's own escaped pointer, never by prefix text.
 const issues = [
@@ -255,6 +257,28 @@ assert.deepEqual(plain(g.names.at("en").checks.limits), {}, "an untouched locale
 assert.deepEqual(plain(g.count.checks.limits), {});
 assert.equal(g.count, f.count, "an unchanged field keeps its binding");
 assert.notEqual(g.text, f.text);
+// A list of rows keeps its binding only while the label function does: a
+// locale switch that leaves the list's own text as it is still relabels its
+// rows. A list of single values shows only its own text, which is compared.
+{
+  const switched = sdk.formFieldState();
+  const translator = (locale) => (key) => key === "fields.rows" || key === "fields.codes" ? "Same" : `${locale}:${key}`;
+  const draft = { ...body };
+  const show = (label) => {
+    const bound = sdk.fieldBinder(label, () => switched)(op, draft, () => {}, []);
+    bound.rows.at(0).name;
+    sdk.commitFormFields(switched);
+    return bound;
+  };
+  const english = translator("en");
+  const first = show(english);
+  assert.equal(first.rows.at(0).name.label, "en:fields.row_name");
+  assert.equal(show(english).rows, first.rows, "one label function keeps the list's binding");
+  const second = show(translator("ms"));
+  assert.equal(second.rows.label, "Same");
+  assert.equal(second.rows.at(0).name.label, "ms:fields.row_name");
+  assert.equal(second.codes, first.codes, "a list of single values keeps its binding");
+}
 // The form's state outlives a control: a remounted control or the next render
 // binds through the same state and still sees the edit.
 const remounted = sdk.fieldBinder((key) => `«${key}»`, () => state)(op, values, update, []);

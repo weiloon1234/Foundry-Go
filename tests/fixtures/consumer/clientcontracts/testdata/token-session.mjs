@@ -127,6 +127,7 @@ describe("createTokenSession", () => {
     const third = tab(retry, shared);
     assert.equal(await third.accessToken(), null);
     assert.equal(retry.mock.callCount(), 0);
+    assert.deepEqual([second.status(), third.status()], ["signed-out", "signed-out"]);
     await second.runCredentials(async () => second.signIn(at("new-login", 60_000)));
     assert.equal(await second.accessToken(), "new-login");
     for (const session of [first, second, third]) session.dispose();
@@ -476,6 +477,28 @@ describe("createTokenSession", () => {
     assert.deepEqual([a, b], ["a1", "a1"]);
     assert.equal(first.mock.callCount(), 1);
     assert.equal(second.mock.callCount(), 0);
+  });
+
+  it("lets a tab opened during another tab's renewal wait for its token", async () => {
+    const shared = { lock: sharedLock(), channel: sharedChannel() };
+    let finish;
+    const one = tab(() => new Promise((resolve) => (finish = resolve)), shared);
+    await one.runCredentials(async () => one.signIn(at("expired", 0)));
+    const renewing = one.accessToken();
+    // The renewing tab has recorded uncertainty and sent its refresh.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shared.lock.coordination.read().status, "uncertain");
+    const retry = mock.fn(async () => renewed(at("unsafe-retry", 60_000)));
+    const two = tab(retry, shared);
+    const waiting = two.accessToken();
+    assert.equal(two.status(), "unknown");
+    finish(renewed(at("a1", 60_000)));
+    assert.equal(await renewing, "a1");
+    assert.equal(await waiting, "a1");
+    assert.equal(two.status(), "signed-in");
+    assert.equal(retry.mock.callCount(), 0);
+    one.dispose();
+    two.dispose();
   });
 
   it("signs every tab out when the server rejects the refresh credential", async () => {

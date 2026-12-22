@@ -24,7 +24,7 @@ func FilteredOrderSummary() rows.Query[models.Order, OrderSummary] {
 
 Chained `Filter` calls append with AND, leaving previous descriptors unchanged.
 An empty call adds no conditions; an invalid zero predicate fails compilation.
-Use `expr.And`, `expr.Or` and predicate `Not` for explicit logical composition.
+Use `expr.And`, `expr.Or` and `expr.Not` for explicit logical composition.
 Only true rows contribute; false and SQL unknown do not.
 
 ## Windows and relations
@@ -43,7 +43,8 @@ input used for cardinality checks. See [relation aggregates](model-aggregates.md
 
 Counts stay `int64`; integer sums/averages stay nullable exact decimals. Empty or
 all-NULL filtered summaries stay NULL. A filter alone never removes an existing
-group. There is no general aggregate DISTINCT API beyond `CountDistinctField`.
+group. There is no general aggregate DISTINCT API beyond the distinct counts
+`CountDistinctField`, `CountDistinctFieldAt` and `CountDistinctRow`.
 
 Filters preserve subquery/CTE discovery and explicit correlation. A measured
 field must belong to the aggregate's SELECT. Count/Exists filters that capture

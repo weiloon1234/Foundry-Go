@@ -30,7 +30,7 @@ func (Member) MutateNote(v coremodels.LabelInput) (coremodels.StoredLabel, error
 	return coremodels.NormalizeLabel(v)
 }
 
-// LocalHooks declares every old write stage; callbacks use the operation's trace only.
+// LocalHooks declares every write stage; callbacks use the operation's trace only.
 func LocalHooks() orm.Hooks[Member] { return Hooks("local") }
 
 // Hooks constructs an operation-local observer or local declaration.

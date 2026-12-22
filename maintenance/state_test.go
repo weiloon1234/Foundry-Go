@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"sync"
@@ -94,6 +95,35 @@ func TestStateValidationAndVersionedRecordOmitSecret(t *testing.T) {
 	}
 	if _, err := maintenance.DigestSecret("short"); !errors.Is(err, fault.Invalid) {
 		t.Fatal("weak secret accepted")
+	}
+}
+
+// Every instance reads the record that one instance stored, so the decoder must
+// accept the largest state that Validate accepts.
+func TestLargestValidStateRoundTrips(t *testing.T) {
+	// '<' is the widest byte to encode: six bytes in the record.
+	state := maintenance.State{Down: true, RetryAfter: maintenance.MaxRetryAfter, Message: strings.Repeat("<", maintenance.MaxMessageBytes), Since: time.Unix(100, 0).UTC()}
+	for i := range maintenance.MaxRules {
+		state.Exempt = append(state.Exempt, maintenance.Rule{Method: strings.Repeat("A", 16), Path: fmt.Sprintf("/%s%02d", strings.Repeat("<", 1021), i), Prefix: true})
+	}
+	for i := range maintenance.MaxAllowedPrefixes {
+		var address [16]byte
+		for index := range address {
+			address[index] = 0xff
+		}
+		address[15] = byte(i)
+		state.Allow = append(state.Allow, netip.PrefixFrom(netip.AddrFrom16(address), 128))
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded maintenance.State
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal("a valid state cannot be read back", len(data), err)
+	}
+	if len(decoded.Exempt) != maintenance.MaxRules || len(decoded.Allow) != maintenance.MaxAllowedPrefixes || decoded.Message != state.Message || decoded.Exempt[0] != state.Exempt[0] {
+		t.Fatal("record did not round trip")
 	}
 }
 

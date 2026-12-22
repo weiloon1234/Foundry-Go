@@ -15,6 +15,7 @@ import (
 
 // ArticleTable binds the declared fields of Article.
 type ArticleTable struct {
+	// Table provides Article queries and writes. Example: Articles.Query().Limit(10).
 	// See [Article.ID].
 	orm.Table[Article, model.ID[Article]]
 	// See [Article.Slug].

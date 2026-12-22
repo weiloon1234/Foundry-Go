@@ -47,7 +47,7 @@ provider credentials out of tracked files and command output.
 | `make generate-check` | Type-check generated output and fail on stale files without rewriting them |
 | `make gopls-install` | Explicitly install the pinned development tool into `bin/` |
 | `make agent-smoke` | Verify real gopls against the consumer, requiring `FOUNDRY_TEST_GOPLS` to select an existing approved executable |
-| `make docs-check` | Check local Markdown link targets and heading fragments, compiled-source bindings of guide code blocks, retirement rules, document references, explicit future-work claims against completed milestones, contiguous blueprint numbering, fixture Go requirements, and (through `apicomments`) the doc comments of exported declarations |
+| `make docs-check` | Check local Markdown link targets and heading fragments, compiled-source bindings of guide code blocks, retirement rules, document references, explicit future-work claims against completed milestones, contiguous blueprint numbering, fixture Go requirements, the guide index, and (through `apicomments`) the doc comments of exported declarations |
 | `make release-tools-check` | Verify the independent module packager and native measurement harness |
 | `make deploy-tools-check` | Run the deployment tools' unit tests, several test files at once |
 | `make verify` | Run the full repository gate: `make verify-source`, then `make deploy-tools-check` |
@@ -61,7 +61,8 @@ so one acceptance needs only one of them. It requires PostgreSQL; set
 The race exemptions are the `RACE_EXEMPT_PACKAGES` list in the Makefile. A few test files
 in other packages carry `//go:build !race`, and the real editor tests skip under it: they
 check source text, compiler messages or another program, where the race detector can find
-nothing. `make test` and `make fixture-check` run them.
+nothing. Allocation budget tests carry it too, because race instrumentation changes their
+counts. `make test` and `make fixture-check` run them.
 The guard checks every non-test Go file regardless of build tags and rejects `go`
 statements, calls to methods named `Go`, and errgroup imports.
 
@@ -97,7 +98,7 @@ separates complex joined scopes to bound the compiler's live memory requirement.
 
 `make test`, `fixture-check`, `race` and `test-postgres` discover every package and run tests in bounded batches. `TEST_PACKAGE_BATCH_SIZE` in the Makefile owns the default, `TEST_POSTGRES_BATCH_SIZE` owns the smaller one for `test-postgres`, whose packages share one server, and both can be overridden for local capacity. A batch limits how many packages one `go test` command schedules without reducing coverage. Failed or empty package discovery fails the gate; the PostgreSQL runner preserves required database execution, race instrumentation and fresh test runs in every batch. Compilation caches still need room for both ordinary and race artifacts.
 
-`TEST_TIMEOUT` in the Makefile sets the per-package timeout for normal, race, required-PostgreSQL and agent-smoke gates. Its default is 20 minutes to allow complete suites on slower hosts. Independent real-gopls probes use Go’s parallel testing with a shared maximum of four active sessions; Go test’s `-parallel` option can impose a lower limit. Every probe keeps its own server session, source checks and semantic assertions. Individual gopls operations still have a 45-second deadline. Override the package budget with, for example, `make TEST_TIMEOUT=25m verify`; direct `go test` commands must supply their own `-timeout` when running the full language-tooling suite.
+`TEST_TIMEOUT` in the Makefile sets the per-package timeout for normal, race, required-PostgreSQL and agent-smoke gates. Its default is 20 minutes to allow complete suites on slower hosts. Independent real-gopls probes use Go’s parallel testing with a shared maximum of four active sessions; Go test’s `-parallel` option can impose a lower limit. Consumer inspection and field-documentation scenarios share a server session in groups of up to five, and the stored-field probes own one each; every probe keeps its source checks and semantic assertions. Individual gopls operations still have a 45-second deadline. Override the package budget with, for example, `make TEST_TIMEOUT=25m verify`; direct `go test` commands must supply their own `-timeout` when running the full language-tooling suite.
 
 ## PostgreSQL acceptance
 
@@ -108,7 +109,7 @@ local services move; switching build hosts does not provision or migrate a
 database. Do not start a replacement server or reuse another application's
 credentials. Keep connection files private and URL-encode credentials correctly.
 
-`make test-postgres` accepts `FOUNDRY_TEST_POSTGRES_URL` from the process environment or an ignored private `.env.test` file at the repository root. The file must be a regular file with no group/other permissions. It contains exactly one `FOUNDRY_TEST_POSTGRES_URL=value` assignment; blank lines and comments are allowed. Values are literal, with no shell sourcing, `export`, quote stripping or interpolation. The command never prints the URL and requires real database execution in the framework module and in both fixture modules (consumer and Go-way).
+`make test-postgres` accepts `FOUNDRY_TEST_POSTGRES_URL` from the process environment or an ignored private `.env.test` file at the repository root. The file must be a regular file with no group/other permissions. It contains exactly one `FOUNDRY_TEST_POSTGRES_URL=value` assignment; blank lines and comments are allowed. Values are literal, with no shell sourcing, `export`, quote stripping or interpolation. The command never prints the URL and requires real database execution in the framework module and in the consumer, Go-way and two plugin fixture modules.
 
 Tests create unique `foundry_test_…` schemas through `testkit/postgres` and apply ordinary migrations inside them. A test may remove only what it created. Passing tests drop their own schemas after pool and application cleanup. Failed or panicking tests retain them for inspection. A failed subtest also retains its parent's shared schema. Set `FOUNDRY_TEST_KEEP_SCHEMAS=1` to retain schemas from passing tests while debugging. The `PostgreSQL test namespace: <name>` log states that the schema is dropped after a passing test and kept on failure or with that variable; cleanup behavior is unchanged.
 
@@ -119,7 +120,7 @@ Passing tests remove only their exact registered key prefixes after shutdown;
 failed or panicking tests retain them, as does `FOUNDRY_TEST_KEEP_REDIS_KEYS=1`.
 See [Redis test connections](isolated-http-tests.md#recipe-redis-test-config).
 
-Schema cleanup uses an independent pool, a five-second context and a 100 ms lock timeout. A failed drop is logged and leaves the schema behind without failing the test. Tests that create an object outside their schema, such as a public-schema fixture table, clean up only that exact object themselves and use `testkit/postgres.KeepSchemas(t)` for the same retention rule. Never wipe/reset/drop databases, remove unrelated schemas or data, flush shared stores or start duplicate database servers.
+Schema cleanup uses an independent pool, a five-second statement timeout and a 100 ms lock timeout. Drops in one database run one at a time, so a cleanup can wait up to two minutes for its turn. A schema that something outside it depends on is not dropped. A failed drop is logged and leaves the schema behind without failing the test. Tests that create an object outside their schema, such as a public-schema fixture table, clean up only that exact object themselves and use `testkit/postgres.KeepSchemas(t)` for the same retention rule. Never wipe/reset/drop databases, remove unrelated schemas or data, flush shared stores or start duplicate database servers.
 
 Missing configuration fails this required gate; ordinary `make test` skips PostgreSQL acceptance when no URL is supplied. An unavailable or incorrect database fails rather than silently skipping.
 

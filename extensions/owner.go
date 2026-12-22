@@ -43,8 +43,9 @@ type ownerDefinition[M any, K comparable] struct {
 // registration key and attachment object path depends on the declared owner
 // identity rather than the current table name. Empty uses the declared table
 // name, which is the historical, compatible scope. Declare the previous table
-// name here before renaming an owner table; stored identities attributed to it
-// are then accepted and decoded through the current key codec.
+// name here before renaming an owner table. Subject records StorageModel as the
+// model name of each identity, and identities attributed to it are accepted and
+// decoded through the current key codec.
 //
 // PreviousModels lists model names this owner's rows were recorded under before
 // an undeclared rename. Only rows whose recorded scope and identity name one of
@@ -117,9 +118,9 @@ func (o Owner[M, K]) StorageModel() string {
 func (o Owner[M, K]) Scope() string { return Digest(string(o.Name()), o.StorageModel()) }
 
 // Parse restores a typed reference from a serialized identity. An identity
-// attributed to the declared storage model is accepted as this owner's model:
-// persisted rows written before a table rename keep their original attribution,
-// while the key must still round trip through the current key codec.
+// attributed to the declared storage model, as Subject records it, is accepted
+// as this owner's model, while the key must still round trip through the
+// current key codec.
 func (o Owner[M, K]) Parse(identity model.Identity) (model.Reference[M, K], error) {
 	if err := o.Validate(); err != nil {
 		return model.Reference[M, K]{}, err
@@ -148,11 +149,19 @@ type Subject struct {
 // Format writes a fixed label without exposing the subject.
 func (Subject) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("model extension subject")) }
 
-// Subject converts a typed reference into an extension subject with a JSON identity snapshot.
+// Subject converts a typed reference into an extension subject with a JSON
+// identity snapshot. The identity records the storage model, so a stored row
+// stays readable after a table rename while OwnerOptions.StorageModel declares
+// the recorded name.
 func (o Owner[M, K]) Subject(reference model.Reference[M, K]) (Subject, error) {
 	identity, key, err := o.subjectKey(reference)
 	if err != nil {
 		return Subject{}, err
+	}
+	if storage := o.StorageModel(); storage != identity.ModelName() {
+		if identity, err = identity.WithModelName(storage); err != nil {
+			return Subject{}, err
+		}
 	}
 	snapshot, err := value.NewJSON(identity)
 	if err != nil {

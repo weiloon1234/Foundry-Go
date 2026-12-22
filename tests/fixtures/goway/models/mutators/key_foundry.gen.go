@@ -11,6 +11,7 @@ import (
 
 // KeyRecordTable binds the declared fields of KeyRecord.
 type KeyRecordTable struct {
+	// Table provides KeyRecord queries and writes. Example: KeyRecords.Query().Limit(10).
 	// See [KeyRecord.ID].
 	orm.Table[KeyRecord, model.ID[KeyRecord]]
 	// See [KeyRecord.ID].

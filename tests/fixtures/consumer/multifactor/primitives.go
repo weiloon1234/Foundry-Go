@@ -9,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/encryption"
 )
 
-// Enrollment preserves a typed TOTP secret until the encryption boundary. The
+// EncryptEnrollment keeps a typed TOTP secret until the encryption boundary. The
 // owner context comes from trusted record identity, never a submitted owner.
 func EncryptEnrollment(ctx context.Context, keys *encryption.Keyring, owner encryption.Context, factor mfa.TOTPSecret) (encryption.Ciphertext, error) {
 	if err := factor.Validate(); err != nil {

@@ -12,6 +12,7 @@ import (
 
 // DocumentTable binds the declared fields of Document.
 type DocumentTable struct {
+	// Table provides Document queries and writes. Example: Documents.Query().Limit(10).
 	// See [Document.ID].
 	orm.Table[Document, int]
 	// See [Document.Settings].
@@ -62,6 +63,7 @@ var _ = foundryDocumentFields(Document{}) // Struct changed: run foundry generat
 
 // PolicyTable binds the declared fields of Policy.
 type PolicyTable struct {
+	// Table provides Policy queries and writes. Example: Policies.Query().Limit(10).
 	// See [Policy.ID].
 	orm.Table[Policy, foundryvalue.JSON[PolicyKey]]
 	// See [Policy.Name].

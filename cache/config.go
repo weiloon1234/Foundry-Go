@@ -11,21 +11,39 @@ import (
 // Config bounds one application's typed cache access. Namespace is mandatory.
 // MaxValueBytes bounds encoded data; custom codecs may allocate before that check.
 type Config struct {
-	Namespace       keyspace.Namespace
-	MaxKeyBytes     int
-	MaxValueBytes   int
+	// Namespace is the application and environment that prefix every key of the store; NewStore requires a
+	// valid one. Configured assembly derives a zero value from the application namespace, with a dot and
+	// the store name appended to Application.
+	Namespace keyspace.Namespace
+	// MaxKeyBytes is the most bytes a key codec may return for one key, counted before hashing; a longer
+	// key is refused with fault.Invalid. It must be 1 to cache.MaxKeyBytes (4096); DefaultConfig uses
+	// 1024.
+	MaxKeyBytes int
+	// MaxValueBytes is the largest encoded value in bytes: a larger write is refused with fault.Invalid
+	// and a larger stored value reads as a miss. It must be positive, at least 20 to bind a counter;
+	// DefaultConfig uses 1 MiB. Configured file and PostgreSQL stores also use it as the adapter bound,
+	// which must be 20 bytes to 64 MiB.
+	MaxValueBytes int
+	// MaxDeclarations is the most value, counter and tag families that can be bound to one store; binding
+	// one more is refused with fault.Invalid. It must be positive; DefaultConfig uses 256.
 	MaxDeclarations int
-	MaxBatchEntries int // Maximum batch input keys before deduplication; bounded by MaxBatchEntries.
-	MaxTags         int // Maximum references in a tagged view/invalidation; bounded by cache.MaxTags.
-	// MaxFills bounds concurrent Remember loaders across this store.
+	// MaxBatchEntries is the most entries or keys one PutMany, GetMany or ForgetMany call may pass,
+	// repeats included; more are refused with fault.Invalid. It must be 1 to cache.MaxBatchEntries (256);
+	// DefaultConfig uses 64.
+	MaxBatchEntries int
+	// MaxTags is the most tags one WithTags view or InvalidateTags call may name; more are refused with
+	// fault.Invalid. It must be 1 to cache.MaxTags (64); DefaultConfig uses 16.
+	MaxTags int
+	// MaxFills bounds concurrent coalesced fills (Remember and Flexible) across this
+	// store. It is not a loader limit: further misses load without coalescing.
 	MaxFills int
-	// MaxFillWaiters bounds followers of each Remember loader (excluding its owner).
+	// MaxFillWaiters bounds followers of each coalesced fill (excluding its owner).
 	MaxFillWaiters int
 	// Timeout bounds each backend step (read, write, metadata) and every other
-	// operation. It does not cap Remember loaders; LoadTimeout does.
+	// operation. It does not cap Remember or Flexible loaders; LoadTimeout does.
 	Timeout time.Duration
-	// LoadTimeout bounds one Remember loader run, detached from the requesting
-	// caller's cancellation. A call can narrow it with WithLoadTimeout.
+	// LoadTimeout bounds one Remember or Flexible loader run; a coalesced run is detached from the
+	// requesting caller's cancellation. A call can replace it with WithLoadTimeout.
 	LoadTimeout time.Duration
 }
 

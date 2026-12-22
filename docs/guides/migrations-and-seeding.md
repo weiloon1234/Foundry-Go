@@ -67,8 +67,13 @@ accepts an added enum case.
 type is an enum, or a `value.Nullable`, `value.JSON`, slice or array of one, it finds the
 CHECK constraints that are live on that table and column after the last migration (the
 migrations are replayed in the registry's order: prerequisites first, then by ID) and
-evaluates each one once per enum case, requiring that none rejects a case. The fixture's
-declarations:
+evaluates each one once per enum case, requiring that none rejects a case. The check reads
+prerequisites only from a `Requires` written as a list literal, in entries whose key resolves
+from constants: a `migrate.Key` literal, a migration function's `.Key`, or a same-package
+variable assigned once from either. It ignores any other prerequisite without a finding. An
+enum declared outside the checked packages, such as a framework or plugin enum, is read from
+its own package, and a finding about a case its column cannot store is then at the model
+field. The fixture's declarations:
 
 <!-- compiled-source: tests/fixtures/consumer/enumlists/documents.go#enum-list-declarations -->
 ```go
@@ -162,7 +167,7 @@ prints holds every case; a value that an equality branch beside the list already
 in `permissions = '["*"]'::jsonb OR permissions <@ '[...]'::jsonb`, may stay in it.
 
 A finding for a case a constraint rejects is one line:
-`enums.go:10:2: [enum-list] enum Permission: case "pages.export" (PermissionPagesExport) can never be stored: it is rejected by constraint admins_permissions_check on admins.permissions, last written at migrations.go:8; either (a) the column should hold the new case: add a new migration that re-declares the constraint with this list: '["*","admins.read","admins.manage","pages.export"]'; or (b) the column deliberately holds only some cases: declare values=PermissionAll|PermissionAdminsRead|PermissionAdminsManage on Admin.Permissions and run foundry generate`.
+`enums.go:10:2: [enum-list] enum Permission: case "pages.export" (PermissionPagesExport) can never be stored: it is rejected by constraint admins_permissions_check on admins.permissions, last written at migrations.go:8; either (a) the column should hold the new case: add a new migration that re-declares the constraint with this list: '["*","admins.read","admins.manage","pages.export"]'; or (b) the column deliberately holds only some cases: declare values=PermissionAll|PermissionAdminsRead|PermissionAdminsManage on Admin.Permissions and run foundry generate. Foundry guide: migrations-and-seeding#recipe-enum-lists`.
 Neither alternative is the default: the first is right when the new case is a case the
 column should accept, the second when the list was a narrowing from the start (a column
 that marks only some of an enum's cases, for example).
@@ -267,7 +272,7 @@ enum column, the bounds of a partition (`PARTITION BY LIST` with
 `PARTITION OF ... FOR VALUES IN`), an exclusion constraint, a rule, or a function the
 database calls. A column whose type is a `CREATE DOMAIN` or `CREATE TYPE ... AS ENUM`
 created in the history is reported as unreadable, because the values live in the type: add
-a literal `CHECK` on the column. Such a constraint is never a finding when it is missing:
+a literal `CHECK` on the column. On other columns a missing `CHECK` alone is not a finding:
 the database constraint is optional. A CHECK on a column whose type the check does not
 know to compare exactly is unreadable too: `citext` compares without case, an array column is not a JSON array. A `char(n)` or
 `bpchar` column is read exactly when every case value and every literal compared with it has
@@ -281,12 +286,16 @@ constraint that mentions no column (`CHECK (NULL IS TRUE)`) bears on every colum
 table.
 
 The same "cannot be read" finding is made when a statement the check cannot follow may have
-written or changed a constraint that compares the column with literals: a `DO` block that
-names the constraint, table or column, a `RENAME` of a column or constraint the table
-holds, `ALTER TABLE ... SET SCHEMA` or `INHERIT`, `ALTER SCHEMA`,
+written or changed a constraint that compares the column with literals: a `DO` block about
+constraints that names the table (as `TABLE name` or `'name'::regclass`) together with the
+constraint, the column or a `'%...%'` pattern that matches the constraint, a `RENAME` of a
+`CHECK` constraint the table holds, a `RENAME` of a column when a `CHECK` on the table mentions
+its old or new name or mentions no column, or when no statement the check reads declared the
+column, `ALTER TABLE ... SET SCHEMA` or `INHERIT`, `ALTER SCHEMA`,
 `CREATE TABLE ... (LIKE ...)`, `CREATE TABLE ... AS`, `INHERITS` or `PARTITION OF`, a
 statement that changes `pg_constraint`, and a migration that sets `search_path` (every
-unqualified table name in that migration is unreadable).
+unqualified table name in that migration is unreadable). A renamed column keeps what its type and
+these statements say about it.
 
 Other findings and what is not one:
 
@@ -301,18 +310,20 @@ Other findings and what is not one:
   `public`, a model's `table=` may be `schema.table`, and a statement about
   `archive.invoices` never touches `public.invoices`. A quoted name keeps its case and an
   unquoted one is folded to lower case, as in PostgreSQL.
-- A column that no CHECK constraint mentions is not a finding.
+- A column that no CHECK constraint mentions is not a finding, unless its type or a
+  statement listed above makes it unreadable.
 - A migration whose SQL is built at run time (not written as string constants) is a
   finding when the text it does show names a table of a model.
   To clear the finding, rewrite each statement the code assembles with string functions as
   a literal constant whose text is byte-identical to what the code built. The migration's
   recorded checksum does not change, so applied databases are unaffected.
-- Lists inside functions and triggers, `DO` blocks that do not name the table, constraint
-  or column, constraints on other tables, and a database enum type or domain nothing in the
-  history uses for an enum column are not read. The check reads `CREATE TABLE`,
+- Lists inside functions and triggers, other `DO` blocks, constraints on other tables, and
+  a database enum type or domain nothing in the history uses for an enum column are not
+  read. Besides the statements listed above, the check reads `CREATE TABLE`,
   `ALTER TABLE ... ADD [CONSTRAINT] CHECK`, `ADD COLUMN ... CHECK`, `DROP CONSTRAINT`,
-  `DROP COLUMN`, `ALTER COLUMN ... TYPE`, `RENAME TO` and `DROP TABLE`. Each migration SQL
-  string is limited to 1 MiB and a module to 10,000 migrations.
+  `ALTER CONSTRAINT ... [NOT] ENFORCED`, `DROP COLUMN`, `ALTER COLUMN ... TYPE`,
+  `RENAME TO`, `DROP TABLE`, `DROP SCHEMA`, `CREATE DOMAIN` and `CREATE TYPE ... AS ENUM`.
+  Each migration SQL string is limited to 1 MiB and a module to 10,000 migrations.
 
 A clean run says how many enum columns it compared with their CHECK constraints; a column
 with no CHECK constraint on it is not one of them.
@@ -452,7 +463,7 @@ definition := migrate.Definition{
 }
 ```
 
-`Entry.Reversible` reports whether a migration declares `Down`. The checksum excludes `Down`, so you can add or correct it without changing applied history. It must be valid inside one transaction, so a nontransactional migration cannot declare it. `runner.Rollback(ctx, steps)` selects the last `steps` applied migrations by latest batch, then reverse registry order. Within that selection it reverses dependents before their prerequisites, taking the newest eligible migration first. Each reversal runs `Down` and deletes its history row in its own transaction while the runner holds the migration lock. It refuses before changing anything when history has drifted or awaits reconciliation, when a selected migration belongs to a disabled feature, when it has no `Down`, or when a migration outside the selection depends on one inside it. Earlier reversals stay committed if a later one fails. `RollbackResult.Interrupted` names an unconfirmed reversal. `runner.RollbackPlan(ctx, steps)` reports the same selection in execution order without locking or changing anything.
+`Entry.Reversible` reports whether a migration declares `Down`. The checksum excludes `Down`, so you can add or correct it without changing applied history. It must be valid inside one transaction, so a nontransactional migration cannot declare it. `runner.Rollback(ctx, steps)` selects the last `steps` applied migrations by latest batch, then reverse registry order. Within that selection it reverses dependents before their prerequisites, taking the newest eligible migration first. Each reversal runs `Down` and deletes its history row in its own transaction while the runner holds the migration lock. It refuses before changing anything when history has drifted, when a nontransactional migration is unfinished (any progress checkpoint, also a ready one that `Up` can resume), when a selected migration belongs to a disabled feature, when it has no `Down`, or when a migration outside the selection depends on one inside it. Earlier reversals stay committed if a later one fails. `RollbackResult.Interrupted` names an unconfirmed reversal. `runner.RollbackPlan(ctx, steps)` reports the same selection in execution order without locking or changing anything.
 
 Rollback selection includes all applied migrations, including disabled features. If the requested selection includes a disabled feature, both `RollbackPlan` and `Rollback` refuse the whole selection before running any `Down` SQL. They never skip it to reverse an older migration. Enable the feature before explicitly rolling it back. An unrelated selection remains eligible.
 
@@ -511,7 +522,7 @@ prune list|run ...   (see model pruning; prune run also accepts --database)
 
 The [consumer command example](../../tests/fixtures/consumer/database_command_test.go) compiles these APIs. Parse with `command.Parse(args, stderr)` before assembling services. Help returns `flag.ErrHelp`; invalid arguments fail before database use. Call the resulting invocation's `Run(ctx, resources, stdout)` with `command.Resources` containing the migration runner, seeder registry, and database required by that command. Resource ownership and shutdown stay with application assembly. `seed list` only needs the registry. A configured application normally lets [`RunDatabaseCommand`](#application-migration-targets) assemble these resources.
 
-`Resources` takes either one `Migrations` runner, whose output is unchanged, or `MigrationTargets`: the per-schema runners of one database, named by `DatabaseName`. `--database` must match `DatabaseName`, so resources assembled without a name refuse a selection instead of silently ignoring it, and `invocation.Database()` tells the assembling code which connection to open. With targets, `status` reads every schema in name order, `up` applies them in that order and stops at the first failure (earlier schemas stay committed), `--schema` selects one, and `rollback` refuses to guess: it needs `--schema` when the database has several. Text output heads each target with `== database/schema`; JSON wraps per-target reports as `{"database": ..., "targets": [{"schema": ..., ...}]}`, and rollback output names its single target.
+`Resources` takes either one `Migrations` runner, whose output is not wrapped per target, or `MigrationTargets`: the per-schema runners of one database, named by `DatabaseName`. `--database` must match `DatabaseName`, so resources assembled without a name refuse a selection instead of silently ignoring it, and `invocation.Database()` tells the assembling code which connection to open. With targets, `status` reads every schema in name order, `up` applies them in that order and stops at the first failure (earlier schemas stay committed), `--schema` selects one, and `rollback` refuses to guess: it needs `--schema` when the database has several. Text output heads each target with `== database/schema`; JSON wraps per-target reports as `{"database": ..., "targets": [{"schema": ..., ...}]}`, and rollback output names its single target.
 
 These commands run in the consumer's compiled binary, which owns its declarations and configuration. The separately installed `foundry` development tool owns generation/scaffolding and does not dynamically load an application registry. A CLI kernel command can host these same feature commands through shared bootstrap.
 
@@ -578,9 +589,10 @@ testkit uses the same history layout. A hand-built runner using
 `DefaultPostgresConfig` keeps history in `foundry_ops.schema_migrations`. Keep
 that runner for deployments that already use that history.
 
-`seed run` uses the short-lived pool with the application encryption key ring,
-so [encrypted model fields](encryption.md#encrypted-model-fields) work as they
-do in the running application. [`prune run`](model-pruning.md#command) uses the
+`seed run` uses the short-lived pool with the application clock and encryption
+key ring, so managed timestamps and
+[encrypted model fields](encryption.md#encrypted-model-fields) work as they do in
+the running application. [`prune run`](model-pruning.md#command) uses the
 selected application database with model observers. It owns boot and shutdown
 when invoked on a prepared application and borrows services from a running app.
 
@@ -656,6 +668,14 @@ snapshots are rejected. Inspect again after an ambiguous reconciliation result.
 A wrong attestation can repeat or omit effects; partial effects require operator
 repair before choosing either outcome. Concurrent index failure can leave an
 invalid index. Foundry never drops it or resets a database automatically.
+
+A nontransactional statement with wrong SQL fails every time it runs, and
+correcting it in place changes the checksum, so the checkpoint does not match the
+definition and blocks `Up` and `Reconcile`. To recover, keep the definition as it
+is, clean up whatever the statement left, and reconcile the checkpoint as
+`migrate.StatementApplied`, so that `Up` skips the statement and continues after
+it. Put the corrected SQL in a new migration. Another database that runs the kept
+definition fails at the same statement and needs the same steps.
 
 Ordinary historical definitions remain transactional. Do not put explicit
 transaction-control statements in either mode, and keep each nontransactional

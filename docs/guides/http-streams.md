@@ -146,13 +146,13 @@ registration := foundryhttp.HandleRaw(route, func(w stdhttp.ResponseWriter, r *s
 `ServeEvents` commits 200 with `Cache-Control: no-store`, then writes and flushes
 each queued event and a `: keep-alive` comment after `Heartbeat` (default 15
 seconds; zero disables it) without events. HEAD receives headers only. `Send`
-validates single-line `ID`/`Name` text and a non-negative `Retry`, and waits while
-the bounded queue (default 64) is full, so a slow client slows its producer. The
-producer's context ends with the request (client disconnect, forced shutdown or
-the route deadline) or a failed write; `ServeEvents` waits for the producer's
-actual return and contains its panics and Goexit. Events accepted before a
-producer returns normally are all written. An event whose data violates its
-contract or `EventStreamConfig.Data` ends the stream without a partial event.
+validates single-line `ID`/`Name` text and a `Retry` (0, or 1 ms to 24 h), and
+waits while the bounded queue (default 64) is full, so a slow client slows its
+producer. The producer's context ends with the request (client disconnect, forced
+shutdown or the route deadline) or a failed write; `ServeEvents` waits for the
+producer's actual return and contains its panics and Goexit. Events accepted
+before a producer returns normally are all written. An event whose data violates
+its contract or `EventStreamConfig.Data` ends the stream without a partial event.
 Compression and automatic ETags pass event streams through. Declare the route's
 `Timeout` for the longest stream lifetime; the kernel `RequestTimeout` and
 `WriteTimeout` otherwise end it. Raw-route event streams appear in route

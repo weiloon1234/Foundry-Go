@@ -5,10 +5,11 @@
 //
 // It is not durable: accepted work lives only in this process. A job released
 // with a delay (admission, rate limits, retry backoff) runs on a later dispatch
-// to the same dispatcher or an explicit Dispatcher.RunPending once due. Handler
-// failures are recorded on the job, never returned from Dispatch. A dispatch
-// made by a running handler executes after that handler returns, before the
-// outer dispatch returns.
+// to the same queue through the same dispatcher, or on an explicit
+// Dispatcher.RunPending, once due. Handler failures are recorded on the job,
+// never returned from Dispatch; the driver writes no failure log and calls no
+// failure sink. A dispatch made by a running handler executes after that handler
+// returns, before the outer dispatch returns.
 package inline
 
 import (

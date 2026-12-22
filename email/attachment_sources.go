@@ -28,6 +28,8 @@ type StoredAttachment interface {
 // AttachUpload reads and closes one upload now, without persisting it. The
 // returned message owns the bytes and survives request cleanup. Detected bytes
 // determine its media type; the client type is only a compatible text hint.
+// A name longer than 200 bytes is shortened. Its extension is kept, in lower
+// case, when it is at most 32 ASCII letters, digits, '-' or '_'.
 // MaxDataAttachmentBytes bounds the read; mailer limits also apply at Send.
 // Queueing/snapshotting requires stored references instead of runtime uploads.
 func (m Message) AttachUpload(ctx context.Context, file UploadSource) (Message, error) {
@@ -39,7 +41,7 @@ func (m Message) AttachUpload(ctx context.Context, file UploadSource) (Message, 
 	}
 	var attachment DataAttachment
 	err := callback.Isolated("prepare email upload", func() (err error) {
-		name := filename.StripInvisible(file.Name())
+		name := filename.Shorten(filename.StripInvisible(file.Name()), filename.EmailMaxBytes)
 		if (Attachment{Filename: name, ContentType: "application/octet-stream"}).validateMetadata() != nil {
 			return emaildiag.Failure(Construction)
 		}

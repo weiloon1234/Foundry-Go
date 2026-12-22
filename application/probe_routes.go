@@ -11,6 +11,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// ProbeProvider names the module that registers the diagnostics runtime under ProbeKey. It exists only when
+// HTTP and at least one public probe are enabled.
 const ProbeProvider foundation.ProviderID = "foundry.application.probes"
 
 // ProbeKey resolves the diagnostics runtime backing the public probe routes.
@@ -24,9 +26,14 @@ var probeHealthKey = foundation.NewKey[*health.Registry](string(ProbeProvider) +
 // configured health probes) and reports only ready/unavailable. Both paths stay
 // reachable while maintenance is paused. Authenticated diagnostics are separate.
 type ProbeSettings struct {
-	Liveness      bool
-	LivenessPath  string
-	Readiness     bool
+	// Liveness mounts the liveness route at LivenessPath; off by default.
+	Liveness bool
+	// LivenessPath is a canonical static path distinct from ReadinessPath (default "/up").
+	LivenessPath string
+	// Readiness mounts the readiness route at ReadinessPath; off by default. Without features.health it
+	// checks lifecycle and maintenance only.
+	Readiness bool
+	// ReadinessPath is a canonical static path distinct from LivenessPath (default "/ready").
 	ReadinessPath string
 	// ReadinessCache is how long public readiness reuses one dependency check
 	// (100ms to one minute); lifecycle and maintenance state are read live.

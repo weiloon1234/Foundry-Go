@@ -214,7 +214,7 @@ func deployRedisCommands(t *testing.T) map[string]bool {
 	return commands
 }
 
-// An application without history must see today's script: every line of the
+// An application without history reaches no history state: every line of the
 // preamble that names the epoch, the layout field or the permission check
 // carries the gate, and the history operations are reached only past the
 // gate-off refusal.
@@ -248,7 +248,7 @@ func TestGateOffProgramReachesNothingOfHistoryInTheSource(t *testing.T) {
 		}
 	}
 	if strings.Count(string(websocketScript), "return {0, '{\"frames\":[]}'}") != 1 {
-		t.Fatal("the gate-off early return of today's script must stay exactly once")
+		t.Fatal("the gate-off early return must stay exactly once")
 	}
 }
 

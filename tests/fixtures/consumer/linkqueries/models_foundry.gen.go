@@ -15,6 +15,7 @@ import (
 
 // MemberTable binds the declared fields of Member.
 type MemberTable struct {
+	// Table provides Member queries and writes. Example: Members.Query().Limit(10).
 	// See [Member.ID].
 	orm.Table[Member, model.ID[Member]]
 	// See [Member.ID].
@@ -77,6 +78,7 @@ var _ = foundryMemberFields(Member{}) // Struct changed: run foundry generate.
 
 // GroupTable binds the declared fields of Group.
 type GroupTable struct {
+	// Table provides Group queries and writes. Example: Groups.Query().Limit(10).
 	// See [Group.Code].
 	orm.Table[Group, GroupCode]
 	// See [Group.Name].
@@ -110,6 +112,7 @@ var _ = foundryGroupFields(Group{}) // Struct changed: run foundry generate.
 
 // MembershipTable binds the declared fields of Membership.
 type MembershipTable struct {
+	// Table provides Membership queries and writes. Example: Memberships.Query().Limit(10).
 	// See [Membership.ID].
 	orm.Table[Membership, model.ID[Membership]]
 	// See [Membership.MemberID].
@@ -164,6 +167,7 @@ var _ func(Membership, string) (string, error) = (Membership).MutateRole
 
 // NaturalLinkTable binds the declared fields of NaturalLink.
 type NaturalLinkTable struct {
+	// Table provides NaturalLink queries and writes. Example: NaturalLinks.Query().Limit(10).
 	// See [NaturalLink.ID].
 	orm.Table[NaturalLink, model.ID[NaturalLink]]
 	// See [NaturalLink.MemberName].
@@ -194,6 +198,7 @@ var _ = foundryNaturalLinkFields(NaturalLink{}) // Struct changed: run foundry g
 
 // NullableLinkTable binds the declared fields of NullableLink.
 type NullableLinkTable struct {
+	// Table provides NullableLink queries and writes. Example: NullableLinks.Query().Limit(10).
 	// See [NullableLink.ID].
 	orm.Table[NullableLink, model.ID[NullableLink]]
 	// See [NullableLink.MemberAlias].
@@ -224,6 +229,7 @@ var _ = foundryNullableLinkFields(NullableLink{}) // Struct changed: run foundry
 
 // FriendshipTable binds the declared fields of Friendship.
 type FriendshipTable struct {
+	// Table provides Friendship queries and writes. Example: Friendships.Query().Limit(10).
 	// See [Friendship.ID].
 	orm.Table[Friendship, model.ID[Friendship]]
 	// See [Friendship.FromID].

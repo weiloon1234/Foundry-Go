@@ -9,23 +9,23 @@ import (
 	"github.com/weiloon1234/Foundry-Go/email"
 )
 
-// DefaultPreviewBytes bounds each logged body.
+// DefaultPreviewBytes is the default bound on each logged body.
 const DefaultPreviewBytes = 64 << 10
 
 // PreviewDriver is a development transport: it simulates acceptance and logs
 // the rendered message (sender, recipients, subject, locale, headers, text and
 // HTML bodies and attachment metadata) so developers can read mail without a
-// provider. Header values whose names suggest credentials (authorization,
-// token, secret, key, password, signature, cookie, session) are redacted and
-// attachment bytes are never logged. It records private content: use it only
-// in local and development environments.
+// provider. Header values whose names contain auth, token, secret, key,
+// password, signature, cookie or session are redacted and attachment bytes are
+// never logged. It records private content: use it only in local and
+// development environments.
 type PreviewDriver struct {
 	logger   *slog.Logger
 	maxBytes int
 }
 
-// NewPreview logs through logger; maxBytes bounds each body (zero selects
-// DefaultPreviewBytes).
+// NewPreview logs through logger; maxBytes bounds each body, up to 1 MiB (zero
+// selects DefaultPreviewBytes).
 func NewPreview(logger *slog.Logger, maxBytes int) (*PreviewDriver, error) {
 	if maxBytes == 0 {
 		maxBytes = DefaultPreviewBytes

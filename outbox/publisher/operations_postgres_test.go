@@ -155,6 +155,9 @@ func TestPostgresPublisherRequeuesFailedAndPrunesPublished(t *testing.T) {
 	if err != nil || len(failures) != 1 || failures[0].ID != model.IDFromBytes[publisher.Publication](failedJob.ID.Bytes()) || failures[0].Reason != "attempt_limit" {
 		t.Fatalf("failed listing: %+v %v", failures, err)
 	}
+	if all, err := p.Failed(t.Context(), publisher.Selection{}); err != nil || len(all) != 2 {
+		t.Fatalf("failed listing without a limit: %+v %v", all, err)
+	}
 	if changed, err := p.Requeue(t.Context(), publisher.Selection{Kind: "job"}); err != nil || changed != 1 {
 		t.Fatal("requeue by kind", changed, err)
 	}
@@ -247,8 +250,8 @@ func (w *afterFirstWriteWriter) Transaction(ctx context.Context, fn func(*databa
 	return err
 }
 
-// Guide (docs/guides/outbox.md:196): "rows that fail again are not requeued
-// repeatedly". When the oldest failed row fails again between requeue batches,
+// Guide (docs/guides/outbox.md): "Each row is requeued at most once per
+// run". When the oldest failed row fails again between requeue batches,
 // the command must still reach the other row that was failed when it started.
 func TestOutboxRequeueCommandDoesNotRequeueARowThatFailsAgainInsteadOfAnotherFailedRow(t *testing.T) {
 	raw := outboxtest.Open(t)
@@ -333,8 +336,8 @@ func requireCommittedOutcome(t *testing.T, err error) {
 	}
 }
 
-// Guide (docs/guides/jobs.md:471): Result.Committed "distinguishes committed
-// progress from a transaction error/unknown outcome". A confirmed commit whose
+// Guide (docs/guides/jobs.md): "Result.Committed is true even when transaction
+// cleanup returns a typed committed error". A confirmed commit whose
 // after-commit callback failed must still report Committed, observe the result and
 // count the confirmed rows, alongside the typed error.
 func TestPostgresPublisherReportsConfirmedCommitWhenAfterCommitFails(t *testing.T) {

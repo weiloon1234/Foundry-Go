@@ -13,30 +13,67 @@ import (
 // RealtimeConnectionSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type RealtimeConnectionSettingsConfigKeySet struct {
 	// Driver selects driver. Set accepts RealtimeDriver.
+	//
+	// Driver selects LocalRealtime (the default) or RedisRealtime.
+	//
 	Driver config.Key[RealtimeConnectionSettings, RealtimeDriver]
 	// Redis selects redis. Set accepts redis.ConnectionName.
-	Redis   config.Key[RealtimeConnectionSettings, redis.ConnectionName]
+	//
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. The local driver
+	// ignores it.
+	//
+	Redis config.Key[RealtimeConnectionSettings, redis.ConnectionName]
+	//
+	// Cluster holds the cross-process limits and is used only by the redis driver. An empty Cluster.Namespace
+	// becomes the application namespace with ".realtime.<connection>" added to its application.
+	//
 	Cluster RealtimeConnectionSettingsClusterConfigKeySet
 }
 
 // RealtimeConnectionSettingsClusterConfigKeySet exposes compiler-checked configuration overrides.
 type RealtimeConnectionSettingsClusterConfigKeySet struct {
+	//
+	// Namespace is the application and environment whose processes form one cluster. It is required.
+	//
 	Namespace RealtimeConnectionSettingsClusterNamespaceConfigKeySet
 	// MaxConnections selects cluster.max_connections. Set accepts int.
+	//
+	// MaxConnections is how many connections the whole cluster admits: 1 to 1048576, default 65536.
+	// Every process of the namespace must use the same value.
+	//
 	MaxConnections config.Key[RealtimeConnectionSettings, int]
 	// MaxConnectionsPerSubject selects cluster.max_connections_per_subject. Set accepts int.
+	//
+	// MaxConnectionsPerSubject is how many connections, cluster-wide, one subject may hold private
+	// subscriptions on: 1 to MaxConnections, default 8. Every process of the namespace must use the
+	// same value.
+	//
 	MaxConnectionsPerSubject config.Key[RealtimeConnectionSettings, int]
 	// ConnectionTTL selects cluster.connection_ttl. Set accepts time.Duration.
+	//
+	// ConnectionTTL is the lease of a connection, renewed every third of it: 100ms to 5m in whole
+	// milliseconds, default 30s. Leases of a crashed process expire after it. Every process of the
+	// namespace must use the same value.
+	//
 	ConnectionTTL config.Key[RealtimeConnectionSettings, time.Duration]
 	// OperationTimeout selects cluster.operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout bounds one cluster operation, which may make several adapter calls: 1ms to half
+	// of ConnectionTTL, default 5s.
+	//
 	OperationTimeout config.Key[RealtimeConnectionSettings, time.Duration]
-	Buffer           RealtimeConnectionSettingsClusterBufferConfigKeySet
+	//
+	// Buffer bounds the fan-out subscription (default 4096 messages, 32 MiB, 128 KiB per payload). A
+	// full buffer loses the stream. PayloadBytes must hold Config.MaxFrameBytes in base64 plus 2 KiB.
+	//
+	Buffer RealtimeConnectionSettingsClusterBufferConfigKeySet
 	// RetainConnectionsOnGap selects cluster.retain_connections_on_gap. Set accepts bool.
 	//
 	// RetainConnectionsOnGap keeps local sockets open across a lost fan-out
-	// stream; events published during the gap are then missed silently. The
-	// default closes them with a retryable status so clients reconnect and
-	// request replay.
+	// stream. Events published during the gap are then missed: silently on a
+	// channel without history, while a channel with history sends a resync frame
+	// once the stream is restored. The default closes the sockets with a
+	// retryable status so clients reconnect and resume or request replay.
 	//
 	RetainConnectionsOnGap config.Key[RealtimeConnectionSettings, bool]
 	// MaxHistoryScopes selects cluster.max_history_scopes. Set accepts int.
@@ -72,12 +109,27 @@ type RealtimeConnectionSettingsClusterNamespaceConfigKeySet struct {
 // RealtimeConnectionSettingsClusterBufferConfigKeySet exposes compiler-checked configuration overrides.
 type RealtimeConnectionSettingsClusterBufferConfigKeySet struct {
 	// Messages selects cluster.buffer.messages. Set accepts int.
+	//
+	// Messages is the most payloads one subscription holds unread, 1 to 65536 (default 64). One more ends it
+	// with ErrOverflow.
+	//
 	Messages config.Key[RealtimeConnectionSettings, int]
 	// Bytes selects cluster.buffer.bytes. Set accepts int.
+	//
+	// Bytes is the most unread payload bytes one subscription holds, up to 64 MiB and not below PayloadBytes
+	// (default 4 MiB). Exceeding it ends the subscription with ErrOverflow.
+	//
 	Bytes config.Key[RealtimeConnectionSettings, int]
 	// PayloadBytes selects cluster.buffer.payload_bytes. Set accepts int.
+	//
+	// PayloadBytes is the largest single payload, 1 byte to 1 MiB (default 64 KiB). Publish refuses a larger
+	// one, and a larger one arriving ends the subscription.
+	//
 	PayloadBytes config.Key[RealtimeConnectionSettings, int]
 	// Channels selects cluster.buffer.channels. Set accepts int.
+	//
+	// Channels is the most channels (keys) one subscription may name, 1 to 1024 (default 64).
+	//
 	Channels config.Key[RealtimeConnectionSettings, int]
 }
 

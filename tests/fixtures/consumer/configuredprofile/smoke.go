@@ -24,8 +24,9 @@ func Smoke(ctx context.Context, app *application.App) (err error) {
 		err = errors.Join(err, app.Shutdown(cleanup))
 		select {
 		case stopped := <-done:
-			// Run reports caller cancellation. Shutdown above separately retains
-			// all task/cleanup failures, including failures joined to cancellation.
+			// Run returns nil after a graceful stop, and the cancellation error if
+			// ctx ended during startup, which is expected here. Shutdown above also
+			// returns cleanup failures. Only Run reports a kernel failure.
 			if !errors.Is(stopped, context.Canceled) {
 				err = errors.Join(err, stopped)
 			}

@@ -26,9 +26,17 @@ import (
 // domain.
 type Config struct {
 	// From supplies Mailer.Message; explicit NewMessage senders are never replaced.
-	From                                           Address
-	MaxActive, MaxMessageBytes, MaxAttachmentBytes int
-	Timeout                                        time.Duration
+	From Address
+	// MaxActive is how many sends run at once, from 1 to 1024. A further send waits up to 5 seconds (less if
+	// Timeout is shorter) and then fails as Transient with fault.Overloaded.
+	MaxActive int
+	// MaxMessageBytes bounds the encoded message, attachments included, from 1024 bytes to 32 MiB.
+	MaxMessageBytes int
+	// MaxAttachmentBytes bounds the raw bytes of each attachment, from 1 byte to MaxMessageBytes.
+	MaxAttachmentBytes int
+	// Timeout bounds one admitted Send, including attachment reads and submission. It must be positive and at
+	// most 10 minutes.
+	Timeout time.Duration
 	// MessageIDDomain is the right-hand side of generated Message-ID headers.
 	// Empty uses each message's sender domain.
 	MessageIDDomain string
@@ -70,7 +78,11 @@ func messageIDDomain(domain string) bool {
 type Stage string
 
 const (
+	// Prepared is reported after the message is validated and its attachments are read, before submission. An
+	// observer error stops the send with Construction.
 	Prepared Stage = "prepared"
+	// Finished is reported when an admitted Send ends, whether it succeeded or not. An observer error sets
+	// Result.ObserverFailed and keeps the outcome.
 	Finished Stage = "finished"
 )
 

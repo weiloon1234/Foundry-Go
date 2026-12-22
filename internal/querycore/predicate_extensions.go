@@ -8,7 +8,7 @@ const (
 	NullsLast
 )
 
-// orderDirection renders direction and any explicit NULL placement.
+// OrderDirection renders direction and any explicit NULL placement.
 func OrderDirection(order OrderNode) string {
 	direction := " ASC"
 	if order.Descending {

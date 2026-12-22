@@ -9,7 +9,10 @@ import (
 
 // Entry is one typed key/value pair written by PutMany.
 type Entry[K, V any] struct {
-	Key   K
+	// Key is the typed key to write, encoded by the family's key codec.
+	Key K
+	// Value is stored under Key with the batch's TTL; the family's codec encodes it before anything is
+	// written.
 	Value V
 }
 

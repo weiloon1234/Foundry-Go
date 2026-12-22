@@ -30,7 +30,7 @@ type PageResource struct {
 }
 ```
 
-The page handlers receive the authenticated `Admin` and use these request and service types:
+`Create` receives the authenticated `Admin`. The page service uses these request and service types:
 
 <!-- compiled-source: tests/fixtures/consumer/httpendpoints/flat_route_recipes.go#page-contracts -->
 ```go

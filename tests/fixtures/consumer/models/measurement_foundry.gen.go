@@ -13,6 +13,7 @@ import (
 
 // MeasurementTable binds the declared fields of Measurement.
 type MeasurementTable struct {
+	// Table provides Measurement queries and writes. Example: Measurements.Query().Limit(10).
 	// See [Measurement.ID].
 	orm.Table[Measurement, model.ID[Measurement]]
 	// See [Measurement.ID].

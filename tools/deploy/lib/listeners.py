@@ -659,7 +659,7 @@ def _transition_scope(host, entry, transition, resolution, units):
     return transition, inventory, old, scoped, retained
 
 
-def _retained_state(host, inventory, names):
+def _retained_state(host, inventory, names, *, processes=True):
     """Observe concrete units, retaining the original keys for singleton evidence."""
     from release import service
     import edge
@@ -667,18 +667,24 @@ def _retained_state(host, inventory, names):
     result = {}
     root = host.paths.p(edge.RUNTIME + "/" + inventory.profile.instance_id)
     for name in sorted(names):
-        observed = service(host, inventory.units[name])
-        require(observed["ActiveState"] in ("active", "inactive", "failed"),
-                "network_retained_changed", "Retained units must have stable process identities.")
+        process = {}
+        if processes:
+            process["process"] = service(host, inventory.units[name])
+            require(process["process"]["ActiveState"] in ("active", "inactive", "failed"),
+                    "network_retained_changed", "Retained units must have stable process identities.")
         files = {path.name: admission.protected_path(host, path, "file").read_text()
                  for path in root.glob("*.conf") if (name.role == "http" and path.name == "http-open.conf")
                  or edge.route_belongs_to(path.name, name)}
-        result[name] = {"spec": record_document(inventory.specs[name]), "process": observed, "exposure": files}
+        result[name] = {"spec": record_document(inventory.specs[name]), **process, "exposure": files}
     return dict(zip(unit_selection_names(result), result.values()))
 
 
-def feature_withdraw(host, entry, transition, resolution, units):
-    """Record scoped ingress withdrawal without claiming backend exit."""
+def feature_withdraw(host, entry, transition, resolution, units, *, cleanup=False):
+    """Record scoped ingress withdrawal without claiming backend exit.
+
+    Cleanup opens nothing, so a kept unit may end or restart before or while it runs.
+    Its evidence leaves their processes out, and an opening refuses such evidence.
+    """
     import edge
     import firewall
     import recovery_rehearsal
@@ -692,7 +698,7 @@ def feature_withdraw(host, entry, transition, resolution, units):
     _, history = _feature_history(host)
     claims = tuple(dict.fromkeys(c for inv in (old, inventory) for c in public_claims(inv.profile) if c.identity in scoped))
     # Runtime exposure, not enablement alone, determines what must be preserved.
-    before = _retained_state(host, old, retained)
+    before = _retained_state(host, old, retained, processes=not cleanup)
     exposed = set(unit_selection_identities(transition.instance_id,
                   (name for name, observation in before.items() if observation["exposure"])))
     retained_claims = tuple(c for c in public_claims(old.profile) if c.identity in exposed)
@@ -710,7 +716,9 @@ def feature_withdraw(host, entry, transition, resolution, units):
     workers = {tuple(w) for w in previous["workers"]} if same else set()
     references = set(tuple(r) for r in previous.get("references", [])) if same else set()
     if same and "retained" in previous:
-        require(previous["retained"] == before, "network_retained_changed", "Retained units changed during the transition.")
+        kept = {name: {key: value for key, value in state.items() if key != "process"}
+                for name, state in previous["retained"].items()} if cleanup else previous["retained"]
+        require(kept == before, "network_retained_changed", "Retained units changed during the transition.")
     withdrawn = False
     if same and previous.get("state") == "complete":
         try:
@@ -738,7 +746,7 @@ def feature_withdraw(host, entry, transition, resolution, units):
             _feature_http(host, entry, inventory, history, closed=True)
         edge.withdraw(host, transition.instance_id, unit_selection_names(scoped))
         record("complete")
-    require(_retained_state(host, inventory, retained) == before,
+    require(_retained_state(host, inventory, retained, processes=not cleanup) == before,
             "network_retained_changed", "Withdrawal changed a retained unit or route.")
     fw = firewall.observe(host, transition.instance_id, claims, retained_claims=retained_claims, bindings=old.profile.listeners)
     ng = edge.observe_projection(host, transition.instance_id, unit_selection_names(scoped))
@@ -816,14 +824,14 @@ def require_boot_quiescent(host, inventory, proof):
     return exits
 
 
-def feature_close(host, entry, transition, resolution, units, *, boot_proof=None):
+def feature_close(host, entry, transition, resolution, units, *, boot_proof=None, cleanup=False):
     """Prove scoped backend exit and reference isolation after withdrawing ingress."""
     import edge
     import recovery_rehearsal
     if recovery_rehearsal.active(entry):
         return recovery_rehearsal.close(host, entry, transition, resolution, units, boot_proof=boot_proof)
     import time
-    evidence = feature_withdraw(host, entry, transition, resolution, units)
+    evidence = feature_withdraw(host, entry, transition, resolution, units, cleanup=cleanup)
     transition, inventory, old, scoped, retained = _transition_scope(host, entry, transition, resolution, units)
     resolution = inventory.resolution
     exits = boot_proof.check(host, inventory) if boot_proof else _feature_exit(host, inventory, scoped)
@@ -847,7 +855,7 @@ def feature_close(host, entry, transition, resolution, units, *, boot_proof=None
         # stay reserved and cannot reach any freshly allocated candidate backend.
         references = (*references, *historical, *edge.retained_references(host, transition.instance_id))
     _require_free_backends(host, scoped, inventory)
-    require(canonical_digest(_retained_state(host, inventory, retained)) == evidence.retained_units_sha256,
+    require(canonical_digest(_retained_state(host, inventory, retained, processes=not cleanup)) == evidence.retained_units_sha256,
             "network_retained_changed", "Retained workloads changed before complete closure.")
     proof = canonical_digest({"transition": record_document(replace(transition, closure_id=None)), "boot_id": evidence.boot_id,
                               "units": exits, "retired_workers": sorted(previous_workers) if reuse else []})
@@ -931,8 +939,9 @@ def feature_open(host, entry, resolution, evidence, *, deadline=None):
     try:
         authorize()
         history = [inv for _, inv in history if inv.profile.instance_id == inventory.profile.instance_id]
-        certificates.ensure_hostnames(host, registry, entry, tuple(inv.profile for inv in history),
-                                     topologies=tuple(inv.topology for inv in history))
+        # Only the opening resolution names hosts: a launch that was merely reviewed grants no TLS name,
+        # and names already issued are retained by the certificate claim.
+        certificates.ensure_hostnames(host, registry, entry, (inventory.profile,), topologies=(inventory.topology,))
         if inventory.identity("http") in opening:
             _feature_http(host, entry, inventory, tuple((entry, inv) for inv in history), closed=False)
         closed = firewall.observe(host, inventory.profile.instance_id, claims,

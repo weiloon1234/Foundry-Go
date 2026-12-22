@@ -24,7 +24,7 @@ func validateCredential(address session.Address, hash session.Digest) error {
 }
 
 // credential takes the stable subject lock before locking/re-reading its session
-// row. Rotation/revocation/touch share this order. The initial lookup is only a
+// row. Rotation, revocation, consumption and resume share this order. The initial lookup is only a
 // locator; it cannot authenticate a row that changed while waiting for the lock.
 func credential(ctx context.Context, tx *database.Tx, address session.Address, hash session.Digest) (sessionstore.Subject, sessionstore.Entry, bool, error) {
 	scope, err := address.Key()
@@ -53,8 +53,8 @@ func credential(ctx context.Context, tx *database.Tx, address session.Address, h
 }
 
 // Lookup is the per-request read path: one schema-qualified statement joins
-// the session and its subject without a transaction or row lock, so parallel
-// requests, listings, pruning and revocation never serialize on the subject.
+// the session and its subject without a transaction or row lock, so requests
+// never wait for the subject lock that issuance, rotation and revocation take.
 // Expiry is checked against the clock sampled after the read. A sliding
 // session records activity only when it is older than TouchInterval, with one
 // conditional UPDATE that cannot revive a removed, rotated or expired row. A

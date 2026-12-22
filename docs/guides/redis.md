@@ -26,8 +26,9 @@ and the exact prefix. Connection hosts, URLs, usernames and passwords are absent
 Memory stores, other non-Redis stores and unused Redis connections add nothing.
 
 The inventory covers configured jobs, coordination leases, named caches,
-cache namespace-generation metadata, distributed fill leases, realtime state and
-pub/sub channels. Scheduler cursors share the coordination lease prefix.
+cache namespace-generation metadata, distributed fill leases, realtime state,
+pub/sub channels, and the rate-limit and lockout stores that settings configure or
+the application declares. Scheduler cursors share the coordination lease prefix.
 Maintenance and other cache-backed features use their selected cache's prefixes.
 Explicit namespace overrides retain their configured application and environment.
 
@@ -51,7 +52,8 @@ func CredentialStores(connection redis.ConnectionName) application.Option {
 }
 ```
 
-`CredentialStoreInventory` lists the Redis keys the credential stores need for a configured connection:
+`CredentialStoreInventory` returns the application's whole Redis inventory with
+these stores declared, so their keys appear under the selected connection:
 
 <!-- compiled-source: tests/fixtures/consumer/authenticating/credential_stores.go#credential-store-inventory -->
 ```go
@@ -78,6 +80,8 @@ lockout declarations. Direct plan users pass the same declarations through
 declaration with text output and `--json`. Register it in a service-free registry,
 parse the invocation and run it before application build/start, as with
 `application.AboutCommand`. The command captures its own inventory snapshot.
+An application run through the `console` package has the built-in `redis:keys`
+command, which prints the inventory as JSON.
 
 For each connection, deployment tooling can turn each `Keys` prefix into
 `~` + prefix + `*`. For example, `foundry:jobs:v1:shop.jobs.delivery:production:`
@@ -173,6 +177,8 @@ operation owners and readiness without exposing credentials or the vendor client
 there is no environment, URL, credential-file or plaintext fallback. Local development
 can explicitly use `config.TLS = redis.DisableTLS`. Credentials use `secret.String`.
 Custom TLS configuration is snapshotted; certificate/key objects must remain immutable.
+`Host` is a name or an address without a port or brackets, and a `User` other
+than `default` requires a `Password`.
 
 `MaxConnections` caps the pool (default 64, comparable to go-redis's 10 per CPU
 on a typical host, but fixed so validation is deterministic). `MaxOperations`
@@ -180,9 +186,14 @@ on a typical host, but fixed so validation is deterministic). `MaxOperations`
 queues in FIFO order for at most the operation timeout (capped at five seconds)
 and the caller's deadline, then returns retryable `fault.Overloaded`, which HTTP
 maps to 503 with `Retry-After`. `Close` stops queued callers with `fault.Closed`.
+An admitted command that waits for a free pooled connection until `PoolTimeout`
+ends returns `fault.Overloaded` and does not run. That wait also counts against
+`OperationTimeout`: unless `PoolTimeout` is shorter (by default they are equal),
+the operation deadline ends it first, with `context.DeadlineExceeded`.
 The per-command admission path uses atomics and a semaphore rather than a shared
-client mutex. The application-wide `Redis.MaxConnections` budget defaults to 1024
-connections across all configured Redis connections, including subscriptions.
+client mutex. The application-wide `Redis.MaxConnections` budget defaults to 1024.
+Each configured Redis connection is charged its `MaxConnections` plus its
+`MaxSubscriptions` against it.
 A command whose reply arrived is a success even if its deadline expires
 immediately afterwards. Connection, operation and pool wait timeouts must be positive. Context deadlines can shorten them. Cancellation
 before acquisition is checked immediately. Cancellation during socket I/O can wait
@@ -204,7 +215,8 @@ an accidental persistent entry. These choices follow Redis's [SET expiry semanti
 Counters use Redis signed integer arithmetic. Results return as decimal bytes,
 which preserves values above 2^53. Existing counters retain their TTL; missing
 counters start at zero and receive the caller's initial TTL. Overflow and corrupt
-representations fail without changing the stored value.
+counter values fail without changing the stored value. An entry of another Redis
+type counts as missing, and `Increment` replaces it.
 
 Reads check the stored type and byte length on the server before returning the
 payload. Set `redis.Config.MaxValueBytes` to cover the bound used by `cache.Config`.
@@ -333,15 +345,18 @@ ACL denials, corruption and stale snapshots preserve live data. Transport and
 unexpected server failures retain the ordinary uncertain-write contract; Lua does
 not provide rollback after a runtime error.
 
-Metadata expires after 30 days without use. Every read or write refreshes it (when
-less than half the period remains), and a finite tagged write keeps it alive at
-least as long as the entry, so metadata never expires before a finite entry that
-depends on it. Metadata without a TTL receives one on first use. Expired metadata is recreated with a fresh version, so an idle expiry
-turns old entries into misses without resurrecting them; `Forever` payloads that
-are not read for 30 days therefore become misses and are reclaimed on their next
-access or replacement. Namespace rotation rewrites one metadata key in place and
-never accumulates keys; stale payloads are reclaimed on access, replacement or
-their own expiry. Redis server memory/eviction policy governs
+Metadata gets a 30-day expiry. Reads and writes extend it when less than half
+that period remains (batch removal and an `Add` that finds its entry do not
+extend it), so it expires after 15 to 30 days without use, or later under a
+longer entry TTL. A finite tagged write also extends it whenever the entry would
+outlive it, so metadata never expires before a finite entry that depends on it. Metadata without a TTL receives one on first
+use. Expired metadata is recreated with a fresh version, so an idle expiry turns
+old entries into misses without resurrecting them. A `Forever` payload therefore
+becomes a miss when one of its metadata keys (its tags and the store's namespace
+stamp, which other entries can share) expires this way, and is reclaimed on its
+next access or replacement. Namespace rotation rewrites one metadata key in place and never
+accumulates keys; stale payloads are reclaimed on access, replacement or their
+own expiry. Redis server memory/eviction policy governs
 total retained keys and bytes; Foundry bounds each operation, tag set and value.
 Restoring server state or losing accepted writes during failover remains a Redis
 durability concern. Cache tags do not claim crash-durable domain events.
@@ -361,7 +376,8 @@ FOUNDRY_TEST_REDIS_ADDR=127.0.0.1:6379 make test-redis
 
 Optional `FOUNDRY_TEST_REDIS_USER` and `FOUNDRY_TEST_REDIS_PASSWORD` configure the test
 connection; each is read on its own, so a password alone authenticates the default
-user. Do not put credentials in
+user, while a user other than `default` needs the password. Do not put
+credentials in
 tracked files. Without an address, ordinary test runs skip the external-service cases;
 the required flag makes that an error. Tests use unique Foundry-Go namespaces and
 delete only their exact owned keys. Application and consumer tests read the same
@@ -369,7 +385,9 @@ endpoint and credentials with
 `testkit/redis.Config(t)`, a plaintext `redis.Config` that skips or fails under
 the same variables; `infrastructure.RedisSettingsFromConfig` turns it into
 connection settings.
-They never flush, scan or reconfigure a shared server. Owned protocol fixtures test
+They never flush a shared server or change its settings, and cleanup scans only
+for the test's own key prefixes. The ACL tests create temporary users and remove
+them. Owned protocol fixtures test
 lost replies, safe error formatting, stalled responses and shutdown independently
 of the real service.
 
@@ -398,8 +416,9 @@ See [typed pub/sub](pubsub.md) for ephemeral typed fan-out, confirmed subscripti
 readiness, explicit overflow/disconnection, provider ownership and shutdown.
 All subscriptions of one client share one dedicated connection; MaxSubscriptions
 bounds the subscription streams on it, independently of the ordinary command pool.
-Stats expose both resources. The same namespace remains
-isolated even though Redis database numbers do not isolate pub/sub channels.
+Stats expose both resources. Channel names carry the application and environment
+namespace, which is what isolates them: Redis database numbers do not isolate
+pub/sub channels.
 
 ## Realtime channels with history
 
@@ -412,14 +431,17 @@ A registry with such a channel stores per-scope history in Redis (see the
 needs this:
 
 - **Redis 7 or newer.** The history script checks permissions with
-  `redis.acl_check_cmd` before it writes. `Hub.Start` checks only the Redis
-  version and the `publish` permission on the fan-out topic; without either the hub
-  fails at `Hub.Start`. The write commands (`zadd`, `zrem`, `hset`, `hdel`,
+  `redis.acl_check_cmd` before it writes. `Hub.Start` checks the Redis version,
+  the `publish` permission on the fan-out topic and, when it creates the
+  namespace's metadata, `del` on the epoch key; without any of them the hub fails
+  at `Hub.Start`. The write commands (`zadd`, `zrem`, `hset`, `hdel`,
   `pexpire`, `del` on the scope, index, epoch, metadata and connections keys) are
   checked by a publication of a channel with history, so a missing write permission
   shows as every such publication refused as not published, with the hub marked
-  degraded. A publisher-only process never calls `Start` and learns of any missing
-  grant at its first publication.
+  degraded. `Hub.Start` also runs `zremrangebyscore` and refreshes the namespace
+  metadata (`hset`, `pexpire`), so a missing grant for these can fail there first.
+  A publisher-only process never calls `Start` and learns of any missing grant at
+  its first publication.
 - **Commands.** Everything the script uses, and the `multi`, `exec`, `discard`,
   `del`, `eval` and `evalsha` of the script load, is in the deployment tooling's
   command list, plus `publish` on the namespace's fan-out channel.
@@ -449,10 +471,11 @@ connection keys.
 
 ## Typed data structures
 
-Use [typed Redis hashes and sets](redis-data.md) for resource field maps and
-membership. `redis/data` declarations preserve keys, fields and values while the
-existing client supplies their focused adapter capabilities. Cache invalidation
-does not affect these separate data addresses.
+Use [typed Redis hashes, sets, sorted sets and lists](redis-data.md) for resource
+field maps, membership, rankings and bounded sequences. `redis/data`
+declarations preserve keys, fields and values while the existing client supplies
+their focused adapter capabilities. Cache invalidation does not affect these
+separate data addresses.
 
 ## Test-owned keys
 

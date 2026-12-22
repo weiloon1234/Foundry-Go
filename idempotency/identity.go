@@ -39,7 +39,10 @@ func (d Definition) Validate() error {
 	return nil
 }
 
+// MinKeyBytes is the shortest key, in bytes, that ParseKey accepts.
 const MinKeyBytes = 16
+
+// MaxKeyBytes is the longest key ParseKey accepts. Config.MaxKeyBytes can lower the limit for one store.
 const MaxKeyBytes = 256
 
 // Key is an opaque client submission identity. Parsing does not establish entropy.

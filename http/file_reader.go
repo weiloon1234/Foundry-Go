@@ -19,7 +19,7 @@ var errFileTransfer = safeerror.New("file response could not be transferred")
 // multipart-range goroutine. Every custom operation waits for its real exit.
 // Closing waits for active I/O, prevents later source access and runs exactly
 // once, even on cancellation. It deliberately exposes no WriterTo fast path;
-// only fileResponseWriter may transfer a framework-opened local file natively.
+// only fileResponseWriter may transfer a local file natively.
 type fileReader struct {
 	ctx        context.Context
 	body       io.ReadCloser
@@ -150,9 +150,9 @@ func (r *fileReader) Close() error {
 	return r.closeErr
 }
 
-// localFile reports the framework-opened regular file behind this source:
-// LocalDownload bodies and directory-asset bodies. Application readers never
-// qualify, so their reads keep the owned per-chunk boundary.
+// localFile reports the *os.File behind this source: a LocalDownload body, a
+// directory-asset body or a source that returned an *os.File itself. Other
+// readers keep the owned per-chunk boundary.
 func (r *fileReader) localFile() *os.File {
 	switch body := r.body.(type) {
 	case *os.File:

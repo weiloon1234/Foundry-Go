@@ -10,8 +10,14 @@ import (
 type Code string
 
 const (
-	Locked      Code = "login_locked_out"
-	Expired     Code = "login_attempt_expired"
+	// Locked matches, with errors.Is, a refusal by an active lock, including the failure that started it.
+	// errors.As with *Rejection gives RetryAfter. Framework HTTP responses use 429.
+	Locked Code = "login_locked_out"
+	// Expired is returned when the attempt's window expired or was reset before it completed. Nothing is
+	// granted: submit the attempt again. Framework HTTP responses use 401.
+	Expired Code = "login_attempt_expired"
+	// Unavailable matches a failed or invalid lockout backend reply. The attempt is refused without a
+	// retry, because the change may have been applied. Framework HTTP responses use 503.
 	Unavailable Code = "login_protection_unavailable"
 )
 

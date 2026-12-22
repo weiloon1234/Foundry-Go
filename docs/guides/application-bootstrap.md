@@ -196,8 +196,6 @@ when operating behind a trusted edge. No forwarding headers are trusted by defau
 
 The profile endpoint returns this public response DTO. Generate its response descriptor beside the declaration.
 
-Bind a model-specific default once per route group:
-
 <!-- compiled-source: tests/fixtures/consumer/bootstrap/routes.go#profile-response -->
 ```go
 //foundry:dto http=response
@@ -217,6 +215,8 @@ type profileService interface {
 	Profile(context.Context, Member, ProfileInput) (Profile, error)
 }
 ```
+
+Bind a model-specific default once per route group:
 
 Inputs: `ctx context.Context`, `cookieAuthentication *foundryhttp.Authentication`, `memberGuard auth.Guard[Member]`, `profileEndpoint foundryhttp.Endpoint[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody, Profile]`, `service profileService`.
 
@@ -297,8 +297,10 @@ and realtime declarations with neither a hub nor a publisher enabled.
 
 `HTTP.Server.AccessLog` defaults to true in application settings. `Log.Default`
 selects one of `Log.Channels`; leaf settings select `logging.Stderr`,
-`logging.Stdout` or `logging.File`, level and source annotation. Named stacks and
-supporting services are described in [the supporting services guide](supporting-services.md).
+`logging.Stdout`, `logging.File` or `logging.Syslog`, level and source
+annotation. Named stacks and supporting services are described in
+[the supporting services guide](supporting-services.md). `application.New` binds
+no [custom handler](logging.md#custom-handlers).
 File paths are absolute; the parent must already exist. Startup opens an append
 file with private permissions for a new file. Build never touches it; application
 shutdown closes it after borrowers. File sinks provide [automatic rotation and

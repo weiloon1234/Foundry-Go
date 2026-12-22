@@ -35,7 +35,10 @@ func (b *Backend) Open(ctx context.Context, key storage.ObjectKey, options stora
 		return nil, storage.ReadInfo{}, err
 	}
 	offset, length := int64(0), info.Size
-	if options.IfMatch != "" && options.IfMatch != info.ETag {
+	switch {
+	case info.Size > b.config.MaxObjectBytes:
+		err = failure(storage.IntegrityFailed, storage.OpenOperation, storage.NotApplicable, nil)
+	case options.IfMatch != "" && options.IfMatch != info.ETag:
 		err = failure(storage.PreconditionFailed, storage.OpenOperation, storage.NotApplicable, nil)
 	}
 	if requested, present := options.Range.Get(); present && err == nil {

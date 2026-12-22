@@ -82,7 +82,9 @@ excluded. If no acceptable representation is available, Foundry sends the
 shared 406 `not_acceptable` response and discards further application response
 writes. This allows typed and native handlers to return without converting the
 error response into an interrupted connection. Negotiation of a response does
-not roll back domain work already performed by its handler.
+not roll back domain work already performed by its handler. An operation with an
+[error policy](http-application-errors.md#recipe-strict-error-policy) sends its
+mapped body for this 406 and for the encoder 503.
 
 The automatic policy compresses text, JSON, XML, JavaScript and media types with
 `+json` or `+xml` suffixes. It excludes SSE, gRPC, already encoded content,

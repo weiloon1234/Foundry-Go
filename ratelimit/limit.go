@@ -52,11 +52,23 @@ func (l Limit) ValidateCost(cost uint32) error {
 
 // Decision reports the authority's decision at execution time. Denials consume
 // no capacity. Durations are relative to that decision, not the client clock.
-// An error always returns a zero Decision; never infer admission from an error.
+// An admission or inspection error returns a zero Decision; never infer admission
+// from an error. Limiter.Attempt returns the admitted Decision beside its
+// callback's error.
 type Decision struct {
-	Allowed                bool
-	Limit, Remaining       uint32
-	ResetAfter, RetryAfter time.Duration
+	// Allowed reports whether the cost fits the window. A take consumes it when true; a peek consumes nothing.
+	Allowed bool
+	// Limit is the window capacity: the Requests of the policy used for this decision.
+	Limit uint32
+	// Remaining is the capacity left in the window, after an admitted take is deducted. A denial can leave it
+	// above zero when the cost is larger than what is left.
+	Remaining uint32
+	// ResetAfter is the time until this decision's window ends: positive, in whole milliseconds and at most the
+	// policy's Window.
+	ResetAfter time.Duration
+	// RetryAfter is zero when Allowed is true; otherwise it equals ResetAfter. After a change of window,
+	// a live bucket of the old policy can outlast it, so a retry at that time is denied again.
+	RetryAfter time.Duration
 }
 
 // Validate checks adapter output against the exact policy and request cost.

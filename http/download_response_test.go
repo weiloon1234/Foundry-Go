@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/weiloon1234/Foundry-Go/i18n"
 )
 
 type downloadRequest = Input[NoPath, NoQuery, NoBody]
@@ -94,6 +96,47 @@ func TestDownloadEndpointNativeConditionsAndRanges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDownloadRangeAndPreconditionErrorsAreLocalized(t *testing.T) {
+	t.Parallel()
+	locales, err := i18n.NewLocaleSet("en", "en", "ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := i18n.NewCatalog(t.Context(), locales, i18n.CatalogOptions{}, MessageDefinitions(), map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template{"ms": {
+		"http.error.precondition_failed": {Text: "Prasyarat gagal"}, "http.error.range_not_satisfiable": {Text: "Julat tidak sah"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closes atomic.Int32
+	router := downloadRouter(t, downloadEndpoint(), func(context.Context, downloadRequest) (Download, error) {
+		return downloadText("abcdefghij", &closes), nil
+	})
+	handler, err := ApplyMiddleware(router, Locale(catalog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		header, value, message, rangeValue string
+		status                             int
+	}{
+		{"Range", "bytes=99-", "Julat tidak sah", "bytes */10", 416},
+		{"If-Match", "\"other\"", "Prasyarat gagal", "", 412},
+	} {
+		request := httptest.NewRequest("GET", "/file", nil)
+		request.Header.Set("Accept-Language", "ms")
+		request.Header.Set(tc.header, tc.value)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != tc.status || recorder.Header().Get("Content-Range") != tc.rangeValue {
+			t.Fatal("status", tc.status, recorder.Code, recorder.Header())
+		}
+		if decodeFailure(t, recorder).Message != tc.message || recorder.Header().Get("Content-Language") != "ms" || !strings.Contains(strings.Join(recorder.Header().Values("Vary"), ","), "Accept-Language") {
+			t.Fatal("error was not localized", tc.status, recorder.Header(), recorder.Body.String())
+		}
 	}
 }
 

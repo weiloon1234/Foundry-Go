@@ -1,5 +1,5 @@
 // Package testkit exercises the production Foundry lifecycle with test-owned
-// cleanup. Feature-specific fakes and clients are added with those features.
+// cleanup. Feature-specific fakes and clients live in its subpackages.
 package testkit
 
 import (

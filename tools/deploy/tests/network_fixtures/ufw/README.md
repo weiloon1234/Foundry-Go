@@ -22,14 +22,15 @@ script digests, not arbitrary executable reload code or shell-valued settings:
 | ufw-init | c98f19dd0a68e94f729acdcba34fe48244dbfacdfa8943f257215d2ae351f80a |
 | ufw-init-functions | 5865fbffc0c644d97e5fc6906c648ce6e4f23710ea0ff57c573ed680999d2cc4 |
 
-`network_firewall_fixture.py` adds a test-owned SSH allow and Foundry integration
-to copies of the real files. It models the kernel graph produced by the upstream
-reload procedure, including primary chains, policy helpers, logging helpers and
-the appended user-chain jumps. It uses `ufw-*` for IPv4 and `ufw6-*` for IPv6.
+`network_firewall_fixture.py` adds test-owned allows for TCP 22, 80 and 443 and
+Foundry integration to copies of the real files. It models the kernel graph
+produced by the upstream reload procedure, including primary chains, policy helpers,
+logging helpers and the appended user-chain jumps. It uses `ufw-*` for IPv4 and
+`ufw6-*` for IPv6.
 
 Both backend command adapters use that graph. The nft JSON adapter models native
 match/verdict and compatibility expressions with exact per-chain rule accounting;
 it is not a captured kernel dump. Tests inject foreign tables, incompatible
 expressions, missing rules, changed hooks and decoder warnings. No fixture executes
-UFW, iptables, nftables, nginx, systemd, DNS or a provider API. The opt-in M6 container
-scenarios remain the owner of real-kernel and real-nginx acceptance.
+UFW, iptables, nftables, nginx, systemd, DNS or a provider API. The opt-in container
+scenarios in `acceptance_network.py` cover the real kernel and real nginx.

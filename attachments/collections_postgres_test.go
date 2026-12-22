@@ -391,3 +391,30 @@ func TestPostgresAttachmentDiscardRefusesAnotherLocale(t *testing.T) {
 		t.Errorf("the English upload was lost to another locale's Discard: %v", err)
 	}
 }
+
+// Policy.MaxFiles bounds writes; lowering it keeps the stored files readable.
+func TestPostgresAttachmentLoweredFileCapKeepsStoredFilesReadable(t *testing.T) {
+	f := openAttachments(t)
+	owner := member(t, 1)
+	addText(t, f, testMultiple, owner, "one")
+	addText(t, f, testMultiple, owner, "two")
+	policy := testMultiple.definition.policy
+	policy.MaxFiles = 1
+	lowered := Define(extensiontest.Members, testMultiple.Name(), policy)
+	manager, err := New(Dependencies{Store: f.Store, Disks: f.registry}, DefaultConfig(), lowered.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}()
+	files, err := lowered.List(t.Context(), manager, owner)
+	if err != nil || len(files) != 2 {
+		t.Fatal("files stored above a lowered cap became unreadable", len(files), err)
+	}
+	if _, err := lowered.Add(t.Context(), manager, owner, uploadText("three")); !errors.Is(err, fault.Conflict) {
+		t.Fatal("lowered cap accepted another file", err)
+	}
+}

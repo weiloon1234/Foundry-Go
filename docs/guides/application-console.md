@@ -16,7 +16,7 @@ development tool. The application declares its settings type and hooks once.
 Arguments are parsed before configuration is loaded or a resource is acquired.
 
 `Name`, `Defaults`, `Load`, `Framework` and `Compose` are required. The loader is
-the application's own; `Load` has the fields of a typical generated loader's
+the application's own; `Load` has the fields of a typical application loader's
 options, so an application whose `config.LoadOptions` matches them converts
 directly: `config.Load(config.LoadOptions(request))`.
 
@@ -92,7 +92,7 @@ func main() {
 
 | Field | Effect | When absent |
 | --- | --- | --- |
-| `Headless` | Drops web-only settings for one-shot commands | Nothing is changed |
+| `Headless` | Drops web-only settings for background processes and for database, maintenance, contract, Redis key and storage probe commands. `serve`, `route:list`, `config:check`, `config:inspect` and `console.Configured` commands do not apply it | Nothing is changed |
 | `Background` | Extra overrides for worker, scheduler, schedule listing and job processes | Nothing is added. With or without the hook, HTTP, the realtime hub and (for `schedule:list`) the publisher are disabled after loading, then `Headless` applies |
 | `Kernel` | Per-process settings, such as log files, for `serve`, `queue:work`, `schedule:work` | Nothing is changed |
 | `Contracts` | Adds `contracts:export` and `contracts:check` | Not registered |
@@ -125,8 +125,10 @@ settings type, or a handler for other arguments, does not compile.
 - `console.Configured` receives the loaded settings; the console adds `--config`
   and `--env-file`.
 - `console.Database` joins only the selected primary database; the console adds
-  `--database`, `--config` and `--env-file`. Replicas, Redis, HTTP and workers
-  are never booted.
+  `--database`, `--config` and `--env-file`. Replicas are not joined and no HTTP
+  server or worker runs. The runtime starts from `Defaults()`, so a Redis
+  connection, cache store, disk or job connection declared there still boots,
+  with its `Defaults()` values unless `Profile` copies the loaded ones.
 
 <!-- compiled-source: tests/fixtures/consumer/applicationconsole/console.go#console-commands -->
 ```go

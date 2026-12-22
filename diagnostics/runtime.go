@@ -1,5 +1,6 @@
 // Package diagnostics exposes bounded, payload-free operational views through
-// ordinary authenticated Foundry routes. It owns no listeners or dependencies.
+// ordinary Foundry routes: authenticated diagnostics routes and, for liveness and
+// readiness only, public probes. It owns no listeners or dependencies.
 package diagnostics
 
 import (
@@ -18,8 +19,11 @@ import (
 // Config bounds diagnostics requests. Profiling additionally enables the
 // Profile endpoint; it stays disabled unless explicitly configured.
 type Config struct {
+	// MaxConcurrent is how many Route requests one Runtime serves at once; a further one gets 503. Public probes
+	// do not count. It must be 1..64: zero is refused, and DefaultConfig uses 8.
 	MaxConcurrent int
-	Profiling     bool
+	// Profiling allows Route to bind the Profile endpoint. While it is false, that route registration fails.
+	Profiling bool
 }
 
 // DefaultConfig returns a diagnostics concurrency limit of eight.

@@ -102,8 +102,9 @@ func (s Scope) Within(parent Scope) Scope {
 	return nested
 }
 
-// Within returns a route whose path and name include the scope. Store and reuse
-// this returned descriptor so named URLs and registration share the full prefix.
+// routeWithin returns a route whose path and name include the scope (the Within
+// option). Store and reuse the returned descriptor so named URLs and registration
+// share the full prefix.
 // An empty route pattern, such as StaticPath(""), denotes the scope root itself:
 // within /api it matches exactly /api, while "/" matches exactly /api/. An empty
 // pattern is invalid outside a nonempty path scope.

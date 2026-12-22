@@ -24,8 +24,15 @@ import (
 // reservations, including failed cleanup. Provision record/filesystem overhead
 // and retained published data separately, and reserve small-disk capacity.
 type StagingLimits struct {
-	MaxActive        int
-	MaxBytes         int64
+	// MaxActive is how many large writes may be staged at once, from 1 to 4096; one more fails at
+	// once as Unavailable, matching fault.Overloaded. Application configuration requires it below
+	// the disk's Config.MaxActive.
+	MaxActive int
+	// MaxBytes caps the payload bytes reserved in staging, including entries left by crashes until
+	// pruned; it must be at least MaxObjectBytes.
+	MaxBytes int64
+	// SmallObjectBytes lets a write with a declared Size up to this skip both limits; from 0 to
+	// below MaxObjectBytes.
 	SmallObjectBytes int64
 }
 

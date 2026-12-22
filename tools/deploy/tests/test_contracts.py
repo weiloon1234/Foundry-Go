@@ -161,6 +161,18 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertEqual(self.entry["allocations"]["database"], "f_" + uuid.UUID(self.profile["instance_id"]).hex)
         self.assertEqual(staging["allocations"]["namespace"], {"application": "abc", "environment": "staging"})
 
+    def test_runtime_settings_keep_unicode_line_separators_inside_a_value(self):
+        values = {"PROJECT__NAME": "a\u2028b\u2029c\x85d"}
+        self.assertEqual(values, contracts.parse_env(contracts.dump_env(values)))
+
+    def test_runtime_settings_escape_only_what_the_application_decodes(self):
+        values = {"PROJECT__NAME": 'a\tb "c" \\d'}
+        dumped = contracts.dump_env(values)
+        self.assertEqual(dumped, 'PROJECT__NAME="a\tb \\"c\\" \\\\d"\n')
+        self.assertEqual(values, contracts.parse_env(dumped))
+        # Earlier tools wrote the tab as an escape, which the application refuses.
+        self.assertEqual({"PROJECT__NAME": "a\tb"}, contracts.parse_env('PROJECT__NAME="a\\tb"\n'))
+
     def test_profile_environment_label_does_not_silently_change_runtime_or_name(self):
         project, profile, entry = fixture(environment="uat")
         self.assertEqual(entry["name"], "abc-uat")

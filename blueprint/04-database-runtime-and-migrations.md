@@ -17,13 +17,13 @@ Concrete runtime decisions:
 - Transactions receive their begin context for lifetime and do not automatically retry user callbacks. Failure or panic triggers rollback; commit transport failures retain an uncertain outcome instead of encouraging a blind retry.
 - After-commit failures identify a committed transaction. Savepoint rollback discards callbacks registered inside that scope; successful savepoints defer their callbacks until the outer commit.
 - Pool shutdown rejects new work and drains acquired resources. A caller deadline bounds waiting without falsely declaring leaked transactions or rows closed.
-- Migration runners use an exclusive session advisory lock, deterministic IDs and checksums, and per-migration transactional history. CLI status is read-only; up is explicit. There is no reset/wipe command.
+- Migration runners use an exclusive session advisory lock, deterministic IDs and checksums, and per-migration history that commits together with a transactional migration; a migration declared `NonTransactional` records a progress checkpoint as it runs. CLI status is read-only; up is explicit; rollback prints its plan and runs only with `--confirm`. There is no reset/wipe command.
 
 PostgreSQL verification uses the configured test database. Tests isolate their objects in generated schemas and retain failed-test schemas for inspection.
 
 The runtime is implemented in `database`, including prepared construction, lifecycle module integration, callback-scoped sessions, and uncertain-connection disposal. Its public contracts and limitations are in the [database runtime guide](../docs/guides/database-runtime.md). Immutable migration registries, history checks, the session-lock PostgreSQL runner, transactional seeders, consumer command adapters, and developer scaffolding are documented in the [migration guide](../docs/guides/migrations-and-seeding.md). The [PostgreSQL guide](../docs/guides/postgresql.md) documents explicit endpoint/TLS settings, configuration isolation, SQLSTATE classification and bounded driver resources. Standard-library protocol fixtures and real PostgreSQL tests verify complementary failure behavior.
 
-The delivered command split keeps typed application registries in the consumer binary: `database/command.Parse` and `Command.Run` own `migrate status/up` and `seed list/run`. `cmd/foundry make migration/seeder` creates one consumer-owned declaration through the shared generator, checks its package before publication, and requires explicit registration. Scaffolding currently selects an existing Go package; it does not create application structure.
+The delivered command split keeps typed application registries in the consumer binary: `database/command.Parse` and `Command.Run` own `migrate status/up/rollback/show`, `seed list/run` and `prune list/run`. `cmd/foundry make migration/seeder` creates one consumer-owned declaration through the shared generator, checks its package before publication, and requires explicit registration. Scaffolding selects an existing Go package; it does not create application structure.
 
 Delivered transaction usage:
 

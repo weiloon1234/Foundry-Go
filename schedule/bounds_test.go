@@ -3,12 +3,14 @@ package schedule_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/maintenance"
 	"github.com/weiloon1234/Foundry-Go/schedule"
 )
 
@@ -124,5 +126,56 @@ func testCapacityWaitAdmitsWhenSlotFreesThenSkips(t *testing.T) {
 	waitFor(t, capacitySkipped)
 	if calls.Load() != 2 {
 		t.Fatal("capacity-skipped occurrence ran")
+	}
+}
+
+// An occurrence that waited for capacity when maintenance began is bounded by
+// Grace again when admission resumes.
+func TestMaintenancePauseEndsCapacityWait(t *testing.T) {
+	synctest.Test(t, testMaintenancePauseEndsCapacityWait)
+}
+
+func testMaintenancePauseEndsCapacityWait(t *testing.T) {
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var calls atomic.Int32
+	daily := func(id schedule.ID, minute int, handler schedule.Handler) schedule.Declaration {
+		spec, err := schedule.IntervalFrom(24*time.Hour, time.Date(2026, 9, 16, 0, minute, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		declaration, err := schedule.Define(id, spec, handler, schedule.DefaultOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return declaration
+	}
+	f := configuredFixture(t, func(c *schedule.Config) { c.Concurrency = 1 },
+		daily("blocker", 1, func(context.Context, schedule.Invocation) error { <-release; return nil }),
+		daily("waiter", 2, func(context.Context, schedule.Invocation) error { calls.Add(1); return nil }))
+	gate := &maintenance.Gate{}
+	f.startContext(t, maintenance.WithContext(t.Context(), gate))
+	f.advance(time.Minute)
+	synctest.Wait()
+	// The waiter is due while the only slot is held.
+	f.advance(time.Minute)
+	synctest.Wait()
+	if err := gate.Set(true); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(time.Hour)
+	synctest.Wait()
+	unblock()
+	synctest.Wait()
+	if err := gate.Set(false); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(time.Millisecond)
+	synctest.Wait()
+	history := f.scheduler.Snapshot().History
+	if calls.Load() != 0 || len(history) != 2 || history[1].Invocation.Schedule != "waiter" ||
+		history[1].State != schedule.Skipped || history[1].Reason != schedule.Missed {
+		t.Fatalf("stale occurrence was not missed: calls=%d history=%+v", calls.Load(), history)
 	}
 }

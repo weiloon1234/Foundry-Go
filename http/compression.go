@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// CompressionMiddlewareID is the ID under which route metadata lists the Compression middleware.
 const CompressionMiddlewareID MiddlewareID = "foundry.compression"
 
 // Compression negotiates gzip/Brotli and streams through bounded prefix buffers.

@@ -7,7 +7,7 @@ import (
 )
 
 // Codec is the shared generated-model persistence boundary. PostgreSQL stores
-// canonical PHC text; Go queries, drafts and hydration retain Hash. A plain or
+// the encoded hash text; Go queries, drafts and hydration retain Hash. A plain or
 // malformed string never becomes a hash by an implicit conversion. SQL NULL
 // requires value.Nullable[Hash]. Automatic audit/cursor/identity disclosure is
 // disabled by the codec, independently of the column's name.
@@ -29,5 +29,5 @@ func Codec() codec.Codec[Hash] {
 // Value is an explicit database/sql persistence boundary, not a display value.
 func (h Hash) Value() (driver.Value, error) { return Codec().Bind(h) }
 
-// Scan changes the destination only after a complete valid PHC decode.
+// Scan changes the destination only after a complete valid hash decode.
 func (h *Hash) Scan(source any) error { return Codec().Scan(h).Scan(source) }

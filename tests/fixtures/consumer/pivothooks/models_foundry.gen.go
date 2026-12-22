@@ -12,6 +12,7 @@ import (
 
 // ProjectTable binds the declared fields of Project.
 type ProjectTable struct {
+	// Table provides Project queries and writes. Example: Projects.Query().Limit(10).
 	// See [Project.ID].
 	orm.Table[Project, model.ID[Project]]
 	// See [Project.ID].
@@ -46,6 +47,7 @@ var _ = foundryProjectFields(Project{}) // Struct changed: run foundry generate.
 
 // PersonTable binds the declared fields of Person.
 type PersonTable struct {
+	// Table provides Person queries and writes. Example: People.Query().Limit(10).
 	// See [Person.ID].
 	orm.Table[Person, model.ID[Person]]
 	// See [Person.ID].
@@ -75,6 +77,7 @@ var _ = foundryPersonFields(Person{}) // Struct changed: run foundry generate.
 
 // AssignmentTable binds the declared fields of Assignment.
 type AssignmentTable struct {
+	// Table provides Assignment queries and writes. Example: Assignments.Query().Limit(10).
 	// See [Assignment.ID].
 	orm.Table[Assignment, model.ID[Assignment]]
 	// See [Assignment.ID].

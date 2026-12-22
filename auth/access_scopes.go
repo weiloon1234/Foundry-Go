@@ -76,7 +76,8 @@ func NewAccessScopes[M any](scopes ...AccessScope[M]) (AccessScopes[M], error) {
 }
 
 // ScopeEffectOf reports whether scopes grants name, and the effect it was
-// declared with. A set restored from a credential store is unclassified.
+// declared with. A set restored from a credential store is unclassified until it
+// is intersected with a classified set, as token bindings do with their ceiling.
 //
 // Example: effect, granted := auth.ScopeEffectOf(scopes, "orders.read")
 func ScopeEffectOf[M any](scopes AccessScopes[M], name AccessScopeName) (ScopeEffect, bool) {

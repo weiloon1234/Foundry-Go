@@ -17,7 +17,7 @@ func inspectNative(context.Context, []byte, Format, Limits) (inspection, error) 
 func openNative(context.Context, []byte, inspection, Limits) (nativeSource, error) {
 	return nil, nativeBuildUnavailable()
 }
-func encodeNative(context.Context, *boundedOutput, image.Image, Plan, Format, Limits) error {
+func encodeNative(context.Context, *boundedOutput, image.Image, Plan, Format) error {
 	return nativeBuildUnavailable()
 }
 func smartCropNative(context.Context, image.Image, int, int, CropInterest, Limits) (image.Image, error) {

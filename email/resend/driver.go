@@ -16,7 +16,9 @@ import (
 
 // Config configures Resend HTTP transport and credentials.
 type Config struct {
-	HTTP  email.HTTPConfig
+	// HTTP sets the endpoint, request timeout and transport; start from email.DefaultHTTPConfig.
+	HTTP email.HTTPConfig
+	// Token is the Resend API key, sent as a bearer token; New requires visible ASCII without spaces.
 	Token secret.String
 }
 

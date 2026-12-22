@@ -44,7 +44,8 @@ func Run(t *testing.T, factory func(*testing.T) (ratelimit.Backend, func(string)
 			t.Fatal(d, err)
 		}
 		// A changed policy converts the live bucket instead of failing; admitted
-		// usage still counts (capped), and a denial persists no conversion.
+		// usage still counts (capped), and a denial persists the conversion only
+		// when the new window ends later than the live one.
 		if d, err := b.RateLimit(t.Context(), k, ratelimit.PerHour(2), 1); err != nil || d.Allowed || d.Remaining != 0 || d.RetryAfter != d.ResetAfter {
 			t.Fatal(d, err)
 		}

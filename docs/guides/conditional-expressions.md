@@ -1,7 +1,7 @@
 # Typed conditional expressions
 
 `database/orm/expr` preserves the input scope, value type and evaluation phase.
-Use `expr.Value(column)` for a text row operand, `expr.AsSelected(expr.Row(row))` or a computed
+Use `expr.Value(column)` for a row operand, `expr.AsSelected(expr.Row(row))` or a computed
 `expr.AsSelected(expression)` for selection, and `rows.MapSelected` for a selected result.
 Aggregates and windows cannot become WHERE predicates.
 
@@ -81,8 +81,8 @@ and [typed JSON paths](json-models.md) for composition.
 `expr.Constant[S](codec, value)` snapshots and binds a value with an explicit codec
 and scope; it never interpolates SQL. `expr.ParamOf(expr.Row(expr.At(scope, column)), v)`
 uses the scoped expression's projection type, including its nullable wrapper.
-`Row` cannot demote selected or aggregate values into row predicates. The original
-column-based `expr.Param(column, v)` continues to use its comparison input type.
+`Row` cannot demote selected or aggregate values into row predicates. The
+column-based `expr.Param(column, v)` uses the column's comparison value type.
 
 `Admin` is the application's model and `Admins` its generated table; the second function
 aliases the table's query as a named scope and returns the parameter bound to that scope's column:

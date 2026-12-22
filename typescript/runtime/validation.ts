@@ -78,6 +78,8 @@ function validateRules(description: RuleDescription | undefined, input: unknown,
       case "foundry.datetime": return typeof value === "string" && dateTimeValid(value);
       case "foundry.local_datetime": return typeof value === "string" && formatValid("local_date_time", value);
       case "foundry.distinct": {
+        // Go reads null as a slice without elements.
+        if (value === null) return true;
         if (!Array.isArray(value)) return false;
         const seen = new Set<unknown>();
         for (const item of value) { if (++checks > limits.Checks) reject("", "limit"); const key = item instanceof JSONNumber ? numericIdentity(item.text) : item; if (seen.has(key)) return false; seen.add(key); } return true;

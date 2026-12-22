@@ -15,74 +15,113 @@ import (
 
 // Source is a validated model/alias/join input without a result decoder.
 type Source struct {
-	Scope   reflect.Type
-	Node    querycore.SelectNode
-	Owners  map[string]any
+	// Scope is the static row type of the source; a Reference that carries a Scope must carry this one.
+	Scope reflect.Type
+	// Node is the SQL select of the source: its table or alias, joins and clauses.
+	Node querycore.SelectNode
+	// Owners maps each table name or alias of the source to its declaration, for ownership checks.
+	Owners map[string]any
+	// Aliases maps each alias to its scope type. It is nil for a source without an alias, which cannot
+	// be joined.
 	Aliases map[string]reflect.Type
-	Err     error
-	Checks  []func() error
+	// Err is the deferred construction error; executing a query over the source returns it.
+	Err error
+	// Checks are deferred declaration checks that run before the query executes; nil entries are skipped.
+	Checks []func() error
 }
 
 // Reference retains runtime declaration ownership after static scope checking.
 type Reference struct {
+	// Scope is compared with the scope of the source; nil skips the comparison.
 	Scope reflect.Type
+	// Table is the table name or alias under which the declaration is read.
 	Table string
+	// Owner is the declaration identity that must equal the source's owner of Table. It may be nil only
+	// with an empty Table and a non-nil Scope, for a reference that asserts the scope alone.
 	Owner any
 }
 
 // Scope identifies one preserved model inside a query source.
 type Scope struct {
+	// Reference is the table or alias and the declaration of the preserved model.
 	Reference
 	// Columns retains SQL output capabilities independently of the decoder declaration.
 	Columns []querycore.Column
-	Err     error
+	// Err is the deferred scope error, carried into the expressions built through the scope.
+	Err error
 }
 
 // Column retains typed closures without a heavy codec field.
 type Column[V any] struct {
 	// AggregateInput is issued by a declared ordered result field, never a promoted marker.
 	AggregateInput bool
-	Text           bool
-	Collatable     bool
-	Sensitive      bool
+	// Text permits text operations such as pattern matching. A model column follows its column kind, so
+	// an enum column has it false; a column built from a codec has it when Kind is codec.TypeText.
+	Text bool
+	// Collatable reports that the SQL value accepts an explicit collation.
+	Collatable bool
+	// Sensitive marks a value from a sensitive codec, such as an encrypted column; it cannot be a
+	// cursor key.
+	Sensitive bool
+	// Reference names the table or alias and the declaration the value is read from.
 	Reference
-	Field    querycore.FieldRef
-	Kind     codec.ParameterType
+	// Field is the SQL column reference of the value; zero for a codec that is not bound to a column.
+	Field querycore.FieldRef
+	// Kind is the SQL representation of the codec, used to cast bound parameters; zero when undeclared.
+	Kind codec.ParameterType
+	// Nullable reports that the value can be SQL NULL; a record column built from it declares the same.
 	Nullable bool
-	Bind     func(V) (driver.Value, error)
-	Clone    func(V) V
-	Scan     func(*V) any
-	Check    func() error
-	Err      error
+	// Bind converts a Go value to its SQL driver value.
+	Bind func(V) (driver.Value, error)
+	// Clone copies a captured argument under the codec's ownership policy; a custom codec's values
+	// keep ordinary Go copy semantics.
+	Clone func(V) V
+	// Scan returns the database scan destination that decodes into the given value.
+	Scan func(*V) any
+	// Check is the deferred declaration check, such as enum metadata; nil when there is none.
+	Check func() error
+	// Err is the deferred declaration error of the column, carried into the expressions built from it.
+	Err error
 }
 
 // Expression carries SQL and the referenced declarations for ownership checks.
 type Expression struct {
+	// NonCollatable reports that the SQL result cannot take an explicit collation.
 	NonCollatable bool
-	Sensitive     bool
-	Node          querycore.ValueExpression
-	Refs          []Reference
+	// Sensitive marks a result that depends on a sensitive column or codec.
+	Sensitive bool
+	// Node is the SQL value; nil in an uninitialized expression.
+	Node querycore.ValueExpression
+	// Refs are the declarations the expression reads, checked against the query source.
+	Refs []Reference
 	// ReferenceFree marks a constructed expression with no SQL column dependencies.
 	ReferenceFree bool
-	Err           error
+	// Err is the deferred construction error of the expression.
+	Err error
 }
 
 // Predicate carries a scoped SQL condition.
 type Predicate struct {
+	// Node is the SQL boolean condition.
 	Node querycore.Expression
+	// Refs are the declarations the condition reads, checked against the query source.
 	Refs []Reference
 	// ReferenceFree marks a constructed expression with no SQL column dependencies.
 	ReferenceFree bool
-	Err           error
+	// Err is the deferred construction error of the condition.
+	Err error
 }
 
 // Order carries a scoped ordering.
 type Order struct {
+	// Node is the ordering term: its expression, direction and NULL placement.
 	Node querycore.OrderNode
+	// Refs are the declarations the ordering reads, checked against the query source.
 	Refs []Reference
 	// ReferenceFree marks a constructed expression with no SQL column dependencies.
 	ReferenceFree bool
-	Err           error
+	// Err is the deferred construction error of the ordering.
+	Err error
 }
 
 func Invalid(message string) error { return safeerror.NewFault(fault.Invalid, message) }
@@ -133,7 +172,7 @@ type RowSource interface {
 	Close() error
 }
 
-// Consume owns close/error handling for model and projected reads.
+// Consume owns close/error handling for the rows that model writes read, returned or selected.
 func Consume(ctx context.Context, rows RowSource, scan func(database.Row) error) (err error) {
 	defer func() { err = safeerror.Join("operation failed", err, rows.Close()) }()
 	for rows.Next() {

@@ -17,10 +17,19 @@ import (
 // Zero MaxRetained retains up to MaxEntries terminal records. Retention and
 // MaxRetained must cover the application's publication/recovery window.
 type QueueConfig struct {
-	MaxEntries  int
-	MaxBytes    int64
-	MaxHistory  int
-	Retention   time.Duration
+	// MaxEntries is the most unfinished jobs, from 1 to 1<<20; an enqueue above it gets ErrQueueFull.
+	// It also caps open uniqueness windows and unfinished workflows.
+	MaxEntries int
+	// MaxBytes bounds the stored bytes of unfinished jobs and, separately, of terminal records, from 1
+	// to 1<<40.
+	MaxBytes int64
+	// MaxHistory is the most state changes kept for one job, from 1 to 4096; older ones are dropped.
+	MaxHistory int
+	// Retention is how long a terminal record is kept, counted for a workflow member from the
+	// workflow's finish: whole milliseconds from 1ms to MaxDelay. Capacity limits can evict it
+	// earlier.
+	Retention time.Duration
+	// MaxRetained is the most terminal records kept, up to 1<<24; zero means MaxEntries.
 	MaxRetained int
 }
 

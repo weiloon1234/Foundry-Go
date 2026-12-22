@@ -34,8 +34,15 @@ var foundryCapturedFieldJSON = sync.OnceValue(func() foundrycontract.JSON[Captur
 // Example: CapturedFieldValidationFields()
 type CapturedFieldValidationFieldSet struct {
 	// Name validates the declared JSON property "name".
+	//
+	// Name is the canonical header name or the decoded query parameter name.
+	//
 	Name foundryvalidation.Field[CapturedField, string]
 	// Values validates the declared JSON property "values".
+	//
+	// Values holds the retained values in order. A query value longer than the
+	// value_bytes setting reads "[omitted N bytes]".
+	//
 	Values foundryvalidation.Field[CapturedField, []string]
 }
 

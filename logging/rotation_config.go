@@ -12,9 +12,14 @@ import (
 // defaults; Disabled explicitly opts into externally managed append-only files.
 // MaxFiles counts archives, excluding the active file. Retention uses archive time.
 type RotationConfig struct {
+	// MaxBytes is the file size limit in bytes: 1 byte to 1 GiB, zero for 20 MiB. A single record above it is rejected.
 	MaxBytes int64
+	// MaxFiles is the number of archives kept beside the active file: 1 to 1,000, zero for 14.
 	MaxFiles int
-	MaxAge   time.Duration
+	// MaxAge is how long an archive is kept before a cleanup removes it: 1 second to 365 days, zero for 14 days.
+	MaxAge time.Duration
+	// Disabled appends to one file with no rollover, retention or rotation lock, for externally managed files. Such a
+	// sink offers no log file controls.
 	Disabled bool
 }
 

@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -68,6 +69,7 @@ func (o *Outbox) Destination() outbox.Destination {
 
 // Enqueue captures the payload and appends its envelope through tx.
 // The returned outbox identity does not establish transaction commit or execution.
+// With a durable backend, a schedule more than MaxDelay ahead is refused.
 func (d Definition[P]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox, input P, options Options[P]) (outbox.ID[P], error) {
 	pending, err := d.Capture(ctx, input, options)
 	if err != nil {
@@ -79,6 +81,9 @@ func (d Definition[P]) Enqueue(ctx context.Context, tx *database.Tx, producer *O
 // Enqueue preserves this Pending's stable execution ID across publication gaps
 // and intentional transaction retries. The returned outbox ID is not a receipt
 // for commit or execution. Duplicate publication is bounded by queue retention.
+// With a durable backend, a schedule more than MaxDelay ahead is refused.
+// Options.Unique is checked at publication, not here: a row it refuses is
+// retried, never dropped.
 func (p Pending[P]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox) (outbox.ID[P], error) {
 	if producer == nil || tx == nil {
 		return outbox.ID[P]{}, safeerror.NewFault(fault.Invalid, "job enqueue requires an outbox and transaction")
@@ -91,7 +96,7 @@ func (p Pending[P]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outb
 	if err := p.definition.check(producer.dispatcher.registry); err != nil {
 		return outbox.ID[P]{}, err
 	}
-	entry, err := p.outboxEntry(producer.destination)
+	entry, err := p.outboxEntry(producer)
 	if err != nil {
 		return outbox.ID[P]{}, err
 	}
@@ -107,12 +112,26 @@ func (p Pending[P]) Enqueue(ctx context.Context, tx *database.Tx, producer *Outb
 	return outbox.IDFromBytes[P](row.ID.Bytes()), nil
 }
 
-func (p Pending[P]) outboxEntry(destination outbox.Destination) (outboxstore.Entry, error) {
+func (p Pending[P]) outboxEntry(producer *Outbox) (outboxstore.Entry, error) {
+	if err := producer.dispatcher.checkSchedule(p.envelope); err != nil {
+		return outboxstore.Entry{}, err
+	}
 	data, err := p.envelope.MarshalJSON()
 	if err != nil {
 		return outboxstore.Entry{}, err
 	}
-	return outboxstore.Entry{Address: outboxstore.Address{Kind: jobMessageKind, Destination: destination, Name: string(p.envelope.Name()), Version: uint32(p.envelope.Version())}, Payload: string(data), Origin: p.envelope.Origin()}, nil
+	return outboxstore.Entry{Address: outboxstore.Address{Kind: jobMessageKind, Destination: producer.destination, Name: string(p.envelope.Name()), Version: uint32(p.envelope.Version())}, Payload: string(data), Origin: p.envelope.Origin()}, nil
+}
+
+// checkSchedule refuses a schedule the queue cannot accept, so the business
+// transaction fails instead of committing a job that publication cannot deliver.
+// A process-local backend never publishes an outbox and can run on a test clock,
+// so only a durable one is checked.
+func (d *Dispatcher) checkSchedule(envelope Envelope) error {
+	if d.RequireDurable() == nil && envelope.AvailableAt().After(time.Now().Add(MaxDelay)) {
+		return safeerror.NewFault(fault.Invalid, "job schedule exceeds maximum delay")
+	}
+	return nil
 }
 
 // write runs fn where the producer's messages are stored, inside tx.
@@ -126,7 +145,8 @@ func (o *Outbox) write(ctx context.Context, tx *database.Tx, fn func(*database.T
 // EnqueueMany records captured jobs of one type through tx with one insert per
 // 1000 jobs, instead of one per job. Either every job is recorded or an error is
 // returned and none is; nothing commits, and an empty slice does nothing. Each
-// Pending keeps the execution ID and options of its own Capture.
+// Pending keeps the execution ID and options of its own Capture. With a durable
+// backend, one job scheduled more than MaxDelay ahead refuses them all.
 // Example: err := jobs.EnqueueMany(ctx, tx, producer, pending).
 func EnqueueMany[P any](ctx context.Context, tx *database.Tx, producer *Outbox, pending []Pending[P]) error {
 	if producer == nil || tx == nil {
@@ -145,7 +165,7 @@ func EnqueueMany[P any](ctx context.Context, tx *database.Tx, producer *Outbox, 
 		if err := p.definition.check(producer.dispatcher.registry); err != nil {
 			return err
 		}
-		if entries[i], err = p.outboxEntry(producer.destination); err != nil {
+		if entries[i], err = p.outboxEntry(producer); err != nil {
 			return err
 		}
 	}
@@ -161,9 +181,10 @@ func EnqueueMany[P any](ctx context.Context, tx *database.Tx, producer *Outbox, 
 // Enqueue snapshots the whole workflow into the business transaction. After
 // commit the shared publisher submits it as one atomic group through the job
 // route; rollback suppresses it. Every member must be registered with the
-// producer's dispatcher, and the serialized workflow must fit the outbox
-// payload limit. The stable workflow and member IDs deduplicate
-// repeated publication, bounded by queue retention.
+// producer's dispatcher and the serialized workflow must fit the outbox payload
+// limit. With a durable backend, a member scheduled more than MaxDelay ahead is
+// refused. The stable workflow and member IDs deduplicate repeated publication,
+// bounded by queue retention.
 func (w Workflow) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox) (outbox.ID[WorkflowExecution], error) {
 	if producer == nil || tx == nil {
 		return outbox.ID[WorkflowExecution]{}, safeerror.NewFault(fault.Invalid, "workflow enqueue requires an outbox and transaction")
@@ -175,6 +196,11 @@ func (w Workflow) Enqueue(ctx context.Context, tx *database.Tx, producer *Outbox
 	defer release()
 	if err := w.check(producer.dispatcher.registry); err != nil {
 		return outbox.ID[WorkflowExecution]{}, err
+	}
+	for _, member := range w.envelope.Members() {
+		if err := producer.dispatcher.checkSchedule(member); err != nil {
+			return outbox.ID[WorkflowExecution]{}, err
+		}
 	}
 	data, err := w.envelope.MarshalJSON()
 	if err != nil {

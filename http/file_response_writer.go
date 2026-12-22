@@ -96,8 +96,9 @@ func (w *fileResponseWriter) flush() error {
 	return nil
 }
 
-// WriteError owns all ordinary error headers. A native 416 additionally carries
-// its computed Content-Range, injected only at the final error-header boundary.
+// fileRangeErrorWriter adds the Content-Range of a native 416. WriteError owns
+// all ordinary error headers; this value is injected only at the final
+// error-header boundary.
 type fileRangeErrorWriter struct {
 	stdhttp.ResponseWriter
 	contentRange string
@@ -112,7 +113,11 @@ func (w fileRangeErrorWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-// ReadFrom serves ServeContent's copy. A framework-opened local file transfers
+// Unwrap lets the shared error writer find the response's locale presenter
+// behind this wrapper.
+func (w fileRangeErrorWriter) Unwrap() stdhttp.ResponseWriter { return w.ResponseWriter }
+
+// ReadFrom serves ServeContent's copy. A local file (see localFile) transfers
 // through the native writer's ReaderFrom (sendfile where the connection allows);
 // every other source uses the ordinary per-chunk Write path.
 func (w *fileResponseWriter) ReadFrom(source io.Reader) (int64, error) {

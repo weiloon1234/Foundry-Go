@@ -1,6 +1,6 @@
 """Pinned payload acquisition and immutable artifact trees.
 
-M3 supplies the host/instance lock, release selection, ABI observation and protected
+The caller supplies the host/instance lock, release selection, ABI observation and protected
 service-local mounts. One ExpansionBudget must span outer extraction and every
 payload; publication and retention never select a release or start a workload.
 
@@ -11,7 +11,7 @@ It verifies/extracts each payload once and returns PreparedArtifact records;
 publish consumes those trees without another expansion or budget charge. The
 caller owns the staging root and removes it after publication/abandonment. Persist
 references/history before publication. bundle_export returns only a verified
-read-only source: use the frozen ArtifactMount area/path for M3's protected view.
+read-only source: use the frozen ArtifactMount area/path for the caller's protected view.
 RetentionInputs includes namespace mounts and incomplete observations as well as
 releases/operations/processes; retention_reasons grants no deletion authority.
 """
@@ -565,7 +565,7 @@ def prepare_payload(artifact: Artifact, payload: ArtifactPayload, source: Path,
 
 def verify_release_tree(declaration: ReleaseDeclaration, root: Path, budget: ExpansionBudget,
                         *, artifact_staging: Path, outer_charged=False) -> tuple[PreparedArtifact, ...]:
-    """M3 calls after strict outer extraction, before publication/start.
+    """The caller invokes this after strict outer extraction, before publication/start.
 
     If its extractor already charged every outer header, pass outer_charged=True.
     manifest.json is the only file outside the explicit declaration inventory.
@@ -651,7 +651,7 @@ def validate_history(candidate: tuple[ArtifactReference, ...], history: tuple[Ar
 
 
 def validate_abi(artifact: Artifact, observed_service_abi: str | None):
-    """M3 supplies the ABI established for the selected service/package version.
+    """The caller supplies the ABI established for the selected service/package version.
 
     A free-form version guess is not evidence. Unknown compatibility refuses;
     actual module initialization remains part of the service readiness contract.
@@ -697,7 +697,7 @@ def published_path(host, instance, reference):
 
 def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[ArtifactReference, ...],
             observed_service_abi=None) -> Path:
-    """Publish under M3's host/instance locks. Never repair a selected tree in place.
+    """Publish under the caller's host/instance locks. Never repair a selected tree in place.
 
     The caller journals the reference before invoking this function and retains
     it through unresolved outcomes. Preparation already verified/extracted the
@@ -762,7 +762,7 @@ def publish(host, instance: str, prepared: PreparedArtifact, *, history: tuple[A
 
 @dataclass(frozen=True)
 class BundleExport:
-    """Source mapping only: M3 creates the protected service-local mount/view."""
+    """Source mapping only: the caller creates the protected service-local mount/view."""
     reference: ArtifactReference
     bundle: str
     source: Path
@@ -794,7 +794,7 @@ class RetentionInputs:
 
 
 def retention_reasons(reference: ArtifactReference, inputs: RetentionInputs) -> tuple[str, ...]:
-    """Advisory inputs for M3 cleanup; absence is usable only under its locks.
+    """Advisory inputs for the caller's cleanup; absence is usable only under its locks.
 
     No deletion occurs here. Retained backup references also retain the complete
     release archive, independently of this artifact tree.

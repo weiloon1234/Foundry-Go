@@ -19,9 +19,15 @@ import (
 type Backend string
 
 const (
+	// PortableBackend uses only the built-in codecs and never looks for libvips; native formats and
+	// operations are refused with ErrNativeUnavailable.
 	PortableBackend Backend = "portable"
-	LibvipsBackend  Backend = "libvips"
-	AutoBackend     Backend = "auto"
+	// LibvipsBackend requires libvips 8.18 or a later 8.x release: New fails with an error matching
+	// ErrNativeUnavailable when it cannot be loaded.
+	LibvipsBackend Backend = "libvips"
+	// AutoBackend adds libvips features when a compatible runtime loads and otherwise serves portable
+	// operations; NativeError then gives the reason. DefaultConfig selects it.
+	AutoBackend Backend = "auto"
 )
 
 // ErrNativeUnavailable matches a missing, disabled or incompatible native runtime,
@@ -72,7 +78,10 @@ func (e *Engine) inspect(ctx context.Context, data []byte) (inspection, error) {
 type CropInterest uint8
 
 const (
+	// CropAttention keeps the region that the libvips attention heuristic judges most likely to draw the
+	// eye; it is the zero value.
 	CropAttention CropInterest = iota
+	// CropEntropy keeps the region with the most detail, measured as entropy by libvips.
 	CropEntropy
 )
 
@@ -86,6 +95,7 @@ func (p Plan) SmartFill(width, height int, upscale bool, interest CropInterest) 
 // ToSRGB converts an embedded ICC profile to 8-bit sRGB before applying the
 // plan. Images without a profile use their declared color interpretation.
 // Requires an available libvips runtime; malformed profiles fail instead of being ignored.
+// Animated input needs FirstFrame, and AVIF sequences are refused.
 func (p Plan) ToSRGB() Plan { p.srgb = true; return p }
 
 // nativeSource owns the native image and its encoded backing storage until all
@@ -93,7 +103,7 @@ func (p Plan) ToSRGB() Plan { p.srgb = true; return p }
 // exposed to applications or retained in Result.
 type nativeSource interface {
 	decode(context.Context, Plan, Limits) (image.Image, error)
-	encode(context.Context, *boundedOutput, image.Image, Plan, Format, Limits) error
+	encode(context.Context, *boundedOutput, image.Image, Plan, Format) error
 	close()
 }
 

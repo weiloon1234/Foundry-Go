@@ -110,7 +110,7 @@ type DirectRelation[P, M any] interface {
 }
 
 // RelatedLookup retains the parent, target and alternate-key types.
-// Example: orm.RelatedUnique(TeamRelations.Projects,Projects.Slug).
+// Example: orm.RelatedUnique(TeamLinks.Projects,Projects.Slug).
 type RelatedLookup[P, M any, K comparable] struct {
 	_      [0]*P
 	_      [0]*M
@@ -119,7 +119,7 @@ type RelatedLookup[P, M any, K comparable] struct {
 }
 
 // RelatedUnique scopes a unique lookup through a loaded parent without a fallback query.
-// Example: orm.RelatedUnique(TeamRelations.Projects, Projects.Slug).Find(ctx, db, team, slug).
+// Example: orm.RelatedUnique(TeamLinks.Projects, Projects.Slug).Find(ctx, db, team, slug).
 func RelatedUnique[P, M any, K comparable, Rel DirectRelation[P, M], I, Pr any, Kind ColumnKind, R ColumnRole](relation Rel, field ColumnHandle[M, K, I, Pr, Kind, R]) RelatedLookup[P, M, K] {
 	var p *relationPlan
 	switch r := any(relation).(type) {

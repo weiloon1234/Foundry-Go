@@ -30,8 +30,8 @@ func NewDynamicSlot[S, V any]() DynamicSlot[S, V] {
 	return DynamicSlot[S, V]{slot: rows.FoundryNewDynamicSlot[S, V](sqlowner.Queries())}
 }
 
-// identity returns the slot as a comparable value shared by every value type V,
-// or nil for a slot not issued by NewDynamicSlot.
+// identity returns the slot as a comparable any, so slots of different value types
+// can key one map, or nil for a slot not issued by NewDynamicSlot.
 func (s DynamicSlot[S, V]) identity() any {
 	if s.slot == (rows.FoundryDynamicSlot[S, V]{}) {
 		return nil
@@ -179,7 +179,7 @@ func DynamicColumn[S, R, V any](field validation.Binding[R, V], label i18n.Messa
 // Hidden selects a direct model column (such as a primary key, foreign key, or hidden
 // scalar) into the row DTO without exposing it as a displayed table column.
 //
-// Example: datatable.Hidden(w.ID, a.Key())
+// Example: datatable.Hidden(w.ID, Users.Key())
 func Hidden[S, R, V, I, P any, K orm.ColumnKind, Role orm.ColumnRole](field validation.Binding[R, P], column orm.ColumnHandle[S, V, I, P, K, Role]) ColumnRegistration[S, R] {
 	return HiddenSelected(field, expr.AsSelected(expr.Row(expr.Value(column))))
 }

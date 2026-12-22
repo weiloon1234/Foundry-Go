@@ -108,8 +108,8 @@ func (s URLSigner) Validate() error {
 	return nil
 }
 
-// signedURLPurpose separates route scopes and link forms. Absolute expiring
-// links keep the original purpose, so existing links remain valid.
+// signedURLPurpose separates route scopes and link forms. An absolute expiring
+// link adds no form marker; changing its purpose would invalidate issued links.
 func signedURLPurpose(spec RouteSpec, pattern string, form signedURLForm) string {
 	purpose := "foundry.url\x00" + string(spec.ID) + "\x00" + string(spec.Method) + "\x00" + pattern
 	if form.relative {

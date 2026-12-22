@@ -42,7 +42,7 @@ func DefinePath[P any](pattern string, parameters ...PathParameter[P]) Path[P] {
 	return path
 }
 
-// prefixed returns an independent path under a literal scope prefix.
+// pathPrefixed returns an independent path under a literal scope prefix.
 func pathPrefixed[P any](p Path[P], prefix string) Path[P] {
 	p.pattern = prefix + p.pattern
 	p.compiled = pathCompile(p)

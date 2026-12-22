@@ -16,13 +16,21 @@ import (
 // envelope (payload included, so an operator can re-dispatch it), its queue
 // and classification. Exceptions includes the final attempt when it was one.
 type FailedJob struct {
-	Queue      Queue
-	Envelope   Envelope
-	Reason     Reason
-	Attempts   uint32
+	// Queue is the queue the job was consumed from.
+	Queue Queue
+	// Envelope is the failed job with its payload; Dispatcher.Redispatch accepts it.
+	Envelope Envelope
+	// Reason is the classification the queue applied to the failure.
+	Reason Reason
+	// Attempts is the number of attempts started when the job failed.
+	Attempts uint32
+	// Exceptions is the number of attempts that count against Policy.MaxExceptions, with the final
+	// one when it counts.
 	Exceptions uint32
-	Retries    uint32
-	FailedAt   time.Time
+	// Retries is the number of manual retries applied before this failure.
+	Retries uint32
+	// FailedAt is when the worker recorded the failure, in UTC by the worker's clock.
+	FailedAt time.Time
 }
 
 // Format writes a fixed description without exposing the failed payload or attribution.
@@ -97,6 +105,9 @@ func (w *Worker) recordFailure(ctx context.Context, key Key, failed FailedJob) {
 // immediate availability, no uniqueness window and no retry deadline, keeping
 // its payload, remaining policy and attribution. It is the explicit operator path for archived failures; the
 // name/version must be registered with this dispatcher.
+// The returned ID is zero when the copy is refused before submission. An error
+// beside a nonzero ID comes from the queue, which may still have accepted the
+// job: inspect that ID before submitting another copy.
 func (d *Dispatcher) Redispatch(ctx context.Context, envelope Envelope) (ExecutionID, error) {
 	id, err := model.NewIDAt[Execution](time.Now())
 	if err != nil {
@@ -109,6 +120,7 @@ func (d *Dispatcher) Redispatch(ctx context.Context, envelope Envelope) (Executi
 	copied.wire.Policy = envelope.wire.Policy.snapshot()
 	// An operator re-dispatch starts a fresh retry budget and deadline.
 	copied.wire.Policy.RetryUntil = time.Time{}
+	var submitted ExecutionID
 	key, inserted, err := func() (Key, bool, error) {
 		release, err := d.begin(ctx)
 		if err != nil {
@@ -125,11 +137,12 @@ func (d *Dispatcher) Redispatch(ctx context.Context, envelope Envelope) (Executi
 		if err != nil {
 			return Key{}, false, err
 		}
+		submitted = id
 		inserted, err := d.backend.JobEnqueue(ctx, key, copied)
 		return key, inserted, err
 	}()
 	if err != nil {
-		return ExecutionID{}, err
+		return submitted, err
 	}
 	if inserted {
 		d.runInline(ctx, key)

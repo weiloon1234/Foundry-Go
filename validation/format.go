@@ -15,8 +15,10 @@ import (
 // Rule IDs of built-in formats that metadata owners, such as client
 // presentation checks, recognize in rule descriptions.
 const (
+	// EmailRuleID is the rule ID and issue code of Email; the client manifest refuses it on a field presented as a URL.
 	EmailRuleID RuleID = "foundry.email"
-	URLRuleID   RuleID = "foundry.url"
+	// URLRuleID is the rule ID and issue code of URL; the client manifest refuses it on a field presented as an email.
+	URLRuleID RuleID = "foundry.url"
 )
 
 func textRule[S ~string](id RuleID, serverOnly bool, check func(string) bool) Rule[S] {

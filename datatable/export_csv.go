@@ -63,8 +63,8 @@ type csvReport struct {
 	record []string
 }
 
-// Row writes cell text, including control characters, which CSV can carry
-// literally. Typed spreadsheet values apply only to XLSX.
+// writeCSVRow writes each cell's text through csvLiteral. Control characters,
+// which CSV can carry, stay literal. Typed spreadsheet values apply only to XLSX.
 func writeCSVRow(w *csvReport, cells []exportCell) error {
 	w.record = w.record[:0]
 	for _, cell := range cells {

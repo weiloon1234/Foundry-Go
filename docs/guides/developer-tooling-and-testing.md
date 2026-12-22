@@ -156,7 +156,9 @@ Guides teach only the current API. The retired-name ledger in
 retired names, each with either `replacement` text or `noReplacement: true`.
 Diagnostics print the replacement or say that none exists. Both framework and
 application checks refuse a retired entry's qualified spelling (package name, dot,
-retired name). A bare retired name is refused only in the framework's own
+retired name), except that the application check skips a selector on the
+application's own value ([application checks](#pinned-documentation-checks)). A
+bare retired name is refused only in the framework's own
 documents, and only when no current top-level export (function, type, alias, constant
 or variable) of any importable package has that name, read from the recorded
 inventory, even a package unrelated to the retired owner: a bare word cannot be
@@ -231,9 +233,10 @@ comments every exported constant and variable of an importable package and every
 field of a **caller-input** struct, and one rule decides which structs those are: it
 follows **who supplies the value**, not the route by which a type is reached.
 
-- The parameters of every exported function and of every method of an exported type are
-  supplied by the application; their results are supplied by the framework. The type of
-  every exported variable is supplied by the application.
+- The parameters of every exported function, and of every method of an exported type that
+  is neither a function type nor an interface, are supplied by the application; their
+  results are supplied by the framework. The type of every exported variable is supplied
+  by the application.
 - A pointer, slice, array, map (key and element), channel, alias, generic type argument,
   struct field (exported or embedded) and named type keeps the direction.
 - A function type flips its parameters and keeps its results. A callback the application
@@ -359,8 +362,10 @@ The command checks module-local `AGENTS.md` files and every Markdown file under
 `.claude/skills`, including reference files and app-owned regions. It skips the
 `.agents/skills` mirror, nested Go modules, dependency and build directories,
 caches, test data, and records whose names contain a `YYYYMMDD` or `YYYY-MM-DD`
-date. It does not need Git metadata. From a repository containing a nested app
-module, use `GOWORK=off go -C system tool foundry docs check --dir .`.
+date. A directory directly under `.claude/skills` is a skill and is read whatever
+its name, unless the name carries a date or it is a nested Go module. It does not
+need Git metadata. From a repository containing a nested app module, use
+`GOWORK=off go -C system tool foundry docs check --dir .`.
 `--dir` alone cannot select the module before `go tool` starts.
 Application roots are resolved through symlinks before discovery and scanning.
 Symlinks at `.claude`, `.claude/skills`, or within the active skills tree are
@@ -368,7 +373,10 @@ rejected; the `.agents/skills` mirror remains excluded.
 
 The module and toolchain must already be cached. The checker disables downloads,
 workspace selection, and module-file updates, and reports missing setup rather
-than falling back to another release. It requires a verified match between the
+than falling back to another release. The Go commands that `docs check`,
+`docs render`, `doctor` and `deploy` run to read module and package metadata
+ignore the `go env` file, except for the `GOMODCACHE` and `GOPATH` saved in it
+with `go env -w`. It requires a verified match between the
 running tool and selected framework module path and version, including versioned
 replacements. Equal versions from different module paths fail. A global binary from a different
 release, an unversioned build, or a local replacement fails. There is no version
@@ -386,6 +394,11 @@ such as codec names and React components can share a bare name with a retired
 framework API. Bare names alone do not identify framework teaching in application
 files. Qualified framework spellings and Go examples with framework owners inferred
 from imports or known constructors still fail when they use retired APIs.
+A selector on the application's own value is not one of them. A field, and a
+name that the same Go block declares or assigns (a variable `query`, a parameter
+`rows`), may be spelled like the package of a retired name. The selector
+directly after `query :=` still names the package. A code span or prose
+declares no names, so there only a field is accepted.
 Application helpers such as `nullableJoinedText` are not framework retirement rules.
 The framework's `make docs-check` retains strict checks for bare retired names.
 Both checks exclude JSX elements and JavaScript, TypeScript, JSX, and TSX fences
@@ -480,9 +493,11 @@ modules (a directory with its own `go.mod` is another application), the director
 `coverage`, `__pycache__`, `.next`, `.nuxt`, `.output`, `.venv`, `testdata`, `.npm`,
 `.yarn`, `.pnpm-store`, `.turbo`, `.parcel-cache`, `.pytest_cache` and `.mypy_cache`, or
 any file or directory whose name contains a `YYYYMMDD` or `YYYY-MM-DD` date (dated
-records). A fence in a document under one of these is not checked. A file that some
-other tool generated cannot be recognised by its name, so only the names above are
-refused: keep generated code out of the roots a skill binds.
+records). A directory directly under `.claude/skills` is a skill, so the listed
+directory names do not skip it; a date in its name still does. A fence in a skipped
+document is not checked. A file that some other tool generated cannot be recognised
+by its name, so only the names above are refused: keep generated code out of the
+roots a skill binds.
 
 <a id="worked-example"></a>
 A skill can carry an app-owned region named `worked-example`, delimited by the two
@@ -722,9 +737,10 @@ with the leading `--during-maintenance` flag (`app --during-maintenance migrate`
 draining still rejects both. `application.MaintenanceCommands()` returns the `down`,
 `up`, and `maintenance:status` declarations (see [production operations](production-operations.md)), and
 `application.AboutCommand(name, settings)` prints the framework version, Go
-toolchain, platform, namespace, timezone, enabled kernels and configured service
-drivers (names and driver kinds only; hosts, users and credentials are omitted) as a
-table or `--json`, without building the application.
+toolchain, platform, namespace, timezone, maintenance store, kernels (with the HTTP
+listen address and realtime path) and configured service drivers (names and driver
+kinds only; service hosts, users, credentials and file paths are omitted) as a table
+or `--json`, without building the application.
 
 `cli.Report` writes an error and returns a status for the application's main:
 0 for success/clean help, 1 for execution/reporting failure, 2 for invalid usage,
@@ -777,15 +793,25 @@ func runDevelopmentServer(ctx context.Context, projectRoot, localEnvPath string,
 Standard module conventions (root `*.go`, `cmd/`, `internal/`, `go.mod`, `go.sum`) are
 watched automatically while ignoring test sources, hidden directories, `node_modules`,
 `testdata` and `vendor`. Extra paths in `Watched` support directories, explicit files and
-glob patterns relative to `Root`. A relative `Binary` also resolves under `Root`.
-Every child process runs in an isolated process group;
+glob patterns relative to `Root`; they may leave it (`../shared/*.toml`). A directory
+named literally is watched even when it is a symlink or has an ignored name; a directory
+matched by a glob is skipped when it is a symlink or has an ignored name. A relative
+`Binary` also resolves under `Root`.
+On Unix, every child process runs in an isolated process group;
 terminal disconnect (`SIGHUP`) and context cancellation terminate all child groups with
 `SIGTERM`, a 5-second drain window, and `SIGKILL` process reaping. A caller-owned
 input reader can outlive the child if its read blocks. A blocked output writer
 delays cleanup of the helper's process group. Pass writers that do not block.
+On Unix a helper cannot read the terminal: when `Streams.In` is a terminal or
+another character device such as `/dev/null`, the helper gets a pipe that carries
+nothing and stays open until the helper exits, so keyboard shortcuts of a tool such
+as Vite do not work.
 `OnChange` runs inside
 isolated callback containment (`internal/callback`) so application panics or `runtime.Goexit`
 do not crash the supervisor unhandled.
+An error, panic or `Goexit` from `OnChange` stops the loop and `Run` returns it. A helper
+that exits also stops the loop; a process declared in `Commands` (another process of the
+server binary, such as a queue worker) does not.
 
 <a id="recipe-scaffold-artifacts"></a>
 ## Individual artifact scaffolds
@@ -801,7 +827,9 @@ lookup in a consumer file, use [agent inspection](agent-language-tooling.md#reci
 
 Prefer the [project-pinned CLI](team-adoption.md) through `go tool foundry`, which
 shares the application's framework requirement. An installed `foundry` must match
-that dependency. In this checkout the same command is `go run ./cmd/foundry`.
+that dependency: `generate` and every `make` kind except `relation` refuse a known
+different release before they generate or scaffold. In this checkout the same
+command is `go run ./cmd/foundry`.
 Select an existing Go package directory inside the consumer module. For a new
 package, first add a `doc.go` containing its package declaration, as shown in
 [team adoption](team-adoption.md). An empty or missing directory is not a Go package.
@@ -833,6 +861,7 @@ The other kinds follow the same pattern:
 | `make rule Slug --id notes.slug` | A `validation.Custom` string rule. |
 | `make notification NoteShared --id notes.shared` | A `NoteSharedPayload` DTO, its codec and the `notifications.Definition`. |
 | `make migration CreateNotes --id ... --origin app --version v1.0.0 --create notes` | A migration starting from a reviewed `CREATE TABLE` with a UUID key and timestamps. |
+| `make seeder DemoNotes --id notes.demo` | A `seed.Definition` whose `Run` returns an error until implemented. |
 | `make model Article --table articles --translated Title,Summary --attachment Logo --attachments Galleries --metadata SEO --disk public` | A model struct with the [model directive](model-scaffolding.md); run `foundry generate` after scaffolding. It includes a model with [extension slot](model-extension-slots.md) fields: `translations.Text`, `attachments.One`/`Many` and `metadata.Value` of a new empty `ArticleSEO` DTO. Attachment slots add an `ArticleDisk` declaration of the named storage disk and handwritten `ArticleExtensions` handles whose policies accept nothing until you list their media types, so assembly refuses them until then. `--disk` is required exactly when attachment slots are requested. |
 
 Endpoint and notification scaffolds check every target first, then create each
@@ -846,13 +875,14 @@ proposed source together with its generated table, identity and metadata codecs
 in memory. Endpoint and notification scaffolds run generation using the tool's
 framework build; other scaffolds leave generation to the caller.
 
-The generic DTO scaffold accepts `--http body`, `--http response` or `--http both`.
+The generic DTO scaffold accepts `--http body`, `response`, `both` or `error`.
 Omit it to retain the plain `//foundry:dto` output. `--role response` independently
 omits request validation; together with `--http response` it writes
 `//foundry:dto role=response http=response`. `--role row` writes
 `//foundry:dto role=row` for a datatable row; generation then emits `XColumns()`
 bindings instead of validation fields, and `--role row` rejects `--http body` and
-`--http both`. Application command aliases can forward
+`--http both`. `--http error` writes `//foundry:dto http=error` with a `Code` field
+for application errors and takes no `--role`. Application command aliases can forward
 these flags to `foundry make dto`. Internal tooling uses `ScaffoldOptions.HTTP`
 and `ScaffoldOptions.Role`. Unknown values, framework-module destinations and
 helper-name collisions are rejected before the scaffold writes a file. Helpers
@@ -906,7 +936,8 @@ compile consumer packages, start services, load application configuration or
 install tools. Omit `--require-gopls` when editor tooling is optional.
 
 `inspection.Collect` accepts existing route, job, schedule, CLI and contract
-registries, a builder and configuration reports. It reuses their metadata and
+registries (a job dispatcher may replace the job registry), a builder, configuration
+reports and model extension declarations. It reuses their metadata and
 returns owned snapshots. Builder inspection invokes repeatable registration
 callbacks; it does not construct services or boot providers. Registration must
 therefore remain declarative. Configuration output contains names, sources and
@@ -941,6 +972,10 @@ and counts the rest, and says which of four causes applies:
 
 Fix the catalogue, then rerun the command.
 
+With `RequireFieldLabels` set in the contract sources, a validated request field without
+a label key is also a `label-untranslated` finding; see
+[require field labels](client-contracts.md#recipe-required-labels).
+
 <a id="diagnostic-rules"></a>
 ## Read a check finding
 
@@ -969,7 +1004,8 @@ The rule IDs are stable output. `foundry routes check`, `foundry models check`,
 `foundry lint --no-raw`, `foundry generate --check`, `foundry generate`,
 `foundry docs check`, the framework's `make docs-check` and
 `go run ./internal/cmd/exportsurface` (the `make generate-check` step that checks the
-retired-names ledger) and `go run ./internal/cmd/apicomments` print these rules, and a
+retired-names ledger), `go run ./internal/cmd/apicomments` and the application's
+contract export print these rules, and a
 rule's guide and anchor are validated by `make docs-check`. The last column names the
 anchor that a finding raised for an application's own documents teaches when it differs
 from the framework's; the table must state it exactly and `make docs-check` refuses a
@@ -1050,7 +1086,9 @@ traverse the handler's real middleware and auth.
 See the [HTTP recipe](../../tests/fixtures/consumer/tooling/tooling_test.go) and
 [test-owned kernels](isolated-http-tests.md#recipe-run-kernels).
 
-Response assertions report failures through the test without printing secrets:
+Response assertions report failures through the test. `AssertJSONPath`,
+`AssertHeader` and `AssertRedirect` print the compared values, so do not use them on
+secrets; `AssertCookie` never prints a cookie value:
 
 | Helper | Checks |
 | --- | --- |
@@ -1222,6 +1260,7 @@ body or response type does not compile, and any other outcome fails the test wit
 the envelope. Both accept `Endpoint` and `AuthenticatedEndpoint`; send credentials
 with the client, for example from `ActingAsToken`. A form, multipart, raw, file,
 stream, event, redirect or HEAD endpoint is refused: send it with the client.
+`Call` also refuses an endpoint whose response delivers credentials.
 Input that the request descriptor itself rejects cannot be sent this way either.
 
 Declare each endpoint in a function or value the route and the test can both reach:
@@ -1324,9 +1363,9 @@ func createAdult(ctx context.Context, db database.Transactor, users *factory.Fac
 ```
 
 `factory.NewFaker(seed)` is a small deterministic generator of fictional values
-(`Name`, `Email` at the reserved `example.test` domain and unique per faker,
-`Word`, `Words`, `Sentence`, `IntBetween`, `Float`, `Bool`, `Faker.TimeBetween`, and
-`factory.Pick`). The same seed reproduces a failing test's values; it uses only
+(`FirstName`, `LastName`, `Name`, `Email` at the reserved `example.test` domain and
+unique per faker, `Word`, `Words`, `Sentence`, `IntBetween`, `Float`, `Bool`,
+`Faker.TimeBetween`, and `factory.Pick`). The same seed reproduces a failing test's values; it uses only
 the standard library.
 
 `testkit/dbassert` asserts persisted state through the typed ORM queries
@@ -1443,8 +1482,8 @@ export GOTOOLCHAIN="$(awk '$1 == "toolchain" { print $2 }' go.mod)"
 `make security-check` is independent of cold package measurements. Select existing
 `FOUNDRY_TEST_GOVULNCHECK`, `FOUNDRY_TEST_GOPLS`, `FOUNDRY_TEST_NODE` and
 `FOUNDRY_TEST_NPM` executables; the command installs nothing and reuses warm caches.
-It scans the framework, release tool, all independent fixtures, the selected gopls
-binary and the TypeScript lockfile. `SECURITY_OUTPUT` selects its evidence directory
+It scans the framework, release tool, the consumer, Go-way and two plugin fixtures,
+the selected gopls binary and the TypeScript lockfile. `SECURITY_OUTPUT` selects its evidence directory
 (default `.cache/security-check`). Each report retains scanner/database metadata,
 actual findings and failure dispositions. Known affected functions, npm findings,
 missing/malformed results and tool failures fail the gate even when JSON-mode

@@ -22,7 +22,9 @@ import (
 // Config's schema is shared by challenge and domain-model queries inside the
 // callback. Instances must share synchronized clocks. Construction does no I/O.
 type Config struct {
-	// Schema is the PostgreSQL schema the adapter's transactions put first on the search path (DefaultConfig uses "public"). It must be a valid SQL name.
+	// Schema is the PostgreSQL schema of the challenge tables (DefaultConfig uses "public"). The adapter's
+	// transactions set search_path to it and pg_temp only, so model callbacks must find their tables there
+	// or qualify them. It must be a valid SQL name.
 	Schema string
 	// Clock supplies the current time for challenge expiry (DefaultConfig uses the system clock). It must not be nil.
 	Clock clock.Clock

@@ -9,8 +9,9 @@ Framework imports from `github.com/weiloon1234/Foundry-Go`: `database`, `foundat
 
 Inputs: `primaryConfig postgres.Config`, `readConfig postgres.Config`, `DatabaseProvider foundation.ProviderID`, `DatabaseKey foundation.Key[*database.DB]`.
 
-`postgres.RoutingConfig` contains `Primary Config`, optional `Read Config`, and
-`MaxConnections`. Each endpoint keeps its own `PoolConfig`; their `MaxOpen` sum
+`postgres.RoutingConfig` contains `Primary Config`, optional `Read Config`,
+`MaxConnections`, and the optional `SlowQueryThreshold` and `StickyReadWindow`
+(zero disables them). Each endpoint keeps its own `PoolConfig`; their `MaxOpen` sum
 must fit the combined ceiling for those two pools. Replicas are optional. Use explicit
 configuration from the application's normal secret loader:
 

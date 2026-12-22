@@ -13,6 +13,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth/challenge"
 	challengepg "github.com/weiloon1234/Foundry-Go/auth/challenge/postgres"
 	"github.com/weiloon1234/Foundry-Go/auth/emailverification"
+	"github.com/weiloon1234/Foundry-Go/auth/lockout"
+	lockoutmemory "github.com/weiloon1234/Foundry-Go/auth/lockout/memory"
 	"github.com/weiloon1234/Foundry-Go/auth/password"
 	"github.com/weiloon1234/Foundry-Go/auth/passwordreset"
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -365,7 +367,7 @@ func TestAfterCommitFailureRetainsCommittedRecoveryOutcome(t *testing.T) {
 	}
 	result, err := s.reset.Complete(ctx, issued.Token(), next)
 	var databaseError *database.Error
-	if err == nil || !result.ID.IsZero() || !errors.Is(err, cause) || !errors.Is(err, context.Canceled) || !errors.As(err, &databaseError) || databaseError.Outcome() != database.Committed {
+	if err == nil || result.ID != s.member.ID || !errors.Is(err, cause) || !errors.Is(err, context.Canceled) || !errors.As(err, &databaseError) || databaseError.Outcome() != database.Committed {
 		t.Fatal("lost committed outcome", err)
 	}
 	if current(t, s).Password == s.member.Password {
@@ -373,5 +375,103 @@ func TestAfterCommitFailureRetainsCommittedRecoveryOutcome(t *testing.T) {
 	}
 	if _, err := s.reset.Complete(t.Context(), issued.Token(), next); !errors.Is(err, auth.Unauthenticated) {
 		t.Fatal("committed token consumed twice", err)
+	}
+}
+
+// lateBackend makes every committed consumption report an after-commit failure
+// and calls committed first.
+type lateBackend struct {
+	*challengepg.Backend
+	cause     error
+	committed func()
+}
+
+func (b lateBackend) Consume(ctx context.Context, address challenge.Address, hash challenge.Digest, apply func(context.Context, *database.Tx, challenge.Record) error) (value.Optional[challenge.Record], error) {
+	return b.Backend.Consume(ctx, address, hash, func(ctx context.Context, tx *database.Tx, record challenge.Record) error {
+		if err := apply(ctx, tx, record); err != nil {
+			return err
+		}
+		return tx.AfterCommit(func(context.Context) error { b.committed(); return b.cause })
+	})
+}
+
+// A reset or verification whose commit is confirmed by a late error still
+// returns the model, clears the lockout and reports its event, also when the
+// client disconnects during the commit.
+func TestConfirmedCommitErrorStillCompletesRecovery(t *testing.T) {
+	s := prepare(t)
+	cause := errors.New("after commit failed")
+	backend, err := challengepg.New(s.db, challengepg.Config{Schema: s.schema, Clock: s.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	store, err := challenge.NewStore(lateBackend{Backend: backend, cause: cause, committed: disconnect}, challenge.DefaultConfig(s.namespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory, err := lockoutmemory.New(16, s.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts, err := lockout.NewStore(memory, lockout.DefaultConfig(s.namespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	throttle, err := lockout.Define("recovery.logins", keyspace.StringKeys[string](), lockout.Policy{MaxFailures: 1, Window: time.Minute, LockFor: time.Minute}).Bind(attempts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []auth.EventKind
+	observe := func(_ context.Context, event auth.Event) { events = append(events, event.Kind) }
+	reset, err := recovering.NewReset(store, s.provider, s.hasher, func(context.Context, *database.Tx, recovering.Member) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset, err = passwordreset.WithLockout(reset, throttle, func(m recovering.Member) string { return m.Email })
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset, err = reset.WithObserver(observe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verification, err := recovering.NewVerification(store, s.provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verification, err = verification.WithObserver(observe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accept := func(context.Context) (bool, error) { return true, nil }
+	_, _ = throttle.Run(t.Context(), s.member.Email, func(context.Context) (bool, error) { return false, nil })
+	if _, err := throttle.Run(t.Context(), s.member.Email, accept); !errors.Is(err, lockout.Locked) {
+		t.Fatal("account was not locked", err)
+	}
+
+	issued, err := reset.Issue(t.Context(), recovering.MemberIdentity.ReferenceOf(s.member))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := reset.Complete(request, issued.Token(), plain(t, "new long password"))
+	if !errors.Is(err, database.AfterCommitFailed) || !errors.Is(err, cause) || changed.ID != s.member.ID || changed.Password == s.member.Password {
+		t.Fatal("committed reset lost its model", err)
+	}
+	if matched, err := throttle.Run(t.Context(), s.member.Email, accept); err != nil || !matched {
+		t.Fatal("committed reset kept the lockout", err)
+	}
+
+	verify, err := verification.Issue(t.Context(), recovering.MemberIdentity.ReferenceOf(s.member))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := verification.Complete(t.Context(), verify.Token())
+	if !errors.Is(err, database.AfterCommitFailed) || verified.ID != s.member.ID || !verified.EmailVerified {
+		t.Fatal("committed verification lost its model", err)
+	}
+	if len(events) != 2 || events[0] != auth.EventPasswordReset || events[1] != auth.EventVerified {
+		t.Fatal("committed recovery was not reported", events)
 	}
 }

@@ -25,8 +25,8 @@ import (
 
 // websocketText is Lua source that only newWebSocketProgram may turn into a
 // program text. It is not a string, so evalScript and Script.Run cannot be
-// handed it without an explicit conversion: the one loader of this script is
-// the load transaction of WebSocketBackend.run.
+// handed it without an explicit conversion: the only loader of this script is
+// WebSocketBackend.run.
 type websocketText string
 
 //go:embed websocket.lua
@@ -599,7 +599,8 @@ func publishArguments(key websocket.ClusterKey, request websocket.PublishRequest
 }
 
 // WebSocketHistory reads one scope: a fresh replay of its newest events, or the
-// events after a resume position. The answer is validated against its request.
+// events after a resume position. A fresh replay of a room also merges in the
+// channel's broadcasts. The answer is validated against its request.
 func (b *WebSocketBackend) WebSocketHistory(ctx context.Context, key websocket.ClusterKey, request websocket.HistoryRequest) (websocket.HistoryResult, error) {
 	if err := websocket.ValidateClusterOperation(ctx, key); err != nil {
 		return websocket.HistoryResult{}, err

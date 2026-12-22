@@ -22,10 +22,12 @@ var ErrNotConfirmed = safeerror.New("operation was not confirmed; rerun with --f
 const maxAnswerBytes = 256
 
 // Confirm writes prompt to Err and reads one answer line from In. Only "y" or
-// "yes" (any case) confirms. force proceeds without prompting. An input that is
-// an *os.File but not a terminal (a pipe, file or /dev/null) is non-interactive
-// and refuses without reading. Reading is synchronous: a blocked terminal read
-// is not interrupted by ctx, which is checked before and after the answer.
+// "yes" (any case) confirms. force proceeds without prompting. An *os.File that
+// is not a character device (a pipe or regular file) is non-interactive and
+// refuses without prompting or reading. /dev/null is a character device, so the
+// prompt is written and the end of input refuses. Reading is synchronous: a
+// blocked terminal read is not interrupted by ctx, which is checked before and
+// after the answer.
 func Confirm(ctx context.Context, streams Streams, prompt string, force bool) error {
 	if ctx == nil {
 		return safeerror.NewFault(fault.Invalid, "confirmation requires a context")
@@ -103,7 +105,7 @@ func readLine(input io.Reader) (string, error) {
 	return "", safeerror.NewFault(fault.Invalid, "confirmation answer exceeds its bound")
 }
 
-// WriteTable writes aligned, tab-separated columns. Every row must have the
+// WriteTable writes columns aligned with spaces. Every row must have the
 // header's column count. Tabs, newlines and other control characters inside
 // cells become spaces, so application data cannot forge extra rows or columns.
 func WriteTable(output io.Writer, header []string, rows [][]string) error {

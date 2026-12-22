@@ -11,6 +11,8 @@ import (
 // CheckCreation ensures a synchronous adapter called the supplied check exactly
 // once and did not suppress its failure. Adapter transaction correctness remains
 // its contract; metadata inspection cannot undo a misbehaving adapter's commit.
+// A context that ends before the check fails it. An adapter's success is kept
+// when the context ends later: its transaction has committed the credential.
 func CheckCreation[T any](ctx context.Context, check func(context.Context, *database.Tx) error, create func(func(context.Context, *database.Tx) error) (T, error)) (T, error) {
 	called := false
 	var failure error
@@ -35,9 +37,6 @@ func CheckCreation[T any](ctx context.Context, check func(context.Context, *data
 	}
 	if failure != nil {
 		return *new(T), failure
-	}
-	if err := ctx.Err(); err != nil {
-		return *new(T), err
 	}
 	return result, nil
 }

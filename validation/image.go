@@ -9,7 +9,12 @@ import (
 )
 
 // ImageSize is inspected image metadata in displayed orientation.
-type ImageSize struct{ Width, Height int }
+type ImageSize struct {
+	// Width is the horizontal size in pixels as displayed, so a quarter-turn orientation has already swapped it.
+	Width int
+	// Height is the vertical size in pixels as displayed, so a quarter-turn orientation has already swapped it.
+	Height int
+}
 
 // ImageMeasurer reads an image file's dimensions without decoding pixels.
 // ok=false reports a file that is absent, oversized or not a supported image,
@@ -83,8 +88,8 @@ func (c DimensionConstraints) parameters() []Parameter {
 }
 
 // Dimensions checks an image's pixel size through an explicitly injected
-// measurer. Files that are not supported images reject. Combine it with
-// FileMaxSize so oversized uploads reject before any bytes are read.
+// measurer. Files that are not supported images reject. Put FileMaxSize before
+// it in a Bail so oversized uploads reject before any bytes are read.
 func Dimensions[F any](measurer ImageMeasurer[F], constraints DimensionConstraints) Rule[F] {
 	if measurer == nil {
 		return failed[F](invalid("image measurer is missing"))

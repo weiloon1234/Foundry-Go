@@ -147,6 +147,44 @@ func TestEarlyResponseCleanupInterruptsOutstandingUploadBeforeWaitingResponse(t 
 	await(t, upload.finished)
 }
 
+// pipedUpload is an upload whose pending read ends with an error, not EOF, when
+// the client closes it, like a pipe or socket source.
+type pipedUpload struct {
+	*io.PipeReader
+	started, finished chan struct{}
+}
+
+func (u pipedUpload) Read(p []byte) (int, error) {
+	close(u.started)
+	defer close(u.finished)
+	return u.PipeReader.Read(p)
+}
+
+func TestEarlyResponseIsReturnedWhenCleanupInterruptsAPipedUpload(t *testing.T) {
+	for _, length := range []int64{-1, 10} {
+		reader, _ := io.Pipe()
+		upload := pipedUpload{PipeReader: reader, started: make(chan struct{}), finished: make(chan struct{})}
+		transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			go func() { _, _ = r.Body.Read(make([]byte, 1)) }()
+			<-upload.started
+			return &http.Response{StatusCode: 204, ContentLength: 0, Body: waitUploadResponse{upload.finished}}, nil
+		})
+		c := newClient(t, testConfig(), transport)
+		result := make(chan error, 1)
+		go func() {
+			response, err := c.Do(context.Background(), c.Post("early").WithBody(httpclient.StreamBody(length, func(context.Context) (io.ReadCloser, error) { return upload, nil })))
+			if err == nil && response.Status() != 204 {
+				err = errors.New("received status was lost")
+			}
+			result <- err
+		}()
+		if err := awaitResult(t, result); err != nil {
+			t.Fatal("closing the upload failed the call", length, err)
+		}
+		await(t, upload.finished)
+	}
+}
+
 func TestStreamContextRetainsDeadlineAndRejectsSelfShutdown(t *testing.T) {
 	config := testConfig()
 	config.AttemptTimeout = time.Second

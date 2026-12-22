@@ -17,12 +17,22 @@ type State string
 
 const (
 	// Waiting is an execution queued for a worker; a Result with this state releases the job or schedules its retry.
-	Waiting   State = "waiting"
-	Blocked   State = "blocked"
-	Reserved  State = "reserved"
-	Running   State = "running"
+	Waiting State = "waiting"
+	// Blocked is a workflow member that waits for other members to finish before it can be queued.
+	Blocked State = "blocked"
+	// Reserved is leased to a worker that has not started an attempt. Payload decoding and the
+	// pre-attempt checks run in this state.
+	Reserved State = "reserved"
+	// Running is leased to a worker with a started and counted attempt.
+	Running State = "running"
+	// Succeeded is terminal: the handler returned nil, or Skip or SkipOnOverlap completed the job
+	// without running it.
 	Succeeded State = "succeeded"
-	Failed    State = "failed"
+	// Failed is terminal and is not retried automatically. An independent failed job can be retried
+	// manually.
+	Failed State = "failed"
+	// Cancelled is terminal: cancellation was requested, an earlier workflow member did not succeed,
+	// or a workflow callback was not triggered.
 	Cancelled State = "cancelled"
 )
 
@@ -34,19 +44,42 @@ func (s State) Terminal() bool { return s == Succeeded || s == Failed || s == Ca
 type Reason string
 
 const (
-	NoReason         Reason = ""
-	HandlerFailed    Reason = "handler_failed"
-	HandlerPanicked  Reason = "handler_panicked"
-	PayloadInvalid   Reason = "payload_invalid"
-	Unregistered     Reason = "unregistered"
-	AttemptLimit     Reason = "attempt_limit"
-	LeaseExpired     Reason = "lease_expired"
-	TimedOut         Reason = "timed_out"
-	CancelRequested  Reason = "cancel_requested"
-	WorkerStopped    Reason = "worker_stopped"
-	RateLimited      Reason = "rate_limited"
+	// NoReason marks an ordinary step, such as enqueue, reservation, start or success.
+	NoReason Reason = ""
+	// HandlerFailed reports an attempt error with no more specific reason, from the handler, its
+	// middleware, Admission, Skip, Throttle or Overlap. An error marked with Permanent reports it too.
+	HandlerFailed Reason = "handler_failed"
+	// HandlerPanicked reports an attempt whose handler or another execution callback panicked or
+	// exited its goroutine.
+	HandlerPanicked Reason = "handler_panicked"
+	// PayloadInvalid fails a job without retry: its payload does not decode into the registered type,
+	// or its captured attribution or trace is invalid.
+	PayloadInvalid Reason = "payload_invalid"
+	// Unregistered reports a name and version the worker has no handler for.
+	// WorkerConfig.RetryUnregistered decides whether the job is retried.
+	Unregistered Reason = "unregistered"
+	// AttemptLimit fails a job whose attempts are used up with no other cause recorded, such as a
+	// lease that expired during the last attempt. A handler error on the last attempt keeps its own
+	// reason.
+	AttemptLimit Reason = "attempt_limit"
+	// LeaseExpired records that a lease ran out, for example because its worker stopped, and the job
+	// returned to Waiting.
+	LeaseExpired Reason = "lease_expired"
+	// TimedOut reports an attempt that returned an error after its Policy.Timeout deadline passed.
+	TimedOut Reason = "timed_out"
+	// CancelRequested reports that cancellation was requested for the job or its workflow.
+	CancelRequested Reason = "cancel_requested"
+	// WorkerStopped releases a job because its worker was stopping or could not confirm that the
+	// attempt started. The attempt is not consumed.
+	WorkerStopped Reason = "worker_stopped"
+	// RateLimited releases a job because Admission, Throttle or Overlap asked for a delay. No attempt
+	// is consumed.
+	RateLimited Reason = "rate_limited"
+	// DependencyFailed cancels a chain step or a batch completion because an earlier member did not
+	// succeed.
 	DependencyFailed Reason = "dependency_failed"
-	ManuallyRetried  Reason = "manually_retried"
+	// ManuallyRetried records that a manual retry returned a failed job to Waiting.
+	ManuallyRetried Reason = "manually_retried"
 	// DeliveryLimit fails a job whose reservations repeatedly expired before an
 	// attempt started, such as a payload that crashes its process while decoding.
 	DeliveryLimit Reason = "delivery_limit"
@@ -80,8 +113,12 @@ func (r Reason) Validate() error {
 // Target is the complete adapter address for a retained dispatch. Cancellation
 // compares all fields atomically, including after a deduplication record expires.
 type Target struct {
-	ID      ExecutionID
-	Name    Name
+	// ID is the dispatch identity of the job, as returned in its Receipt.
+	ID ExecutionID
+	// Name must equal the retained job's name, or a cancel, forget or retry changes nothing.
+	Name Name
+	// Version must equal the retained job's payload version, or a cancel, forget or retry changes
+	// nothing.
 	Version Version
 }
 
@@ -129,18 +166,29 @@ func (Ownership) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("job owners
 // Reservation.Exceptions counts attempts that ended as handler exceptions
 // (Reason.CountsException) for Policy.MaxExceptions.
 type Reservation struct {
-	Retries    uint32
-	Envelope   Envelope
-	Ownership  Ownership
-	Attempts   uint32
+	// Retries is the number of manual retries applied to the job.
+	Retries uint32
+	// Envelope is the accepted job to execute, payload included.
+	Envelope Envelope
+	// Ownership is the proof of this reservation that JobStart, JobRenew and JobFinish require.
+	Ownership Ownership
+	// Attempts is the number of attempts started before this reservation. The worker expects JobStart
+	// to return one more.
+	Attempts uint32
+	// Exceptions is the number of earlier attempts that counted against Policy.MaxExceptions.
 	Exceptions uint32
-	ExpiresAt  time.Time
+	// ExpiresAt is when the lease ends unless it is renewed, by the queue's clock.
+	ExpiresAt time.Time
 }
 
 // LeaseStatus distinguishes loss from a cancellation request. A canceled job
 // remains leased while its handler exits; cancellation is not immediate release.
 type LeaseStatus struct {
-	Owned                 bool
+	// Owned is false when the reservation expired or was superseded. The worker then cancels the
+	// handler with ErrOwnershipLost.
+	Owned bool
+	// CancellationRequested makes the worker cancel the handler context with cause ErrCancelled. The
+	// lease stays until the handler returns.
 	CancellationRequested bool
 }
 
@@ -151,11 +199,17 @@ type LeaseStatus struct {
 // Refund returns a started attempt to the budget because the worker interrupted
 // it (shutdown or drain deadline) rather than the job failing. It is valid only
 // with State Waiting. Built-in backends decrement a running record's attempts;
-// a custom backend that ignores it consumes the attempt, as before.
+// a custom backend that ignores it consumes the attempt.
 type Result struct {
-	State  State
-	Delay  time.Duration
+	// State is Waiting to release or retry the job, or Succeeded or Failed to finish it.
+	State State
+	// Delay is how long a Waiting job stays unavailable, from 0 to MaxDelay. It must be zero with
+	// other states.
+	Delay time.Duration
+	// Reason classifies the outcome. It must be NoReason with Succeeded.
 	Reason Reason
+	// Refund gives back the attempt that JobStart counted. It changes nothing for a reservation that
+	// never started.
 	Refund bool
 }
 
@@ -178,29 +232,51 @@ func (r Result) Validate() error {
 
 // Transition is bounded operational history. It never embeds payloads/errors.
 type Transition struct {
-	State   State
-	At      time.Time
+	// State is the state the job entered.
+	State State
+	// At is when the job entered it, by the queue's clock.
+	At time.Time
+	// Attempt is the number of attempts started in the retry cycle at that point.
 	Attempt uint32
-	Reason  Reason
-	Retry   uint32
+	// Reason says why the state changed; it is NoReason for an ordinary step.
+	Reason Reason
+	// Retry is the manual retry cycle of this entry; zero before any manual retry.
+	Retry uint32
 }
 
 // Record is an owned inspection snapshot. Envelope access remains explicit.
 type Record struct {
-	Retries               uint32
-	LastRetry             RetryToken
-	Workflow              WorkflowID
-	Position              uint32
-	Envelope              Envelope
-	State                 State
-	Attempts              uint32
-	Exceptions            uint32
-	AvailableAt           time.Time
-	LeaseExpiresAt        time.Time
+	// Retries is the number of manual retries applied, at most MaxManualRetries.
+	Retries uint32
+	// LastRetry is the token of the latest applied manual retry; empty when there was none.
+	LastRetry RetryToken
+	// Workflow identifies the owning workflow; zero for an independent job.
+	Workflow WorkflowID
+	// Position is the member's index in WorkflowEnvelope.Members; zero for an independent job.
+	Position uint32
+	// Envelope is the accepted job, including its private payload.
+	Envelope Envelope
+	// State is the job's state when the record was read.
+	State State
+	// Attempts is the number of attempts started in the retry cycle. A manual retry resets it to zero.
+	Attempts uint32
+	// Exceptions is the number of attempts in the retry cycle that counted against
+	// Policy.MaxExceptions.
+	Exceptions uint32
+	// AvailableAt is the earliest time a worker can reserve the job while it is Waiting.
+	AvailableAt time.Time
+	// LeaseExpiresAt is when the lease ends unless renewed; zero unless the job is Reserved or
+	// Running.
+	LeaseExpiresAt time.Time
+	// CancellationRequested is true once cancellation was asked for. A Running job stays leased until
+	// its handler returns.
 	CancellationRequested bool
-	CreatedAt             time.Time
-	FinishedAt            time.Time
-	History               []Transition
+	// CreatedAt is when the queue accepted the job.
+	CreatedAt time.Time
+	// FinishedAt is when the job entered a terminal state; zero while it is unfinished.
+	FinishedAt time.Time
+	// History lists state changes oldest first, keeping the last QueueConfig.MaxHistory of them.
+	History []Transition
 }
 
 // Backend is one atomic queue authority. It owns its clock, bounded retention
@@ -260,6 +336,9 @@ var ErrQueuePolicy = safeerror.Sentinel(fault.Internal, "job queue policy differ
 
 // ErrOwnershipLost means the reservation can no longer authorize a mutation.
 var ErrOwnershipLost = safeerror.Sentinel(fault.Conflict, "job reservation ownership lost")
+
+// ErrCancelled is returned by JobStart when cancellation was requested for the reserved job. It is
+// also the context.Cause of a running handler whose job was cancelled.
 var ErrCancelled = safeerror.Sentinel(fault.Closed, "job cancellation requested")
 
 // ValidateOperation is shared by adapters at every operation boundary.

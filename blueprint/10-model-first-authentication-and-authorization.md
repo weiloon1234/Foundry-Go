@@ -57,11 +57,12 @@ keeps incoming credentials redacted and uses the existing bounded decoder.
 
 ## Password hashing
 
-`auth/password` uses Go `x/crypto` Argon2id and provides distinct redacted
-Plaintext/Hash types, bounded canonical PHC parsing, context-owned
-hashing/constant-time verification and explicit rehash policy. Generated login
-DTOs discover the plaintext wire contract; hashes have no public JSON contract.
-The [hashing guide](../docs/guides/password-hashing.md) documents this boundary.
+`auth/password` uses Go `x/crypto` Argon2id (it also verifies imported bcrypt
+and Argon2i hashes) and provides distinct redacted Plaintext/Hash types, bounded
+canonical PHC parsing, context-owned hashing/constant-time verification and
+explicit rehash policy. Generated login DTOs discover the plaintext wire
+contract; hashes have no public JSON contract. The [hashing
+guide](../docs/guides/password-hashing.md) documents this boundary.
 
 `password.Hash` fields use sensitive codecs, field documentation and typed
 predicates; audit and cursor/identity boundaries honor that metadata.
@@ -130,7 +131,7 @@ boundary.
 high-entropy recovery-code inputs, plus generated JSON contract discovery.
 Provisioning uses the same digits/period as private TOTP verification. Private
 matching tracks the highest accepted step and recovery consumption returns
-owned state. Rust reference: `src/auth/mfa/mod.rs` (TOTP, recovery, replay and factor changes).
+owned state.
 
 Shared `encryption` provides bounded versioned AES-256-GCM envelopes, purpose
 and owning-record authentication, retained-key rotation and explicit disclosure.
@@ -234,10 +235,11 @@ request metadata and leaving anonymous requests anonymous. Audit and event outbo
 use the existing attribution context. It carries no reusable execution authority.
 
 `Permission[M]` reuses `Policy[M,struct{}]`; registration, bounded evaluation,
-errors and model resolution are shared. HTTP `WithPermissions` validates exact
-registration, snapshots requirements, applies all checks after guard/scopes and
-before decoding, and exposes owned typed metadata. Domain role relations can be
-queried in the callback; no stale role snapshot is added to credentials.
+errors and model resolution are shared. HTTP `Permissions` (a requirement inside
+`AllOf`/`AnyOf`) validates exact registration, snapshots requirements, applies
+all checks after guard/scopes and before decoding, and exposes owned typed
+metadata. Domain role relations can be queried in the callback; no stale role
+snapshot is added to credentials.
 
 ## Public contract and responsibility split
 
@@ -250,7 +252,7 @@ queried in the callback; no stale role snapshot is added to credentials.
 Model-first handler shape:
 
 ```go
-func Profile(ctx context.Context, user User, request ProfileRequest) (ProfileResponse, error)
+func Profile(ctx context.Context, user User, input http.Input[ProfilePath, ProfileQuery, ProfileRequest]) (ProfileResponse, error)
 ```
 
 The adapter's guard model type must match the handler subject type at compile time. No ordinary consumer `Actor`, string ID conversion, cast, or second hydration call is required.
@@ -304,10 +306,11 @@ perform no I/O.
 
 ## Source parity closure
 
-Mapped against Rust `src/auth/{mod,session,token,token_store,password_reset,email_verification,lockout}.rs`
-and `src/auth/mfa/mod.rs`, plus HTTP authorization/credential adapters. The
-independent consumer packages `authenticating`, `passwords`, `recovering` and
-`multifactor` exercise the public experience.
+The table maps the Rust implementation's authentication, session, token,
+password, reset, email verification, lockout, MFA, attribution and HTTP
+capabilities to Go. The independent
+consumer packages `authenticating`, `passwords`, `recovering` and `multifactor`
+exercise the public experience.
 
 | Rust capability | Go implementation / deliberate redesign |
 |---|---|

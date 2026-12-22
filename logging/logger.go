@@ -15,7 +15,9 @@ import (
 
 // Options configures the standard JSON handler.
 type Options struct {
-	Level     slog.Leveler
+	// Level is the lowest level written; nil means slog.LevelInfo. A *slog.LevelVar changes it while the logger runs.
+	Level slog.Leveler
+	// AddSource adds the source function, file and line of the logging call to each record.
 	AddSource bool
 	// Location selects log timestamps. Nil means UTC. The value is snapshotted.
 	Location *time.Location
@@ -34,6 +36,9 @@ func JSON(writer io.Writer, options Options) *slog.Logger {
 func newHandler(writer io.Writer, options Options, format SinkFormat) slog.Handler {
 	location := *time.UTC
 	if options.Location != nil {
+		// time.Local loads on first use through its own pointer, which a copy
+		// does not have. String loads it before the value is copied.
+		_ = options.Location.String()
 		location = *options.Location
 	}
 	text := format == TextFormat

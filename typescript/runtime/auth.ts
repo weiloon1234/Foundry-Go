@@ -55,7 +55,7 @@ export interface TabChannel {
   listen(receive: (message: SessionMessage) => void): () => void;
 }
 
-/** "unknown" until the first renewal or sign-in settles it. */
+/** "unknown" at first, and can be again after another tab's change, until settled. */
 export type SessionStatus = "unknown" | "signed-in" | "signed-out";
 
 export interface TokenSessionOptions {
@@ -182,7 +182,9 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
       identity = transition.identity;
       version++;
       token = null;
-      setStatus(transition.status === "active" ? "unknown" : "signed-out");
+      // An uncertain record outside the lock may be a transition in progress;
+      // renewal decides it under the lock.
+      setStatus(transition.status === "signed-out" ? "signed-out" : "unknown");
     } else if (transition?.status === "active" && current === "signed-out") {
       setStatus("unknown");
     }
@@ -251,12 +253,15 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
   const renew = (startedVersion: number, controller: AbortController) =>
     lock.run(lockName, async () => {
       const startedTransition = synchronize();
-      if (disposed || controller.signal.aborted || startedVersion !== version || current === "signed-out") return null;
+      if (disposed || controller.signal.aborted) return null;
+      // Under the lock no transition is in progress, so a record that is not
+      // active is final, whichever identity this renewal started with.
       if (startedTransition !== null && startedTransition.status !== "active") {
         token = null;
         setStatus("signed-out");
         return null;
       }
+      if (startedVersion !== version || current === "signed-out") return null;
       if (fresh(token)) return token.value;
       // Persist uncertainty before sending a rotating credential. A crashed tab
       // or failed completion write must never make the old cookie retryable.

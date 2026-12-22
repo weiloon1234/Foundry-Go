@@ -16,9 +16,11 @@ import (
 // its timing, for operators and tests (the `schedule test` command). The When
 // predicate, hooks, timeout and WithoutOverlap protection apply as for a
 // scheduled occurrence; calendar filters, catch-up cursors, history and the
-// running scheduler's Concurrency do not. The occurrence is the current
-// millisecond. The returned record classifies the outcome; the error reports
-// invalid use or caller cancellation before overlap acquisition hands off.
+// running scheduler's Concurrency do not. A held overlap lease skips the run at
+// once, even with CatchUp. The occurrence is the current
+// millisecond. The returned record classifies the outcome: a cancelled run is
+// Stopped and a lost overlap lease is OverlapLost. The error reports invalid use
+// or caller cancellation before overlap acquisition hands off.
 func (s *Scheduler) RunNow(ctx context.Context, id ID) (Record, error) {
 	if s == nil || s.registry == nil || ctx == nil {
 		return Record{}, safeerror.NewFault(fault.Invalid, "schedule run requires an initialized scheduler and context")
@@ -67,11 +69,16 @@ func (s *Scheduler) RunNow(ctx context.Context, id ID) (Record, error) {
 			state, reason = Failed, CoordinationFailed
 		case !ran:
 			state, reason = Skipped, OverlapBusy
-		case err != nil && state == Succeeded:
-			state, reason = Failed, CoordinationFailed
+		case err != nil:
+			state, reason = coordinationOutcome(state, reason, err)
 		}
 	} else {
 		_ = run(ctx)
+	}
+	// A manual run holds no leadership: its caller or the closing lease manager
+	// cancelled it.
+	if state == Cancelled && reason == LeadershipLost {
+		reason = Stopped
 	}
 	finished, err := s.readClock()
 	if err != nil {

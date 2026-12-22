@@ -92,8 +92,11 @@ type TicketBackend interface {
 
 // TicketRecord is a redeemed ticket: the family and subject it was issued for.
 type TicketRecord struct {
-	Family    model.ID[Record]
-	Subject   model.Identity
+	// Family is the token family the ticket was issued for.
+	Family model.ID[Record]
+	// Subject is the stored identity of the model that family belongs to.
+	Subject model.Identity
+	// ExpiresAt is the deadline of the ticket itself, not of the family.
 	ExpiresAt temporal.DateTime
 }
 

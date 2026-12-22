@@ -10,6 +10,7 @@ import (
 
 // ExcludedRecordTable binds the declared fields of ExcludedRecord.
 type ExcludedRecordTable struct {
+	// Table provides ExcludedRecord queries and writes. Example: ExcludedRecords.Query().Limit(10).
 	// See [ExcludedRecord.ID].
 	orm.Table[ExcludedRecord, ExcludedKey]
 	// See [ExcludedRecord.Name].

@@ -1,5 +1,6 @@
-// Package log simulates acceptance while logging only bounded message metadata.
-// It does not deliver mail and never logs recipients, bodies, subjects or keys.
+// Package log simulates email acceptance without delivering mail. Driver logs
+// only message counts and size, never recipients, bodies, subjects or keys.
+// PreviewDriver, for local development, logs the rendered message instead.
 package log
 
 import (

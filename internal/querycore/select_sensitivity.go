@@ -132,7 +132,8 @@ func (s *sensitivityWalk) cte(c *CteNode, depth int) ([]bool, error) {
 	s.self[r.Reference] = result
 	defer delete(s.self, r.Reference)
 	// A recursive step can move a sensitive value between output positions.
-	// Monotone propagation reaches a fixed point in at most one pass per field.
+	// Flags are only ever added, so the loop ends: at most one changing pass per
+	// field, then one pass that changes nothing.
 	for {
 		step, err := s.selectNode(r.Step, nil, depth+1)
 		if err != nil {

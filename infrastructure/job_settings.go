@@ -13,6 +13,8 @@ import (
 type JobDriver string
 
 const (
+	// MemoryJobs keeps the queue in process memory: only a worker in the same process runs the jobs, and they are
+	// lost when the process exits.
 	MemoryJobs JobDriver = "memory"
 	// RedisJobs keeps the queue in the Redis connection named by JobConnectionSettings.Redis, or the
 	// default Redis connection when it is empty, so workers in other processes can run the jobs.
@@ -25,17 +27,28 @@ const (
 // JobConnectionSettings configures one named job connection. The memory
 // driver is process-local: a job dispatched by a process that runs no worker
 // kernel (for example an HTTP replica) is never executed and is lost when that
-// process exits. Outside local, development and test environments it therefore
-// requires AllowMemory; production deployments should use the redis driver.
+// process exits. Outside the local, development, dev, test and testing
+// environments the memory and sync drivers therefore require AllowMemory;
+// production deployments should use the redis driver.
 //
 //foundry:config
 type JobConnectionSettings struct {
-	Driver       JobDriver
-	Redis        redis.ConnectionName
-	AllowMemory  bool
+	// Driver selects MemoryJobs (the default), RedisJobs or SyncJobs.
+	Driver JobDriver
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. Other drivers
+	// ignore it.
+	Redis redis.ConnectionName
+	// AllowMemory permits the memory or sync driver outside the local, development, dev, test and testing
+	// environments, judged by Dispatch.Namespace.Environment. The redis driver ignores it.
+	AllowMemory bool
+	// DefaultQueue (default "default") receives a dispatch bound with Definition.On whose options set no queue,
+	// also when the definition's Policy names one. Plan.Worker subscribes to it when its config lists no queue.
 	DefaultQueue jobs.Queue
-	Dispatch     jobs.DispatchConfig
-	Queue        jobs.QueueConfig
+	// Dispatch sets the job namespace and the concurrent dispatch limit. An empty Namespace becomes the
+	// application namespace with ".jobs.<connection>" added to its application.
+	Dispatch jobs.DispatchConfig
+	// Queue bounds the unfinished and the finished jobs the backend retains, and how long finished ones are kept.
+	Queue jobs.QueueConfig
 }
 
 // DefaultJobConnectionSettings returns default settings for an in-memory job connection and
@@ -63,7 +76,10 @@ func (m *JobConnections) UnmarshalText(data []byte) error {
 
 // JobsSettings configures named job connections and their default.
 type JobsSettings struct {
-	Default     jobs.ConnectionName
+	// Default names the connection that Services.JobConnection returns; it must be a key of a non-empty
+	// Connections.
+	Default jobs.ConnectionName
+	// Connections holds the named job connections; an empty map disables jobs and leaves Services.Jobs nil.
 	Connections JobConnections
 }
 

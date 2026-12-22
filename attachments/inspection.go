@@ -59,11 +59,17 @@ func (c StorageCursor) IsZero() bool { return c.disk == "" }
 // StorageInspection selects a registered disk, owner scope, minimum age and bounded
 // inspection page.
 type StorageInspection struct {
-	Disk       storage.Declaration
-	Owner      extensions.OwnerName
+	// Disk is the disk to list. It must be the disk of a collection registered with the manager.
+	Disk storage.Declaration
+	// Owner is the registered model extension owner whose framework key prefix is listed.
+	Owner extensions.OwnerName
+	// MinimumAge reports only objects at least this old when the first page was read. It is required, from one minute
+	// to 365 days.
 	MinimumAge time.Duration
-	Limit      int
-	Cursor     StorageCursor
+	// Limit is the number of objects listed per page, from 1 to storage.MaxPageSize; zero is refused.
+	Limit int
+	// Cursor is zero for the first page, then the previous page's Next with the same Disk, Owner and MinimumAge.
+	Cursor StorageCursor
 }
 
 // StorageOrphanPage reports untracked storage candidates for inspection; candidates do

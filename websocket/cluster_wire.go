@@ -24,8 +24,8 @@ const (
 )
 
 // clusterEnvelopeVersion is the inter-hub envelope's own version, separate from
-// the client protocol: an application without history keeps the envelope it
-// always had.
+// the client protocol. An envelope of a channel without history carries no
+// position members.
 const clusterEnvelopeVersion = 1
 
 // clusterEnvelopeTail is what an adapter appends to the head of a history
@@ -157,8 +157,8 @@ func (h *Hub) publishHistory(ctx context.Context, response Response, data []byte
 }
 
 // countHistoryMaintenance counts an eviction or repair reported by the
-// publishing call, for the hub and the channel, and logs the first of each hub
-// with the channel id only.
+// publishing call, for the hub and the channel. It logs the first of each kind
+// per hub, with the channel id only.
 func (h *Hub) countHistoryMaintenance(channel ChannelID, total *atomic.Uint64, metric func(*channelCounters) *atomic.Uint64, message string, n uint64) {
 	if total.Add(n) == n {
 		h.log(slog.LevelWarn, message, slog.String("channel", string(channel)))

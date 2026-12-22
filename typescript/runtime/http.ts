@@ -589,7 +589,10 @@ function signedTarget(input: unknown, expected: string, policy: SignedURLPolicy,
   if (typeof input !== "string" || !validUnicode(input) || /[\x00-\x20\x7f]/.test(input)) reject("", "signed_url");
   const relative = input.startsWith("/") && !input.startsWith("//") && !input.startsWith("/\\");
   if (!relative && !base || relative && !policy.relative) reject("", "signed_url");
-  const origin = base || "https://foundry.invalid", actual = new URL(input, origin), target = new URL(expected, origin);
+  // A relative link is compared as it is sent: after the base URL, whose path
+  // the link does not carry.
+  const sent = relative && base ? base + input : input;
+  const origin = base || "https://foundry.invalid", actual = new URL(sent, origin), target = new URL(expected, origin);
   if (actual.origin !== target.origin || actual.username || actual.password || actual.hash) reject("", "signed_url");
   const segments = (path: string): string[] => path.split("/").map(segment => decodeURIComponent(segment));
   if (JSON.stringify(segments(actual.pathname)) !== JSON.stringify(segments(target.pathname))) reject("", "signed_url");
@@ -598,7 +601,7 @@ function signedTarget(input: unknown, expected: string, policy: SignedURLPolicy,
   for (const name of [policy.expires_parameter, policy.signature_parameter, ...(policy.ignored_parameters ?? [])]) actual.searchParams.delete(name);
   const canonical = (query: URLSearchParams): string => JSON.stringify([...query.keys()].filter((key, i, keys) => keys.indexOf(key) === i).sort().map(key => [key, query.getAll(key)]));
   if (canonical(actual.searchParams) !== canonical(target.searchParams)) reject("", "signed_url");
-  return relative && base ? base + input : input;
+  return sent;
 }
 export { checkAbort, createHTTPInvoker, matchesOperationError, ownInput, urlValue };
 export type { MultipartPart, Operation, Payload, RealtimeChannel, RealtimeEvent, RuntimeDocument, URLParameter };

@@ -33,6 +33,7 @@ const (
 	Worker KernelKind = "worker"
 	// Scheduler selects the kernel that runs scheduled tasks.
 	Scheduler KernelKind = "scheduler"
+	// WebSocket selects the kernel that serves the WebSocket hub on its own HTTP listener.
 	WebSocket KernelKind = "websocket"
 )
 

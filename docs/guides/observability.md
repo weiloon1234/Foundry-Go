@@ -55,10 +55,10 @@ IDs, SQL, error text or payload values. The built-in integrations record:
 | Job | declared job name | Reserved job execution and finalization |
 | Schedule | declared schedule ID | Occurrence execution and coordination |
 | CLI | command name with `:` replaced by `.` | One registered command invocation |
-| Socket | `connection` | Accepted connection and owned callback/loop lifetime |
+| Socket | `connection` | Accepted connection and owned callback/loop lifetime; a hub upgrade refused at a connection limit or in the handshake, as `Rejected` |
 | SocketMessage | registered channel ID, otherwise `unknown` | Decoded socket operation |
 
-Legacy foundation identifiers that cannot be semantic metric names use a stable
+Foundation identifiers that cannot be semantic metric names use a stable
 `declared.` prefix plus a SHA-256 digest. Public HTTP route matching and the
 existing subsystem inspection remain available separately. HTTP observations
 aggregate transport traffic rather than labeling individual request paths.
@@ -96,8 +96,8 @@ counters are atomic, the recent ring locks individual slots, and snapshots sort
 after releasing every lock. Trace and span IDs come from pooled ChaCha8 streams
 seeded from the operating system's cryptographic source. `BenchmarkParallelSpans`
 (`go test -bench ParallelSpans -cpu 1,4,8,16 ./observability`) measures span
-admission across CPU counts with 3 hot series, the default configuration except
-`MaxRecent` 128, and no exporters.
+admission and completion across CPU counts with 3 hot series, the default
+configuration and no exporters.
 
 ## Runtime, process and collector metrics
 
@@ -128,10 +128,10 @@ if err != nil {
 ```
 
 Names follow Prometheus syntax; counters end in `_total` with non-negative values;
-values are finite. Built-in histogram sample names ending in `_bucket`, `_sum`
-or `_count` are reserved for both registration and emission. Collectors cannot
-reuse built-in families or change an existing family's type/help, and one
-metric/label set appears once. At most 32
+values are finite. The built-in duration histogram's sample names (ending in
+`_bucket`, `_sum` or `_count`) are reserved for both registration and emission.
+Collectors cannot reuse built-in families or change an existing family's
+type/help, and one metric/label set appears once. At most 32
 collectors with 1,024 samples, 16 labels and 256-byte label values each are
 accepted. Invalid samples, panics and `Goexit` drop the offending output and
 increment `foundry_collector_failures_total` (also `Snapshot.CollectorFailures`).
@@ -159,14 +159,20 @@ connections export `foundry_jobs_queue_jobs{connection,queue,state}` (state
 connection's default queue and `foundry_jobs_queue_sampled_timestamp_seconds`;
 a background `jobs.DepthMonitor` samples `Dispatcher.Stats` every 15 seconds, so
 scrapes never call the queue authority, and backends without statistics are
-omitted. Labels are configured connection, pool role, queue and channel names
-only.
+omitted. Only a process running a worker or scheduler kernel (or an application
+started without selecting kernels) samples, so HTTP and CLI processes export no
+job queue series. A prepared HTTP server with plain WebSocket routes also
+registers one collector for its `foundry_plain_socket_` metrics (see
+[plain WebSockets](websocket-plain.md)). Label values are configured connection,
+disk, queue and channel names, pool roles and fixed state or reason names only.
 
 `logging.JSON` adds a reserved `correlation` group from each `InfoContext` /
 `ErrorContext` call's context. It includes request, trace and span IDs when present
-and never retains that context for the next call. Custom loggers can explicitly
-wrap a handler with `logging.Correlate`. Existing logger attributes/groups are
-preserved. Keep application attributes outside the reserved group. Common
+and never retains that context for the next call. It also adds the reserved
+`context` group of
+[request-scoped fields](logging.md#request-scoped-context-fields).
+Custom loggers can explicitly wrap a handler with `logging.Correlate`. Existing logger attributes/groups are
+preserved. Keep application attributes outside both reserved groups. Common
 credential keys and raw `tracestate` fields are redacted; `tracing.Context` also
 implements a safe structured log value that omits vendor state. Arbitrary nested
 application objects still need explicit safe logging contracts.
@@ -262,10 +268,10 @@ context; cancellation stays with the caller. `Parse` rejects invalid parents and
 independently. Explicit JSON snapshots validate vendor state strictly. No trace
 metadata grants authentication or authorization.
 
-Every native HTTP request clears the long-lived kernel trace. Default server
-configuration creates an independent request trace. Set `TrustTraceContext` only
-for an ingress where propagating caller-supplied correlation is intended. Valid
-single parents then produce child spans; malformed/duplicate parents start fresh
+Every native HTTP request clears the long-lived kernel trace. With a recorder,
+default server configuration creates an independent request trace. Set
+`TrustTraceContext` only for an ingress where propagating caller-supplied
+correlation is intended. Valid single parents then produce child spans; malformed/duplicate parents start fresh
 traces. Foundry still generates its own `X-Request-ID`.
 
 Named outbound HTTP clients add no trace headers by default. Set
@@ -279,8 +285,9 @@ or extra retry policy is introduced.
 Workers and schedulers continue discarding unrelated kernel context values. A
 job without trace context gets a fresh trace correlated with its captured request ID. Schedules
 get an occurrence trace; nested domain/client work becomes a child. A socket
-copies only its explicit recorder, trace and existing request attribution into
-the hub-owned connection context. Message spans descend from that connection.
+copies only its explicit recorder, maintenance gate, trace and existing request
+attribution into the hub-owned connection context. Message spans descend from
+that connection.
 The HTTP request deadline is not treated as failure after a successful hijack; the
 socket owner controls its own timeout and shutdown.
 
@@ -369,8 +376,9 @@ a nil observer and permits at most 16. `Snapshot` returns owned cumulative histo
 PostgreSQL history, incidents, and reads. Applications can also persist intervals
 in their own typed models off the request path. Do not drain an owner
 also used for cumulative Prometheus scraping: use independent observers for the
-two retention contracts. `WritePrometheus` exports declared route/method/status
-labels; unmatched routes share one category and unknown methods use OTHER.
+two retention contracts. `WritePrometheus` exports declared
+route/method/status/outcome labels; unmatched routes share one category and
+unknown methods use OTHER.
 `observability.EstimateQuantile` consumes combined cumulative buckets and counts;
 it reports missing samples and overflow rather than inventing exact percentiles.
 

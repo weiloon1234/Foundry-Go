@@ -39,7 +39,7 @@ func Standalone[S, A any](name cli.Name, summary string, decode cli.Decoder[A], 
 
 // Configured declares a command that receives the loaded settings. The console
 // adds --config and --env-file and loads after the arguments are accepted. It
-// builds nothing.
+// builds nothing and does not apply Application.Headless to the settings.
 //
 // Example: console.Configured("sitemap:write", "Write the sitemap", console.Arguments[sitemapArgs]{Flags: sitemapFlags}, writeSitemap)
 func Configured[S, A any](name cli.Name, summary string, arguments Arguments[A], run func(context.Context, S, A, cli.Streams) error) Command[S] {

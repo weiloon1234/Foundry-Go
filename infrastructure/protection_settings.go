@@ -24,7 +24,7 @@ type ProtectionSettings struct {
 	// Driver selects the authority; none builds no store.
 	Driver ProtectionDriver
 	// Connection names the Redis connection of the redis driver; empty selects
-	// the default. Other drivers refuse it.
+	// the default. The memory driver refuses it, and none ignores it.
 	Connection redis.ConnectionName
 	// Capacity bounds the live entries of the memory driver, which needs a
 	// positive value. Other drivers ignore it, so a deployment can switch a

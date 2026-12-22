@@ -82,7 +82,8 @@ connection's default queue. Prefer one path, `On`, and name the queue the worker
 consumes through the connection's default queue or `Options.Queue`; see the
 [configured connection example](supporting-services.md#typed-jobs-and-domain-dependencies).
 A process whose settings enable a worker logs a warning at start for each registered job of the
-worker's connection whose policy queue that worker does not consume. Ignore it for
+worker's connection whose policy queue that worker does not consume, and for an
+unconsumed queue of queued event listeners on that connection. Ignore it for
 a queue that another worker of the deployment consumes.
 The warning changes no routing.
 
@@ -99,8 +100,10 @@ zero ID creates a different job. A receipt accompanied by an error is not proof
 of acceptance. Reusing an ID for a different envelope conflicts; unchanged IDs
 are deduplicated while retained. Retention is finite.
 
-`Options.At` schedules eligibility at an absolute instant, up to one year ahead;
-zero means immediately. Redis rounds sub-millisecond eligibility upward so work
+`Options.At` schedules eligibility at an absolute instant, up to `jobs.MaxDelay`
+(365 days) ahead; zero means immediately. The built-in queues refuse a later time
+with `fault.Invalid`, and an outbox enqueue for a durable backend refuses it
+before writing. Redis rounds sub-millisecond eligibility upward so work
 never starts early because of timestamp precision. `Options.Queue` overrides routing. Retry delays come
 from the policy's bounded backoff plus additive jitter proportional to the delay:
 a retry adds a uniform duration in `[0, max(Jitter, delay/5)]`, so a burst of
@@ -146,12 +149,14 @@ sync driver for tests and local development. Its dispatcher runs each accepted
 job synchronously in the dispatching caller, through the same admission,
 middleware, overlap, retry and history path as a worker; no worker kernel is
 needed. It is not durable and follows the memory driver's environment guard.
-Handler failures are recorded on the job and never returned from `Dispatch`. A
-job released with a delay (admission, rate limit, retry backoff) runs on a later
-dispatch through the same dispatcher, or on `Dispatcher.RunPending(ctx, queue)`,
-once due. A dispatch made by a running handler executes after that handler
-returns and before the outer dispatch returns. One inline run processes at most
-`jobs.MaxInlineJobs` reservations, including jobs that fail before starting an attempt.
+Handler failures are recorded on the job and never returned from `Dispatch`. The
+sync driver writes no failure logs and calls no failure sinks, so inspect the job
+to see a failure. A job released with a delay (admission, rate limit, retry
+backoff) runs on a later dispatch to the same queue through the same dispatcher,
+or on `Dispatcher.RunPending(ctx, queue)`, once due. A dispatch made by a
+running handler executes after that handler returns and before the outer dispatch
+returns. One inline run processes at most `jobs.MaxInlineJobs` reservations,
+including jobs that fail before starting an attempt.
 
 `redis.NewJobBackend(existingClient, jobs.DefaultQueueConfig())` borrows the
 existing framework Redis client. It creates no separate driver or connection
@@ -237,7 +242,7 @@ heartbeats and run for up to `WorkerConfig.DrainTimeout` (default 5s); the
 deadline then cancels them like `Stop`. An attempt interrupted by `Stop` or by
 the drain deadline is released with a refund, so it does not consume its retry
 budget on the built-in memory and Redis backends (`Result.Refund`; a custom
-backend that ignores it consumes the attempt as before). Application assembly
+backend that ignores it consumes the attempt). Application assembly
 rejects a `DrainTimeout + OperationTimeout` that does not fit within
 `ShutdownTimeout - StopDelay`. Self-wait through the active handler context is
 rejected.
@@ -247,14 +252,16 @@ Idle loops poll at `PollInterval` and double the wait up to `MaxPollInterval`
 Redis backend instance wakes idle local loops immediately; other processes rely
 on the adaptive polling. Each cycle tries every distinct subscribed queue at most
 once, starting from the weighted queue, so weights never repeat backend calls.
-Backend failures (reserve, renew, start, finish, including `fault.Overloaded`
-from the Redis client) are logged as `job backend operation failed` with a
-redacted diagnostic; the loop backs off with jitter up to `FailureBackoff`
-(default 30s) and keeps running.
-Failure pauses deliberately ignore enqueue wakeups. After backend recovery, a loop
-can take up to `FailureBackoff` to retry; delays are randomised over their upper
-half. With several subscribed queues, a cycle stops at the first failing queue and
-backs off, so a healthy queue's new job can also wait up to `FailureBackoff`.
+Backend failures (reserve, renew, start, including `fault.Overloaded` from the
+Redis client) are logged as `job backend operation failed` with a redacted
+diagnostic; a failed finish is logged as `job completion unconfirmed`. The worker
+keeps running. After a failed reserve, start or finish, the loop backs off with
+jitter up to `FailureBackoff` (default 30s). One of the local wakeups above can
+end that pause early, after at least `PollInterval`, without resetting the
+backoff. Without one, a loop can take up to `FailureBackoff` to retry after the
+backend recovers; delays are randomised over their upper half. With several
+subscribed queues, a cycle stops at the first failing queue and backs off, so a
+healthy queue's jobs can also be delayed.
 
 While maintenance is paused, workers and the sync driver hold reservations at
 the same gate. A worker with a logger emits
@@ -291,12 +298,16 @@ default) or completed without running (`SkipOnOverlap`).
 `HandlerOptions.Throttle = jobs.ThrottleExceptions(limiter, keyFunc, backoff)`
 uses an ordinary typed rate limiter as an exception budget: its `Limit` is the
 number of exceptions allowed per window (for example `ratelimit.PerMinute(10)`).
-Each attempt that returns a non-cancellation error records one exception. While
-the budget is exhausted, jobs with that key are released for
-`max(backoff, retry-after)` without consuming an attempt. Recording is best
-effort and never changes an attempt's outcome; the limiter backend must support
-`Peek` (memory and Redis do). Releases by admission, throttle and overlap are
-recorded with reason `rate_limited`.
+Each attempt whose middleware or handler returns an error while its context is
+still live, or after its `Policy.Timeout` expired, records one exception. An
+attempt ended by a worker stop, a cancel request, a lost reservation or lease, or
+its retry deadline records none, and neither does an error from `Admission`,
+`Skip` or `Overlap`. While the budget is exhausted, jobs with that key are
+released for `max(backoff, retry-after)` without consuming an attempt.
+Recording is best effort and never changes an
+attempt's outcome; the limiter backend must support `Peek` (memory and Redis do).
+Releases by admission, throttle and overlap are recorded with reason
+`rate_limited`.
 
 `Policy.MaxExceptions` fails a job with reason `exception_limit` once that many
 attempts ended with a handler error, panic or timeout, even while attempts
@@ -327,6 +338,18 @@ dispatch IDs during a fixed window after enqueue. Only a digest is persisted;
 name, version and queue scope the window. Completion does not release it.
 Conflicting admission returns `ErrNotUnique`; it is not an accepted receipt.
 Uniqueness does not prevent crash redelivery of an already accepted job.
+
+A job recorded through the [outbox](outbox.md#publication-failure-classification)
+is checked when it is published, not at `Enqueue`, and its window starts when the
+queue accepts it. The outbox never drops a committed row: a row that uniqueness
+refuses stays pending, is retried with the publisher's backoff and is accepted at
+the next attempt after the window ends. Several waiting duplicates are accepted
+one per window. With `UntilProcessing` the window ends early, when the earlier
+job's first attempt starts. With the default budget the base retry delays total
+roughly 83 hours; a row still refused at its last attempt ends as `attempt_limit`
+and runs only if it is requeued. To skip a duplicate instead, decide it inside
+the business transaction before `Enqueue`, or make the handler do nothing the
+second time.
 
 ## Chains, batches and operational history
 
@@ -422,9 +445,9 @@ func (p *WelcomeProducer) Enqueue(ctx context.Context, tx *database.Tx, id model
 In a configured application the job outbox is declared in TOML. `connection` names
 an existing job connection (here `background`, declared under `services.jobs`). The
 Redis connection it names is declared under `services.redis`, and the worker consumes
-only the queues listed in `worker.config.queues` (at least one, at most 64, each with
-a weight above zero), so list the queue the jobs use, here the connection's
-`default_queue`:
+only the queues listed in `worker.config.queues` (at most 64, each with a weight
+above zero; an empty list means the connection's `default_queue`), so list every
+queue the jobs use:
 
 ```toml
 [services.redis.connections.default]

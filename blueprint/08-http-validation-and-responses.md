@@ -11,7 +11,7 @@ The HTTP package owns route registration, transport decoding/encoding, middlewar
 Use typed endpoint descriptors binding request, response, path/query types, route ID and handler together. Representative domain handler shape:
 
 ```go
-func UpdateProfile(ctx context.Context, request UpdateProfileRequest) (UserResponse, error)
+func UpdateProfile(ctx context.Context, input http.Input[ProfilePath, ProfileQuery, UpdateProfileRequest]) (UserResponse, error)
 ```
 
 Generated or generic adapters perform validation and transport work around that handler. Standard `http.Handler` remains supported as an explicit raw endpoint, with contract-export limitations declared. Do not require reflection-based arbitrary argument injection.
@@ -29,16 +29,15 @@ Route metadata contributes directly to the normalized contract manifest as endpo
 
 ### Validation parity and typed execution
 
-The Rust implementation's `src/validation/rules.rs`, `validator.rs`,
-`extractor.rs` and `tests/validate_derive_acceptance.rs` establish the following
-validation behavior delivered by the typed rule engine and its transport adapters.
-Decoding and domain validation remain separate operations.
+The typed rule engine and its transport adapters deliver the following
+validation behavior, carried over from the Rust implementation. Decoding and
+domain validation remain separate operations.
 
 | Rule family | Required Go behavior |
 | --- | --- |
 | Presence | Required, present, prohibited, nullable and conditional presence; distinguish omission, null, empty text and empty collections |
 | Typed values | Text length and patterns, email/URL/IP/UUID representations, enum membership, numeric bounds and temporal comparisons; retain native value types and exact decimals |
-| Related fields | Confirmation, same/different and required-if/unless/with use compiler-checked field references and export the declared wire names |
+| Related fields | Confirmation and same/different use compiler-checked field references and export the declared wire names; required-if/unless/with compose `When`/`Unless` with typed rules on those fields |
 | Collections | Typed element rules, indexed field paths, distinct values, empty collection handling and bounded traversal |
 | Control flow | Deterministic rule order, field-level bail, optional-value skipping and request-level validation hooks |
 | Database checks | Model/field-aware existence and uniqueness checks with injected executors; advisory checks do not replace database constraints or create implicit request transactions |
@@ -60,10 +59,10 @@ validated presence metadata needed by `present`, `prohibited` and conditional
 rules; do not infer presence from Go zero values. JSON, query and multipart
 adapters must agree on this behavior at their respective boundaries.
 
-Transport acceptance preserves this matrix. Rust's
-`execute_steps` distinguishes `present` from a trimmed empty value; Go must
-retain that behavior without stringifying native numbers, booleans or collections.
-The rules preserve these states through their declared Optional/Nullable contracts:
+Transport acceptance preserves this matrix. `Present` accepts a supplied value
+that is empty after trimming, which `Required` rejects. Neither rule stringifies
+native numbers, booleans or collections. The rules preserve these states through
+their declared Optional/Nullable contracts:
 
 | Input state | Present | Required | Prohibited | Strictly absent |
 | --- | --- | --- | --- | --- |
@@ -74,12 +73,13 @@ The rules preserve these states through their declared Optional/Nullable contrac
 | Supplied numeric zero or false | Accept | Accept | Reject | Reject |
 | Supplied nonempty value | Accept | Accept | Reject | Reject |
 
-Conditional presence uses the same definitions. `required-with` activates when
-at least one referenced field is supplied and nonempty, including supplied zero
-or false. Related-field references must preserve the request and value types.
-Strict `Absent` is useful but does not replace prohibited-value behavior.
-Domain validity, such as a non-nil model identity or a valid calendar date, remains
-an additional typed value constraint; do not treat every Go zero struct as null.
+Conditional presence uses the same definitions. A `When` condition that applies
+`Required` to a referenced field holds when that field is supplied and nonempty,
+including supplied zero or false. Related-field references must preserve the
+request and value types. Strict `Absent` is useful but does not replace
+prohibited-value behavior. Domain validity, such as a non-nil model identity or
+a valid calendar date, remains an additional typed value constraint; do not
+treat every Go zero struct as null.
 
 Rule callbacks execute with the request context and retain resource ownership
 until return. Distinguish rejected user input from failed infrastructure or

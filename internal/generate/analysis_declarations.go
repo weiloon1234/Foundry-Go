@@ -8,8 +8,9 @@ import (
 	"sort"
 )
 
-// ModelDeclaration is a //foundry:model struct of an analysed package. Directives
-// that generation would reject are not returned: generation reports them.
+// ModelDeclaration is a //foundry:model struct of an analysed package. Malformed
+// directives are not returned: generation reports them. Option values and the
+// declared type are not validated here.
 type ModelDeclaration struct {
 	Spec  *ast.TypeSpec
 	Table string
@@ -50,8 +51,11 @@ type EnumCase struct {
 }
 
 // EnumCases returns the cases of the enum type typeName declared in the package,
-// in source order, by the rules generation uses. ok is false when the package
-// declares no such enum or one of its constants cannot be classified.
+// in source order, by the case rules generation uses. ok is false when the
+// package declares no string or integer type of that name with a case, or one of
+// its constants cannot be classified: an unexported constant with its own value,
+// or an ignore directive followed by other text. The //foundry:enum directive is
+// not checked.
 func (p *AnalysisPackage) EnumCases(typeName string) (cases []EnumCase, ok bool) {
 	object, isType := p.Types.Scope().Lookup(typeName).(*types.TypeName)
 	if !isType || object.IsAlias() {
@@ -65,8 +69,8 @@ func (p *AnalysisPackage) EnumCases(typeName string) (cases []EnumCase, ok bool)
 	if !isBasic || base.Kind() == types.Uintptr || (base.Info()&types.IsInteger == 0 && base.Kind() != types.String) {
 		return nil, false
 	}
-	constants, unexported := enumCaseConstants(p.Types.Scope(), enumConstants(p.Syntax), named)
-	if unexported != nil {
+	constants, rejected := enumCaseConstants(p.Types.Scope(), enumConstants(p.Syntax), named)
+	if rejected != nil {
 		return nil, false
 	}
 	for _, c := range constants {

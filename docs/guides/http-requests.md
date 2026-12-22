@@ -68,9 +68,10 @@ as well; custom scalar formatters remain responsible for their own bounded work.
 
 ## Streaming body limits
 
-`ServerConfig.MaxBodyBytes` is a positive global ceiling; its default is 2 MiB.
-Increase it explicitly for larger accepted uploads. The limit does not allocate
-a buffer of that size. It applies to both declared and unknown-length streams.
+`ServerConfig.MaxBodyBytes` is a positive default ceiling; its default is 2 MiB.
+Increase it for larger accepted uploads, or declare `BodyLimit` on the one route
+that needs another ceiling. The limit does not allocate a buffer of that size.
+It applies to both declared and unknown-length streams.
 
 A declared oversized body is rejected before application handling or body reads.
 On HTTP/1.x the rejection closes the connection, allowing a `100-continue` client
@@ -104,11 +105,11 @@ the stream. Handlers, verifiers and route body limits see the original bytes,
 routing, so a `100-continue` client gets `Continue` early and the read uses
 the server read timeout rather than a route's extended deadline.
 
-The completion snapshot is handed to the recorder before request observers
-run. Status, outcome and accepted response bytes come from the kernel's
-response observer; a raw panic is recorded as an aborted response with no
-status. Persistence happens on one background writer, never on the request
-path. See [webhook capture](webhooks.md#recipe-webhook-capture).
+The completion snapshot is handed to the recorder before request observers run.
+Status, outcome and accepted response bytes come from the kernel's response
+observer; a raw panic is recorded as an aborted response, with no status when
+nothing was written. Persistence happens on one background writer, never on the
+request path. See [webhook capture](webhooks.md#recipe-webhook-capture).
 
 ## Typed public errors
 
@@ -120,15 +121,19 @@ catalog that response encoding uses. Returned entries cannot mutate the catalog.
 
 `NotFound.WithCause(err)` retains the internal cause for `errors.Is` and
 `errors.As`, with safe ordinary formatting. Public JSON uses the fixed catalog
-message. An unknown code or ordinary internal error becomes a generic 500;
-an internal `fault.Missing` does not become a public resource-not-found response.
+message. An unknown code or ordinary internal error becomes a generic 500; an
+internal `fault.Missing` does not become a public resource-not-found response.
 The first explicit HTTP classification in an error chain takes precedence over
-an internal classified cause.
+an internal classified cause. Without one, `validation.Errors` becomes 422,
+authentication and lockout errors keep their own statuses, and cancellation,
+deadline expiry and `fault.Overloaded` become 503.
 
-`WriteError(w, r, err)` writes an `ErrorResponse` to a fresh response and returns
-any encoding/write failure. Its JSON contains `status`, `error_code`, `message`
-and the optional `request_id`. Header and JSON correlation come from the same
-attribution. HEAD responses omit the body. Nil errors are rejected.
+`WriteError(w, r, err)` writes an `ErrorResponse` to a fresh response and
+returns any encoding/write failure. Its JSON contains `status`, `error_code`,
+`message` and the optional `request_id`, `issues` and `issues_truncated`, plus
+`details` for a declared error with typed details. Header and JSON correlation
+come from the same attribution. HEAD responses omit the body. Nil errors are
+rejected.
 
 Each framework error search visits at most 256 nodes and 64 nested levels.
 Exhausting classification produces a safe internal error; a panic or exhausted

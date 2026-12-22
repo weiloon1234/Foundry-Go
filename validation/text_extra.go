@@ -100,6 +100,9 @@ func ULID[S ~string]() Rule[S] {
 		if len(v) != 26 || v[0] < '0' || v[0] > '7' {
 			return false
 		}
-		return everyRune(strings.ToUpper(v), func(r rune) bool { return strings.ContainsRune("0123456789ABCDEFGHJKMNPQRSTVWXYZ", r) })
+		// Both cases are listed: Unicode case mapping turns U+017F into "S".
+		return everyRune(v, func(r rune) bool {
+			return strings.ContainsRune("0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz", r)
+		})
 	})
 }

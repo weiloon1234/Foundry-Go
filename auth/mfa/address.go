@@ -10,9 +10,12 @@ import (
 // Address is the persistence boundary. A model/provider shares one TOTP factor
 // across its guards; guard names do not create independent factor enrollments.
 type Address struct {
+	// Namespace is the Store's application and environment; it keeps their factors apart in shared storage.
 	Namespace keyspace.Namespace
-	Provider  auth.ProviderName
-	Model     string
+	// Provider names the auth provider of the enrolled model.
+	Provider auth.ProviderName
+	// Model is the provider's model name; an identity of another model is refused.
+	Model string
 }
 
 // Validate checks the namespace, provider and model address components.

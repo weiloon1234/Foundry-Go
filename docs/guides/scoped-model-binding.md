@@ -7,8 +7,8 @@ contains complete typed declarations and a three-level handler.
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `database`, `database/orm`, `http/modelbinding`, `model`.
 The application owns the `Team`, `Project` and `Task` models, their generated
-`TeamRecords`, `ProjectRecords`, `TaskRecords`, `TeamLinks` and `ProjectLinks`,
-and the string type `Slug`. The request path and the bound result types are:
+`TeamRecords`, `ProjectRecords` and `TaskRecords`, the handwritten relation
+declarations `TeamLinks` and `ProjectLinks`, and the string type `Slug`. The request path and the bound result types are:
 
 <!-- compiled-source: tests/fixtures/consumer/nestedbindings/bindings.go#scoped-model-binding-path -->
 ```go

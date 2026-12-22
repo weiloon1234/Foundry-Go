@@ -92,7 +92,8 @@ func (s *Store) prune(logger *slog.Logger, stop <-chan struct{}, exited chan<- s
 	}
 }
 
-// sweep removes bounded batches until a batch is not full or stop closes.
+// sweep removes at most maxSweepBatches batches, stopping early when a batch is
+// not full or stop closes.
 func (s *Store) sweep(stop <-chan struct{}) error {
 	for range maxSweepBatches {
 		select {

@@ -10,8 +10,13 @@ import (
 // documented URL; overrides must use HTTPS or an explicit loopback HTTP URL.
 // A supplied RoundTripper is borrowed and must not retry submissions itself.
 type HTTPConfig struct {
-	Endpoint  string
-	Timeout   time.Duration
+	// Endpoint replaces the provider's base URL; empty selects it. Use https, or http on localhost or a
+	// loopback address. User information, a query and a fragment are refused.
+	Endpoint string
+	// Timeout bounds one API request. It must be positive and at most 10 minutes; zero is refused.
+	Timeout time.Duration
+	// Transport performs the requests; nil builds one the driver owns. With a transport that is not an
+	// *http.Transport, every network failure is Ambiguous.
 	Transport http.RoundTripper
 }
 

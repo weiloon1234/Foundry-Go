@@ -12,6 +12,7 @@ import (
 
 // MemberTable binds the declared fields of Member.
 type MemberTable struct {
+	// Table provides Member queries and writes. Example: memberFields.Query().Limit(10).
 	// See [Member.ID].
 	orm.Table[Member, int64]
 	// See [Member.DeletedAt].
@@ -40,6 +41,7 @@ var _ = foundryMemberFields(Member{}) // Struct changed: run foundry generate.
 
 // OtherTable binds the declared fields of Other.
 type OtherTable struct {
+	// Table provides Other queries and writes. Example: otherFields.Query().Limit(10).
 	// See [Other.ID].
 	orm.Table[Other, int64]
 	// See [Other.DeletedAt].
@@ -68,6 +70,7 @@ var _ = foundryOtherFields(Other{}) // Struct changed: run foundry generate.
 
 // ProductTable binds the declared fields of Product.
 type ProductTable struct {
+	// Table provides Product queries and writes. Example: products.Query().Limit(10).
 	// See [Product.SKU].
 	orm.Table[Product, string]
 }

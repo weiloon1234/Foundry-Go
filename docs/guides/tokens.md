@@ -39,6 +39,8 @@ The application owns `models.User` and `Operator` and any generated tables or id
 
 <!-- compiled-source: tests/fixtures/consumer/authenticating/tokens.go#token-store -->
 ```go
+// APITokens borrows the consumer's existing pool and stored-model provider.
+// Apply tokenpg.Migrations() explicitly before running token operations.
 func APITokens(db *database.DB, provider auth.Provider[models.User, model.ID[models.User]], persistence tokenpg.Config, config token.Config, declared auth.AccessScopes[models.User]) (*UserTokens, error) {
 	backend, err := tokenpg.New(db, persistence)
 	if err != nil {
@@ -52,14 +54,15 @@ func APITokens(db *database.DB, provider auth.Provider[models.User, model.ID[mod
 }
 ```
 
-Handwritten ORM declarations own subject locks, token families and retained token
-generations. Request authentication, listing, capacity enforcement, revocation
-of many families and pruning use explicit schema-qualified SQL: bearer
-verification is one joined read with no transaction or row lock, so parallel
-requests never serialize on the subject. Other mutations use the typed ORM under
-the subject lock. Subject keys share the existing session identity serialization
-without changing persisted session addresses. Sessions and tokens have distinct
-tables and public hash types. Migration `000002_token_device_refresh_history`
+ORM model declarations own subject locks, token families and retained token
+generations. Request authentication, activity recording, listing, capacity
+enforcement, revocation of many families, the consumed-refresh set, handshake
+tickets and pruning use explicit schema-qualified SQL: bearer verification is one
+joined read with no transaction or row lock, so parallel requests never serialize
+on the subject. Subject rows, family and generation inserts, family updates and
+single-family revocation use the typed ORM under the subject lock. Subject keys
+use the same identity serialization as sessions. Sessions and tokens have distinct
+tables and digest types. Migration `000002_token_device_refresh_history`
 adds nullable device columns with `NOT VALID` checks (metadata-only, no scan under
 an exclusive lock) and the consumed-refresh table; `000003_validate_token_state`
 validates the checks in its own transaction without blocking reads or writes.
@@ -91,8 +94,9 @@ Ordinary authenticated handlers reject it.
 guard. `Limit` selects `auth.RejectNew` (the token default), which fails issuance
 with `auth.CredentialLimit` (HTTP 409 `conflict`), or `auth.EvictOldest`, which
 revokes the oldest families so the new one fits. Challenge tokens never count
-toward that cap: they have their own `MaxPendingPerSubject` (default 8) and a new
-challenge always replaces the oldest. Expired families never count.
+toward that cap: they have their own `MaxPendingPerSubject` (default 8), and a new
+challenge at that cap replaces the oldest one whatever `Limit` says. Expired
+families never count.
 
 The shared credential gate reports confirmed database lock-timeout, deadlock and
 serialization rollbacks as `fault.Conflict`. Pool admission exhaustion retains
@@ -109,7 +113,7 @@ request attribution. Refresh keeps the family's device. Device data never
 authenticates or authorizes.
 
 `Config.Prefix` (empty by default; lowercase letters, digits and underscores, at
-most 16 bytes) is prepended to new access and refresh secrets, for example
+most 16 bytes) is prepended to new access, refresh and ticket secrets, for example
 `acme_pat_`, so secret scanners can recognize leaked tokens. Only the random part
 is hashed: tokens issued before a prefix was configured keep working, and changing
 the prefix never invalidates existing tokens.
@@ -192,8 +196,9 @@ The [independent consumer](../../tests/fixtures/consumer/authenticating/token_ro
 shows login, refresh, scoped bearer authentication and concrete handler models.
 Handlers return
 `token.Issued[User, ID]`; a different model or key cannot satisfy the response type.
-Foundry performs explicit JSON disclosure only through `TokenResponse`, preserving
-ordinary redacted serialization of both issuance and incoming refresh credentials.
+Foundry performs explicit JSON disclosure of an issuance only through
+`TokenResponse` and the browser `TokenCookieResponse`, preserving ordinary redacted
+serialization of both issuance and incoming refresh credentials.
 
 The success shape is:
 
@@ -389,9 +394,10 @@ immediately afterwards, because the old refresh token is already consumed.
 Database commit and network delivery are separate, so a lost response can leave a
 credential that was never delivered.
 
-History is bounded by a persisted rotation limit (default/hard maximum 4,096).
-Reaching it requires authentication again and removes the exhausted family.
-Expiry and revocation remove all retained generations and consumed digests. The rotation/reuse behavior
+History is bounded by a persisted rotation limit (default/hard maximum 4,096). A
+refresh at the limit removes the family, and the client must authenticate again.
+Revocation, and pruning of an expired family, remove all retained generations and
+consumed digests. The rotation/reuse behavior
 follows the principle in [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2);
 these personal tokens are not a complete OAuth authorization server.
 
@@ -431,17 +437,22 @@ without extending access, refresh-idle or absolute expiry. Only a successful
 refresh renews idle expiry, always capped by the original absolute deadline.
 Instances sharing persistence require synchronized clocks; tests inject one clock.
 
-`List(ctx, UserIdentity.ReferenceOf(user))` returns typed metadata for current live families,
+`List(ctx, orm.IdentityOf(models.Users.Table, models.Users.Key()).ReferenceOf(user))`
+returns typed metadata for current live families,
 including families whose access token expired while refresh remains live, in one
 statement without taking the subject lock. Authorize inspection of another subject
 with an ordinary model policy. `RevokeID` requires both its model-owned family ID
 and the matching subject; `RevokeAll` serializes with issuance and deletes in one
 statement. `Revoke` removes a family by the access secret of either retained
 generation, including a previous generation outside `AccessGrace`.
-`Logout` does the same and reports `auth.EventLogout`. `LogoutRefresh` revokes by
-a refresh secret instead, for the
-[browser cookie logout](#browser-refresh-cookies). A committed revocation always reports its count; it never
-turns into an error.
+`Logout` does the same and reports `auth.EventLogout`, naming the family's owner,
+who need not be the caller, with no `Subject` when the presented access secret is
+not live (expired, or a previous one outside `AccessGrace`). `LogoutRefresh`
+revokes by a refresh secret instead, for the
+[browser cookie logout](#browser-refresh-cookies). A completed revocation is
+reported even when the operation deadline passes right afterwards. Beside an
+error, a count or `true` is returned only when that error confirms the commit,
+for example a failed after-commit step; check the error and the result.
 
 ## The current token
 
@@ -489,10 +500,11 @@ A token guard names a scope on every state-changing route and ends the caller's 
 session with `binding.AnyActorSigningOut()`. The application POST names the `realtime.connect` scope with `AllOf(Scopes(scopes))`,
 so a token with an unrelated scope cannot issue a ticket. `TicketResponse` uses the same credential boundary as `TokenResponse` (POST, TLS
 or `TrustedProxy`, `no-store`, not delivered when the request has ended by the time it is encoded) and writes
-`{"ticket": "...", "expires_in": 30}`. Only the ticket's hash is stored, in
+`{"ticket": "...", "expires_in": 29}`, where `expires_in` is the remaining whole
+seconds, rounded down. Only the ticket's hash is stored, in
 `foundry_token_tickets` (migration `000004_create_tickets`). A ticket expires
-after `Config.TicketLifetime` (default 30 seconds, at most five minutes; zero
-disables tickets), the first redemption consumes it, and deleting its family
+after `Config.TicketLifetime` (default 30 seconds, from one second to five
+minutes; zero disables tickets), the first redemption consumes it, and deleting its family
 (revocation, refresh-token replay, expiry pruning) deletes it. Each family keeps
 at most `MaxTicketsPerFamily` (default 8) unexpired tickets; issuing past the cap
 drops the oldest. While tickets are enabled, `Prune` also removes expired tickets.
@@ -541,7 +553,8 @@ return calendar.Hourly("auth.tokens.prune", func(ctx context.Context, _ schedule
 })
 ```
 
-Configured applications can instead return `application.PruneTokens(guard)` in
+Configured applications can instead return `application.PruneTokens(guard)`, with
+the `application.TokenGuard` from `NewTokenGuard`, in
 `FeatureDeclarations.Pruning` to let the [housekeeping schedule](production-operations.md#housekeeping-schedule) prune each guard.
 
 ## Credential changes and checked issuance

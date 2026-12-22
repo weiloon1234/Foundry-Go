@@ -134,9 +134,12 @@ The backend checks both admission and completion. A callback that verified the
 right password still cannot publish an authenticated result if another attempt
 locked an applicable window while it was running. Completing after expiry or
 reset of an admitted pair, account or single-key window returns `lockout.Expired`.
-Retry the attempt after expiry. An expired address window imposes no lock.
-Success clears only the failures present when that attempt started. Later
-failures remain, even when their completion races a correct password.
+Retry the attempt after expiry. An expired address window imposes no lock, but
+a failed verification that completes after that window expired also returns
+`lockout.Expired`.
+A success clears a window only when no other attempt completed in it after that
+success was admitted. Otherwise it clears nothing, so a failure that races a
+correct password remains, and so do the earlier ones.
 
 Lockout counts completed credential failures. Operational callback errors,
 cancellation, panic and Goexit grant no authority and do not count as bad
@@ -204,7 +207,8 @@ quotas. For a `DefineLogin` throttle it clears the account ceiling and the pair
 window of the current request's client; other clients' pair windows expire on
 their own. Ordinary successful login uses the revision check instead of blind
 clearing. `passwordreset.WithLockout(reset, throttle, key)` performs this reset
-after each committed password reset (see [account recovery](account-recovery.md)).
+after each password reset whose commit is confirmed, also one that returns an
+error (see [account recovery](account-recovery.md)).
 
 `WithLockedObserver(func(context.Context, lockout.Notice[Key]) error)` attaches a
 typed domain-event or notification callback to the confirmed transition that starts

@@ -18,12 +18,17 @@ import (
 
 // Event is one server-sent event. Data is encoded by the stream's declared JSON
 // contract. ID and Name are optional single-line text (at most 1 KiB, no NUL);
-// an empty Name is the client's default "message" event. A positive Retry
-// advises the client's reconnection delay, sent in whole milliseconds.
+// an empty Name is the client's default "message" event. A Retry from one
+// millisecond to 24 hours advises the client's reconnection delay, sent in
+// whole milliseconds; zero advises none and any other value is refused.
 type Event[T any] struct {
-	ID    string
-	Name  string
-	Data  T
+	// ID is written as the event's id line, which a reconnecting client returns as Last-Event-ID; empty writes none.
+	ID string
+	// Name is written as the event line that client listeners select on; empty writes none.
+	Name string
+	// Data is the payload; a value that fails its JSON contract or the data limits ends the stream with an error.
+	Data T
+	// Retry, from 1 ms to 24 hours, sets the client's reconnection delay; zero writes none and other values are refused.
 	Retry time.Duration
 }
 
@@ -40,8 +45,9 @@ func (e Event[T]) validate() error {
 			return safeerror.NewFault(fault.Invalid, "event ID and name must be bounded single-line text")
 		}
 	}
-	if e.Retry < 0 || e.Retry > maxEventRetry {
-		return safeerror.NewFault(fault.Invalid, "event retry must be between zero and 24 hours")
+	// The wire carries whole milliseconds: less would tell the client not to wait.
+	if e.Retry != 0 && (e.Retry < time.Millisecond || e.Retry > maxEventRetry) {
+		return safeerror.NewFault(fault.Invalid, "event retry must be zero or between one millisecond and 24 hours")
 	}
 	return nil
 }
@@ -123,7 +129,8 @@ func (s *EventSink[T]) Send(ctx context.Context, event Event[T]) error {
 // written. Otherwise it returns the first failure: produce's own error (after
 // writing the events it already accepted), a contained producer panic as an
 // internal error, an invalid or oversized event payload (the stream ends; no
-// partial event is written), the request context's error, or a write failure.
+// partial event is written), the request context's error, or a write failure,
+// which also matches the request context's error when the request has ended.
 // The response is committed by then, so the handler cannot send an error body.
 func ServeEvents[T any](w stdhttp.ResponseWriter, r *stdhttp.Request, descriptor contract.JSON[T], config EventStreamConfig, produce func(context.Context, *EventSink[T]) error) error {
 	if err := descriptor.Validate(); err != nil {
@@ -151,7 +158,7 @@ func ServeEvents[T any](w stdhttp.ResponseWriter, r *stdhttp.Request, descriptor
 		return nil
 	}
 	stream := eventWriter[T]{w: w, controller: stdhttp.NewResponseController(w), descriptor: descriptor, limits: config.Data}
-	if err := stream.flush(); err != nil {
+	if err := stream.flush(ctx); err != nil {
 		return err
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -212,7 +219,7 @@ func (s *eventWriter[T]) run(ctx context.Context, sink *EventSink[T], produced <
 			}
 			idle()
 		case <-beats:
-			if err := s.write([]byte(": keep-alive\n\n")); err != nil {
+			if err := s.write(ctx, []byte(": keep-alive\n\n")); err != nil {
 				return false, err
 			}
 			idle()
@@ -272,23 +279,30 @@ func (s *eventWriter[T]) event(ctx context.Context, event Event[T]) error {
 		s.buffer.WriteByte('\n')
 	}
 	s.buffer.WriteByte('\n')
-	return s.write(s.buffer.Bytes())
+	return s.write(ctx, s.buffer.Bytes())
 }
 
-func (s *eventWriter[T]) write(data []byte) error {
+func (s *eventWriter[T]) write(ctx context.Context, data []byte) error {
 	written, err := s.w.Write(data)
 	if err == nil && written != len(data) {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		return safeerror.WrapFault(fault.Internal, "event stream could not be written", err)
+		return streamFailure(ctx, "event stream could not be written", err)
 	}
-	return s.flush()
+	return s.flush(ctx)
 }
 
-func (s *eventWriter[T]) flush() error {
+func (s *eventWriter[T]) flush(ctx context.Context) error {
 	if err := s.controller.Flush(); err != nil {
-		return safeerror.WrapFault(fault.Internal, "event stream could not be flushed", err)
+		return streamFailure(ctx, "event stream could not be flushed", err)
 	}
 	return nil
+}
+
+// streamFailure adds the request's end to a failed write. The server ends the
+// request when its connection fails, so that write is how a stream often first
+// meets a client that left.
+func streamFailure(ctx context.Context, message string, err error) error {
+	return safeerror.Join("HTTP request ended", safeerror.WrapFault(fault.Internal, message, err), ctx.Err())
 }

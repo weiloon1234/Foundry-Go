@@ -1,7 +1,7 @@
 """Opt-in nginx real-IP/lockdown acceptance. No database, root or external network.
 
 FOUNDRY_NGINX_EDGE_ACCEPTANCE=1 python3 -m unittest deploy/tests/acceptance_edge.py
-Requires an already installed nginx. The milestone-gate owner runs this test.
+Requires an already installed nginx. run_acceptance.sh runs it in its edge phase.
 """
 
 import http.client

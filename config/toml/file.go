@@ -12,7 +12,8 @@ import (
 // typed overrides through the existing schema. Previously supplied file layers
 // precede this file. An empty Options.Name uses the safe label "configuration";
 // paths and file contents never enter normal error messages or provenance.
-// Regular files are required. This helper does not load .env or alter os.Environ.
+// Regular files are required. This helper does not load a .env file on its own
+// (inputs.EnvFile still applies) and does not alter os.Environ.
 func LoadFile[T any](path string, schema *config.Schema[T], defaults T, inputs config.Inputs[T], options Options) (T, config.Report, error) {
 	fail := func(cause error) (T, config.Report, error) {
 		return *new(T), config.Report{}, safeerror.Retain(cause, safeerror.WrapFault(fault.Invalid, "cannot load TOML configuration file", cause))

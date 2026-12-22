@@ -12,8 +12,10 @@ import (
 )
 
 const (
+	// MaxRouteMethodBytes is the longest Route.Method that validation accepts.
 	MaxRouteMethodBytes = 16
-	MaxRouteNameBytes   = 256
+	// MaxRouteNameBytes is the longest Route.Name that validation accepts.
+	MaxRouteNameBytes = 256
 )
 
 // Route identifies the matched server endpoint of the current request by its
@@ -22,8 +24,11 @@ const (
 // URLs, query strings and path values are deliberately excluded because they
 // can contain credentials or personal data.
 type Route struct {
+	// Method is the HTTP method; only the uppercase letters A to Z are accepted.
 	Method string
-	Name   string
+	// Name is the declared route ID, not the request path. It is required and cannot contain spaces or control
+	// characters.
+	Name string
 }
 
 // Format writes a fixed label without exposing route details.

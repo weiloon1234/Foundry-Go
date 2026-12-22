@@ -109,8 +109,8 @@ The following are not implemented:
 - Rich form-control hints such as widgets and display precision, and automatic
   React/Vue form rendering. Typed descriptors, semantic hints, field limits and the
   field binder are available; frontends supply visual controls and form state.
-- Token-family impersonation, a cache failover store, direct local `sendfile`,
-  and test/factory/mail/observer scaffolds. Session impersonation, lossless and
+- Token-family impersonation, a cache failover store, and
+  test/factory/mail/observer scaffolds. Session impersonation, lossless and
   lossy WebP, and the existing testing/factory APIs are available. See
   [imaging](docs/guides/imaging.md) for encoding controls and native-runtime limits,
   and [artifact scaffolds](docs/guides/developer-tooling-and-testing.md#individual-artifact-scaffolds)
@@ -133,7 +133,7 @@ list the gates to repeat for each release.
 For framework development:
 
 ```sh
-make verify      # Formatting, vet, tests, consumers, generation, docs and release tools
+make verify      # Format, vet, tests, consumers, generation, routes, models, docs, release and deploy tools
 make race        # Framework, plugin and consumer race checks
 make docs-check  # Documentation links and repository consistency
 ```

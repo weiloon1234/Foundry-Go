@@ -102,7 +102,9 @@ func (p Permission[M]) LabelKey() i18n.MessageKey { return p.label }
 // PermissionDescription carries a permission's stable name and optional display-label
 // translation key.
 type PermissionDescription struct {
-	Name     PermissionName  `json:"name"`
+	// Name is the declared permission name, the same spelling that route requirements list.
+	Name PermissionName `json:"name"`
+	// LabelKey is the translation key set with WithLabelKey; it is empty, and left out of JSON, when none was set.
 	LabelKey i18n.MessageKey `json:"label_key,omitempty"`
 }
 

@@ -56,21 +56,25 @@ type Inclusion struct {
 
 // Document retains authored text and the rendering derived from its sources.
 type Document struct {
-	// BindingErrors locates executable blocks that need a compiled source marker.
+	// BindingErrors holds the findings that do not stop parsing: unsupported code
+	// blocks and HTML, fences without a supported language tag, executable blocks
+	// without a compiled source and, under an application policy, worked-example
+	// region faults and present-state phrases.
 	BindingErrors      []error
 	Path               string
 	Original, Rendered []byte
 	Inclusions         []Inclusion
 	StaleLines         []int
-	// AgentLines identifies navigation lines using the same section boundaries
-	// as recipe coverage. Link targets are checked by checkdocs through docrefs.
+	// AgentLines lists the line numbers of the task-link lines inside Agent
+	// entry sections. Link targets are checked by checkdocs through docrefs.
 	AgentLines []int
 	policy     Policy
 }
 
-// Load reads all guide directives of the framework repository. It validates
-// ownership and section coverage, but leaves rendering comparison and
-// publication to the caller.
+// Load reads the framework repository's teaching documents (docs/guides,
+// .claude/skills and every AGENTS.md). It validates their compiled-source
+// bindings, section anchors and Agent entry sections, but leaves rendering
+// comparison and publication to the caller.
 func Load(root string, cache *markdown.Cache) ([]Document, error) {
 	paths, err := documentPaths(root)
 	if err != nil {
@@ -247,7 +251,8 @@ func replaceDocument(tree *os.Root, document Document, mode fs.FileMode) (err er
 	return dir.Rename(temp, filepath.Base(document.Path))
 }
 
-// CheckBindings reports every executable block without a compiled owner.
+// CheckBindings reports the BindingErrors of every document: executable blocks
+// without a compiled source and the other findings kept there.
 func CheckBindings(documents []Document) error {
 	var failures []error
 	for _, doc := range documents {
@@ -694,7 +699,7 @@ func (r *exampleRegion) observe(result *Document, name string, block markdown.No
 			case !r.open:
 				r.fail(result, name, block.First, workedExample+" region ends without a matching begin marker; add the begin marker above the region.")
 			default:
-				r.check(result, name, block.First)
+				r.check(result, name)
 				r.open = false
 			}
 			return true
@@ -714,7 +719,7 @@ func (r *exampleRegion) observe(result *Document, name string, block markdown.No
 	return false
 }
 
-func (r *exampleRegion) check(result *Document, name string, end int) {
+func (r *exampleRegion) check(result *Document, name string) {
 	statement := false
 	for _, line := range r.lines {
 		statement = statement || line == noWorkedExample

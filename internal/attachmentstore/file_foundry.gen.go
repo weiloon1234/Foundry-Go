@@ -14,16 +14,13 @@ import (
 
 // FileTable binds the declared fields of File.
 type FileTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Files.Query()).
+	// Table provides File queries and writes. Example: Files.Query().Limit(10).
 	//
 	// ID binds File.ID.
 	// Example: orm.Set(Files.ID, id).
 	//
 	// See [File.ID].
 	orm.Table[File, model.ID[File]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Files.Query()).
 	//
 	// ID binds File.ID.
 	// Example: orm.Set(Files.ID, id).

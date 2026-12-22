@@ -44,13 +44,17 @@ type CachePolicy struct {
 	SharedMaxAge value.Optional[time.Duration]
 	// StaleWhileRevalidate adds stale-while-revalidate in whole seconds when positive.
 	StaleWhileRevalidate time.Duration
-	StaleIfError         time.Duration
+	// StaleIfError adds stale-if-error in whole seconds when positive, so a cache may serve a stale copy while the origin fails.
+	StaleIfError time.Duration
 	// NoCache adds the no-cache directive so every use is revalidated.
-	NoCache        bool
+	NoCache bool
+	// MustRevalidate adds must-revalidate: once the response is stale a cache must not serve it without revalidating.
 	MustRevalidate bool
 	// Immutable adds the immutable directive; it requires a positive MaxAge and no NoCache.
-	Immutable   bool
-	NoStore     bool
+	Immutable bool
+	// NoStore sends exactly "no-store"; every other field must then be left at its zero value.
+	NoStore bool
+	// ExpiresFrom is the clock that dates the Expires header; nil sends no Expires, and a clock that fails omits it silently.
 	ExpiresFrom clock.Clock
 }
 

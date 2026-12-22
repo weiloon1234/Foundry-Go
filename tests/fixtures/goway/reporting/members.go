@@ -7,7 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// MemberRow is the migration guide's concrete report projection.
+// MemberRow is the concrete report projection of members.
 type MemberRow struct {
 	ID       model.ID[Member]       `json:"id"`
 	Name     string                 `json:"name"`

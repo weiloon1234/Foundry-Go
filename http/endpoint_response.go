@@ -11,7 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// prepare runs only after the handler succeeded. JSON encoding is bounded CPU
+// responsePrepare runs only after the handler succeeded. JSON encoding is bounded CPU
 // work, so it is detached from cancellation: a deadline cannot turn a completed
 // success into a timeout. Credential responses are the exception and are never
 // disclosed after the request context ended. A file source opens and transfers under the live

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,7 +187,7 @@ func TestTelemetryRejectsSuppliedRecorder(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = recorder.Close(context.Background()) })
-	if _, err := New(telemetryFixtureSettings(), telemetryQuiet(), WithObservability(recorder)).Build(t.Context()); !errors.Is(err, fault.Invalid) {
+	if _, err := New(telemetryFixtureSettings(), telemetryQuiet(), WithObservability(recorder)).Build(t.Context()); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "telemetry") {
 		t.Fatal("telemetry silently failed to attach its reporter", err)
 	}
 }

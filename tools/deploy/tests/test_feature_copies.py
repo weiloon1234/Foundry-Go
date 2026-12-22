@@ -14,6 +14,8 @@ import contracts as c
 import feature_lifecycle as lifecycle
 import feature_runtime
 import operations
+import release
+import report
 import services
 import shared_directories
 import upgrades
@@ -160,6 +162,20 @@ class FeatureCopiesTests(FeatureWiringFixture):
             self.host, grown.profile.instance_id).runtime / "boot.json"))
         self.assertIn(dependent, evidence.units)
 
+    def test_deploy_retries_a_deferred_certificate_check_after_its_receipt(self):
+        import certificates
+        completed = []
+        def interrupted(host, registry, entry):
+            operation = host.load_state(entry)["last_attempt"]["operation_id"]
+            completed.append((entry["name"], (operations.directory(host, operation) / "complete.json").exists()))
+            raise c.DeployError("state_ownership", "Interrupted.")
+        with patch.object(certificates, "retry_deferred", side_effect=interrupted), \
+                patch.object(release.backup, "initial_backup", return_value=[]) as backup:
+            entry, _ = self.deploy_copies()
+        self.assertEqual(completed, [(entry["name"], True)])
+        backup.assert_called_once()
+        self.assertEqual(self.host.load_state(entry)["status"], "healthy")
+
     def test_grow_and_shrink_preserve_survivors_and_remove_only_proven_stopped_views(self):
         entry, initial = self.deploy_copies()
         processes = {identity: self.host.running[unit][0] for identity, unit in initial.units.items()}
@@ -205,6 +221,7 @@ class FeatureCopiesTests(FeatureWiringFixture):
             record(host, selected_entry, identity, enabled)
         with patch.object(lifecycle, "record_removed_copy_enablement", side_effect=after_proof), \
                 patch.object(shared_directories, "discard") as discard:
+            grown_commands = len(self.host.commands)
             entry, shrunk = self.apply_copies(request, shrink)
         discard.assert_not_called()
         self.assertEqual(set(recorded), set(removed))
@@ -217,7 +234,7 @@ class FeatureCopiesTests(FeatureWiringFixture):
             self.assertFalse(self.host.paths.p("/etc/systemd/system/" + grown.units[identity]).exists())
             self.assertFalse(removed_views[identity].exists())
             self.assertEqual("inactive", services.stopped_unit(self.host, grown.units[identity])["ActiveState"])
-            self.assertNotIn(["systemctl", "reset-failed", grown.units[identity]], self.host.commands)
+            self.assertNotIn(["systemctl", "reset-failed", grown.units[identity]], self.host.commands[grown_commands:])
         for identity, path in state_files.items():
             self.assertEqual(path.read_text(), identity.record_key)
         self.assertEqual(shared_file.read_text(), "shared cache")
@@ -318,6 +335,151 @@ class FeatureCopiesTests(FeatureWiringFixture):
         self.assertEqual(self.host.running[inventory.units[first]], original)
         self.assertEqual(self.host.running[inventory.units[inventory.identity("http")]], http)
 
+    def test_copy_operation_refuses_a_restarting_sibling_before_any_change(self):
+        _, inventory = self.deploy_copies(2, independent=True)
+        first, second = inventory.copies("relay")
+        running = dict(self.host.running)
+        self.host.starting = inventory.units[first]
+        with self.assertRaises(c.DeployError) as refused:
+            self.request("restart", role="relay", copy=2)
+        self.assertEqual(refused.exception.code, "admission_retained")
+        self.assertEqual(self.host.running, running)
+        self.host.starting = None
+        self.assertEqual(self.request("restart", role="relay", copy=2)["status"], "healthy")
+
+    def test_an_earlier_automatic_restart_does_not_fail_a_partial_operation(self):
+        _, inventory = self.deploy_copies(2, independent=True)
+        first = inventory.units[inventory.identity("relay")]
+        original = self.host.running[first]
+        self.host.restarts[first] = "1"
+        self.assertEqual(self.request("restart", role="relay", copy=2)["status"], "healthy")
+        self.host.restarts[first] = "2"
+        self.assertEqual(self.request("stop", role="relay", copy=2)["status"], "degraded")
+        self.request("restart", role="relay", copy=2)
+        self.assertEqual(self.host.running[first], original)
+
+    def test_a_release_that_adds_a_copy_keeps_one_that_restarted_earlier(self):
+        _, inventory = self.deploy_copies(2)
+        first = inventory.units[inventory.identity("relay")]
+        original = self.host.running[first]
+        self.host.restarts[first] = "1"
+        request, review = self.review_copies(3, "20261115T000000Z-abcdef12")
+        self.assertNotIn("relay", review["unit_changes"])
+        self.apply_copies(request, review)
+        self.assertEqual(self.host.running[first], original)
+
+    def test_a_kept_copy_that_restarts_during_the_operation_fails_it(self):
+        _, inventory = self.deploy_copies(2, independent=True)
+        first = inventory.units[inventory.identity("relay")]
+        start = self.host.start
+        def restarting(unit):
+            self.host.restarts[first] = "1"
+            start(unit)
+        with patch.object(self.host, "start", side_effect=restarting), self.assertRaises(c.DeployError) as refused:
+            self.request("restart", role="relay", copy=2)
+        self.assertEqual(refused.exception.code, "readiness_failed")
+        self.assertIn("ACTION=reconcile", refused.exception.detail)
+        self.assertEqual(self.request("reconcile", confirm=True)["status"], "degraded")
+        self.assertIn(first, self.host.running)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_a_kept_copy_that_stops_after_a_failed_restart_does_not_block_reconcile(self):
+        inventory = self.failed_copy_restart()
+        first = inventory.units[inventory.identity("relay")]
+        self.host.run(["systemctl", "stop", first])
+        self.host.failed.add(first)
+        self.assertEqual(self.request("reconcile", confirm=True)["status"], "degraded")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertIn(first, self.host.running)
+
+    def failed_copy_restart(self):
+        _, inventory = self.deploy_copies(2, independent=True)
+        ready = services.wait_ready_set
+        def unready(host, selected, names, deadline, **options):
+            return not options.get("starting") and ready(host, selected, names, deadline, **options)
+        with patch.object(services, "wait_ready_set", side_effect=unready), self.assertRaises(c.DeployError) as refused:
+            self.request("restart", role="relay", copy=2)
+        self.assertEqual(refused.exception.code, "readiness_failed")
+        self.assertIn("ACTION=reconcile", refused.exception.detail)
+        return inventory
+
+    def test_reconcile_releases_a_failed_copy_restart_and_keeps_the_others(self):
+        inventory = self.failed_copy_restart()
+        kept = dict(self.host.running)
+        self.assertEqual(set(kept), set(inventory.units.values()) - {inventory.units[inventory.identity("relay", 2)]})
+        for unchanged in (False, True):
+            result = self.request("reconcile", confirm=True)
+            self.assertEqual((result["status"], result["unchanged"]), ("degraded", unchanged))
+            self.assertEqual(self.host.running, kept)
+        self.assertEqual(self.request("status")["state"]["status"], "degraded")
+        problems = {item["code"] for item in report.collect_report(self.host)["problems"]}
+        self.assertIn("instance_degraded", problems)
+        self.assertNotIn("stopped_role_enabled", problems, "nothing starts on reboot while admission is pending")
+        # Admission stays pending, so only an operation on the whole instance goes on from here.
+        for action, options in (("restart", {"role": "relay", "copy": 2}), ("down", {"confirm": True}), ("up", {"confirm": True})):
+            with self.subTest(action=action), self.assertRaises(c.DeployError) as refused:
+                self.request(action, **options)
+            self.assertEqual(self.host.running, kept)
+            self.assertFalse(getattr(self.host, "maintenance_down", False), "a refused pause changes nothing")
+            if action != "restart":
+                self.assertEqual(refused.exception.code, "admission_pending")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(set(self.host.running), set(inventory.units.values()))
+        self.assertEqual(self.request("restart", role="relay", copy=2)["status"], "healthy")
+
+    def test_a_reviewed_release_follows_a_reconciled_copy_restart(self):
+        self.failed_copy_restart()
+        self.request("reconcile", confirm=True)
+        current = dict(self.profile)
+        self.build_archive(copies=2, independent=True, application_content=b"corrected", version="20261115T000000Z-abcdef12")
+        self.profile = current
+        request = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "operation_id": str(uuid.uuid4())}
+        review = self.request("release-plan", **request)
+        self.assertEqual(set(review["running_roles"]), {"http", "relay", "relay@2"})
+        self.request("activate", **request, plan_token=review["plan_token"], confirm=True)
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
+        self.assertEqual(len(self.host.running), 3)
+
+    def test_reconcile_refuses_a_partial_closure_of_other_units(self):
+        inventory = self.failed_copy_restart()
+        store = admission.AdmissionStore(self.host, inventory.profile.instance_id)
+        operation = next(key for key, value in store.cleanup_records().items() if value["status"] == "closed")
+        path = operations.directory(self.host, operation) / "cleanup-closure.json"
+        original = path.read_bytes()
+        closure = c.read_json(path)
+        self.assertEqual(len(closure["units"]), 1)
+        everything = [{"instance_id": unit.instance_id, "role": unit.role, "ordinal": unit.ordinal} for unit in sorted(inventory.units)]
+        for units, code in (([], "invalid_contract"), (everything, "operation_cleanup_evidence")):
+            with self.subTest(units=len(units)):
+                c.atomic_json(path, {**closure, "units": units}, mode=0o600)
+                with self.assertRaises(c.DeployError) as refused:
+                    self.request("reconcile", confirm=True)
+                self.assertEqual(refused.exception.code, code)
+                self.assertEqual(store.cleanup_records()[operation]["status"], "closed")
+        path.write_bytes(original)
+        self.assertEqual(self.request("reconcile", confirm=True)["status"], "degraded")
+
+    def test_growing_a_role_restarts_its_failed_copy_with_new_inputs(self):
+        options = {"independent": True, "application_content": b"unchanged application",
+                   "arguments": ({"runtime_path": "relay.pid"},)}
+        self.build_archive(copies=1, **options)
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        inventory = lifecycle.load(self.host, entry)[2]
+        relay = inventory.identity("relay")
+        self.host.run(["systemctl", "stop", inventory.units[relay]])
+        self.host.failed.add(inventory.units[relay])
+        current = dict(self.profile)
+        self.build_archive(copies=2, version="20261115T000000Z-abcdef12", **options)
+        self.profile = current
+        request = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "operation_id": str(uuid.uuid4())}
+        review = self.request("release-plan", **request)
+        self.assertEqual(review["unit_changes"], ["relay", "relay@2"])
+        _, grown = self.apply_copies(request, review)
+        self.assertLessEqual({grown.units[identity] for identity in grown.copies("relay")}, set(self.host.running))
+
     def test_public_copy_operations_preserve_sibling_route_and_allocation(self):
         import edge
         self.build_archive(copies=2, independent=True, public=True)
@@ -344,6 +506,17 @@ class FeatureCopiesTests(FeatureWiringFixture):
         self.assertIn(endpoint, inventory.resolution.endpoints)
         self.assertEqual(self.host.running[inventory.units[first]], original)
         self.assertIn(inventory.units[second], self.host.running)
+
+    def test_restarting_the_first_public_copy_keeps_the_next_release_reviewable(self):
+        self.build_archive(copies=2, independent=True, public=True)
+        self.configure_firewall()
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.request("restart", role="relay", copy=1)
+        review = self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                              operation_id=str(uuid.uuid4()))
+        self.assertTrue(review["ok"])
 
     def test_named_stop_refuses_enabled_dependents(self):
         _, inventory = self.deploy_copies(2)

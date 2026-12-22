@@ -15,9 +15,22 @@ import (
 // beyond MaxConcurrent waits in FIFO order for at most admission.Wait(Timeout),
 // within that same deadline, and then fails with fault.Overloaded.
 type Config struct {
-	Namespace                                   keyspace.Namespace
-	MaxKeyBytes, MaxDeclarations, MaxConcurrent int
-	Timeout                                     time.Duration
+	// Namespace is the application and environment in every bucket key; stores that share a backend and namespace
+	// share the quota of equally named declarations. NewStore requires it, while infrastructure.RedisRateLimitStore
+	// replaces a zero one with the application namespace.
+	Namespace keyspace.Namespace
+	// MaxKeyBytes is the longest encoded resource key in bytes; a longer key fails with fault.Invalid and consumes
+	// nothing. It ranges from 1 through keyspace.MaxKeyBytes; DefaultConfig uses 1024.
+	MaxKeyBytes int
+	// MaxDeclarations is the most declaration names the store binds; binding a further name fails with
+	// fault.Invalid. It must be positive; DefaultConfig uses 256.
+	MaxDeclarations int
+	// MaxConcurrent is the number of takes, peeks and clears that run at once, counting their key resolver and
+	// codec. It must be positive; DefaultConfig uses 128.
+	MaxConcurrent int
+	// Timeout is the deadline of one whole operation, from queueing for a slot to the backend reply; an earlier
+	// caller deadline still applies. It must be positive; DefaultConfig uses 5s.
+	Timeout time.Duration
 }
 
 // DefaultConfig returns default key, declaration, concurrency and timeout bounds for

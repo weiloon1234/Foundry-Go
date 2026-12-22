@@ -450,6 +450,30 @@ func TestCompatibleRehearsalGrantRefusesBeforeIO(t *testing.T) {
 	}
 }
 
+// A server copy cannot know the size a single-request condition needs, so the
+// copy streams and takes the size from the source.
+func TestCompatibleSingleRequestConditionalCopyStreamsWithTheSourceSize(t *testing.T) {
+	_, backend, _, peer := conditionalWireProfile(t, Compatible)
+	config := backend.config
+	config.Compatible.SingleRequestConditions = true
+	disk, _ := openConditionalDisk(t, "single-request-copy", config)
+	source, _ := storage.ParseKey("copy-source")
+	target, _ := storage.ParseKey("copy-target")
+	if _, err := conditionalPut(t.Context(), disk, source, 16, 'a', storage.WriteCondition{}); err != nil {
+		t.Fatal(err)
+	}
+	options := storage.CopyOptions{Destination: storage.PutOptions{Condition: storage.IfAbsent()}}
+	if _, err := disk.CopyTo(t.Context(), source, disk, target, options); err != nil {
+		t.Fatal("conditional copy without a declared size was refused", err)
+	}
+	conditionalRead(t, disk, target, 16, 'a')
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	if peer.invalid {
+		t.Fatal("streamed copy sent an invalid request")
+	}
+}
+
 func TestCompatibleMoveRejectsEndpointSpellingAliasesBeforeDeletingOnlyCopy(t *testing.T) {
 	const (
 		https = "https://" + conditionalHost

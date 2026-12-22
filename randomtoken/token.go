@@ -12,6 +12,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+// MaxBytes is the largest size Bytes, Hex and Base64 accept and the longest length Generate accepts; a larger or
+// non-positive value fails with fault.Invalid.
 const MaxBytes = 4096
 const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 const rejectionCutoff = 256 / len(alphabet) * len(alphabet)

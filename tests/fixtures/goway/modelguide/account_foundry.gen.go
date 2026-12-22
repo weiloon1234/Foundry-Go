@@ -11,6 +11,7 @@ import (
 
 // AccountTable binds the declared fields of Account.
 type AccountTable struct {
+	// Table provides Account queries and writes. Example: Accounts.Query().Limit(10).
 	// See [Account.ID].
 	orm.Table[Account, int64]
 	// See [Account.Enabled].

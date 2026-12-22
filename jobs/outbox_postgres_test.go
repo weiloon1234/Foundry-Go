@@ -509,3 +509,72 @@ func TestEnqueueManyRecordsEveryJobOrNone(t *testing.T) {
 		t.Fatal(stored(), err)
 	}
 }
+
+func TestOutboxEnqueueRefusesAScheduleTheQueueCannotAccept(t *testing.T) {
+	writer := outboxtest.Open(t)
+	local, err := memory.New(memory.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	definition := jobs.Define[payload]("outbox.schedule", 1, jobs.DefaultPolicy("default"))
+	declaration, err := definition.Declare(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := jobs.NewRegistry(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare := func(backend jobs.Backend) *jobs.Outbox {
+		t.Helper()
+		dispatcher, err := jobs.NewDispatcher(backend, registry, jobs.DefaultDispatchConfig(keyspace.Namespace{Application: "schedule", Environment: "test"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		producer, err := jobs.PrepareOutbox("jobs", dispatcher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return producer
+	}
+	producer, processLocal := prepare(&durablePeer{Backend: local}), prepare(local)
+	capture := func(delay time.Duration) jobs.Pending[payload] {
+		t.Helper()
+		pending, err := definition.Capture(t.Context(), payload{Labels: map[string]string{}}, jobs.Options[payload]{At: time.Now().Add(delay)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pending
+	}
+	early, late := capture(jobs.MaxDelay-time.Hour), capture(jobs.MaxDelay+48*time.Hour)
+	chain, err := jobs.NewChain(capture(0).Step(), late.Step())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored int
+	if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+		if _, err := late.Enqueue(t.Context(), tx, producer); !errors.Is(err, fault.Invalid) {
+			return fmt.Errorf("enqueue accepted a late schedule: %v", err)
+		}
+		if err := jobs.EnqueueMany(t.Context(), tx, producer, []jobs.Pending[payload]{capture(0), late}); !errors.Is(err, fault.Invalid) {
+			return fmt.Errorf("enqueue many accepted a late schedule: %v", err)
+		}
+		if _, err := chain.Enqueue(t.Context(), tx, producer); !errors.Is(err, fault.Invalid) {
+			return fmt.Errorf("workflow accepted a late member: %v", err)
+		}
+		if _, err := early.Enqueue(t.Context(), tx, producer); err != nil {
+			return err
+		}
+		// A process-local queue can run on a test clock, so its times are not checked here.
+		if _, err := late.Enqueue(t.Context(), tx, processLocal); err != nil {
+			return err
+		}
+		return database.ScanOne(t.Context(), tx, `SELECT count(*) FROM foundry_outbox`, nil, &stored)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 2 {
+		t.Fatal("a refused schedule left an outbox row", stored)
+	}
+}

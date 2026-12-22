@@ -15,9 +15,10 @@ local function read_tag(key)
     if version == string.rep('\0', version_bytes) then return false, -1 end
     return version, 1
 end
--- Metadata expires after tag_retention without use, and never before a finite
--- tagged entry written under it. Expired metadata gets a fresh version, so an
--- idle expiry only turns old entries into misses; it never resurrects them.
+-- Metadata gets an expiry of tag_retention, extended only when less than needed
+-- remains, so it never expires before a finite tagged entry written under it.
+-- Expired metadata gets a fresh version, so an idle expiry only turns old
+-- entries into misses; it never resurrects them.
 local function keep_tag(key, needed)
     local ttl = redis.call('PTTL', key)
     if ttl == -1 or (ttl >= 0 and ttl < needed) then

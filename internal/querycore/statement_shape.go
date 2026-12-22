@@ -94,8 +94,9 @@ func (s Statement) Envelope(prefix, suffix string) Statement {
 	return s
 }
 
-// rowsFragment collapses equivalent VALUES rows but retains distinct ordered
-// signatures (including DEFAULT positions and representation casts).
+// rowsFragment renders every VALUES row. In the statement shape only, it
+// collapses equivalent rows and retains distinct ordered signatures (including
+// DEFAULT positions and representation casts).
 func (c *Compiler) rowsFragment(rows []string) string {
 	sql := strings.Join(rows, ", ")
 	if c.fragments == nil {

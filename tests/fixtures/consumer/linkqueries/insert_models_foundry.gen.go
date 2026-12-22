@@ -15,6 +15,7 @@ import (
 
 // ArchiveTable binds the declared fields of Archive.
 type ArchiveTable struct {
+	// Table provides Archive queries and writes. Example: Archives.Query().Limit(10).
 	// See [Archive.ID].
 	orm.Table[Archive, model.ID[Archive]]
 	// See [Archive.ID].

@@ -10,10 +10,14 @@ import (
 // Address binds persisted tokens to an application, environment, model/provider
 // and guard. It is an infrastructure boundary, not an application identity API.
 type Address struct {
+	// Namespace is the application and environment, taken from Config.Namespace.
 	Namespace keyspace.Namespace
-	Guard     auth.GuardName
-	Provider  auth.ProviderName
-	Model     string
+	// Guard is the guard name given to New; a token of one guard does not authenticate another.
+	Guard auth.GuardName
+	// Provider is the name of the binding's model provider.
+	Provider auth.ProviderName
+	// Model is the stored model name of the provider; a subject identity of another model is refused.
+	Model string
 }
 
 // Validate checks the namespace, guard, provider and model address components.

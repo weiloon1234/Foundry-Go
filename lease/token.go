@@ -22,10 +22,11 @@ var ErrExported = safeerror.Sentinel(fault.Closed, "lease ownership exported")
 
 const tokenPrefix = "foundry-lease-v1."
 
-// Token is a transferable handle to one held lease of family K: its complete
-// address, opaque owner and duration. It carries the owner secret, so treat it as
-// a credential: formatting redacts it; only MarshalText exposes it. The type
-// parameter keeps a token from being restored into another family's handle.
+// Token is a transferable handle to one held lease with resource key type K: its
+// complete address, opaque owner and duration. It carries the owner secret, so
+// treat it as a credential: formatting redacts it; only MarshalText exposes it.
+// A handle with another key type does not accept the token at compile time, and
+// Restore refuses a token of another family.
 type Token[K any] struct {
 	key   Key
 	owner Owner
@@ -37,6 +38,12 @@ type Token[K any] struct {
 // the importing process must Restore the token before the lease's TTL expires
 // and becomes responsible for releasing it. The token is single-use (see
 // Restore). The guard must belong to l's family.
+//
+// The backend must implement TransferBackend; otherwise Export returns
+// fault.Invalid and the guard keeps its lease. Only one of Export and Release
+// takes effect, also when they run concurrently: an Export after the release of
+// a live guard returns ErrReleased and the guard removes its key, and a Release
+// after an export returns nil and leaves the key to the token.
 func (l Leases[K]) Export(g *Guard) (Token[K], error) {
 	if l.definition == nil || g == nil || g.manager == nil {
 		return Token[K]{}, safeerror.NewFault(fault.Invalid, "lease export requires a bound handle and guard")
@@ -44,21 +51,22 @@ func (l Leases[K]) Export(g *Guard) (Token[K], error) {
 	if !l.owns(g.key) {
 		return Token[K]{}, safeerror.NewFault(fault.Invalid, "lease guard belongs to another family")
 	}
+	if _, ok := g.manager.backend.(TransferBackend); !ok {
+		return Token[K]{}, safeerror.NewFault(fault.Invalid, "lease backend does not support exporting tokens")
+	}
 	if err := g.Err(); err != nil {
 		return Token[K]{}, err
 	}
-	if g.exported.Swap(true) {
-		return Token[K]{}, ErrExported
+	if err := g.handOff(); err != nil {
+		return Token[K]{}, err
 	}
-	token := Token[K]{key: g.key, owner: g.owner, ttl: g.ttl}
-	g.cancel(ErrExported)
-	return token, nil
+	return Token[K]{key: g.key, owner: g.owner, ttl: g.ttl}, nil
 }
 
 // TransferBackend optionally hands a live lease to a new owner atomically:
 // while from still owns key, the owner becomes to and the lease is renewed for
-// ttl; otherwise nothing changes and it returns false. Restore requires it so
-// every exported token is single-use. Memory and Redis implement it.
+// ttl; otherwise nothing changes and it returns false. Export and Restore
+// require it so every exported token is single-use. Memory and Redis implement it.
 type TransferBackend interface {
 	// LeaseTransfer atomically replaces from with to and renews ttl only while from owns key.
 	LeaseTransfer(ctx context.Context, key Key, from, to Owner, ttl time.Duration) (bool, error)

@@ -31,48 +31,97 @@ const (
 // Config bounds hub resources and controls heartbeat, authentication refresh and origin
 // acceptance.
 type Config struct {
+	// MaxPresenceScopes is how many channels and rooms may have presence members on this hub: 1 to
+	// 4096, default 256. MaxPresenceScopes x MaxPresenceMembers x (MaxMemberBytes+128) must stay
+	// within 128 MiB. A subscribe that needs one more gets capacity_exceeded.
 	MaxPresenceScopes int
-	MaxConnections    int
-	MaxSubscriptions  int
-	MaxFrameBytes     int
+	// MaxConnections is how many connections this hub process holds: 1 to 1048576, default 10000. A
+	// further upgrade gets 503. MaxConnections x DeduplicationEntries x 64 must stay within 1 GiB, or
+	// construction fails.
+	MaxConnections int
+	// MaxSubscriptions is how many subscriptions one connection may hold: 1 to 1024, default 64. One
+	// more gets capacity_exceeded. Every process of a distributed namespace must use the same value.
+	MaxSubscriptions int
+	// MaxFrameBytes is the largest frame in either direction: 4 KiB to 1 MiB, default 64 KiB. A larger
+	// inbound frame closes the connection. A distributed hub also needs
+	// ClusterConfig.Buffer.PayloadBytes to hold it. Every process of a distributed namespace must use
+	// the same value.
+	MaxFrameBytes int
 	// InboundQueue bounds frames read but not yet processed. Generated clients
 	// limit their in-flight operations to it; overflowing it closes the socket.
 	InboundQueue int
-	// OutboundQueue bounds queued frames per connection. MaxQueuedBytes bounds
-	// their actual bytes, including inbound frames and pending-admission
-	// buffers; MaxTotalQueuedBytes bounds all connections together. Exceeding
-	// either disconnects the slow connection instead of blocking publishers.
-	OutboundQueue       int
-	MaxQueuedBytes      int
+	// OutboundQueue bounds queued frames per connection. A connection that exceeds
+	// it is disconnected instead of blocking publishers.
+	OutboundQueue int
+	// MaxQueuedBytes bounds the bytes one connection holds in its inbound, outbound and
+	// pending-subscription queues: MaxFrameBytes to 64 MiB, default 1 MiB. A connection that exceeds
+	// it is disconnected.
+	MaxQueuedBytes int
+	// MaxTotalQueuedBytes bounds the queued bytes of all connections together: MaxQueuedBytes to 16
+	// GiB, default 256 MiB. When it is exhausted, the connections holding the most are disconnected
+	// first.
 	MaxTotalQueuedBytes int64
 	// MaxOperations bounds concurrent trusted publication, presence and
 	// disconnect operations. Callers wait briefly, then receive fault.Overloaded.
-	MaxOperations            int
-	MaxPresenceMembers       int
-	MaxMemberBytes           int
-	OperationTimeout         time.Duration
-	WriteTimeout             time.Duration
-	HeartbeatInterval        time.Duration
-	PongTimeout              time.Duration
-	AuthRefreshInterval      time.Duration
-	DrainTimeout             time.Duration
-	MaxConnectionsPerIP      int
+	MaxOperations int
+	// MaxPresenceMembers is how many distinct subjects one presence scope may hold: 1 to 4096, default
+	// 64. MaxPresenceMembers x (MaxMemberBytes+256) + 4096 must fit MaxFrameBytes. Every process of a
+	// distributed namespace must use the same value.
+	MaxPresenceMembers int
+	// MaxMemberBytes is the largest encoded data of one presence member: 2 bytes to 1 MiB and at most
+	// Payload.Bytes, default 512. Every process of a distributed namespace must use the same value.
+	MaxMemberBytes int
+	// OperationTimeout bounds one socket request, leave hook, authorization refresh, or server-side
+	// publication, presence or disconnect call: above 0 up to 1m, default 10s.
+	OperationTimeout time.Duration
+	// WriteTimeout bounds writing one frame to a socket: above 0 up to 1m, default 10s. A write that
+	// exceeds it closes the connection.
+	WriteTimeout time.Duration
+	// HeartbeatInterval is the time between server pings: 10ms to 5m, default 15s.
+	HeartbeatInterval time.Duration
+	// PongTimeout is how long a ping waits for its pong before the connection is closed: 10ms to 1m,
+	// default 5s.
+	PongTimeout time.Duration
+	// AuthRefreshInterval is how often a connection resolves its credentials again and re-runs private
+	// channel authorization, within 10% either way: 10ms to 5m, default 30s. A failed refresh closes
+	// the connection.
+	AuthRefreshInterval time.Duration
+	// DrainTimeout is the time a connection closed by shutdown, a lost fan-out stream or an
+	// unconfirmed leave has to write its queued frames: 1ms to 1m, default 1s.
+	DrainTimeout time.Duration
+	// MaxConnectionsPerIP is how many connections one client IP may have on this hub process: 1 to
+	// 65536, default 64. A further upgrade gets 503. Behind a proxy, resolve the client IP with
+	// trusted-proxy middleware.
+	MaxConnectionsPerIP int
+	// MaxConnectionsPerSubject is how many connections of this hub process one subject may hold
+	// private subscriptions on: 1 to 65536, default 8. A subscribe on one more gets capacity_exceeded.
+	// A distributed hub also applies ClusterConfig.MaxConnectionsPerSubject.
 	MaxConnectionsPerSubject int
-	DeduplicationEntries     int
+	// DeduplicationEntries is how many delivered message IDs a connection remembers to drop
+	// duplicates: 1 to 65536, default 256, and at least every channel's ReplayConfig.Messages.
+	DeduplicationEntries int
 	// MaxHistoryScopes caps the scopes (a channel's rooms and its whole-channel
 	// scope) that retain history, per channel. A scope created beyond it evicts
 	// the scope whose newest event expires first.
+	// Only a local hub uses it; a distributed hub uses ClusterConfig.MaxHistoryScopes.
 	MaxHistoryScopes int
 	// MaxHistoryBytes is the budget of every channel's retained history.
 	// Construction refuses a registry whose worst case exceeds it.
+	// Only a local hub uses it; a distributed hub uses ClusterConfig.MaxHistoryBytes.
 	MaxHistoryBytes int64
-	MessageRate     ratelimit.Limit
-	Payload         contract.JSONLimits
+	// MessageRate is the inbound frame budget of one connection, with a burst of Requests; default 128
+	// per second. Every frame counts, and one over the budget is dropped with rate_limited.
+	MessageRate ratelimit.Limit
+	// Payload holds the JSON limits of each event payload, incoming and outgoing; default 32 KiB and
+	// depth 32. Its Bytes may be at most MaxFrameBytes-4096.
+	Payload contract.JSONLimits
 	// AdditionalOrigins are exact HTTP(S) origins, never wildcard patterns.
 	// Same-origin is accepted after trusted-proxy handling. Originless clients
 	// must be explicitly allowed; serialized opaque/null origins never are.
 	AdditionalOrigins []foundryhttp.Origin `config:",json"`
-	AllowOriginless   bool
+	// AllowOriginless accepts an upgrade without an Origin header, as non-browser clients may send.
+	// The default refuses it with 403.
+	AllowOriginless bool
 }
 
 // DefaultConfig returns default connection, queue, operation, heartbeat, presence and

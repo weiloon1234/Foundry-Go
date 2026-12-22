@@ -9,7 +9,18 @@ import (
 )
 
 // RelationLimits bounds key batches, fetched/attached rows and nesting.
-type RelationLimits struct{ BatchSize, MaxRows, MaxDepth int }
+type RelationLimits struct {
+	// BatchSize is the number of distinct parent keys one relation statement carries, from 1 to 1000.
+	// DefaultRelationLimits uses 500; zero is refused.
+	BatchSize int
+	// MaxRows caps the related rows one query fetches across its relation tree and, counted separately,
+	// the related values it attaches to parents, from 1 to 1000000. A load above it fails instead of
+	// truncating. A per-parent relation limit above it is refused. DefaultRelationLimits uses 10000.
+	MaxRows int
+	// MaxDepth caps the levels of nested relations, from 1 to 32; a relation of the queried model is
+	// level 1. DefaultRelationLimits uses 8; zero is refused.
+	MaxDepth int
+}
 
 func DefaultRelationLimits() RelationLimits { return RelationLimits{500, 10000, 8} }
 func (l RelationLimits) Validate() error {
@@ -37,7 +48,8 @@ func ConsumeRelationBudget(remaining *int, count int, attached bool) error {
 }
 
 // RelationKeys preserves parent positions and first-seen unique key order.
-// Typed adapters retain decoded values at the returned unique indices.
+// It returns each parent's encoded key, the typed value of each unique key and
+// the set of encoded keys. A parent for which read reports no key has no position.
 func RelationKeys[K any](ctx context.Context, count, batchSize int, read func(int) (K, sqlvalue.Value, bool, error)) ([]value.Optional[sqlvalue.Value], []K, map[sqlvalue.Value]bool, error) {
 	positions := make([]value.Optional[sqlvalue.Value], count)
 	keys := make([]K, 0, count)

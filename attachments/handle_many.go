@@ -14,7 +14,7 @@ import (
 )
 
 // ManyHandle retains typed slot capabilities behind shared callback state.
-// Example: slot.From(manager).Relation(Fields.Slot).
+// Example: slot.From(manager).Relation(Articles.Gallery).
 type ManyHandle[M any, K comparable] struct {
 	_    [0]*M
 	_    [0]*K

@@ -19,14 +19,27 @@ import (
 // pending record has an expiry but no confirmation, replay step or recovery
 // hashes. A confirmed record has no pending expiry. ID changes on reenrollment.
 type Record struct {
-	ID             model.ID[Record]
-	Address        Address
-	Subject        model.Identity
-	Ciphertext     encryption.Ciphertext
-	CreatedAt      temporal.DateTime
-	PendingUntil   value.Optional[temporal.DateTime]
-	ConfirmedAt    value.Optional[temporal.DateTime]
-	LastStep       value.Optional[int64]
+	// ID identifies one enrollment; enrolling again produces a different ID.
+	ID model.ID[Record]
+	// Address is the scope the factor belongs to.
+	Address Address
+	// Subject identifies the enrolled model.
+	Subject model.Identity
+	// Ciphertext is the TOTP secret encrypted under the application key ring and bound to the subject and
+	// ID, at most 512 bytes encoded.
+	Ciphertext encryption.Ciphertext
+	// CreatedAt is when the enrollment started, in whole microseconds.
+	CreatedAt temporal.DateTime
+	// PendingUntil is the confirmation deadline of an unconfirmed enrollment; it is omitted once the factor
+	// is confirmed.
+	PendingUntil value.Optional[temporal.DateTime]
+	// ConfirmedAt is when the factor was confirmed; it is omitted while the enrollment is pending.
+	ConfirmedAt value.Optional[temporal.DateTime]
+	// LastStep is the last accepted 30-second TOTP step; codes up to it are refused as replays. It is
+	// omitted while pending.
+	LastStep value.Optional[int64]
+	// RecoveryHashes are the digests of the unused recovery codes; a used code is removed. It is empty
+	// while pending.
 	RecoveryHashes []RecoveryHash
 }
 

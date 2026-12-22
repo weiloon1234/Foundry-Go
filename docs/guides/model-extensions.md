@@ -67,9 +67,9 @@ authorization or eligibility cache.
 
 The store admits 64 concurrent operations by default (`MaxActive`, at most 1024),
 each bounded by `Timeout` (one minute). A burst beyond capacity, for example
-while the database is slow, queues in FIFO order for up to five seconds (or the
-caller's shorter deadline) instead of failing immediately; only an unsatisfied
-wait reports `fault.Overloaded`, which HTTP maps to a retryable 503.
+while the database is slow, queues in FIFO order for up to five seconds (less with
+a shorter `Timeout` or caller deadline) instead of failing immediately; only an
+unsatisfied wait reports `fault.Overloaded`, which HTTP maps to a retryable 503.
 
 ### Owner identity and table renames
 
@@ -86,10 +86,14 @@ var RenamedOwner = extensions.DefineORMOwner("articles", orm.IdentityOf(Articles
 ```
 
 The scope, row keys and attachment object paths are then unchanged, and stored
-identities attributed to the old table decode through the current key codec. New
-applications may declare a stable `StorageModel` from the start. A storage model
-cannot name another registered owner's table or storage model. Keep it unchanged
-for the lifetime of the stored data.
+identities attributed to the old table decode through the current key codec. A
+new row records the storage model as the model name of its identity, so it stays
+readable through any later rename that keeps that storage model. Reads and orphan
+inspection refuse a row in the current scope whose identity names neither the
+current table nor the storage model. New applications may declare a stable
+`StorageModel` from the start. A storage model cannot name another registered
+owner's table or storage model. Keep it unchanged for the lifetime of the stored
+data.
 
 If a table was already renamed without a declaration, rows written under the old
 scope are hidden but intact. Declare the old table name as a previous model:
@@ -121,10 +125,15 @@ Extension data belongs to the owner's key, not to a row instance. Ordinary
 model deletes clean it up through the `Cleanup` observers below, but set-based
 bulk deletes skip per-model observers. For natural-key owners (country codes,
 slugs, SKUs) a row recreated with the same key after such a delete therefore
-inherits the old metadata and translations. After a bulk delete, remove the
-extension data before recreating keys: call `DeleteAll` for each affected owner
-inside the same transaction, or run orphan inspection and `PruneOrphans` before
-the keys are reused. Soft deletion deliberately retains data for restoration.
+inherits the old metadata, translations and attachments. After a bulk delete,
+remove the extension data before recreating keys: in the same transaction, after
+the delete, call `metadata.Cleanup`, `translations.Cleanup` and
+`attachments.Cleanup` for each deleted owner with `lifecycle.Delete` or
+`lifecycle.ForceDelete`; the transaction must be on the extension store's
+connection. Or run orphan inspection and `PruneOrphans` before the keys are
+reused. `DeleteAll` needs a live owner, so it only works before the delete, and
+it runs in its own transaction. Soft deletion deliberately retains data for
+restoration.
 
 ## Typed metadata
 
@@ -199,7 +208,11 @@ owner. Soft-deleted owners count as retained. The page size limits scanned rows,
 not matches, so sparse orphan sets do not repeatedly starve later records.
 `PruneOrphans` is a separate explicit operation: it locks exact selected rows,
 rechecks retained ownership, and leaves foreign or retained rows unchanged.
-Unknown owners and corrupted identity metadata fail closed.
+Unknown owners and corrupted identity metadata fail closed. The retained-owner
+check of inspection, pruning, re-scoping and cleanup ignores the owner model's
+global scopes, so data of an owner that a scope hides is not an orphan, and the
+check needs no scope context such as a tenant. Ordinary extension reads and
+writes still apply the scopes.
 
 `metadata/command.Parse` provides
 `metadata orphans --owner users --page-size 100 --format text|json`, and
@@ -251,7 +264,8 @@ in several locales load completely; most batches need a single page. `batch.Get(
 performs no I/O and exposes immutable `Values`; `Entries` returns a fresh map.
 Limits are 1000 owner references and 4 MiB of text per batch; rows are bounded by
 owners × supported locales. Each field defaults to 64 KiB per value and may declare
-a smaller `MaxBytes`.
+a smaller `MaxBytes`. The limit applies to writes and to `Matching` input: text
+stored under a larger limit stays readable, up to `translations.MaxValueBytes`.
 
 `translations.Set(ctx, manager, reference, Label.SetValue(locale, text), ...)`
 atomically writes multiple fields/locales for one typed owner with one set-based

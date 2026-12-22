@@ -11,10 +11,18 @@ import (
 type Kind string
 
 const (
+	// Construction reports invalid input, configuration or preparation (template, attachment, size limit), or a
+	// refused Prepared notice. Nothing was submitted, and JobHandler does not retry it.
 	Construction Kind = emaildiag.Construction
-	Permanent    Kind = emaildiag.Permanent
-	Transient    Kind = emaildiag.Transient
-	Ambiguous    Kind = emaildiag.Ambiguous
+	// Permanent reports a definite rejection by the provider or server, or a server setup the driver cannot use
+	// (such as no STARTTLS or a certificate that fails verification). Do not retry the message unchanged.
+	Permanent Kind = emaildiag.Permanent
+	// Transient reports that the message was not accepted and the cause may pass, such as throttling, a full or
+	// closing mailer or a failed connection. It is safe to retry.
+	Transient Kind = emaildiag.Transient
+	// Ambiguous reports that the provider may have accepted the message. Check with the provider before sending
+	// again.
+	Ambiguous Kind = emaildiag.Ambiguous
 )
 
 // Error returns the failure kind's string value.

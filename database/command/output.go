@@ -14,7 +14,8 @@ import (
 )
 
 // Text is buffered before publication so formatting cannot lose a writer error.
-// Database result bounds also bound these reports; SQL and credentials are absent.
+// Database result bounds also bound these reports. Only migrate show reports
+// contain SQL, and no report contains credentials.
 func (c Command) write(output io.Writer, value any, text *strings.Builder) error {
 	if c.json {
 		encoder := json.NewEncoder(output)

@@ -170,6 +170,9 @@ func TestInvalidConfigurationDeclarationsDoNotPublish(t *testing.T) {
 		"public non-scalar":               "//foundry:config\ntype Settings struct{ List []string `config:\"list,public\" client:\"env=LIST\"` }",
 		"public unknown kind":             "//foundry:config\ntype Settings struct{ Name string `config:\"name,public\" client:\"env=NAME,kind=unknown\"` }",
 		"public enum non-enum":            "//foundry:config\ntype Settings struct{ Name string `config:\"name,public\" client:\"env=NAME,kind=enum\"` }",
+		"public env not an identifier":    "//foundry:config\ntype Settings struct{ Name string `config:\"name,public\" client:\"env=VITE-NAME\"` }",
+		"public max on a number":          "//foundry:config\ntype Settings struct{ Count int `config:\"count,public\" client:\"env=COUNT,max=3\"` }",
+		"public max on a locale":          "//foundry:config\ntype Settings struct{ Name string `config:\"name,public\" client:\"env=NAME,kind=locale,max=3\"` }",
 		"public locale non-string":        "//foundry:config\ntype Settings struct{ Count int `config:\"count,public\" client:\"env=COUNT,kind=locale\"` }",
 		"public format locale non-string": "//foundry:config\ntype Settings struct{ Count int `config:\"count,public\" client:\"env=COUNT,kind=format_locale\"` }",
 	} {

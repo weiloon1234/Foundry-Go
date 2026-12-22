@@ -17,7 +17,8 @@ type Name string
 // Version identifies a raw key family schema. Zero is invalid.
 type Version uint32
 
-// Key is an explicit adapter address. Obtain it from Keys.For or FromDataKey.
+// Key is an explicit adapter address. Application code obtains it from Keys.For
+// or FromDataKey; adapters can construct one with NewKey.
 // Possessing a key does not statically verify arbitrary command/script arguments.
 type Key struct {
 	namespace keyspace.Namespace

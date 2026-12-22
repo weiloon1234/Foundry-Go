@@ -15,9 +15,14 @@ import (
 // Directory must be private and writable. Use distinct quota-controlled
 // volumes for large and small work; limits apply to this process only.
 type UploadPoolConfig struct {
+	// Directory is the absolute path of an existing directory. A pool built from it owns it alone
+	// while serving, and refuses a symlink or a group- or world-writable directory.
 	Directory string
+	// MaxActive is the most uploads admitted at once, from 1 to 1048576; a request above it gets 503.
 	MaxActive int
-	MaxBytes  int64
+	// MaxBytes is the most bytes reserved at once, and must be positive. In a multipart pool each
+	// request reserves its endpoint's whole Multipart.Bytes.
+	MaxBytes int64
 }
 
 // UploadPool reserves slots and complete encoded-body budgets before middleware

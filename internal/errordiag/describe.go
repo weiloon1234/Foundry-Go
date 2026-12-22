@@ -37,8 +37,9 @@ type Provider interface {
 	FoundryDiagnostic(Seal) []fault.Attribute
 }
 
-// Describe summarizes err within errorgraph's bounds. Custom Unwrap/As methods
-// run in an isolated callback; a failing method yields a truncated summary.
+// Describe summarizes err within errorgraph's bounds. Custom Unwrap methods and
+// attribute providers run in an isolated callback; a failing method yields a
+// truncated summary.
 func Describe(err error) fault.Diagnostic {
 	if err == nil {
 		return fault.Diagnostic{}

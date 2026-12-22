@@ -134,7 +134,7 @@ def prepare_tls(host: Host, registry: dict) -> dict:
     _write_private(host, journal_path, journal)
     registry.setdefault("shared", {})["tls"] = {key: journal[key] for key in ("source_installed", "trust_verified", "trust_probes", "refresh_pending")}
     host.journal(registry)
-    # An equal source file does not prove update-ca-certificates finished (A06).
+    # An equal source file does not prove update-ca-certificates finished.
     # Always refreshing also repairs a removed/rebuilt system bundle on retry.
     host.run(["update-ca-certificates"], timeout=120)
     host.run(["openssl", "verify", "-CAfile", str(host.paths.p(ROOTS)), "-verify_hostname", "localhost", str(cert)])
@@ -1014,6 +1014,12 @@ SELECT format('COMMENT ON ROLE %I IS %L', {name}, {ownership}) \\gexec
 
 
 
+def recovery_limit(name, value):
+    """Replay cannot run below the primary's limits. Capacity can raise max_connections
+    after the base backup, and a standby may be set higher than its primary."""
+    return max(value, capacity.MAX_CONNECTIONS) if name == "max_connections" else value
+
+
 def _restored_limits(host, major, data):
     output = host.run([f"/usr/lib/postgresql/{major}/bin/pg_controldata", str(data)]).stdout
     fields = dict(line.split(":", 1) for line in output.splitlines() if ":" in line)
@@ -1024,7 +1030,7 @@ def _restored_limits(host, major, data):
     for name, control in names.items():
         value = fields.get(control + " setting", "").strip()
         require(value.isdigit() and int(value) <= 100000, "recovery_limits", "Restored pg_control has invalid recovery limits.")
-        limits[name] = int(value)
+        limits[name] = recovery_limit(name, int(value))
     return "".join(f"{name} = {value}\n" for name, value in limits.items()), fields.get("Database system identifier", "").strip()
 
 

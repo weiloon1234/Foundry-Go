@@ -124,8 +124,8 @@ func stem(word string) string {
 	return word
 }
 
-// nameWords splits a Go name at lower-to-upper transitions and at the end of an
-// acronym ("HTTPStatus" is "http", "status").
+// nameWords splits a Go name at lower-to-upper transitions, at the end of an
+// acronym ("HTTPStatus" is "http", "status") and between digits and other runes.
 func nameWords(name string) []string {
 	runes := []rune(name)
 	var words []string

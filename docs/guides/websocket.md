@@ -229,7 +229,7 @@ model/system authority are discarded. Unsubscribe can always release an existing
 subscription.
 
 For user-scoped channels, use `OwnedRooms` with the guard and the typed reference from
-`orm.IdentityOf(table.Table, table.Key())`. It compares the room to the guard's verified stored
+`orm.IdentityOf(table.Table, table.Key()).ReferenceOf(Model{})`. It compares the room to the guard's verified stored
 key and forbids whole-channel subscription. Matching IDs from another guard do
 not establish authority. `UserInbox` above shows this composition.
 
@@ -278,8 +278,8 @@ A redeemed ticket becomes a bound credential of its own guard (see
 channels. Every subscribe and authorization refresh re-checks the token family
 (revocation, refresh-token replay, expiry), the subject's current eligibility and
 the guard's scope ceiling. A ticket connection therefore survives ordinary
-access-token refreshes and closes at the next refresh after its family is
-revoked, while a header-authenticated connection keeps re-verifying the access
+access-token refreshes and, while it holds a private subscription, closes at
+the next refresh after its family is revoked, while a header-authenticated connection keeps re-verifying the access
 token it captured. Fetch a fresh ticket for every connect and reconnect. One hub
 serves several token guards by listing each binding; a connection carries one
 ticket and therefore one ticket-authenticated guard. Both `BearerCredential`
@@ -338,7 +338,8 @@ underscores and hyphens, starting with a letter or digit. Request IDs correlate
 responses; reusing one does not prevent a second execution. A subscribe may carry
 `replay` (a count) or `resume` (an event id, see
 [resumable subscriptions](#resumable-subscriptions)), never both; `resume` is
-valid only on subscribe.
+valid only on subscribe. A `replay` above the channel's `ReplayConfig.Messages`
+(0 without history) is refused as `malformed`, not clamped.
 
 Server response types are `subscribed`, `unsubscribed`, `ack`, `accepted`, `error`, `event`,
 `resync` and the three presence changes. Every response has `v: 2`. Replies carry the
@@ -550,12 +551,14 @@ subscription admission. A successfully returned join gets exactly one leave,
 including cancellation before admission commits. A failed join is responsible
 for its own partial domain effects. Left receives room/connection/subject-reference
 metadata, never a cached authentication model. Cleanup removes membership before
-calling Left. An unsubscribe hook failure does not undo that removal; disconnect
-cleanup failures increment operational failure counts.
+calling Left. An unsubscribe hook failure does not undo that removal: the client
+is answered `unsubscribed` and, like a disconnect cleanup failure, the failure
+increments operational failure counts.
 
 ## Bounds and ownership
 
-Start with `DefaultConfig`. It bounds connections (10,000 per process),
+Start with `DefaultConfig`. It bounds connections (10,000 per process, 64 per
+client IP, and 8 per verified subject holding private subscriptions),
 subscriptions, inbound (64 frames) and outbound (256 frames) queues, frame/payload
 parsing, callback/write timeouts, presence members and member DTO bytes. Queued
 bytes are enforced when they are queued: `MaxQueuedBytes` (default 1 MiB) bounds

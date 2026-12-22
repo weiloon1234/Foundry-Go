@@ -12,8 +12,6 @@ import (
 
 //foundry:model table=foundry_idempotency var=Records key=ID identity=false
 type Record struct {
-	// Table provides Record queries and writes. Example: Records.Query().Limit(10).
-	//
 	// ID binds the persisted Record.ID column.
 	// Example: orm.Eq(Records.ID, id).
 	ID model.ID[Record] `foundry:"member=ID"`

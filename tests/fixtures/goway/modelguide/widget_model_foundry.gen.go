@@ -11,6 +11,7 @@ import (
 
 // WidgetTable binds the declared fields of Widget.
 type WidgetTable struct {
+	// Table provides Widget queries and writes. Example: Widgets.Query().Limit(10).
 	//
 	// ID is the concrete owner key. Example: record.ID.
 	//

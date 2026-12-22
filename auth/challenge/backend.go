@@ -42,11 +42,20 @@ type Backend interface {
 
 // Record is a stored challenge's subject, binding, digest and lifetime.
 type Record struct {
-	Address   Address
-	Subject   model.Identity
-	Hash      Digest
-	Binding   Binding
+	// Address is the scope of the challenge; Validate refuses a record whose Address differs from the
+	// requested one.
+	Address Address
+	// Subject identifies the model the link was issued for.
+	Subject model.Identity
+	// Hash is the digest of the token secret. The secret itself is not stored.
+	Hash Digest
+	// Binding fingerprints the model state at issuance; consumption refuses the link when the locked
+	// model's binding differs.
+	Binding Binding
+	// CreatedAt is when the adapter issued the challenge; the link is not live before it.
 	CreatedAt temporal.DateTime
+	// ExpiresAt is the deadline: the link is live only strictly before it. It is at most MaxLifetime after
+	// CreatedAt.
 	ExpiresAt temporal.DateTime
 }
 

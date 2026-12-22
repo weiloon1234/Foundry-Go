@@ -42,25 +42,37 @@ func (b *Builder) OverrideContributions(owner ProviderID, register func(*Registr
 // ContributionInfo describes declaration ownership without constructing or
 // formatting the service value. Replaces retains the previous owner on override.
 type ContributionInfo struct {
-	Name     string     `json:"name"`
-	Type     string     `json:"type"`
-	Schema   string     `json:"schema,omitempty"`
-	Owner    ProviderID `json:"owner"`
+	// Name is the service key name, or the kernel kind for a kernel.
+	Name string `json:"name"`
+	// Type is the Go type of the service key, written as reflect prints it, or "kernel" for a kernel.
+	Type string `json:"type"`
+	// Schema is the declared type of a contribution made with Contribute or ContributeAs; it is empty for other
+	// services and for kernels.
+	Schema string `json:"schema,omitempty"`
+	// Owner is the provider that registered the declaration in effect; after an override it is the owner passed to
+	// OverrideContributions.
+	Owner ProviderID `json:"owner"`
+	// Replaces is the owner of the declaration that an override replaced; it is empty without an override.
 	Replaces ProviderID `json:"replaces,omitempty"`
 }
 
 // ProviderInfo describes a provider and its dependencies.
 type ProviderInfo struct {
-	ID           ProviderID   `json:"id"`
+	// ID is the provider identifier; a plugin appears as PluginProvider of its manifest ID.
+	ID ProviderID `json:"id"`
+	// Dependencies are the provider identifiers this provider declares, which register and boot before it.
 	Dependencies []ProviderID `json:"dependencies,omitempty"`
 }
 
 // Inspection is an owned declaration snapshot. It contains no service values,
 // configuration values, callback references or infrastructure connections.
 type Inspection struct {
-	Providers     []ProviderInfo            `json:"providers"`
-	Plugins       []pluginmanifest.Manifest `json:"plugins"`
-	Contributions []ContributionInfo        `json:"contributions"`
+	// Providers lists every provider and plugin in the order they register and boot.
+	Providers []ProviderInfo `json:"providers"`
+	// Plugins holds the manifests of the registered plugins, in the same order as they appear in Providers.
+	Plugins []pluginmanifest.Manifest `json:"plugins"`
+	// Contributions lists every service declaration in registration order, followed by the kernels sorted by kind.
+	Contributions []ContributionInfo `json:"contributions"`
 }
 
 func (i Inspection) snapshot() Inspection {

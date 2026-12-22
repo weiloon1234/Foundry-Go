@@ -22,7 +22,12 @@ const MaxSuperviseBackoff = 10 * time.Minute
 // least MaxBackoff. A reset based on lifetime still leaves at least MaxBackoff
 // between attempts.
 type SupervisePolicy struct {
-	InitialBackoff, MaxBackoff time.Duration
+	// InitialBackoff is the first retry delay; it must be positive (default 100ms). Each actual wait is a random
+	// time between half the delay and the whole delay.
+	InitialBackoff time.Duration
+	// MaxBackoff is the largest delay, from InitialBackoff up to MaxSuperviseBackoff (default 30s). Zero is
+	// refused.
+	MaxBackoff time.Duration
 }
 
 // DefaultSupervisePolicy returns the default initial and maximum resubscription delays.
@@ -40,7 +45,8 @@ func (p SupervisePolicy) Validate() error {
 
 // Gap reports one interruption when a replacement subscription becomes ready.
 // Redis pub/sub is at-most-once, so payloads published during the gap may be
-// lost. Attempts counts failed re-subscriptions.
+// lost. Attempts counts the failed subscription attempts since the interruption,
+// including a failed first subscription.
 type Gap struct {
 	Cause    error
 	Attempts int
@@ -54,10 +60,12 @@ type Gap struct {
 // state from its source of truth without missing a later change. Changes made
 // while gap runs are queued (within Buffer limits) and delivered afterwards, so
 // receive must tolerate a payload that the reconciliation already reflected.
-// Invalid keys, cycles and contained callback panics end supervision instead of
-// retrying; every ErrDisconnected (including one during establishment) is
-// retried. It returns ctx.Err() on cancellation and ErrClosed on shutdown, the
-// only permanent adapter failure.
+// Invalid keys, key codec errors, cycles and contained panics in the key codec,
+// receive or gap end supervision instead of retrying. A panic in a custom payload
+// decoder counts as an undecodable payload and is retried. Every ErrDisconnected
+// (including one during establishment) is retried. It returns ctx.Err() on
+// cancellation and ErrClosed on shutdown, the only permanent adapter failure.
+// Broker shutdown also ends a backoff wait.
 func (t Topic[K, V]) Supervise(ctx context.Context, key K, policy SupervisePolicy, receive func(context.Context, V) error, gap func(context.Context, Gap) error) error {
 	if err := t.Validate(); err != nil {
 		return err
@@ -84,7 +92,7 @@ func (t Topic[K, V]) Supervise(ctx context.Context, key K, policy SupervisePolic
 				interruption = err
 			}
 			attempts++
-			if err := pause(ctx, &delay, policy); err != nil {
+			if err := pause(ctx, t.broker.lifetime.Done(), &delay, policy); err != nil {
 				return err
 			}
 			continue
@@ -104,7 +112,7 @@ func (t Topic[K, V]) Supervise(ctx context.Context, key K, policy SupervisePolic
 		if delivered || lifetime >= policy.MaxBackoff {
 			delay = policy.InitialBackoff
 		}
-		if err := pause(ctx, &delay, policy); err != nil {
+		if err := pause(ctx, t.broker.lifetime.Done(), &delay, policy); err != nil {
 			return err
 		}
 	}
@@ -170,14 +178,14 @@ func interrupted(err error) bool {
 
 // resumable reports whether a failed subscription attempt may succeed later.
 // Only the explicit shutdown sentinel ErrClosed (broker or adapter closing) and
-// caller-side failures (invalid key, duplicate, cycle, panic) are permanent. A
-// disconnect is always retried, including one caused by a protocol anomaly or a
-// connection that closed during establishment.
+// caller-side failures (invalid key, key codec error, duplicate, cycle, panic)
+// are permanent. Otherwise a disconnect is always retried, including one caused
+// by a protocol anomaly or a connection that closed during establishment.
 func resumable(err error) bool {
 	permanent := true
 	failed := callback.Isolated("classify pub/sub subscription failure", func() error {
 		switch {
-		case errorgraph.Is(err, ErrClosed):
+		case errorgraph.Is(err, ErrClosed), errorgraph.Has[keyFailure](err):
 			permanent = true
 		case errorgraph.Is(err, ErrDisconnected):
 			permanent = false
@@ -195,7 +203,8 @@ func resumable(err error) bool {
 }
 
 // pause waits the current jittered delay and doubles it for the next attempt.
-func pause(ctx context.Context, delay *time.Duration, policy SupervisePolicy) error {
+// It ends early on cancellation or when closed reports broker shutdown.
+func pause(ctx context.Context, closed <-chan struct{}, delay *time.Duration, policy SupervisePolicy) error {
 	wait := *delay/2 + time.Duration(rand.Int64N(int64(*delay-*delay/2)+1))
 	*delay = min(*delay*2, policy.MaxBackoff)
 	timer := time.NewTimer(wait)
@@ -203,6 +212,11 @@ func pause(ctx context.Context, delay *time.Duration, policy SupervisePolicy) er
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-closed:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return ErrClosed
 	case <-timer.C:
 		return nil
 	}

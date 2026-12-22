@@ -36,8 +36,9 @@ const (
 )
 
 // classify maps an attempt's final state to its stored result. It runs after
-// both bodies are closed, so their failure state is final.
-func classify(stage attemptStage, err error, parent, op context.Context, denied, timedOut bool, request, response *ownedstream.Body) httpcapture.Result {
+// both bodies are closed, so their failure state is final. info is the
+// response the consumer received; it is zero before stageConsume.
+func classify(stage attemptStage, err error, parent, op context.Context, denied, timedOut bool, request, response *ownedstream.Body, info responseInfo) httpcapture.Result {
 	switch {
 	case err == nil:
 		return httpcapture.ResultCompleted
@@ -58,20 +59,26 @@ func classify(stage attemptStage, err error, parent, op context.Context, denied,
 		return httpcapture.ResultResponseTooLarge
 	case response.Err() != nil || stage == stageResponse:
 		return httpcapture.ResultResponseBodyFailed
-	case statusOnly(err):
+	case statusOnly(err, info):
 		return httpcapture.ResultCompleted
 	default:
 		return httpcapture.ResultConsumerFailed
 	}
 }
 
-// statusOnly reports a consumer that rejected the status, such as Download's
-// StatusFailed for a non-2xx response: the exchange itself completed. The
-// error may wrap application errors, so the walk is bounded and isolated.
-func statusOnly(err error) bool {
+// statusOnly reports a consumer that rejected this response's own status, such
+// as Download's StatusFailed for a non-2xx response: the exchange itself
+// completed. A StatusFailed naming another client, attempt or status is a
+// consumer failure. The error may wrap application errors, so the walk is
+// bounded and isolated.
+func statusOnly(err error, info responseInfo) bool {
+	if info.ensureSuccess() == nil {
+		return false
+	}
 	status := false
 	complete := callback.ErrorWalk(err, func(current error) bool {
-		if failed, ok := errorgraph.AsShallow[*Error](current); ok && failed.kind == StatusFailed {
+		if failed, ok := errorgraph.AsShallow[*Error](current); ok && failed.kind == StatusFailed &&
+			failed.name == info.name && failed.attempt == info.attempt && failed.status == info.status {
 			status = true
 		}
 		return !status

@@ -13,19 +13,16 @@ import (
 
 // CountryTable binds the declared fields of Country.
 type CountryTable struct {
-	//
 	// Table provides Country queries and writes. Example: Countries.Query().Limit(10).
 	//
-	// ISO2 binds the persisted Country.ISO2 column.
-	// Example: orm.Eq(Countries.ISO2, iSO2).
+	// ISO2 is the two-letter country code and the primary key, for example "MY". The table refuses anything but
+	// two uppercase ASCII letters; ParseCode normalizes input text. Example: orm.Eq(Countries.ISO2, code).
 	//
 	// See [Country.ISO2].
 	orm.Table[Country, Code]
 	//
-	// Table provides Country queries and writes. Example: Countries.Query().Limit(10).
-	//
-	// ISO2 binds the persisted Country.ISO2 column.
-	// Example: orm.Eq(Countries.ISO2, iSO2).
+	// ISO2 is the two-letter country code and the primary key, for example "MY". The table refuses anything but
+	// two uppercase ASCII letters; ParseCode normalizes input text. Example: orm.Eq(Countries.ISO2, code).
 	//
 	// See [Country.ISO2].
 	ISO2 orm.Key[Country, Code]

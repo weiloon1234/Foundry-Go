@@ -24,8 +24,9 @@ func JobTarget[P any](dispatcher *jobs.Dispatcher, definition jobs.Definition[P]
 	})
 }
 
-// ConnectionJobTarget selects the connection's configured default queue. The
-// bound job and explicit options retain the concrete payload type throughout.
+// ConnectionJobTarget routes each dispatch through connection: an empty queue
+// selects its configured default queue and a nonempty one selects that queue.
+// The bound job and explicit options retain the concrete payload type throughout.
 func ConnectionJobTarget[P any](connection *jobs.Connection, definition jobs.Definition[P], queue jobs.Queue, build func(context.Context, Invocation) (P, error)) (Handler, error) {
 	bound, err := definition.On(connection)
 	if err != nil {

@@ -92,7 +92,7 @@ contain both complete query shapes: `FindDuplicates` selects entity ID,
 normalized name, score and exact decimal coordinates through two joins, filters
 by country and excluded ID, orders by entity/name/address IDs and limits to
 1001; `SimilarReviews` selects matching bodies, excludes one ID, orders by ID
-and limits to 101. Exact decimal hydration replaces coordinate-to-text casts.
+and limits to 101. Coordinates are read as exact decimals, without text casts.
 Applications can format those decimal values at their output boundary.
 
 <a id="recipe-trigram-search"></a>

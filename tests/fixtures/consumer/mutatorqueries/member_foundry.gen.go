@@ -12,6 +12,7 @@ import (
 
 // MemberTable binds the declared fields of Member.
 type MemberTable struct {
+	// Table provides Member queries and writes. Example: Members.Query().Limit(10).
 	//
 	// ID is the database identity. Stored reads keep the key; call AccessID explicitly for presentation.
 	// Custom getter [foundry.test/consumer/mutatorqueries.Member.AccessID] is explicit; persistence uses the stored identity.

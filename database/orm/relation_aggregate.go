@@ -12,7 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 )
 
-// Value identifies a typed computed slot. Example: OrdersCount orm.Value[User,int64].
+// Value identifies a typed computed slot. Example: OrderCount orm.Value[User,int64].
 type Value[M, V any] struct {
 	valuePhase [0]struct{}
 	_          [0]*M
@@ -20,13 +20,13 @@ type Value[M, V any] struct {
 	core       *slotCore
 }
 
-// ValueOf binds an aggregate slot during Define. Example: orm.ValueOf(b,&u.OrdersCount).
+// ValueOf binds an aggregate slot during Define. Example: orm.ValueOf(b,&u.OrderCount).
 func ValueOf[M, V any](b Builder[M], ptr *relation.Value[V]) Value[M, V] {
 	return Value[M, V]{core: bindSlot(b.state, unsafe.Pointer(ptr), reflect.TypeFor[relation.Value[V]](), reflect.TypeFor[V]())}
 }
 
 // Using binds a computation with the slot's exact owner and result type.
-// Example: Users.OrdersCount.Using(expr.Related(UserRelations.Orders,expr.Count[Order]())).
+// Example: Users.OrderCount.Using(expr.Related(UserLinks.Orders,expr.Count[Order]())).
 func (v Value[M, V]) Using(computation AggregateRelation[M, V]) AggregateRelation[M, V] {
 	return AggregateRelation[M, V]{plan: bindAggregate(v.core, computation.plan, func(base unsafe.Pointer) bool {
 		return (*relation.Value[V])(unsafe.Add(base, v.core.offset)).IsLoaded()
@@ -34,7 +34,7 @@ func (v Value[M, V]) Using(computation AggregateRelation[M, V]) AggregateRelatio
 }
 
 // AggregateRelation loads a typed computation into a model slot.
-// Example: Users.Query().With(UserAggregates.OrdersCount).
+// Example: Users.Query().With(UserValues.OrderCount).
 type AggregateRelation[M, V any] struct {
 	aggregateRelationPhase [0]struct{}
 	_                      [0]*M
@@ -43,7 +43,7 @@ type AggregateRelation[M, V any] struct {
 }
 
 // Using replaces the computation while retaining this descriptor's slot.
-// Example: UserAggregates.OrdersCount.Using(expr.Related(filtered,expr.Count[Order]())).
+// Example: UserValues.OrderCount.Using(expr.Related(filtered,expr.Count[Order]())).
 func (r AggregateRelation[M, V]) Using(computation AggregateRelation[M, V]) AggregateRelation[M, V] {
 	if r.plan == nil {
 		return AggregateRelation[M, V]{plan: &relationPlan{err: invalid("aggregate requires a bound slot")}}
@@ -112,7 +112,7 @@ func (p pivotAggregate[M, P]) aggregateInput(*M, *P) aggregateInput {
 }
 
 // Pivot measures a relation's pivot while preserving both sides' scopes.
-// Example: expr.Related(orm.Pivot(UserRelations.Groups),expr.Count[Membership]()).
+// Example: expr.Related(orm.Pivot(UserLinks.Groups),expr.Count[Membership]()).
 func Pivot[M, N, P any](r ThroughRelation[M, N, P]) AggregateSource[M, P] {
 	return pivotAggregate[M, P]{plan: r.plan}
 }

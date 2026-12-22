@@ -381,6 +381,69 @@ class UpgradeTests(unittest.TestCase):
         self.assertIsNone(self.host.registry["tools"]["upgrade_operation"])
         self.assertEqual("unchanged", upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], operation)["outcome"])
 
+    def test_repeating_an_interrupted_first_install_finishes_it(self):
+        original = upgrades.atomic_write
+
+        def interrupted(path, data, mode=0o644):
+            if str(path).endswith("lib/host.py"):
+                raise OSError("injected interruption")
+            return original(path, data, mode)
+
+        with patch.object(upgrades, "atomic_write", side_effect=interrupted), self.assertRaises(OSError):
+            self.install()
+        request = {"protocol": self.metadata["protocol"], "client": {"generation": self.generation}}
+        for action in ("bootstrap-plan", "bootstrap-apply"):
+            upgrades.check_client(self.host, request, action)
+        with self.assertRaises(DeployError) as caught:
+            upgrades.check_client(self.host, request, "activate")
+        self.assertEqual("tools_upgrade_pending", caught.exception.code)
+        self.assertIsNone(upgrades.tools_upgrade(self.host, self.host.read_registry(), self.source)["from_digest"])
+        self.assertEqual("succeeded", self.install()["outcome"])
+        self.assertIsNone(self.host.registry["tools"]["upgrade_operation"])
+
+    def unclaimed_upgrade(self):
+        """Stop an approved upgrade after its intent and before the registry claim."""
+        self.install()
+        (self.source / "lib/new_module.py").write_text("# new implementation\n")
+        plan = upgrades.plan_upgrade(self.host, self.source)
+        operation = str(uuid.uuid4())
+        with patch.object(self.host, "write_registry", side_effect=OSError("injected interruption")), \
+                self.assertRaises(OSError):
+            upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], operation)
+        self.assertIsNone(self.host.registry["tools"]["upgrade_operation"])
+        return plan["plan_token"], operation
+
+    def test_unclaimed_intent_resumes_with_the_same_operation_and_token(self):
+        token, operation = self.unclaimed_upgrade()
+        result = upgrades.apply_upgrade(self.host, self.source, token, operation)
+        self.assertEqual("succeeded", result["outcome"])
+        self.assertIsNone(self.host.registry["tools"]["upgrade_operation"])
+
+    def test_unclaimed_intent_needs_a_new_review_after_the_registry_moved(self):
+        token, operation = self.unclaimed_upgrade()
+        self.host.registry["revision"] += 1
+        with self.assertRaises(DeployError) as caught:
+            upgrades.apply_upgrade(self.host, self.source, token, operation)
+        self.assertEqual("plan_changed", caught.exception.code)
+        reviewed = upgrades.plan_upgrade(self.host, self.source)
+        result = upgrades.apply_upgrade(self.host, self.source, reviewed["plan_token"], operation)
+        self.assertEqual("succeeded", result["outcome"])
+
+    def test_journals_left_before_the_claim_block_neither_plans_nor_pruning(self):
+        self.install()
+        leftover = self.leftover()
+        directory = self.host.paths.p(HOST_PATHS["upgrades"])
+        empty = directory / str(uuid.uuid4())
+        empty.mkdir()
+        unclaimed = directory / str(uuid.uuid4())
+        upgrades.atomic_json(unclaimed / "intent.json", {"phase": "intent", "bundle_sha256": leftover.name})
+        plan = upgrades.plan_upgrade(self.host, self.source)
+        self.assertEqual([leftover.name], plan["prune_bundles"])
+        self.assertEqual([], plan["prune_upgrade_journals"])
+        self.assertEqual([leftover.name], self.install()["removed_bundles"])
+        self.assertTrue(empty.is_dir())
+        self.assertTrue(unclaimed.is_dir())
+
     def test_completed_receipt_with_pending_registry_resumes(self):
         original = self.host.write_registry
 
@@ -672,13 +735,10 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(f'must already run generation {self.floor} tools', caught.exception.detail)
             self.assertEqual(before, self.host.read_registry())
 
-    def test_candidate_python_inventory_contains_only_runtime_and_shipped_rehearsal_modules(self):
+    def test_a_candidate_requires_exactly_the_files_it_ships(self):
         source = Path(__file__).resolve().parents[1]
         _, files, _ = upgrades.tool_bundle(source)
-        expected = {name for name in upgrades.REQUIRED_FILES | upgrades.REHEARSAL_FILES if name.endswith('.py')}
-        expected.update({'lib/unix_socket_probe.py', 'lib/copy_enablement.py', 'lib/operation_selection.py',
-                         'lib/rehearsal_storage.py', 'lib/release_review.py', 'lib/disposable.py'})
-        self.assertEqual(expected, {path.relative_to(source).as_posix() for path in files if path.suffix == '.py'})
+        self.assertEqual(upgrades.REQUIRED_FILES, {path.relative_to(source).as_posix() for path in files})
 
     def test_supported_bundles_require_the_complete_inventory(self):
         (self.source / "protocol.json").write_text(json.dumps(self.metadata))

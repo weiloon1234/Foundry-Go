@@ -22,7 +22,8 @@ An exactly full final batch can require an additional empty read.
 
 Keyable ordering advances after the last delivered row's order values and primary
 key. Nullable values use NULL-aware continuation. Computed orders, unsupported
-getters or explicit NULL placement use offset batches instead. Primary-key helpers
+getters, explicit NULL placement or more than `orm.MaxCursorFields` ordered
+fields, the tie-breaker included, use offset batches instead. Primary-key helpers
 require the declared key, only key ordering and no offset; an explicit descending
 key order is allowed. Natural keys retain their exact type.
 
@@ -48,7 +49,10 @@ use declared eager loading when relations should be fetched in batches.
 Callback errors stop iteration with their identity. Cancellation is checked
 between deliveries. Failed decoding/loading publishes none of that batch, but
 previous callback effects are not rolled back automatically. Callbacks run
-sequentially; panics propagate after row cleanup.
+sequentially. A panic from a `Chunk`, `EachChunked` or key-traversal callback
+propagates after row cleanup. `rows.EachRead`, and an `orm.Each` or
+`orm.EachLocked` that streams directly, contain it and return an error matching
+`fault.Panicked`; one that uses batches lets it propagate.
 
 ## Projections and other read families
 

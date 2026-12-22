@@ -35,8 +35,9 @@ func scalarFieldJSON[T any](scalar Scalar[T]) JSON[T] {
 }
 
 // DynamicJSON is the explicit unrestricted JSON facility. It still enforces
-// strict syntax, canonical value bounds and transport limits; no domain schema
-// or concrete field shape is implied. Prefer generated DTO or primitive codecs.
+// strict syntax, unique object names, valid Unicode and transport limits; no
+// domain schema or concrete field shape is implied. Prefer generated DTO or
+// primitive codecs.
 func DynamicJSON() JSON[json.RawMessage] {
 	const id TypeID = "encoding/json.RawMessage"
 	return DefineJSONField[json.RawMessage](Schema{Root: id, Types: []Type{{ID: id, Kind: DynamicKind, Nullable: true}}})

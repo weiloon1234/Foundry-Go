@@ -21,6 +21,9 @@ const enumIgnoreDirective = "foundry:ignore"
 type enumConstant struct {
 	value   ast.Expr
 	ignored bool
+	// trailingText reports an ignore directive followed by other text, which
+	// does not ignore the constant.
+	trailingText bool
 }
 
 func discoverEnum(p *packageInput, spec *ast.TypeSpec, named *types.Named, args map[string]string) (enum, error) {
@@ -42,9 +45,13 @@ func discoverEnum(p *packageInput, spec *ast.TypeSpec, named *types.Named, args 
 	for i, file := range p.files {
 		files[i] = file.syntax
 	}
-	cases, unexported := enumCaseConstants(p.types.Scope(), enumConstants(files), named)
-	if unexported != nil {
-		return e, p.diagnostic(unexported.Pos(), fmt.Sprintf("unexported constant %s of enum %s declares its own value; export it to keep it as a case, or mark it //%s to exclude it from the enum's wire values", unexported.Name(), e.name, enumIgnoreDirective))
+	declarations := enumConstants(files)
+	cases, rejected := enumCaseConstants(p.types.Scope(), declarations, named)
+	if rejected != nil {
+		if declarations[rejected.Name()].trailingText {
+			return e, p.diagnostic(rejected.Pos(), fmt.Sprintf("constant %s of enum %s has other text after //%s, which does not exclude it; write //%s alone on its comment line and put the reason on a separate comment line", rejected.Name(), e.name, enumIgnoreDirective, enumIgnoreDirective))
+		}
+		return e, p.diagnostic(rejected.Pos(), fmt.Sprintf("unexported constant %s of enum %s declares its own value; export it to keep it as a case, or mark it //%s to exclude it from the enum's wire values", rejected.Name(), e.name, enumIgnoreDirective))
 	}
 	seen := make(map[string]string)
 	for _, v := range cases {
@@ -118,9 +125,10 @@ func identifierName(expression ast.Expr) string {
 
 // enumCaseConstants returns the constants that are cases of named, in scope
 // order. Cases are exported constants declared as values. Aliases of another
-// case and explicitly ignored constants keep their Go meaning without becoming
-// wire values. An unexported value was a case before, so it is never dropped
-// silently: the first one is returned separately, to export or mark ignored.
+// constant of the type and explicitly ignored constants keep their Go meaning
+// without becoming wire values. An unexported constant with its own value is
+// never dropped silently, and a case whose ignore directive carries other text is
+// never kept silently: the first such constant is returned separately, to correct.
 func enumCaseConstants(scope *types.Scope, declarations map[string]enumConstant, named *types.Named) ([]*types.Const, *types.Const) {
 	var cases []*types.Const
 	for _, name := range scope.Names() {
@@ -132,7 +140,7 @@ func enumCaseConstants(scope *types.Scope, declarations map[string]enumConstant,
 		if declaration.ignored || enumAlias(scope, declaration.value, named) {
 			continue
 		}
-		if !v.Exported() {
+		if declaration.trailingText || !v.Exported() {
 			return nil, v
 		}
 		cases = append(cases, v)
@@ -151,6 +159,7 @@ func enumConstants(files []*ast.File) map[string]enumConstant {
 				continue
 			}
 			groupIgnored := hasCommentDirective(gen.Doc, enumIgnoreDirective)
+			groupTrailing := hasDirectiveWithText(gen.Doc, enumIgnoreDirective)
 			var previous []ast.Expr
 			for _, spec := range gen.Specs {
 				value := spec.(*ast.ValueSpec)
@@ -158,8 +167,9 @@ func enumConstants(files []*ast.File) map[string]enumConstant {
 					previous = value.Values
 				}
 				ignored := groupIgnored || hasCommentDirective(value.Doc, enumIgnoreDirective) || hasCommentDirective(value.Comment, enumIgnoreDirective)
+				trailing := groupTrailing || hasDirectiveWithText(value.Doc, enumIgnoreDirective) || hasDirectiveWithText(value.Comment, enumIgnoreDirective)
 				for i, name := range value.Names {
-					declaration := enumConstant{ignored: ignored}
+					declaration := enumConstant{ignored: ignored, trailingText: trailing}
 					if i < len(previous) {
 						declaration.value = previous[i]
 					}
@@ -177,6 +187,22 @@ func hasCommentDirective(group *ast.CommentGroup, directive string) bool {
 	}
 	for _, comment := range group.List {
 		if strings.TrimSpace(strings.TrimPrefix(comment.Text, "//")) == directive {
+			return true
+		}
+	}
+	return false
+}
+
+// hasDirectiveWithText reports a directive comment followed by other text,
+// which hasCommentDirective does not honour. It accepts the same space after
+// the slashes as hasCommentDirective.
+func hasDirectiveWithText(group *ast.CommentGroup, directive string) bool {
+	if group == nil {
+		return false
+	}
+	for _, comment := range group.List {
+		text := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//"))
+		if strings.HasPrefix(text, directive) && text != directive {
 			return true
 		}
 	}

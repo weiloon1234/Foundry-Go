@@ -18,18 +18,25 @@ import (
 // are validated and contain no Redis glob metacharacters. Prefix + "*" is an ACL
 // pattern; never replace feature, application or environment with a wildcard.
 type RedisKeySpace struct {
-	Feature   keyspace.Feature   `json:"feature"`
+	// Feature is the key family of the consumer, for example the jobs, cache or lease family.
+	Feature keyspace.Feature `json:"feature"`
+	// Namespace is the application and environment the consumer writes under.
 	Namespace keyspace.Namespace `json:"namespace"`
-	Version   string             `json:"version"`
-	Prefix    string             `json:"prefix"`
+	// Version is the version of the address format, which is part of Prefix.
+	Version string `json:"version"`
+	// Prefix is the exact text every key or channel of this family and namespace starts with.
+	Prefix string `json:"prefix"`
 }
 
 // RedisConnectionInventory separates key permissions (~pattern) from pub/sub
 // channel permissions (&pattern). It contains no connection configuration.
 type RedisConnectionInventory struct {
+	// Connection is the configured Redis connection these permissions belong to.
 	Connection redis.ConnectionName `json:"connection"`
-	Keys       []RedisKeySpace      `json:"keys"`
-	Channels   []RedisKeySpace      `json:"channels"`
+	// Keys lists the key prefixes used on the connection, sorted by Prefix without duplicates.
+	Keys []RedisKeySpace `json:"keys"`
+	// Channels lists the pub/sub channel prefixes used on the connection, sorted by Prefix without duplicates.
+	Channels []RedisKeySpace `json:"channels"`
 }
 
 // RedisKeys returns an owned, sorted and deduplicated snapshot of resolved Redis

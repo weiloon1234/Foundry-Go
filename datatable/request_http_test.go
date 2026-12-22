@@ -42,6 +42,8 @@ func TestTableRequestFailuresHaveDistinctHTTPClassification(t *testing.T) {
 		{Filters: []Filter{{Op: Equal, Column: "id", Values: []string{"private-canary"}}}},
 		{Filters: []Filter{{Op: Between, Column: "id", Values: []string{"1"}}}},
 		{Search: strings.Repeat("private-canary", MaxScalarBytes)},
+		{Search: "private-canary\x00"},
+		{Filters: []Filter{{Op: Equal, Column: "name", Values: []string{"private-canary\x00"}}}},
 	} {
 		_, err := table.definition.prepare(request, DefaultConfig())
 		assertTableHTTPFailure(t, err, 400)

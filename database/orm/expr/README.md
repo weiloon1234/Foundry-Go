@@ -6,9 +6,10 @@ projected value `P`, including `value.Nullable[V]`.
 
 `RowValue[S,V]` accepts stored and computed row values. `Selected[S,V]` accepts
 selected results and cannot enter row predicates or row arithmetic. Promote row
-values with `expr.AsSelected(row)`. Use
+values with `expr.AsSelected(row)`. A column expression from `expr.Value` or
+`expr.At` needs `expr.Row` first: `expr.AsSelected(expr.Row(column))`. Use
 `rows.MapSelected` to select an aggregate or a computed result into a declared row
-field. `rows.Map` retains its existing column-expression signature.
+field. `rows.Map` takes a column expression.
 
 ```go
 age := expr.Value(Users.Age)
@@ -27,7 +28,7 @@ literal comparisons take present values. Bound parameters use a column's existin
 codec and are captured when constructed; zero, false and empty values remain supplied
 values. `Param` on a nullable column takes the present value; `expr.ParamOf(expr.NullableRow(v), value.Null[T]())` constructs
 an explicitly typed SQL NULL. Computed/selected `ParamOf` functions take their exact
-result type.
+result type; a nullable aggregate takes its present value.
 
 `Equal`, ordered comparisons, `Like`, `DistinctFrom` and their selected `*Value`
 counterparts compare expressions with the same owner and concrete type. Selected
@@ -92,9 +93,9 @@ method to an enum wrapper does not make it eligible for summaries or extrema.
 Ordered input handles have the same aggregate capabilities as their stored kinds:
 number, time and interval handles, including nullable forms, retain their stored
 types; text input handles support Min/Max. Aggregates never invoke write transforms.
-InputEnum, InputJSON, InputColumn and InputBytes remain outside the ordered
-capability. The private framework marker cannot be supplied by an external method
-with the same name.
+InputEnum, InputJSON and InputColumn (what `InputColumnOf` and `InputBytesOf`
+return) remain outside the ordered capability. The private framework marker cannot
+be supplied by an external method with the same name.
 `expr.ParamOf(aggregate, v)` accepts a present value and returns a required
 row expression, for example `expr.CoalesceValue(expr.AsSelected(total), expr.AsSelected(expr.ParamOf(total, decimal.FromInt64(0))))`.
 It preserves the result codec, scope and existing errors. `CountField` and `CountDistinctField` skip NULLs and return
@@ -138,7 +139,7 @@ Use the [composition APIs](../rows/README.md) for subqueries and the window
 functions in this package for typed partitions, ordering and frames.
 
 Relation slots reuse these descriptors through `Related(source, computation)`.
-Bind the result with `Users.OrdersCount.Using(...)`, then load it through the existing
+Bind the result with `Users.OrderCount.Using(...)`, then load it through the existing
 ORM relation APIs. `orm.Pivot(relation)` selects a joined relation's concrete pivot
 input. See the [typed aggregate slot recipe](../README.md#typed-relation-aggregate-slots)
 for ownership, nullability and statement-count contracts.
@@ -181,9 +182,10 @@ foundry lint --no-raw ./...
 This dependency-free tool is a **best-effort source-policy check, not a runtime
 proof**. It loads selected Go packages and their tests with the current build
 environment. It diagnoses calls to executor `Exec`/`Query`/`QueryRead`/`ScanOne`,
-`database.ReadQuery`/`ForEach`, `orm.Raw`, `rows.Raw`, `expr.Raw`/`RawWithCodec`,
-and `orm.WhereRaw`. Direct calls resolve framework symbols through generic
-instantiation and promoted methods. Calls inside framework packages are excluded.
+`database.ScanOne`/`ReadQuery`/`ForEach`, `orm.Raw`, `rows.Raw`,
+`expr.Raw`/`RawWithCodec`, and `orm.WhereRaw`. Direct calls resolve framework
+symbols through generic instantiation and promoted methods. Calls inside framework
+packages are excluded.
 
 Calls through function values use their complete static signature, including
 results. A variable, field, parameter or expression such as `*(&f)` is flagged
@@ -200,11 +202,12 @@ calls produce no diagnostic; ordinary typed ORM usage remains allowed.
 Interface and type-parameter methods named like raw executor methods are checked
 against the instantiated constraint's parameter shape, regardless of result type.
 This includes `Runner[R]` with `Query(context.Context, string, ...any) (R, error)`
-and restated `Raw(context.Context, database.Executor, string, ...any)` methods.
-A captured function value with an unresolved generic result type need not match a
-framework signature; the direct interface method call still matches its parameter
-contract. Diagnostics contain only `file:line`. Real package paths ending in
-`.test` are checked; only Go-generated test mains are excluded.
+and restated `Raw(context.Context, database.Executor, orm.Table[M, K], string, ...any)`
+methods. A captured function value with an unresolved generic result type need not
+match a framework signature; the direct interface method call still matches its
+parameter contract. A diagnostic holds `file:line:column`, a rule name, the symbol,
+a fixed message and a guide reference. Real package paths ending in `.test` are
+checked; only Go-generated test mains are excluded.
 
 Any finding or package loading/type-checking error fails the command. Diagnostics
 omit SQL and arguments. Dependencies outside the selected patterns are loaded for
@@ -233,7 +236,7 @@ w := expr.WindowFor(rows.ModelScope(Orders.Query())).
 q := rows.Select(rows.FromModel(Orders.Query()), ReportRows,
     rows.MapSelected(ReportRows.Rank, expr.RowNumber(w)),
     rows.MapSelected(ReportRows.Total, expr.Over(expr.Sum(Orders.TotalCents), w)),
-    rows.MapSelected(ReportRows.Previous, expr.Lag(expr.AsSelected(amount), 1, w)),
+    rows.MapSelected(ReportRows.Previous, expr.Lag(expr.AsSelected(expr.Row(amount)), 1, w)),
 )
 ```
 
@@ -260,10 +263,10 @@ its order or adding a partition fails compilation. Derivation is immutable.
 
 `RowsBetween` and `GroupsBetween` accept current/unbounded positions and
 `Preceding(int64)`/`Following(int64)` offsets. `RangeBetween` accepts only
-current/unbounded positions. For value distances, build
-`r := expr.NumericRange(w, expr.AsSelected(amount))` and then
-`r.Between(r.Preceding(int64(10)), r.CurrentRow())`. Numeric distances retain the
-order value's exact type. `TemporalRange` takes `temporal.Interval` distances;
+current/unbounded positions. For value distances, take a window `base` that has no
+ordering, build `r := expr.NumericRange(base, expr.AsSelected(expr.Row(amount)))`
+and then `r.Between(r.Preceding(int64(10)), r.CurrentRow())`. Numeric distances
+retain the order value's exact type. `TemporalRange` takes `temporal.Interval` distances;
 nullable range constructors still require present distances. The range builder
 establishes exactly one order; preexisting ordering is an error. Negative and
 non-finite distances, invalid boundary ordering and calendar distances for a
@@ -302,8 +305,9 @@ filtered := expr.Where(Users.Query(), expr.TextIContains(name, "example_"))
 Text functions include casing, trimming (including character sets), Unicode and
 byte lengths, strict concatenation, NULL-skipping `ConcatWS`, replacement and
 one-based substring positions. `SubstringAt` requires same-owner integer
-expressions; literal negative counts fail before execution. Named string inputs
-produce ordinary strings; nullable variants retain NULL except `ConcatWS`.
+expressions, and a negative count there is a database error. A negative literal
+count in `Substring` fails before execution. Named string inputs produce ordinary
+strings; nullable variants retain NULL except `ConcatWS`.
 
 Calendar extraction accepts dates/local timestamps, clock extraction accepts
 wall times/local timestamps, and epoch functions accept instants. `Second`,
@@ -378,12 +382,13 @@ for ordered payload comparisons. All path predicates retain the original query o
 | scalar extraction | SQL NULL | SQL NULL |
 | `expr.JSONLengthNullable(path.JSON())` | SQL NULL | SQL NULL |
 
-`Length` is also SQL NULL for every non-array kind. `Contains` accepts a typed
-payload fragment and does not match a missing path. Whole-document calculations
+`expr.JSONLengthNullable` is also SQL NULL for every non-array kind.
+`expr.JSONContainsNullable` compares a path with a typed payload fragment and does
+not match a missing path. Whole-document calculations
 use `JSONType`, `JSONLength`, `JSONContains` and `JSONContainedBy`; `Nullable`
 variants propagate SQL NULL and `Value` variants preserve selected phase.
-Use `rows.MapSelected` for their results. Existing columns, queries and tables
-acquire no new methods. JSON calculations do not create implicit public DTO,
+Use `rows.MapSelected` for their results. These functions add no column, query or
+table methods. JSON calculations do not create implicit public DTO,
 manifest, OpenAPI or TypeScript schemas; those remain explicitly declared.
 
 UUID seeks use `UUIDLess`, `UUIDLessOrEqual`, `UUIDGreater` and
@@ -396,7 +401,7 @@ UUID ordering, not a guarantee about UUID generation time.
 ## Projection filter adapters
 
 `ModelPredicate(orm.Eq(Users.State, Active))` retains model declaration ownership in a
-projection's row phase. `Has(UserRelations.Orders, childPredicate)` lifts expression
+projection's row phase. `Has(UserLinks.Orders, childPredicate)` lifts expression
 predicates through the existing scoped relation EXISTS compiler. A child from
 another declaration fails validation even when its Go model type matches. The
 bound relation plan must also match both model types; a promoted target marker
@@ -414,8 +419,10 @@ erases that static capability and cannot be passed to them. Both
 validate the column's own text metadata before granting
 operations. Nested embedding cannot borrow a text marker from another handle:
 an invalid handle retains its error through comparisons, ordering, selection
-and parameters. String-backed enums cannot acquire text or ordered comparisons
-through them. Computed text functions already return text
+and parameters. A model's string-backed enum column cannot acquire text or ordered
+comparisons through them; a `rows.EnumOf` or `rows.NullableEnumOf` field has
+text capability, and each value or pattern compared with it must be one of the
+cases. Computed text functions already return text
 comparison handles. Present values remain the inputs for nullable comparisons.
 The compiler also rejects literal and expression LIKE predicates without a text
 capability, independently of the codec's string representation.
@@ -423,9 +430,9 @@ capability, independently of the codec's string representation.
 `Or` and `Not` accept only row predicates; `HavingOr` and `expr.HavingNot`
 retain the group phase. Report filters must reject mixed WHERE/HAVING OR/NOT.
 SQL NOT alone excludes unknown results: null-inclusive report negation uses
-`expr.Or(expr.Not(expr.Eq(note, "Ada")), expr.IsNull(note))`. Literal `Contains`/`IContains`
+`expr.Or(expr.Not(expr.NullableEq(note, "Ada")), expr.IsNull(note))`. Literal `Contains`/`IContains`
 escape wildcards, while `Like` deliberately accepts patterns. The datatable
-request policy continues to require explicit `AllowLike` and owns mixed-phase
+request policy requires explicit `AllowLike` and owns mixed-phase
 validation and null-inclusive negation.
 
 For joined or aliased report columns, use `TextRowAt(scope, column)` or
@@ -439,7 +446,7 @@ Use `expr.RelationFilter` to adapt a row predicate to an existing relation's
 selected/HAVING predicates and predicates for a different target cannot be passed.
 
 ```go
-orders := UserRelations.Orders
+orders := UserLinks.Orders
 orders = orders.Where(expr.RelationFilter(orders,
     expr.GreaterColumn(Orders.Total, Orders.Paid)))
 users, err := orm.All(ctx, db, Users.Query().Where(orm.Has(orders)).With(orders))

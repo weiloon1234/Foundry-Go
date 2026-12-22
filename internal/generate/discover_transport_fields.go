@@ -12,7 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/httpquery"
 )
 
-// transportField owns a concrete struct field, source and wire name. Query,
+// transportField owns a concrete struct field, source and wire name. Query, form,
 // header and multipart discovery share tag parsing, visibility and collisions.
 type transportField struct {
 	name, parameter string

@@ -131,8 +131,11 @@ if err != nil {
 }
 ```
 
-Invalid keys, cycles and contained callback panics end supervision instead of
-retrying; handler errors are returned (wrapped, preserving `errors.Is`). Capacity
+Invalid keys, key codec errors, cycles and contained panics in the key codec,
+`receive` or `gap` end supervision instead of retrying; a panic in a custom
+payload decoder counts as an undecodable payload and is retried. Handler errors
+are returned (wrapped,
+preserving `errors.Is`). Capacity
 exhaustion and transport failures are retried, including every
 `pubsub.ErrDisconnected` during establishment (a refused dial, a connection that
 closed while subscribing, or a protocol anomaly on the shared connection), so a
@@ -156,7 +159,10 @@ an error with an unknown outcome; Foundry never retries the mutation automatical
 concurrent receive returns `fault.Conflict` rather than accumulating waiters.
 Its context bounds that receive attempt. Canceling a receive leaves a live
 subscription available for a later call; cancellation after dequeue may consume
-the in-flight message. No automatic retry or replay is implied.
+the in-flight message. No automatic retry or replay is implied. A `Receive` that
+is waiting when its subscription or broker is closed returns `context.Canceled` or
+`pubsub.ErrClosed`, even though its own context is live; later calls return
+`pubsub.ErrClosed`.
 Cancellation matching inspects at most 256 error nodes and 64 unwrap levels.
 Unclassifiable cyclic/deep/wide errors terminate the subscription and retain their
 original cause; panic/Goexit from error methods becomes a contained callback failure.

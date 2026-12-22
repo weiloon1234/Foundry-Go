@@ -145,8 +145,8 @@ type MigrationTarget struct {
 }
 
 // Migrations returns known cache migration targets deduplicated by connection
-// and schema. A target is available while any store uses PostgreSQL; other
-// drivers retain disabled definitions at the configured target. A nil plan returns nil.
+// and schema. A target is available while any store sharing it uses PostgreSQL;
+// other drivers retain disabled definitions at the configured target. A nil plan returns nil.
 func (p *Plan) Migrations() []MigrationTarget {
 	if p == nil {
 		return nil

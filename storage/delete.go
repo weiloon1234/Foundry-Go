@@ -10,9 +10,10 @@ import (
 // MaxBatchDelete bounds one DeleteMany operation.
 const MaxBatchDelete = 1000
 
-// BatchDeleter deletes several keys unconditionally in one provider request.
-// Results align with keys; nil means deleted or already absent. A call-level
-// error means the batch outcome is unknown for every key without a result.
+// BatchDeleter deletes several keys unconditionally in one adapter call, which
+// need not be one provider request. Results align with keys; nil means deleted
+// or already absent. Disk applies a call-level error to every key and ignores
+// any per-key results returned with it.
 type BatchDeleter interface {
 	// DeleteBatch unconditionally deletes keys and returns aligned per-key results or a
 	// call-level failure.
@@ -35,7 +36,11 @@ type DeleteManyResult struct {
 // DeleteMany unconditionally deletes up to MaxBatchDelete distinct keys under
 // one operation slot, using BatchDeleter when the adapter provides it. It is
 // idempotent for absent keys and never implies a transaction: inspect Failed.
-// A call-level error reports keys whose outcome is unknown as Failed.
+// When any key fails, it returns the result with an Unavailable error; each
+// DeleteFailure.Err carries that key's outcome, and a call-level error reports
+// keys whose outcome is unknown as Failed. The returned error's Outcome covers
+// the whole batch: Unchanged when it is certain that no key was deleted, Applied
+// when it is certain that every key was, and Unknown otherwise.
 func (d *Disk) DeleteMany(ctx context.Context, keys []ObjectKey) (DeleteManyResult, error) {
 	if err := d.Validate(); err != nil {
 		return DeleteManyResult{}, err
@@ -98,7 +103,22 @@ func (d *Disk) DeleteMany(ctx context.Context, keys []ObjectKey) (DeleteManyResu
 		failures = safeerror.Join("operation failed", failures, failed)
 	}
 	if failures != nil {
-		return result, newFailure(Unavailable, DeleteOperation, mutationOutcome(result.Failed[0].Err), failures)
+		return result, newFailure(Unavailable, DeleteOperation, batchOutcome(result), failures)
 	}
 	return result, nil
+}
+
+// batchOutcome describes a batch with at least one failed key. A deleted key
+// counts as Applied, and keys that disagree make the batch Unknown.
+func batchOutcome(result DeleteManyResult) Outcome {
+	outcome := mutationOutcome(result.Failed[0].Err)
+	if len(result.Deleted) > 0 && outcome != Applied {
+		return Unknown
+	}
+	for _, failed := range result.Failed[1:] {
+		if mutationOutcome(failed.Err) != outcome {
+			return Unknown
+		}
+	}
+	return outcome
 }

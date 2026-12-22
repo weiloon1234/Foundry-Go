@@ -12,9 +12,18 @@ import (
 )
 
 const (
-	JSONMaxBytes        = jsonwire.MaxBytes
-	JSONMaxDepth        = jsonwire.MaxDepth
-	JSONMaxNodes        = jsonwire.MaxNodes
+	// JSONMaxBytes is the size limit, 1 MiB, of a typed JSON document, both as input text and as canonical text.
+	// A larger document fails with fault.Invalid.
+	JSONMaxBytes = jsonwire.MaxBytes
+	// JSONMaxDepth is the deepest level a value in a typed JSON document may sit, with the root at level 0.
+	// Pointers and wrappers such as Nullable add no level. It is the largest JSONEncodingLimits.Depth too.
+	JSONMaxDepth = jsonwire.MaxDepth
+	// JSONMaxNodes is the most values and object names, counted together, in a typed JSON document. NewJSON also
+	// limits its walk of the Go input to four times as many steps. Pointers, interface values and wrappers such
+	// as Nullable take steps but add no node, so it can refuse input whose JSON text ParseJSON accepts.
+	JSONMaxNodes = jsonwire.MaxNodes
+	// JSONMaxNumberDigits is the most digits one number in a typed JSON document may take when written without an
+	// exponent. An exponent above this figure, or below its negative, is refused too.
 	JSONMaxNumberDigits = decimal.MaxDigits
 )
 
@@ -42,9 +51,10 @@ func NewJSON[T any](input T) (JSON[T], error) {
 }
 
 // ParseJSON validates JSON syntax, resource bounds and its concrete Go shape.
-// Unknown/duplicate keys, missing required struct fields, invalid Unicode and
-// nulls in non-nullable fields fail. Optional, omitempty and omitzero fields may
-// be absent. Custom unmarshalers own the schema inside their representation.
+// Unknown/duplicate keys, missing required struct fields, invalid Unicode, the
+// character U+0000 and nulls in non-nullable fields fail. Optional, omitempty and
+// omitzero fields may be absent. Custom unmarshalers own the schema inside their
+// representation.
 func ParseJSON[T any](text string) (JSON[T], error) {
 	if len(text) == 0 || len(text) > JSONMaxBytes {
 		return JSON[T]{}, invalidJSON()

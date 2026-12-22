@@ -81,18 +81,35 @@ type DeliveryID = model.ID[Delivery]
 // which the previous secret still signs. Operations queue for capacity for at
 // most min(Timeout, 5s) and then fail as retryable overload.
 type Config struct {
-	Schema          string
-	MaxEndpoints    int
+	// Schema is the PostgreSQL schema of the webhook tables, the same one as the job
+	// outbox; it is required and must be a valid identifier.
+	Schema string
+	// MaxEndpoints accepts 1 to 100000 and counts inactive endpoints too;
+	// CreateEndpoint on a full registry returns fault.Conflict.
+	MaxEndpoints int
+	// MaxPayloadBytes accepts 1 KiB to the MaxPayloadBytes constant; Send and
+	// Publish fail for a larger envelope.
 	MaxPayloadBytes int64
-	MaxActive       int
-	Timeout         time.Duration
-	SecretGrace     time.Duration
+	// MaxActive accepts 1 to 1024 and counts every service operation running at
+	// once, including sends, deliveries, registry changes and inspection.
+	MaxActive int
+	// Timeout is the deadline of each service operation, including a delivery's
+	// HTTP attempt: more than zero and at most 10 minutes.
+	Timeout time.Duration
+	// SecretGrace accepts zero to MaxSecretGrace; with zero, RotateSecret revokes
+	// the previous secrets at once.
+	SecretGrace time.Duration
 }
 
 const (
-	MaxPayloadBytes      = 1 << 20
-	MaxEndpointEvents    = 64
-	MaxSigningSecrets    = 4
+	// MaxPayloadBytes is the highest Config.MaxPayloadBytes accepted, 1 MiB.
+	MaxPayloadBytes = 1 << 20
+	// MaxEndpointEvents is the most event types one endpoint can subscribe to.
+	MaxEndpointEvents = 64
+	// MaxSigningSecrets is the most unexpired secrets one endpoint signs with; a
+	// rotation with a nonzero grace beyond it returns fault.Conflict.
+	MaxSigningSecrets = 4
+	// MaxSecretGrace is the longest overlap in which a replaced secret keeps signing.
 	MaxSecretGrace       = 7 * 24 * time.Hour
 	maxEndpointURLBytes  = 2048
 	defaultMaxEndpoints  = 1000
@@ -120,10 +137,18 @@ func (c Config) Validate() error {
 // endpoint signing secrets at rest. Client must enforce a restricted
 // destination policy, because endpoint URLs are usually customer input.
 type Dependencies struct {
-	DB     *database.DB
-	Keys   *encryption.Keyring
+	// DB stores endpoints, secrets and the delivery log; the transactions passed to
+	// Send and Publish must belong to it.
+	DB *database.DB
+	// Keys seals the signing secrets and is required. A delivery whose secrets it
+	// cannot open fails as signing_unavailable and is retried.
+	Keys *encryption.Keyring
+	// Client makes each delivery attempt without its own retries. New refuses a
+	// client that does not restrict destinations.
 	Client *httpclient.Client
-	Clock  clock.Clock
+	// Clock supplies record times, secret expiry and the webhook-timestamp header;
+	// it is required.
+	Clock clock.Clock
 }
 
 // Service owns bounded registry and delivery operations. Construction performs

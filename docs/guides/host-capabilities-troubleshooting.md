@@ -34,22 +34,47 @@ An unavailable observation or a replay returns the original success receipt.
 
 ## Recover a closed health failure
 
-An activation failure during `health` can leave every role stopped and the
-operation's cleanup record `closed`. The admission owner blocks that record, so
+An activation failure during `health` can leave the services of the operation
+stopped and its cleanup record `closed`, or `pending` when cleanup could not prove
+closure. The admission owner blocks that record, so
 same-host deploy, rollback, and restart refuse until cleanup is reconciled.
 `ACTION=reconcile` handles this specific state. The last attempt
 must have `outcome: needs_reconciliation`, `error: operation_cleanup_pending`,
-and `phase: health`. The deploy, rollback, or restart must cover the whole instance.
+and `phase: health`.
 The selected release, runtime resolution, transition, and `cleanup-closure.json`
 must agree. The closure receipt must prove backend exit and old-reference
 isolation. Reconciliation checks every affected unit and the operation unit for
 main processes, control processes, queued jobs, and cgroup members. It then
-rechecks network closure through the network owner.
+rechecks network closure through the network owner. A `pending` record can lack the
+receipt; these checks then prove closure for the first time. When they fail, the
+refusal names the cause: `network_old_workers` means that open sessions, also of
+other instances, still hold an old nginx worker. Run `ACTION=reconcile` again when
+the cause is gone.
 
-Other unresolved cleanup owners, incomplete or mismatched evidence, partial
-transitions, and uncertain DNS writes or public admission refuse reconciliation.
-Migration, seed, configuration, and replacement-host recovery interruptions are
-outside this path. A refusal reports its specific code and retains the blocker.
+Other unresolved cleanup owners, incomplete or mismatched evidence, and
+uncertain DNS writes refuse reconciliation. Reconciliation reads
+back managed DNS writes recorded as `pending`; a write that stays `pending` or
+`conflict` keeps the refusal. An unfinished
+[DNS public admission](host-capabilities-public-listeners.md#managed-cloudflare-dns)
+whose writes are resolved is closed as `failed`, so `restart`, `down`, `up` and
+configuration changes refuse with `dns_review_required` until a reviewed release or
+rollback succeeds.
+A failure after the services stopped and before `health` (for example in `backup`,
+`migration`, `seed` or `switch`), an operation that a host crash interrupted, and an
+interrupted replacement-host recovery are outside this path: `ACTION=reconcile` refuses with
+`operation_reconcile_unavailable` and retains the blocker. No other action
+releases such an instance. Recover it on a
+[replacement host](host-capabilities-recovery.md) from its last complete backup.
+Test the migrations of a release against a copy of the production data before you
+deploy it to a feature instance.
+
+A named restart, or a release that only changes copies, affects some of the
+units. When one does not become ready, cleanup stops the affected units and leaves
+the others alone, so reconciliation returns `degraded` instead of `stopped`. A kept
+unit that restarts or stops meanwhile does not block it.
+Then run a plain `ACTION=restart`, a deploy or a rollback soon. Until one
+succeeds, named restarts, `down` and `up` refuse, and a kept unit that stops or a
+reboot is not followed by a start.
 
 To recover an affected production instance, use the application's deploy
 configuration:
@@ -81,7 +106,8 @@ configuration:
    ENVIRONMENT=production ACTION=reconcile CONFIRM=yes make deploy
    ```
 
-   The response reports `cleanup_reconciled: true` and `status: stopped`. The
+   The response reports `cleanup_reconciled: true` and `status: stopped`, or
+   `degraded` when the operation covered only some units. The
    cleanup owner becomes `complete`, and the attempt becomes `failed` with
    `error: operation_cleanup_reconciled`. Admission remains pending. Reconciliation
    starts no roles and does not claim that the failed release passed health.
@@ -150,9 +176,10 @@ the relevant identifiers and comparisons without collecting secret environments.
 | Permit claim | `admission_allowance_used`; the unit's claim invocation versus the current systemd invocation. A retry deliberately cannot reuse an earlier invocation's allowance |
 | Receipt handoff | `admission_invocation`; the pinned helper identity versus the admitted receipt and observed MainPID identity |
 
-An executable mismatch normally polls for up to ten seconds. An executor identity
-failure after a match, a confinement refusal, or an authorization refusal can exit
-immediately.
+The `running` hook polls for up to ten seconds for the workload's executable and
+its systemd invocation identity to match, and refuses with
+`feature_runtime_identity` if they never do. A confinement refusal or an
+authorization refusal exits at once.
 
 ## Start receipts and their cleanup
 

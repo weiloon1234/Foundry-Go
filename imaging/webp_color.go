@@ -5,7 +5,7 @@ import (
 	"image"
 )
 
-// VP8 stores BT.601 video-range YCbCr. Go's image.YCbCr.RGBA uses full-range
+// VP8 stores BT.601 video-range YCbCr. Go's color.YCbCr.RGBA uses full-range
 // JPEG conversion, which would turn Y=235 white into gray. Convert explicitly,
 // with centered bilinear 4:2:0 chroma interpolation and unassociated alpha.
 // This is matrix/range conversion, not ICC profile color management.

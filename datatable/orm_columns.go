@@ -13,7 +13,7 @@ const (
 	NoSort ColumnFeature = iota + 1
 	// NoFilter disables filtering (and search) on a direct column constructor.
 	NoFilter
-	// NoSearch disables text search while keeping the pattern filter on Text and NullableText; passing NoSearch to any other constructor fails declaration validation.
+	// NoSearch disables text search while keeping the filter of Text and NullableText; passing NoSearch to any other constructor fails declaration validation.
 	NoSearch
 	// NoExport excludes a direct column constructor from CSV/XLSX export.
 	NoExport

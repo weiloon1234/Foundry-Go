@@ -15,9 +15,9 @@ import (
 var anchorLine = regexp.MustCompile(`^<a id="([^"]*)"></a>$`)
 var anchorStart = regexp.MustCompile(`^<a\s+[^>]*\bid\b`)
 
-// Anchors indexes literal explicit IDs for reference checks, never generated heading
-// slugs. It also records the slugs of the document's headings, which only CheckLink
-// accepts, because a Markdown viewer resolves them.
+// Anchors indexes a document's literal explicit IDs, which are all that
+// CheckFragment accepts. It also records the slugs of the document's headings,
+// which only CheckLink accepts, because a Markdown viewer resolves them.
 type Anchors struct {
 	lines map[string]int
 	slugs map[string]bool

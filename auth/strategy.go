@@ -18,6 +18,8 @@ import (
 type Assurance uint8
 
 const (
+	// PendingMFA marks a credential that still owes its second factor, such as the result of a password
+	// login by an MFA-enrolled subject. A guard answers it with MFARequired.
 	PendingMFA Assurance = iota + 1
 	// Authenticated is the assurance of a fully verified credential, the only one an ordinary authenticated handler or policy accepts; a password login yields it unless MFA is still required.
 	Authenticated

@@ -12,6 +12,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/storage"
 )
 
+// RehearsalRunEnvironment names the process variable with the identity of a disposable-host rehearsal run. The deploy
+// tool sets it. A storage grant applies only when the runtime descriptor names the same run; the variable alone grants
+// nothing.
 const RehearsalRunEnvironment = "FOUNDRY_REHEARSAL_RUN_ID"
 
 var rehearsalRunID = regexp.MustCompile(`^[a-f0-9]{32}$`)

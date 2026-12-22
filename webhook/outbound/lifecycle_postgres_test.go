@@ -178,6 +178,45 @@ func TestPostgresOutboundPreSendFailureIsLoggedThenFinalized(t *testing.T) {
 	}
 }
 
+// The record of a failure before sending has its own deadline: a delivery log
+// that stays locked must not hold the delivery, its slot and shutdown.
+func TestPostgresOutboundPreSendFailureRecordIsBounded(t *testing.T) {
+	var schema string
+	h := openConfigured(t, 3, newRestrictedClient, 4, func(c *outbound.Config) { schema = c.Schema })
+	endpoint, _, err := h.service.CreateEndpoint(t.Context(), outbound.EndpointOptions{URL: h.receiver.server.URL + "/hooks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := h.send(t, endpoint, "inv_locked")
+	var wg sync.WaitGroup
+	// Runs after the lock is released, so an unbounded record cannot leak.
+	defer wg.Wait()
+	err = h.write(t, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Exec(ctx, `LOCK TABLE "`+schema+`"."foundry_webhook_deliveries" IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		returned := make(chan error, 1)
+		wg.Go(func() {
+			// The first read waits on the lock until this deadline fails it.
+			bounded, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			defer cancel()
+			returned <- h.service.Deliver(bounded, id)
+		})
+		select {
+		case err := <-returned:
+			if err == nil {
+				t.Error("delivery succeeded while its log was locked")
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("recording a pre-send failure had no deadline")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPostgresOutboundLargeSuccessfulResponseIsDelivered(t *testing.T) {
 	h := open(t, 3)
 	endpoint, signing, err := h.service.CreateEndpoint(t.Context(), outbound.EndpointOptions{URL: h.receiver.server.URL + "/hooks"})
@@ -240,8 +279,9 @@ func TestPostgresOutboundPruneRemovesOnlyOldFinishedDeliveries(t *testing.T) {
 	}
 }
 
-// docs/guides/webhooks.md:439: the receiver's response body is "never stored". A delivery
-// through a capture-enabled client must leave no response body in the capture record.
+// docs/guides/webhooks.md "Delivery and retries": receiver response bodies are
+// never stored. A delivery through a capture-enabled client must leave no
+// response body in the capture record.
 func TestPostgresOutboundCapturedClientNeverRecordsReceiverResponseBody(t *testing.T) {
 	recorder, err := httpcapturemodule.NewRecorder(httpcapturemodule.DefaultConfig(), nil)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/internal/extensiontest"
@@ -41,6 +42,68 @@ func TestPostgresOnlyOneDefaultCountry(t *testing.T) {
 		return err
 	}); err == nil {
 		t.Fatal("a second default country was stored")
+	}
+}
+
+func TestPostgresConcurrentSetDefaultCallsRunInTurn(t *testing.T) {
+	fixture := extensiontest.Open(t, Migrations())
+	if _, err := Seed(t.Context(), fixture.Store); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetDefault(t.Context(), fixture.Store, "MY"); err != nil {
+		t.Fatal(err)
+	}
+	bounded, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	results := make(chan error, 2)
+	// A held lock on the current default stops the first call in progress, so
+	// the second call starts before the first one commits.
+	if err := fixture.Store.Write(bounded, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT iso2 FROM foundry_countries WHERE iso2 = 'MY' FOR UPDATE`); err != nil {
+			return err
+		}
+		waitUntil := func(condition string) error {
+			poll := time.NewTicker(5 * time.Millisecond)
+			defer poll.Stop()
+			for {
+				var met bool
+				if err := database.ScanOne(ctx, tx, condition, nil, &met); err != nil {
+					return err
+				}
+				if met {
+					return nil
+				}
+				select {
+				case <-poll.C:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		}
+		go func() { results <- SetDefault(bounded, fixture.Store, "SG") }()
+		// The first call waits for this transaction.
+		if err := waitUntil(`SELECT EXISTS (
+SELECT FROM pg_catalog.pg_locks AS first WHERE NOT first.granted
+AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(first.pid)))`); err != nil {
+			return err
+		}
+		go func() { results <- SetDefault(bounded, fixture.Store, "TH") }()
+		// The second call waits for the first one.
+		return waitUntil(`SELECT EXISTS (
+SELECT FROM pg_catalog.pg_locks AS first, pg_catalog.pg_locks AS second
+WHERE NOT first.granted AND NOT second.granted
+AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(first.pid))
+AND first.pid = ANY(pg_catalog.pg_blocking_pids(second.pid)))`)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal("concurrent SetDefault", err)
+		}
+	}
+	if found, err := Default(t.Context(), fixture.Store); err != nil || defaultCode(found) != "TH" {
+		t.Fatal("the later call did not move the default", defaultCode(found), err)
 	}
 }
 

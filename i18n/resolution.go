@@ -64,7 +64,11 @@ func (s LocaleSet) MatchTag(text string) (LocaleID, bool) {
 
 // MaxAcceptLanguageBytes and MaxAcceptLanguageCandidates bound header parsing.
 const (
-	MaxAcceptLanguageBytes      = 8192
+	// MaxAcceptLanguageBytes is the longest Accept-Language header that
+	// MatchAcceptLanguage reads; a longer one matches nothing.
+	MaxAcceptLanguageBytes = 8192
+	// MaxAcceptLanguageCandidates is the most comma-separated entries of one
+	// header that are considered; later entries are ignored.
 	MaxAcceptLanguageCandidates = 64
 )
 

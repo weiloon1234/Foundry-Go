@@ -2,6 +2,7 @@ package modelcheck
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -9,8 +10,8 @@ import (
 // sqlSource is one migration SQL string with where it is written.
 type sqlSource struct {
 	text string
-	// display is the module-relative file used in messages; path is the file
-	// a finding is anchored to.
+	// display is the file used in messages, relative to the checked directory when
+	// it is inside it; path is the file a finding is anchored to.
 	display, path string
 	line          int
 	// raw marks a backquoted literal, whose lines are the lines of the text.
@@ -44,14 +45,18 @@ func declaredKey(table string) tableKey {
 	return tableKey{defaultSchema, table}
 }
 
-// tableState is what the migrations so far say about one table.
+// tableState is what the replayed migrations say about one table.
 type tableState struct {
 	checks  []*checkConstraint
 	columns map[string]bool
 	// dynamic maps a column to where a statement the rule cannot read may have
-	// written its constraints. A later constraint that compares the column with
-	// literals clears it.
+	// written its constraints. A later enforced constraint that compares the column
+	// with literals, and holds no unreadable test of it, clears it.
 	dynamic map[string]string
+	// valueTypes maps a column to why its permitted values live in its type, a
+	// domain or a database enum type. The constraint that clears dynamic clears it,
+	// and so does a change to another type.
+	valueTypes map[string]string
 	// typed maps a column to why its type is one whose comparisons the rule does
 	// not read exactly. A literal CHECK does not clear it.
 	typed map[string]string
@@ -93,6 +98,29 @@ func (s *tableState) addColumn(name string) {
 		s.columns = make(map[string]bool)
 	}
 	s.columns[name] = true
+}
+
+// forgetType removes what the column's type says about it.
+func (s *tableState) forgetType(column string) {
+	delete(s.valueTypes, column)
+	delete(s.typed, column)
+	delete(s.padded, column)
+}
+
+// renameColumn moves what is recorded about a column to its new name.
+func (s *tableState) renameColumn(from, to string) {
+	moveColumn(s.columns, from, to)
+	moveColumn(s.dynamic, from, to)
+	moveColumn(s.valueTypes, from, to)
+	moveColumn(s.typed, from, to)
+	moveColumn(s.padded, from, to)
+}
+
+func moveColumn[V any](values map[string]V, from, to string) {
+	if value, ok := values[from]; ok {
+		delete(values, from)
+		values[to] = value
+	}
 }
 
 // begin starts one migration: it looks for a search_path change anywhere in its
@@ -239,7 +267,7 @@ func (h *history) create(src *sqlSource, tokens []sqlToken) {
 			h.opaqueTable(key, "a CREATE TABLE at "+where+" that copies columns and constraints with LIKE")
 		case first.name() && !(first.kind == sqlWord && elementKeywords[first.text]):
 			state.addColumn(first.text)
-			h.noteColumnType(src, key, first.text, element[1:])
+			h.noteColumnType(key, first.text, element[1:])
 		}
 	}
 	for _, element := range elements {
@@ -275,11 +303,12 @@ func (h *history) createType(src *sqlSource, tokens []sqlToken, i int) {
 	h.types[tableKey{schema, name}] = kind + " created at " + src.where(tokens[0].start)
 }
 
-// noteColumnType marks a watched column whose type is a domain or a database
-// enum type (its permitted values are not in a CHECK list the rule reads), or a
-// type the rule does not compare exactly.
-func (h *history) noteColumnType(src *sqlSource, key tableKey, column string, typed []sqlToken) {
-	if !h.watch[key][column] || len(typed) == 0 {
+// noteColumnType records a column whose type is a domain or a database enum type
+// (its permitted values are not in a CHECK list the rule reads), or a type the
+// rule does not compare exactly. Every column is recorded, watched or not, so a
+// rename to a watched table or column name keeps what its type says.
+func (h *history) noteColumnType(key tableKey, column string, typed []sqlToken) {
+	if len(typed) == 0 {
 		return
 	}
 	schema, name, next, ok := qualifiedName(typed, 0)
@@ -299,17 +328,19 @@ func (h *history) noteColumnType(src *sqlSource, key tableKey, column string, ty
 		found = h.types[tableKey{defaultSchema, name}]
 	}
 	state := h.table(key)
+	state.forgetType(column)
 	if found != "" {
-		state.markDynamic(column, "the column's type "+name+" is "+found+", whose values the rule does not read")
+		if state.valueTypes == nil {
+			state.valueTypes = make(map[string]string)
+		}
+		state.valueTypes[column] = "the column's type " + name + " is " + found + ", whose values the rule does not read"
 		return
 	}
-	delete(state.padded, column)
 	if n, ok := paddedLength(typed, name, next); ok {
 		if state.padded == nil {
 			state.padded = make(map[string]int)
 		}
 		state.padded[column] = n
-		delete(state.typed, column)
 		return
 	}
 	if reason := inexactType(typed, name, next); reason != "" {
@@ -317,13 +348,11 @@ func (h *history) noteColumnType(src *sqlSource, key tableKey, column string, ty
 			state.typed = make(map[string]string)
 		}
 		state.typed[column] = reason
-		return
 	}
-	delete(state.typed, column)
 }
 
 // exactTypes are the column types whose values the rule compares exactly: text
-// and integers by value, and jsonb for a collection.
+// and integers by value, and JSON (jsonb, json) for a collection.
 var exactTypes = map[string]bool{"text": true, "varchar": true, "smallint": true, "integer": true, "bigint": true, "int": true,
 	"int2": true, "int4": true, "int8": true, "serial": true, "bigserial": true, "smallserial": true, "jsonb": true, "json": true}
 
@@ -407,9 +436,11 @@ func (h *history) element(src *sqlSource, key tableKey, element []sqlToken) {
 		}
 		c.notEnforced = notEnforced(element[closeAt+1:])
 		state.checks = append(state.checks, c)
-		for column := range state.dynamic {
-			if !c.notEnforced && c.decides(column) {
-				delete(state.dynamic, column)
+		for _, unread := range []map[string]string{state.dynamic, state.valueTypes} {
+			for column := range unread {
+				if !c.notEnforced && c.decides(column) {
+					delete(unread, column)
+				}
 			}
 		}
 		k = closeAt
@@ -449,11 +480,19 @@ func (s *tableState) freeName(base string) string {
 	}
 }
 
-// notEnforced reports whether the words after a CHECK (...) say NOT ENFORCED.
+// notEnforced reports whether the attributes directly after a CHECK (...) say
+// NOT ENFORCED. The first other word starts the next constraint of the column,
+// and what follows it belongs to that one.
 func notEnforced(rest []sqlToken) bool {
-	for k := 0; k+1 < len(rest); k++ {
-		if rest[k].word("not") && rest[k+1].word("enforced") {
+	for k := 0; k < len(rest); k++ {
+		switch {
+		case skipWords(rest, k, "not", "enforced") != k:
 			return true
+		case skipWords(rest, k, "no", "inherit") != k, skipWords(rest, k, "not", "valid") != k,
+			skipWords(rest, k, "not", "deferrable") != k, rest[k].word("initially"):
+			k++
+		case !rest[k].word("enforced") && !rest[k].word("deferrable"):
+			return false
 		}
 	}
 	return false
@@ -552,12 +591,12 @@ func (h *history) add(src *sqlSource, key tableKey, action []sqlToken) {
 			return
 		}
 		state.addColumn(first.text)
-		h.noteColumnType(src, key, first.text, element[1:])
+		h.noteColumnType(key, first.text, element[1:])
 	}
 	h.element(src, key, element)
 }
 
-// alterColumn notices a column whose type becomes a domain or database enum type.
+// alterColumn follows ALTER CONSTRAINT and notes the type a column changes to.
 func (h *history) alterColumn(src *sqlSource, key tableKey, action []sqlToken) {
 	j := 1
 	if j < len(action) && action[j].word("constraint") && j+1 < len(action) && action[j+1].name() {
@@ -572,7 +611,7 @@ func (h *history) alterColumn(src *sqlSource, key tableKey, action []sqlToken) {
 	}
 	for k := j + 1; k < len(action); k++ {
 		if action[k].word("type") {
-			h.noteColumnType(src, key, action[j].text, action[k+1:])
+			h.noteColumnType(key, action[j].text, action[k+1:])
 			return
 		}
 	}
@@ -625,6 +664,8 @@ func (h *history) dropAction(key tableKey, action []sqlToken) {
 	}
 	column := action[j].text
 	delete(state.columns, column)
+	delete(state.dynamic, column)
+	state.forgetType(column)
 	kept := state.checks[:0]
 	for _, c := range state.checks {
 		if !c.idents[column] {
@@ -634,8 +675,10 @@ func (h *history) dropAction(key tableKey, action []sqlToken) {
 	state.checks = kept
 }
 
-// rename follows a renamed table and treats a renamed column or constraint as a
-// statement the rule cannot follow. A renamed table keeps its constraint names.
+// rename follows a renamed table or column. Renaming a column or constraint that a
+// tracked CHECK concerns, or a column no statement the rule reads declares, is a
+// statement the rule cannot follow; any other such rename changes no constraint.
+// A renamed table keeps its constraint names.
 func (h *history) rename(src *sqlSource, key tableKey, rest []sqlToken) {
 	if len(rest) >= 3 && rest[1].word("to") && rest[2].name() {
 		renamed := tableKey{key.schema, rest[2].text}
@@ -648,10 +691,20 @@ func (h *history) rename(src *sqlSource, key tableKey, rest []sqlToken) {
 		}
 		return
 	}
-	if i := skipWords(rest, 1, "column"); i+2 < len(rest) && rest[i].name() && rest[i+1].word("to") && rest[i+2].name() && !rest[1].word("constraint") {
-		if state := h.tables[key]; state != nil && state.columns[rest[i].text] {
-			delete(state.columns, rest[i].text)
-			state.columns[rest[i+2].text] = true
+	state := h.table(key)
+	if i := skipWords(rest, 1, "column"); len(rest) > 4 && rest[1].word("constraint") && rest[2].name() && rest[3].word("to") {
+		name := rest[2].text
+		if !slices.ContainsFunc(state.checks, func(c *checkConstraint) bool { return c.matches(name) }) {
+			return
+		}
+	} else if i+2 < len(rest) && rest[i].name() && rest[i+1].word("to") && rest[i+2].name() {
+		from, to := rest[i].text, rest[i+2].text
+		// An undeclared column, such as one a DO block added, may carry constraints
+		// the rule never saw.
+		declared := state.columns[from]
+		state.renameColumn(from, to)
+		if declared && !slices.ContainsFunc(state.checks, func(c *checkConstraint) bool { return c.appliesTo(from) || c.appliesTo(to) }) {
+			return
 		}
 	}
 	h.touch(key, "a RENAME at "+src.where(rest[0].start))
@@ -760,6 +813,13 @@ func (h *history) do(src *sqlSource, tokens []sqlToken) {
 				state.markDynamic(column, where)
 			}
 		}
+		// A named column no model watches is marked too: a rename can give it a
+		// watched name.
+		for column := range state.columns {
+			if words[column] {
+				state.markDynamic(column, where)
+			}
+		}
 	}
 }
 
@@ -811,10 +871,14 @@ func (c *checkConstraint) containsAll(needles []string) bool {
 }
 
 // touch marks every constraint of the table, and every enum column it has, as
-// changed by a statement the rule cannot follow.
+// changed by a statement the rule cannot follow. A declared column no model
+// watches is marked too: a rename can give it a watched name.
 func (h *history) touch(key tableKey, where string) {
 	state := h.table(key)
 	for column := range h.watch[key] {
+		state.markDynamic(column, where)
+	}
+	for column := range state.columns {
 		state.markDynamic(column, where)
 	}
 	for _, c := range state.checks {

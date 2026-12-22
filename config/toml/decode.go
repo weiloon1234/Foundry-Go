@@ -26,7 +26,10 @@ const maxDepth = 64
 // positive or zero for DefaultMaxBytes; the decoder reads at most one extra
 // byte to detect an oversized document. Reader deadlines belong to the caller.
 type Options struct {
-	Name     string
+	// Name is the Source that Report entries show for this document. Decode refuses a blank one; LoadFile uses
+	// "configuration" when it is empty.
+	Name string
+	// MaxBytes is the largest document accepted, in bytes. Zero means DefaultMaxBytes; a negative limit is refused.
 	MaxBytes int64
 }
 

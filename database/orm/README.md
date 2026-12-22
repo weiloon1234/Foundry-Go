@@ -122,11 +122,11 @@ yields one model at a time. Callback errors and cancellation stop traversal.
 Generate slots from the annotated model, then declare relationships after both tables exist:
 
 ```go
-var OrderRelations = struct { Buyer orm.BelongsTo[Order, User] }{
+var OrderLinks = struct { Buyer orm.BelongsTo[Order, User] }{
     Buyer: orm.BelongsToOf(Orders.Buyer, Orders.BuyerID, Users.ID),
 }
-orders, err := orm.All(ctx, db, Orders.Query().With(OrderRelations.Buyer))
-loaded, err := orm.LoadFrom(ctx, db, Orders.Query().With(OrderRelations.Buyer), orders)
+orders, err := orm.All(ctx, db, Orders.Query().With(OrderLinks.Buyer))
+loaded, err := orm.LoadFrom(ctx, db, Orders.Query().With(OrderLinks.Buyer), orders)
 ```
 
 The generator binds `relation.One` and `relation.Many` fields to typed slots. Nullable
@@ -135,7 +135,7 @@ foreign IDs retain their non-null key type. The loader uses the shared engine's
 errors publish no partial result. Target soft deletes and context scopes remain
 active. `orm.Each` closes each parent batch before loading relations.
 
-For joins, `rows.As[Tag]` creates a distinct scope, `expr.At` binds an explicitly adapted model column
+For joins, `rows.As[Tag]` creates a distinct scope, `expr.At` binds a model column
 to that scope, and `rows.LeftScope`/`RightScope` move fields into the joined scope.
 `rows.Define` returns a schema embedding `rows.Row[R]` from `b.Row()`;
 `rows.IDOf`, `TextOf`, `NumberOf`, `EnumOf`, `TimeOf`, `BytesOf` and their
@@ -201,15 +201,15 @@ patterns. The password codec retains its sensitivity and redaction.
 not support ordering, value comparisons or row projections. Single-model writes
 seal after UUID generation, inside the transaction using its keyring. Every
 set-based encrypted assignment is rejected, even with a primary-key equality.
-Hydration opens using each row's table, column and key through the same shared
-owner as the generated API. Failures publish no partial model. Table/column/key
+Hydration opens each value with the same table, column and row key that sealed
+it. Failures publish no partial model. Table/column/key
 renames require re-encryption; see [encryption](../../docs/guides/encryption.md).
 Unknown or committed callback failures retain reconciliation candidates through
 `WriteError`; a candidate never proves successful commit.
 
 Encrypted Go values, including nullable wrappers, infer their required envelope
 bindings. They reject the `codec` tag; a plain column cannot open an envelope. Row
-projections reject encrypted values because they cannot open them yet.
+projections reject encrypted values because they cannot open them.
 
 Hydration publishes only complete, successfully opened models. Buffered reads,
 page reads, eager loads, and each chunk discard the failing batch. Streaming
@@ -229,8 +229,8 @@ err = orm.EachByKey(ctx, db, models.Orders.Query(), models.Orders.ID, 500, proce
 ```
 
 Cursor requests/results reuse the existing HTTP pagination adapters and
-`data`/`meta`/`links` JSON shape. Tokens retain the old unsigned v1 format and
-concrete model, filter and ordering scope. They are positions, not credentials: a
+`data`/`meta`/`links` JSON shape. Tokens use the unsigned v1 format and retain
+the concrete model, filter and ordering scope. They are positions, not credentials: a
 client may move its own position, but query predicates (tenant, soft-delete and
 scopes) always still apply. Nullable
 and mixed orders use the same keyset predicate, with the primary key appended as
@@ -274,14 +274,14 @@ constraints and finite trees:
 
 ```go
 orders, err := orm.All(ctx, db, Orders.Query().With(
-    OrderRelations.Buyer.Where(orm.Gt(Users.Age, 18)).With(UserRelations.Orders),
+    OrderLinks.Buyer.Where(orm.Gt(Users.Age, 18)).With(UserLinks.Orders),
 ))
 
-q := Users.Query().Where(orm.Has(UserRelations.Orders, orm.Gt(Orders.TotalCents, 100)))
+q := Users.Query().Where(orm.Has(UserLinks.Orders, orm.Gt(Orders.TotalCents, 100)))
 q = orm.WithRelationLimits(q, orm.RelationLimits{
     BatchSize: 100, MaxRows: 5000, MaxDepth: 4,
 })
-missing, err := orm.LoadMissingFrom(ctx, db, q.With(UserRelations.Orders), users)
+missing, err := orm.LoadMissingFrom(ctx, db, q.With(UserLinks.Orders), users)
 ```
 
 Each query load executes one parent statement plus, for each tree branch,
@@ -313,7 +313,7 @@ detector, err := database.NewStatementDetector(database.StatementDetectorConfig{
 })
 // Handle err; supply database.WithStatementDetector(detector) when opening db.
 ctx, scope := detector.Begin(t.Context())
-_, err = orm.All(ctx, db, Users.Query().With(UserRelations.Orders))
+_, err = orm.All(ctx, db, Users.Query().With(UserLinks.Orders))
 // Handle err, then check both the operation's exact statement count and shapes.
 dbassert.AssertStatementShapes(t, scope)
 ```
@@ -332,7 +332,7 @@ public generic queries in the descriptor:
 links := orm.ManyToManyOf(Users.Groups, orm.JoinKeys(Users.ID, Memberships.UserID), orm.JoinKeys(Memberships.GroupID, Groups.ID))
 users, err := orm.All(ctx, db, Users.Query().With(
     links.Where(orm.Eq(Groups.Active, true)).WherePivot(orm.Eq(Memberships.Role, "admin")).
-        With(GroupRelations.Owner).WithPivot(MembershipRelations.Inviter),
+        With(GroupLinks.Owner).WithPivot(MembershipLinks.Inviter),
 ))
 for _, user := range users {
     for _, link := range user.Groups.All() {
@@ -349,11 +349,11 @@ no link. Target and pivot soft-delete scopes apply independently. Use
 `OrderBy` and `OrderByPivot` retain their combined call order, with target and pivot
 primary keys appended as tie-breakers.
 
-`HasManyThroughOf` and `HasOneThroughOf` accept a slot followed by four columns:
-source local key, intermediate first key, intermediate second key, target foreign
-key. Both key pairs and the intermediate owner must match. Intermediates retain
-their scopes. A singular descriptor's `OfMany(orders...)`, `LatestOfMany()` and
-`OldestOfMany()` select one target per parent through `DISTINCT ON`, with a primary
+`HasManyThroughOf` and `HasOneThroughOf` accept a slot followed by two
+`orm.JoinKeys` pairs: the source local key with the intermediate first key, then
+the intermediate second key with the target foreign key. Both key pairs and the
+intermediate owner must match. Intermediates retain their scopes. A singular
+descriptor's `OfMany(orders...)`, `LatestOfMany()` and `OldestOfMany()` select one target per parent through `DISTINCT ON`, with a primary
 key tie-breaker. `OfMany` requires an order. `LatestOfMany` and `OldestOfMany` honor
 earlier relation orders, then use descending or ascending primary-key order,
 respectively, if the primary key is absent from those orders.
@@ -411,8 +411,10 @@ UUID key mutators retain automatic UUID preparation.
 
 Mutator callback errors expose only a fixed field diagnostic through ordinary
 formatting. Their original cause remains available through `errors.Is` and
-`errors.As`. Required and nullable password constructors bind named mutators;
-encrypted fields continue to reject them.
+`errors.As`. A password field with a mutator declares `codec=<name>` (a
+package-local function returning `password.Codec()`) and `input=Type`, so
+generation selects `InputColumnOf` or `NullableInputColumnOf`. `PasswordOf`,
+`NullablePasswordOf` and the encrypted constructors reject mutators.
 
 ### Write lifecycle
 
@@ -452,8 +454,8 @@ After RETURNING has hydrated and closed its rows, `Created` or `Updated` precede
 `Restoring` then `Restored`. A callback error, panic, Goexit or cancellation aborts
 the owning transaction/savepoint. Hook and comparison errors expose fixed framework
 text while retaining the original cause for `errors.Is`/`errors.As`. The supplied
-context shares the generated API's
-32-level lifecycle nesting bound; propagate it to nested operations.
+context carries the 32-level lifecycle nesting bound; propagate it to nested
+operations.
 
 `Changes[Order]` contains only persisted fields, with locked originals and actual
 RETURNING results (including defaults, triggers and managed timestamps).
@@ -483,7 +485,7 @@ hooks or observers requires `orm.UpdateAll(ctx, tx, orm.WithoutModelHooks(Orders
 (and likewise delete/force-delete); unknown executor wrappers require this explicit
 acknowledgement too. Per-model writes reject the acknowledgement. `InsertMany`
 retains its existing bulk semantics: no per-model hooks/observers.
-Observer discovery shares the generated API's concrete framework-owner lookup;
+Observer discovery uses a concrete framework-owner lookup;
 it never invokes a wrapper's observer method or gives it an internal capability.
 Per-model writes through wrappers dispatch observers from the supplied transaction.
 
@@ -500,19 +502,19 @@ persistence tags and do not enter write drafts or ordinary row hydration.
 Bind computations after tables and relations have initialized:
 
 ```go
-var UserAggregates = struct {
-    OrdersCount orm.AggregateRelation[User, int64]
-    OrdersTotal orm.AggregateRelation[User, value.Nullable[decimal.Decimal]]
+var UserValues = struct {
+    OrderCount orm.AggregateRelation[User, int64]
+    OrderTotal orm.AggregateRelation[User, value.Nullable[decimal.Decimal]]
 }{
-    OrdersCount: Users.OrdersCount.Using(
-        expr.Related(UserRelations.Orders, expr.Count[Order]())),
-    OrdersTotal: Users.OrdersTotal.Using(
-        expr.Related(UserRelations.Orders, expr.Sum(Orders.TotalCents))),
+    OrderCount: Users.OrderCount.Using(
+        expr.Related(UserLinks.Orders, expr.Count[Order]())),
+    OrderTotal: Users.OrderTotal.Using(
+        expr.Related(UserLinks.Orders, expr.Sum(Orders.TotalCents))),
 }
 
-users, err := orm.All(ctx, db, Users.Query().With(UserAggregates.OrdersCount))
-count := UserAggregates.OrdersCount.Using(expr.Related(
-    UserRelations.Orders.Where(orm.Gt(Orders.TotalCents, minimum)),
+users, err := orm.All(ctx, db, Users.Query().With(UserValues.OrderCount))
+count := UserValues.OrderCount.Using(expr.Related(
+    UserLinks.Orders.Where(orm.Gt(Orders.TotalCents, minimum)),
     expr.Count[Order](),
 ))
 users, err = orm.LoadMissingFrom(ctx, db, Users.Query().With(count), users)
@@ -521,7 +523,7 @@ users, err = orm.LoadMissingFrom(ctx, db, Users.Query().With(count), users)
 Keep dependencies flowing from tables to relation namespaces to aggregate
 namespaces. Table initializers must not reference relation or aggregate namespaces;
 relation initializers must not reference aggregates. Compose nested eager loads at
-use sites, for example `OrderRelations.Buyer.With(UserAggregates.OrdersCount)`.
+use sites, for example `OrderLinks.Buyer.With(UserValues.OrderCount)`.
 Wrapping a reference in a closure does not remove a Go initialization cycle.
 
 `expr.Related` preserves the source model, measured model and exact aggregate result.
@@ -539,7 +541,7 @@ and extrema retain the present field type with one nullable layer. Use the exist
 It filters the measure without hiding cardinality errors in the input relation.
 Relation `Where` restricts that input before aggregation.
 
-A joined relation measures targets. `orm.Pivot(UserRelations.Groups)` measures
+A joined relation measures targets. `orm.Pivot(UserLinks.Groups)` measures
 its concrete pivot, retaining target and pivot filters and soft-delete visibility.
 Counts include duplicate edges; use `expr.CountDistinctField(Groups.ID)` for distinct
 targets. Missing targets and NULL join keys contribute no edges. Singular relations
@@ -547,8 +549,9 @@ still reject multiple matching rows; many-to-many relations reject a pivot match
 multiple targets. Direct, through and concrete morph families are supported.
 Aggregate sources must be framework descriptors: zero, nil and application wrappers
 (including embedded `AggregateSource` interfaces) fail validation before SQL.
-One-of-many and MorphTo inputs are rejected at plan validation. Inputs requesting
-eager target or pivot children are also rejected; load those as separate branches.
+One-of-many, `HasMany.Limit` and MorphTo inputs are rejected at plan validation.
+Inputs requesting eager target or pivot children are also rejected; load those as
+separate branches.
 
 Loading uses existing `With`, `orm.LoadFrom` and `orm.LoadMissingFrom`, including nested target and
 pivot branches, transactions, locked reads and chunk windows. Each selected slot
@@ -659,7 +662,7 @@ are redacted by the shared record owner before binding the audit row. Fields
 that are neither assigned nor changed, excluded fields and ignored fields do not
 invoke their capture codec.
 
-History remains `record.Model[M,K]`; use `orm.AuditRead(history, Orders.Total)`
+History remains `record.Model[M,K]`; use `orm.AuditRead(history, Orders.TotalCents)`
 or `orm.AuditReadNullable(history, Orders.Note)` with stored column handles.
 Both also accept encrypted columns to expose redaction state.
 An omitted field, an absent model snapshot and SQL NULL remain distinct.
@@ -675,11 +678,11 @@ chain methods; model queries and tables use the package terminals. Inputs and re
 target and pivot types:
 
 ```go
-pivot, err := orm.Attach(ctx, db, UserRelations.Groups, user, group,
+pivot, err := orm.Attach(ctx, db, UserLinks.Groups, user, group,
     orm.Set(Memberships.Role, "member"))
-changes, err := orm.Sync(ctx, db, UserRelations.Groups, user, groups,
+changes, err := orm.Sync(ctx, db, UserLinks.Groups, user, groups,
     []orm.Assignment[Membership]{orm.Set(Memberships.Role, "member")}, nil)
-removed, err := orm.Detach(ctx, db, UserRelations.Groups, user, group)
+removed, err := orm.Detach(ctx, db, UserLinks.Groups, user, group)
 ```
 
 `AttachMany`, `SyncWithoutDetaching`, `Toggle`, `DetachMany`, `DetachAll` and
@@ -707,17 +710,23 @@ target filters constrain requested endpoints and inserted-link checks.
 and preserves selected pivot visibility, including `WithTrashedPivot()`.
 
 Pivot hooks or observers select the ordinary per-model lifecycle. Otherwise,
-create/update/removal uses one set statement per change kind. No per-row savepoints
+create/update/removal uses one set statement per change kind, except that an
+update assigning an encrypted field selects its pivots and changes each with its
+own statement. No per-row savepoints
 are added: each operation owns one transaction, or one savepoint inside the caller's
 transaction. With primary endpoint keys, attachment uses four statements for any
 hook-free batch (source, targets, INSERT, postcondition). Sync adds a current-links
-read and one statement for each nonempty update/removal; inserts also add their
+read and one statement for each nonempty set-based update/removal; inserts also
+add their
 postcondition. Hooked inserts cost one statement per pivot; hooked updates/removals
 also select candidates and lock each original. Internal reads do not call Retrieved.
 
 `WithRelationWriteLimit(links, n)` lowers the existing atomic row bound. Oversized
-inputs and current/candidate sets fail; set RETURNING rows are bounded and an excess
-rolls back the operation with `fault.Invalid`. Endpoint cardinality violations
+inputs and candidate sets fail. `Sync` and `DetachAll` also fail when the source has
+more links within the pivot filters than the bound; `SyncWithoutDetaching`, `Toggle`,
+`DetachMany` and `UpdatePivot` then count only the links to the passed targets.
+Set-based RETURNING rows are bounded too, and an excess rolls back the operation
+with `fault.Invalid`. Endpoint cardinality violations
 remain `database.TooManyRows`. Ordering and eager-child options are rejected on write
 relations. Empty target batches still refresh the source.
 
@@ -752,8 +761,8 @@ cannot be conflict update targets. `OnConflictConstraint[User]("users_email_key"
 selects a named constraint. PostgreSQL owns constraint/index existence.
 
 `UpsertMany` accepts a bounded batch of assignment slices. Both APIs skip local
-hooks, observers, retrieval callbacks and automatic audit, matching the generated
-upsert API; `WithoutModelHooks` is unnecessary. Mutators, encryption of proposed
+hooks, observers, retrieval callbacks and automatic audit;
+`WithoutModelHooks` is unnecessary. Mutators, encryption of proposed
 insert fields, timestamps and complete RETURNING hydration still apply. Managed
 update timestamps copy the normalized proposed instant. A skipped conflict has no
 returned model; batch result order does not map results to input positions.
@@ -981,8 +990,7 @@ do not depend on the implementation package.
 
 The extension namespace uses `TextHandle`, `OneHandle`, `ManyHandle` and
 `ValueHandle`: direct typed methods over private, non-generic callback state.
-These handles reuse the existing managers and preserve publication outcomes;
-they do not expose legacy `Field`, `Collection` or `Key` descriptor families.
+These handles reuse the existing managers and preserve publication outcomes.
 `OneHandle` and `ManyHandle` remain distinct, non-convertible capabilities.
 Lookup diagnostics (`Keyed`, `Unique`, `RelatedUnique`) redact scoped values under
 ordinary, detailed and Go-syntax formatting.
@@ -1061,7 +1069,7 @@ plan canonical cursor ordering without adding a page boundary. Plan formatting i
 redacted; explicit `Root` and `JSON` accessors return
 owned snapshots and may expose server predicates and bound values.
 
-Numeric adjustments use `orm.Increment`, `orm.Decrement` and their nullable equivalents.
+`orm.Increment` and `orm.Decrement` adjust required and nullable numeric columns.
 Amounts are positive and finite; `AtMost` guards increments and `AtLeast` guards
 decrements. Numeric primary and lookup keys (`orm.NumberKey`) expose comparisons, ordering
 and identity assignment, but no numeric adjustment functions. Managed timestamps and input

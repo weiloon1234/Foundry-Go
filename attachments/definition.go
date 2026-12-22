@@ -34,10 +34,15 @@ const (
 )
 const (
 	// MaxBufferedBytes bounds image processing and byte-returning helpers.
-	MaxBufferedBytes   int64 = 64 << 20
-	MaxCollectionFiles       = 256
-	MaxOwnerIntents          = 4096
-	MaxPropertiesBytes       = 64 << 10
+	MaxBufferedBytes int64 = 64 << 20
+	// MaxCollectionFiles is the largest Policy.MaxFiles and the longest order Reorder accepts.
+	MaxCollectionFiles = 256
+	// MaxOwnerIntents is the most attachment records one owner may hold across all its collections. Every record counts,
+	// also an unfinished upload or a pending cleanup, except cleaned and retained ones. An upload beyond it fails with
+	// fault.Conflict.
+	MaxOwnerIntents = 4096
+	// MaxPropertiesBytes is the longest JSON text accepted as one file's properties, by an upload and by SetProperties.
+	MaxPropertiesBytes = 64 << 10
 )
 
 // Policy declares storage, cardinality, accepted media, resource bounds and image
@@ -49,7 +54,7 @@ type Policy struct {
 	Cardinality Cardinality
 	// Localized keeps a separate set of files per locale, selected with ForLocale. A slot refuses it, and registration requires a valid locale catalog.
 	Localized bool
-	// MaxFiles is the most files one collection (one locale when Localized) may hold: 1 for Single and 100 for Multiple when zero, at most MaxCollectionFiles. A write that would exceed it is refused.
+	// MaxFiles is the most files one collection (one locale when Localized) may hold: 1 for Single and 100 for Multiple when zero, at most MaxCollectionFiles. A write that would exceed it is refused. After the value is lowered, files stored above it stay readable and only further appends are refused.
 	MaxFiles int
 	// MaxBytes is the largest upload accepted, 8 MiB when zero and at least 1 otherwise. With Image or Variants it may not exceed MaxBufferedBytes.
 	MaxBytes int64
@@ -57,6 +62,8 @@ type Policy struct {
 	MaxStoredBytes int64
 	// Accepted lists the media types a file may have, each a bare type without parameters, at most 32 and no duplicates, compared with the type detected from the bytes. It must be empty with AnyMedia, and may be empty only with AnyMedia or Image.
 	Accepted []storage.MediaType
+	// AnyMedia accepts every detected media type instead of an Accepted list, and is refused together with Accepted or
+	// Variants. With Image set the input must still be a readable image.
 	AnyMedia bool
 	// Image, when set, runs each upload through the imaging plan and stores the re-encoded result; unset stores the bytes as uploaded. The plan must be valid.
 	Image value.Optional[imaging.Plan]
@@ -137,7 +144,12 @@ type BeforeContext[M any, K comparable] struct {
 // transaction after storage succeeds and can veto publication. External effects
 // from that hook must use an ordinary transactional outbox or after-commit hook.
 type Hook[M any, K comparable] struct {
-	Before      func(context.Context, BeforeContext[M, K]) error
+	// Before, when set, runs before the upload is recorded or stored, with the metadata of the bytes to be stored.
+	// An error, panic or Goexit refuses the upload. Slot Accepts checks do not call it.
+	// A hook needs Before or AfterStored.
+	Before func(context.Context, BeforeContext[M, K]) error
+	// AfterStored, when set, receives the publishing transaction and the attachment, without variants, before commit.
+	// With AddIn or ReplaceIn that is a savepoint of the caller's transaction, whose commit can still fail.
 	AfterStored func(context.Context, *database.Tx, Attachment[M, K]) error
 }
 type declarationID struct{ nonzero byte }

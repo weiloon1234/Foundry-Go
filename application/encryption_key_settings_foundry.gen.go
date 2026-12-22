@@ -12,6 +12,10 @@ import (
 // EncryptionKeySettingsConfigKeySet exposes compiler-checked configuration overrides.
 type EncryptionKeySettingsConfigKeySet struct {
 	// Key selects key. Set accepts secret.String.
+	//
+	// Key is the retired material of the key ID that names this entry; it still decrypts what was written
+	// under that ID.
+	//
 	Key config.Key[EncryptionKeySettings, secret.String]
 }
 

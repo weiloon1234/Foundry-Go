@@ -128,7 +128,7 @@ func TestRelationshipsThroughAnIntermediate(t *testing.T) {
 	}
 }
 
-// assertLatestHires checks HasOneThrough(...).OfMany per region, ordered by name.
+// assertLatestHires checks HasOneThroughOf(...).OfMany per region, ordered by name.
 func assertLatestHires(t *testing.T, f offices, north, south string) {
 	t.Helper()
 	latest, err := orm.All(t.Context(), f.db, officequeries.Regions.Query().With(officequeries.RegionLinks.LatestHire).

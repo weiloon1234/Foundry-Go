@@ -93,7 +93,16 @@ func TestCyclicSocketErrorsReleaseOperationsAndPermitNextRequest(t *testing.T) {
 				subscribe(t, peer, "initial", channel.ID(), room("2"))
 				send(t, peer, ws.Request{Action: ws.Message, ID: "bad", Channel: channel.ID(), Room: room("2"), Event: "send", Payload: json.RawMessage(`{"text":"fail"}`)})
 			}
-			if response := receive(t, peer, ws.ErrorResponse); response.Code != want || response.ID != "bad" {
+			if site == "leave" {
+				// The subscription is removed before Left runs, so the answer says
+				// so on a failed hook too; the failure is only counted.
+				if response := receive(t, peer, ws.Unsubscribed); response.ID != "bad" {
+					t.Fatal("wrong unsubscribe response", response)
+				}
+				if f.hub.Snapshot().Failures != 1 {
+					t.Fatal("failed leave hook not counted once", f.hub.Snapshot().Failures)
+				}
+			} else if response := receive(t, peer, ws.ErrorResponse); response.Code != want || response.ID != "bad" {
 				t.Fatal("wrong failure response", response)
 			}
 			if n := failure.visits.Load(); n < 1 || n > 256 {

@@ -15,8 +15,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/outbox/publisher"
 )
 
+// OutboxProvider names the module that registers the outbox publisher under OutboxKey. It exists only when
+// features.outbox is enabled.
 const OutboxProvider foundation.ProviderID = "foundry.application.outbox"
 
+// OutboxKey resolves the outbox publisher; it exists only when features.outbox is enabled.
+// Services.OutboxPublisher resolves it.
 var OutboxKey = foundation.NewKey[*publisher.Publisher](string(OutboxProvider))
 var jobOutboxesKey = foundation.NewKey[map[jobs.ConnectionName]*jobs.Outbox](string(OutboxProvider) + ".jobs")
 

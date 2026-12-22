@@ -27,7 +27,7 @@ func (b *Backend) walk(ctx context.Context, visit func(*os.Root, string) error) 
 	return b.walkEntries(ctx, b.config.MaxScan, func(parent *os.Root, directory, name string) error { return visit(parent, name) })
 }
 
-// A zero ceiling completes recovery regardless of published-object count. Each
+// walkEntries applies maximum as the entry limit; zero disables the limit. Each
 // directory is streamed in fixed batches with cancellation between entries.
 func (b *Backend) walkEntries(ctx context.Context, maximum int, visit func(*os.Root, string, string) error) error {
 	scanned := 0
@@ -170,8 +170,10 @@ func (h *candidates) Pop() any {
 }
 
 // List scans the bounded store and keeps the smallest Limit+1 entries after
-// the cursor. Unreadable or mismatched records are counted in Skipped rather
-// than failing the page; staging and control files are never listed.
+// the cursor. Skipped counts, instead of failing the page, a record stored under
+// the wrong name, one above the object bound, and one with an invalid header when
+// the prefix is zero (its key is unknown). Staging and control files are never
+// listed.
 func (b *Backend) List(ctx context.Context, options storage.ListOptions) (storage.Page, error) {
 	if err := b.ready(ctx, storage.ListOperation); err != nil {
 		return storage.Page{}, err
@@ -219,6 +221,10 @@ func (b *Backend) List(ctx context.Context, options storage.ListOptions) (storag
 			return nil
 		}
 		if !options.Prefix.Contains(info.Key) {
+			return nil
+		}
+		if info.Size > b.config.MaxObjectBytes {
+			skipped++
 			return nil
 		}
 		item := entry{name: info.Key.String(), object: info}

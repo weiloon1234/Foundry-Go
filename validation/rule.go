@@ -26,7 +26,8 @@ type ruleNode struct {
 	err                 error
 	prohibitions        bool
 	// callbacks marks application-owned callbacks that may block or call
-	// runtime.Goexit (custom rules, lookups, hooks and slot providers).
+	// runtime.Goexit (custom rules, lookups, hooks, slot providers and image
+	// measurers or inspectors).
 	callbacks bool
 }
 
@@ -107,8 +108,9 @@ func Check[T any](r Rule[T], ctx context.Context, input T, limits Limits) error 
 }
 
 // CheckProhibitions checks only built-in Prohibited/Absent rules on original
-// decoded input before preparation. Conditions retain their original-input
-// semantics. It does not substitute for Check on the prepared value.
+// decoded input before preparation. The When/Unless conditions and Provide
+// callbacks that enclose those rules run too, on that original input. It does
+// not substitute for Check on the prepared value.
 func CheckProhibitions[T any](r Rule[T], ctx context.Context, input T, limits Limits) error {
 	return check(r, ctx, input, limits, true)
 }

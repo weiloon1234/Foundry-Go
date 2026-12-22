@@ -364,6 +364,12 @@ for (const signedURL of [links.absolute + "&extra=1", links.absolute.replace(/&s
 }
 const tampered = links.absolute.replace(/signature=[^&]+/, "signature=v1.fixture.AAAA");
 await assert.rejects(api.membersSigned({ signedURL: tampered }), error => error instanceof sdk.APIError && error.status === 403);
+// Behind a proxy that strips a prefix the base URL has a path: a relative link
+// does not carry it and is sent below it, once.
+let prefixed;
+const behindProxy = sdk.createClient(async request => { prefixed = request.url; throw new Error("sent"); }, { baseURL: baseURL + "/backend" });
+await assert.rejects(behindProxy.membersSigned({ signedURL: links.relative }), { message: "sent" });
+assert.equal(prefixed, baseURL + "/backend" + links.relative);
 // Raw bodies: Blob, bytes and streams of declared media types, bounded client side.
 const rawText = await api.filesRaw({ body: { data: new Blob(["raw text"]), mediaType: "text/plain" } });
 assert.equal(rawText.bytes, "8"); assert.equal(rawText.detected_type, "text/plain");

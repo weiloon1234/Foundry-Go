@@ -89,9 +89,13 @@ func (m *Manager) Deliveries(ctx context.Context, state State, limit int, after 
 type Resolution string
 
 const (
+	// ResolveDelivered records confirmed acceptance: the delivery becomes Delivered and nothing is sent.
 	ResolveDelivered Resolution = "delivered"
-	ResolveRejected  Resolution = "rejected"
-	ResolveResend    Resolution = "resend"
+	// ResolveRejected records confirmed non-acceptance: the delivery becomes Rejected and nothing is sent.
+	ResolveRejected Resolution = "rejected"
+	// ResolveResend returns the delivery to Prepared so a later attempt sends the same output again, which may
+	// duplicate it.
+	ResolveResend Resolution = "resend"
 )
 
 // ResolveDelivery applies a resolution only while the delivery is still in the

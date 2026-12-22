@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install/capture foreign services BEFORE bootstrap; verify AFTER every lane.
+"""Install/capture foreign services BEFORE bootstrap; verify AFTER the deploy phases.
 
 Raw config snapshots and observer logs stay root-only inside the disposable
 container. The fixture owns all seed writes. Foundry has no reason to connect

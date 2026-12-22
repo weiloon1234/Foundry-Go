@@ -86,6 +86,7 @@ class WiringHost(Host):
         self.start_times = {}
         self.enabled = set()
         self.failed = set()
+        self.restarts = {}
         self.public_profile = None
         self.firewall_live = {}
         self.starting = None
@@ -183,7 +184,7 @@ class WiringHost(Host):
             values = {"Id": unit, "LoadState": "loaded" if self.unit_loaded(unit) else "not-found", "ActiveState": "active" if current else "failed" if failed else "inactive",
                       "SubState": "running" if current else "failed" if failed else "dead", "MainPID": str(current[0].pid) if current else "0",
                       "ControlPID": "0", "Job": "0", "ControlGroup": "/system.slice/" + unit if current else "",
-                      "NRestarts": "0", "InvocationID": current[0].invocation_id if current else "",
+                      "NRestarts": self.restarts.get(unit, "0"), "InvocationID": current[0].invocation_id if current else "",
                       "ExecMainStartTimestampMonotonic": self.start_times[unit] if current else "0"}
             if unit == "nginx.service" and self.nginx:
                 values.update(ActiveState="active", SubState="running")
@@ -286,6 +287,8 @@ class WiringHost(Host):
                 self.enabled.difference_update(args[2:])
             elif action == "reset-failed":
                 self.failed.difference_update(args[2:])
+                for selected in args[2:]:
+                    self.restarts.pop(selected, None)
             elif action == "is-enabled":
                 output, code = ("enabled", 0) if unit in self.enabled else (("disabled", 1) if loaded else ("not-found", 4))
             elif action == "reload":
@@ -293,6 +296,7 @@ class WiringHost(Host):
             elif action == "start" and unit.startswith("foundry-"):
                 for selected in args[2:]:
                     if not selected.startswith("--"):
+                        self.restarts.pop(selected, None)
                         self.start(selected)
             elif action == "stop":
                 self.shared_prepared.clear()
@@ -496,7 +500,7 @@ class FeatureWiringFixture(unittest.TestCase):
         for name in ("ufw-init", "ufw-init-functions"):
             self.host.owned_write(self.host.paths.p("/usr/lib/ufw/" + name), (ROOT / name).read_text())
 
-    def build_archive(self, *, artifact_kind="executable", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, version="20261114T000000Z-abcdef12"):
+    def build_archive(self, *, artifact_kind="executable", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, arguments=(), version="20261114T000000Z-abcdef12"):
         binary = elf("linux-arm64")
         checksum = hashlib.sha256(binary).hexdigest()
         self.topology = parse_topology({"schema": 2, "roles": [
@@ -505,7 +509,7 @@ class FeatureWiringFixture(unittest.TestCase):
                           "checksum": {"executable": {"package": "jq", "path": "/usr/bin/jq"}},
                           **({"relay_public": {"public_listener": {"role": "relay", "listener": "api"}}} if public_binding else {})}},
             {"name": "relay", "kind": "executable", "executable": {"artifact": "relay", "entry": "server"},
-             "arguments": [{"listener_address": "api"}, {"listener_port": "api"}],
+             "arguments": [{"listener_address": "api"}, {"listener_port": "api"}, *arguments],
              **({"secret_files": {"TOKEN_FILE": "relay-token"}} if secrets else {}),
              **({"configs": {"private": {"source": "deploy/files/private.yaml", "mode": "rendered-template",
                     "format": "yaml", "path": "relay.yaml", "directory_environment": "XDG_CONFIG_HOME"}}} if templates else {}),
@@ -624,6 +628,18 @@ class FeatureWiringFixture(unittest.TestCase):
 
 
 class FeatureWiringTests(FeatureWiringFixture):
+    def test_a_release_that_was_only_reviewed_never_extends_the_certificate(self):
+        bootstrap = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(),
+                     plan_token=bootstrap["plan_token"], confirm=True)
+        self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                     operation_id=str(uuid.uuid4()))
+        self.build_archive(version="20261115T000000Z-abcdef12")
+        with patch.object(certificates, "ensure_hostnames", wraps=certificates.ensure_hostnames) as names:
+            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        names.assert_called_once()
+        self.assertEqual(len(names.call_args.args[3]), 1)
+
     def test_release_review_refuses_an_extracted_manifest_with_a_different_digest(self):
         bootstrap = self.request("bootstrap-plan", topology=self.topology.projection())
         self.request("bootstrap-apply", topology=self.topology.projection(),
@@ -767,6 +783,14 @@ class FeatureWiringTests(FeatureWiringFixture):
                 self.assertEqual(c.read_json(path.with_name("stale-plan.json")),
                                  {"observation_keys": ["host_configuration_sha256", PRE_DIGEST_REGISTRY_OBSERVATION]})
 
+    def test_settings_before_the_first_release_name_the_way_forward(self):
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        with self.assertRaises(c.DeployError) as refused:
+            self.request("config-set", secrets={"configuration": {"MAIL__FROM": "ops@example.test"}}, confirm=True)
+        self.assertEqual(refused.exception.code, "no_release")
+        self.assertIn("bootstrap", refused.exception.detail)
+
     def configure_initial_backup(self):
         plan = self.request("bootstrap-plan", topology=self.topology.projection())
         self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
@@ -782,6 +806,8 @@ class FeatureWiringTests(FeatureWiringFixture):
             state = host.load_state(selected_entry)
             self.assertEqual(state["last_attempt"]["outcome"], "succeeded")
             self.assertEqual(state["status"], "healthy")
+            # An operation without its receipt is cleaned up, which stops the new release.
+            self.assertTrue((operations.directory(host, state["last_attempt"]["operation_id"]) / "complete.json").exists())
             self.assertTrue(state["backup"]["initial_operation_id"])
             _, selection, inventory, _ = lifecycle.load(host, selected_entry)
             self.assertEqual(selection.admission.disposition, c.AdmissionDisposition.COMMITTED)
@@ -1613,7 +1639,7 @@ class FeatureWiringTests(FeatureWiringFixture):
         _, entry = self.host.require_identity(self.project, self.profile)
         store, _, _, _ = lifecycle.load(self.host, entry)
         with patch.object(admission, "MAX_OPERATION_RECORDS", 96):
-            # Recreate inventory admitted by older writers before enforcing today's bound.
+            # Seed more operations than the bound allows, as a writer with a higher bound leaves them.
             with patch.object(admission, "MAX_OPERATION_RECORDS", 112):
                 self.seed_finished_operations(store, 102)
             self.assertGreater(len(list((store.durable / "operations").iterdir())), admission.MAX_OPERATION_RECORDS)
@@ -2273,6 +2299,14 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.test_service_secret_rotation_retains_http_and_private_values()
         _, entry = self.host.require_identity(self.project, self.profile)
         feature = self.host.load_state(entry)["current"]
+        # A feature review takes its target profile from the record, so the record is immutable.
+        recorded = release.target_declaration(self.host, entry, feature)
+        edited = copy.deepcopy(recorded["profile"])
+        edited["retention"]["server_releases"] += 1
+        with self.assertRaises(c.DeployError) as refused:
+            release.persist_declaration(self.host, entry, feature, recorded["topology"], edited,
+                                        recorded["archive_sha256"])
+        self.assertEqual(refused.exception.code, "release_conflict")
         target = "20261112T000000Z-abcdef12"
         topology = parse_topology({"schema": 1, "roles": [{"name": "http"}]})
         manifest = {**feature, "schema": 1, "version": target, "topology_sha256": topology.sha256}
@@ -2346,6 +2380,33 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.assertFalse((store.durable / "configuration-hold.json").exists())
         self.assertEqual(lifecycle.load(self.host, entry)[1].admission.disposition, c.AdmissionDisposition.COMMITTED)
 
+    def test_a_setting_that_only_a_newer_upload_declares_can_be_stored_before_its_deploy(self):
+        self.test_service_secret_rotation_retains_http_and_private_values()
+        running = self.version
+        self.build_archive(secrets=True, independent=True, version="20261115T000000Z-abcdef12")
+        run = self.host.run
+        def application(args, **kwargs):
+            if args[0] == "runuser" and self.version in str(args[4]):
+                if "config:check" in args:
+                    values = c.parse_env(Path(args[args.index("--env-file") + 1]).read_text())
+                    if "DEVICES__RECEIPT_KEY" not in values:
+                        raise c.DeployError("command_failed", "The new release requires a setting")
+                if "config:inspect" in args:
+                    return subprocess.CompletedProcess(args, 0, json.dumps([{"Name": "devices.receipt_key", "Source": "environment", "Secret": True}]), "")
+            return run(args, **kwargs)
+        self.enterContext(patch.object(self.host, "run", application))
+        with self.assertRaises(c.DeployError):
+            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertEqual(self.request("status")["live_version"], running)
+        with patch.object(release.backup, "archive_keys"):
+            with self.assertRaises(c.DeployError) as unknown:
+                self.request("config-set", secrets={"configuration": {"DEVICES__RECIEPT_KEY": "typo"}}, confirm=True)
+            self.assertEqual("unknown_configuration", unknown.exception.code)
+            self.request("config-set", secrets={"configuration": {"DEVICES__RECEIPT_KEY": "receipt-canary"}}, confirm=True)
+        self.assertEqual(self.request("status")["live_version"], running)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertEqual(self.request("status")["live_version"], self.version)
+
     def failed_configuration_for_rollback(self):
         self.test_service_secret_rotation_retains_http_and_private_values()
         target = self.version
@@ -2388,6 +2449,28 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.assertEqual(c.read_json(store.durable / "configuration-hold.json"), before)
         self.assertEqual(lifecycle.load(self.host, entry)[1].admission.disposition, c.AdmissionDisposition.PENDING)
         self.assertFalse(self.host.running)
+
+    def test_reviewed_rollback_follows_a_failed_configuration_with_public_listeners(self):
+        self.build_archive(independent=True, public=True)
+        self.configure_firewall()
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        target = self.version
+        self.build_archive(independent=True, public=True, version="20261115T000000Z-abcdef12")
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        with patch.object(release.backup, "archive_keys"), patch.object(services, "wait_ready_set", return_value=False):
+            with self.assertRaises(c.DeployError):
+                self.request("config-set", secrets={"configuration": {"APP__TEST__TOKEN": "held-canary"}}, confirm=True)
+        _, entry = self.host.require_identity(self.project, self.profile)
+        self.assertEqual(self.host.load_state(entry)["last_attempt"]["outcome"], "failed_applied")
+        arguments = {"target": target, "expected_current": self.version, "operation_id": str(uuid.uuid4())}
+        reviewed = self.request("release-plan", **arguments)
+        self.request("rollback", **arguments, plan_token=reviewed["plan_token"])
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, selected, inventory, _ = lifecycle.load(self.host, entry)
+        self.assertEqual(selected.admission.disposition, c.AdmissionDisposition.COMMITTED)
+        self.assertIn(inventory.units[inventory.identity("relay")], self.host.running)
 
     def test_rollback_restores_removed_worker_using_target_configuration(self):
         self.build_archive(worker=True, independent=True)
@@ -2505,11 +2588,104 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
         self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         running = dict(self.host.running)
+        _, entry = self.host.require_identity(self.project, self.profile)
         self.request("down", confirm=True)
         self.assertTrue(self.host.maintenance_down)
+        self.assertEqual(self.host.load_state(entry)["status"], "healthy")
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        self.host.restarts[inventory.units[inventory.identity("http")]] = "1"
         self.request("up", confirm=True)
         self.assertFalse(self.host.maintenance_down)
+        self.assertEqual(self.host.load_state(entry)["status"], "healthy")
         self.assertEqual(self.host.running, running)
+
+    def activate_then_stop_relay(self):
+        self.build_archive(independent=True)
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        relay = inventory.units[inventory.identity("relay")]
+        self.host.run(["systemctl", "stop", relay])
+        self.build_archive(independent=True, version="20261115T000000Z-abcdef12")
+        return relay
+
+    def test_deploy_starts_an_enabled_service_that_failed(self):
+        relay = self.activate_then_stop_relay()
+        self.host.failed.add(relay)
+        result = self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertIn(relay, self.host.running)
+        self.assertNotIn(relay, self.host.failed)
+        self.assertEqual(result["status"], "healthy")
+
+    def test_deploy_leaves_a_deliberately_stopped_service_stopped(self):
+        relay = self.activate_then_stop_relay()
+        result = self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertNotIn(relay, self.host.running)
+        self.assertEqual(result["status"], "degraded")
+
+    def test_release_confirmation_accepts_a_service_that_keeps_crashing_after_review(self):
+        relay = self.activate_then_stop_relay()
+        def snapshot(host):
+            observed = self.host.show_unit(relay)
+            return {relay: {**{key: observed[key] for key in ("LoadState", "ActiveState", "SubState", "MainPID")},
+                            "UnitFileState": "enabled"}}
+        arguments = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "operation_id": str(uuid.uuid4())}
+        with patch.object(packages, "_activation_snapshot", side_effect=snapshot):
+            self.host.starting = relay  # Systemd reports a unit between automatic restarts as activating.
+            reviewed = self.request("release-plan", **arguments)
+            self.assertIn("relay", reviewed["running_roles"])
+            self.host.starting = None
+            self.host.failed.add(relay)
+            self.request("activate", **arguments, plan_token=reviewed["plan_token"])
+        self.assertIn(relay, self.host.running)
+
+    def test_release_review_accepts_a_public_listener_that_up_left_stopped(self):
+        self.build_archive(independent=True, public=True)
+        self.configure_firewall()
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        self.host.run(["systemctl", "stop", inventory.units[inventory.identity("relay")]])
+        self.request("down", confirm=True)
+        self.request("up", confirm=True)
+        self.build_archive(independent=True, public=True, version="20261115T000000Z-abcdef12")
+        reviewed = self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive),
+                                operation_id=str(uuid.uuid4()))
+        self.assertTrue(reviewed["ok"])
+
+    def test_reactivating_the_current_release_keeps_the_previous_release(self):
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        first = self.version
+        self.build_archive(version="20261115T000000Z-abcdef12")
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        state = self.host.load_state(entry)
+        self.assertEqual(state["current"]["version"], self.version)
+        self.assertEqual(state["previous"]["version"], first)
+
+    def test_release_review_after_a_failed_up_keeps_continuing_public_listeners_open(self):
+        options = {"independent": True, "public": True, "worker": True, "maintenance": "continue"}
+        self.build_archive(**options)
+        self.configure_firewall()
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        target = self.version
+        self.build_archive(**options, version="20261115T000000Z-abcdef12")
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.request("down", confirm=True)
+        with patch.object(services, "wait_ready_set", return_value=False), self.assertRaises(c.DeployError):
+            self.request("up", confirm=True)
+        reviewed = self.request("release-plan", target=target, expected_current=self.version,
+                                operation_id=str(uuid.uuid4()))
+        self.assertTrue(reviewed["ok"])
 
     def test_maintenance_endpoint_binding_names_consumer_provider_and_binding_before_deployment(self):
         self.build_archive(independent=True)

@@ -16,8 +16,8 @@ type addressSide struct{}
 
 // doc-example:end trigram-aliases
 
-// FindDuplicates reproduces the bounded name/entity/address search. Exact decimal
-// hydration replaces the application's latitude::text and longitude::text casts.
+// FindDuplicates runs the bounded name, entity and address duplicate search.
+// Latitude and Longitude hydrate as exact decimals, so no text casts are needed.
 // doc-example:begin find-duplicates
 func FindDuplicates(ctx context.Context, tx *database.Tx, tables Tables, search Normalized, country string, except int64) ([]Duplicate, error) {
 	if err := expr.SetTrigramThreshold(ctx, tx, 0.6); err != nil {

@@ -11,6 +11,7 @@ import (
 
 // DocumentTable binds the declared fields of Document.
 type DocumentTable struct {
+	// Table provides Document queries and writes. Example: Documents.Query().Limit(10).
 	// See [Document.ID].
 	orm.Table[Document, int64]
 	// See [Document.Settings].

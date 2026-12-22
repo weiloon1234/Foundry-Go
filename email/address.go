@@ -18,8 +18,15 @@ import (
 // SMTPUTF8 local parts and IDN conversion are deliberately not implicit.
 type Address struct{ mailbox, name string }
 
+// MaxAddressBytes is the longest address header text, display name included, that ParseAddress and text or
+// JSON decoding accept.
 const MaxAddressBytes = 1024
+
+// MaxMailboxBytes is the longest mailbox (local@domain) NewAddress accepts; the local part is also limited
+// to 64 bytes.
 const MaxMailboxBytes = 254
+
+// MaxDisplayNameBytes is the longest display name, in UTF-8 bytes, NewAddress accepts.
 const MaxDisplayNameBytes = 256
 
 // ParseAddress parses an address header and validates its mailbox and display name.

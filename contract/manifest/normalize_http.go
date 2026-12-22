@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -247,7 +248,8 @@ func normalizeHTTP(d *Document, types typeIndex) error {
 			}
 		}
 		if cookie := op.RefreshCookie; cookie != nil {
-			// A refresh cookie travels only on a POST and never beside a body.
+			// A refresh cookie operation is a POST without idempotency, and one
+			// that reads the cookie has no body.
 			if err := cookie.Validate(); err != nil || op.Route.Method != foundryhttp.POST || op.Idempotency != nil || cookie.Reads && op.Body != nil {
 				return invalid("invalid refresh cookie operation")
 			}
@@ -430,8 +432,13 @@ func (types typeIndex) payload(payload *Payload, input bool) error {
 		}
 		return nil
 	}
-	if len(payload.Example) != 0 && (payload.MediaType != "application/json" || len(payload.Example) > foundryhttp.MaxExampleBytes || !json.Valid(payload.Example)) {
-		return invalid("examples must be bounded JSON documents of a JSON payload")
+	if len(payload.Example) != 0 {
+		// The byte bound counts the compact encoding, because a decoded manifest
+		// keeps the indentation of the document it was read from.
+		var compact bytes.Buffer
+		if payload.MediaType != "application/json" || json.Compact(&compact, payload.Example) != nil || compact.Len() > foundryhttp.MaxExampleBytes {
+			return invalid("examples must be bounded JSON documents of a JSON payload")
+		}
 	}
 	if payload.MediaType == "application/x-www-form-urlencoded" {
 		if !input || payload.File != nil || payload.Type != "" || len(payload.Parts) != 0 {
@@ -523,13 +530,20 @@ func extractFileConstraints(val *validation.Description, fieldName string, multi
 	var mimes []string
 	var exts []string
 
-	var walk func(node validation.Description, selected bool)
-	walk = func(node validation.Description, selected bool) {
+	// The rules of a part sit under the request location "body", then the part's own field.
+	const outside, inBody, inPart = 0, 1, 2
+	var walk func(node validation.Description, at int)
+	walk = func(node validation.Description, at int) {
 		if node.Kind == validation.WhenKind || node.Kind == validation.UnlessKind {
 			return
 		}
-		selected = selected || node.Kind == validation.FieldKind && node.Field == fieldName
-		if selected && node.Spec != nil {
+		if node.Kind == validation.FieldKind && at != inPart {
+			if node.Field != [...]string{outside: "body", inBody: fieldName}[at] {
+				return
+			}
+			at++
+		}
+		if at == inPart && node.Spec != nil {
 			switch node.Spec.ID {
 			case "foundry.file_content_types":
 				for _, p := range node.Spec.Parameters {
@@ -574,10 +588,10 @@ func extractFileConstraints(val *validation.Description, fieldName string, multi
 			}
 		}
 		for _, child := range node.Children {
-			walk(child, selected)
+			walk(child, at)
 		}
 	}
-	walk(*val, false)
+	walk(*val, outside)
 
 	if fileMaxSize > 0 && (maxBytes == 0 || fileMaxSize < maxBytes) {
 		maxBytes = fileMaxSize

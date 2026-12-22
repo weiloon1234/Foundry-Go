@@ -1,4 +1,4 @@
-"""B24 boundary fixtures: no systemd, network, host installation or subprocesses."""
+"""Host capability boundary fixtures: no systemd, network, host installation or subprocesses."""
 import copy
 from dataclasses import FrozenInstanceError
 import json
@@ -589,8 +589,8 @@ class CapabilityCompatibilityTests(unittest.TestCase):
                 upgrades._check_feature_request(mixed, request, action)
 
     def test_source_protocol_fixtures_preserve_upgrade_floors(self):
-        # Captured 2.0 envelope shape of all supported source generations. These
-        # are contract fixtures; installed source-bundle acceptance belongs to M6.
+        # The 2.0 envelope shape of all supported source generations. These are
+        # contract fixtures; acceptance_upgrade.py covers an installed source bundle.
         floor = upgrades.protocol()["minimum_host_generation"]
         for source_generation in range(floor, upgrades.protocol()["generation"] + 1):
             source = {"protocol": {"major": 2, "minor": 0}, "generation": source_generation,

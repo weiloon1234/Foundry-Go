@@ -56,7 +56,8 @@ func resolveQueryCodecs(p *packageInput, declaration *queryDeclaration) error {
 }
 
 // resolveQueryField shares scalar, omission, repetition and custom codec
-// precedence between URL queries, request headers and multipart text parts.
+// precedence between URL queries, form bodies, request headers and multipart
+// text parts.
 func resolveQueryField(p *packageInput, field *queryField, source string) error {
 	if field.source == "header" {
 		source = "header"

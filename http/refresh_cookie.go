@@ -74,11 +74,17 @@ func (c RefreshCookie) clear() (string, error) { return c.cookie.header("", true
 // Optional marks a cookie-authenticated logout: it reads the cookie when the
 // browser has one and succeeds, clearing it, when it does not.
 type RefreshCookieInfo struct {
-	Name     CookieName `json:"name"`
-	Reads    bool       `json:"reads,omitempty"`
-	Sets     bool       `json:"sets,omitempty"`
-	Clears   bool       `json:"clears,omitempty"`
-	Optional bool       `json:"optional,omitempty"`
+	// Name is the refresh cookie's name, which starts with __Host-.
+	Name CookieName `json:"name"`
+	// Reads is true when the endpoint takes the refresh credential from the cookie and accepts no request body.
+	Reads bool `json:"reads,omitempty"`
+	// Sets is true when the endpoint's success response is a TokenCookieResponse, which stores the refresh
+	// secret in the cookie. An issued credential that cannot be renewed still sets no cookie.
+	Sets bool `json:"sets,omitempty"`
+	// Clears is true when a successful response removes the cookie. It is never true together with Sets.
+	Clears bool `json:"clears,omitempty"`
+	// Optional is true when a request without a usable cookie is accepted instead of being unauthenticated.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // Validate checks the __Host- name and supported read, set, clear and optional metadata
@@ -255,7 +261,7 @@ func (w *refreshClearingWriter) Write(data []byte) (int, error) {
 // Unwrap returns the underlying response writer.
 func (w *refreshClearingWriter) Unwrap() stdhttp.ResponseWriter { return w.ResponseWriter }
 
-// refreshCookie is the endpoint's refresh cookie, from its body or response.
+// endpointRefreshCookie is the endpoint's refresh cookie, from its body or response.
 func endpointRefreshCookie[P, Q, B, R any](e Endpoint[P, Q, B, R]) *RefreshCookie {
 	if e.body.refreshCookie != nil {
 		return e.body.refreshCookie
@@ -263,10 +269,11 @@ func endpointRefreshCookie[P, Q, B, R any](e Endpoint[P, Q, B, R]) *RefreshCooki
 	return e.response.refreshCookie
 }
 
-// validateRefreshCookie keeps one cookie per endpoint on an unsafe, non-replayed
-// request: a refresh credential is consumed once and never idempotently replayed.
-// Reading the cookie also requires a response that sets (TokenCookieResponse) or
-// clears (ClearRefreshCookie) it, so the refresh secret never reaches JSON.
+// endpointValidateRefreshCookie keeps one cookie per endpoint on an unsafe,
+// non-replayed request: a refresh credential is consumed once and never
+// idempotently replayed. Reading the cookie also requires a response that sets
+// (TokenCookieResponse) or clears (ClearRefreshCookie) it, so the refresh secret
+// never reaches JSON.
 func endpointValidateRefreshCookie[P, Q, B, R any](e Endpoint[P, Q, B, R]) error {
 	cookie := endpointRefreshCookie(e)
 	if cookie == nil {

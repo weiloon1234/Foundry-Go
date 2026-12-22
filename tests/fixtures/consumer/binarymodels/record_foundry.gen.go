@@ -11,6 +11,7 @@ import (
 
 // RecordTable binds the declared fields of Record.
 type RecordTable struct {
+	// Table provides Record queries and writes. Example: Records.Query().Limit(10).
 	// See [Record.ID].
 	orm.Table[Record, int]
 	// See [Record.Body].

@@ -10,7 +10,10 @@ func (n StoreName) Validate() error { return namedservice.Validate(string(n)) }
 
 // NamedStore binds a typed name to an existing borrowed instance.
 type NamedStore struct {
-	Name  StoreName
+	// Name selects the store in Stores. It must be unique and a lower-case identifier of at most 128
+	// bytes: letters, digits, '_', '.' and '-', starting with a letter or digit.
+	Name StoreName
+	// Value is the store registered under Name. It is required and borrowed: Stores never closes it.
 	Value *Store
 }
 

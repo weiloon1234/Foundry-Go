@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +86,37 @@ func TestDialURLRoundTripAndCloseStatus(t *testing.T) {
 	_, err = peer.ReadText(ctx)
 	if got := plain.CloseStatus(err); got != int(wsplain.PolicyViolation) {
 		t.Fatal("unexpected close status", got, err)
+	}
+	if err := peer.Close(); err != nil {
+		t.Fatal("closing a disconnected peer failed", err)
+	}
+}
+
+func TestDialURLReturnsARedirectWithoutFollowingIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var followed atomic.Bool
+	server := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		if r.URL.Path != "/next" {
+			stdhttp.Redirect(w, r, "/next", stdhttp.StatusFound)
+			return
+		}
+		followed.Store(true)
+		if c, err := ws.Accept(w, r, nil); err == nil {
+			_ = c.CloseNow()
+		}
+	}))
+	defer server.Close()
+	client := server.Client()
+	for _, options := range [][]plain.DialOption{nil, {plain.WithHTTPClient(client)}} {
+		peer, res, err := plain.DialURL(ctx, server.URL+"/first", nil, options...)
+		if err == nil || peer != nil || res == nil || res.StatusCode != stdhttp.StatusFound || followed.Load() {
+			t.Fatal("redirect was followed", res, err)
+		}
+		res.Body.Close()
+	}
+	if client.CheckRedirect != nil {
+		t.Fatal("caller's HTTP client was changed")
 	}
 }
 

@@ -15,6 +15,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// MaxKeyBytes is the longest object key or prefix in UTF-8 bytes; longer text is refused. On S3
+// the Namespace and the key together must also fit within it.
 const MaxKeyBytes = 1024
 
 // DiskID is an explicit registered disk, not an object key or filesystem path.

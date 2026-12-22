@@ -302,13 +302,23 @@ func (a *Authentication) hasSource(name auth.CredentialName) bool {
 // AuthenticationInfo is inspection/client-contract metadata, never credential
 // material. Guard/provider names come from the registered typed declaration.
 type AuthenticationInfo struct {
-	Guard               auth.GuardName         `json:"guard"`
-	Provider            auth.ProviderName      `json:"provider"`
-	Optional            bool                   `json:"optional"`
-	Credential          CredentialInfo         `json:"credential"`
-	RequiredScopes      []auth.AccessScopeName `json:"required_scopes,omitempty"`
-	RequiredPermissions []auth.PermissionName  `json:"required_permissions,omitempty"`
-	AnyOf               []GuardAlternativeInfo `json:"any_of,omitempty"`
+	// Guard is the registered name of the guard that resolves the actor.
+	Guard auth.GuardName `json:"guard"`
+	// Provider is the name of the actor provider the guard loads its actor through.
+	Provider auth.ProviderName `json:"provider"`
+	// Optional is true when anonymous requests are admitted. Such a route has no scope or permission requirement.
+	Optional bool `json:"optional"`
+	// Credential says where the request carries the credential: the guard's configured source,
+	// or the query ticket on a ticket route.
+	Credential CredentialInfo `json:"credential"`
+	// RequiredScopes lists access scopes the credential must all carry. It is empty when none is required
+	// or when AnyOf holds the requirements.
+	RequiredScopes []auth.AccessScopeName `json:"required_scopes,omitempty"`
+	// RequiredPermissions lists permissions the actor must all pass. It is empty when none is required
+	// or when AnyOf holds the requirements.
+	RequiredPermissions []auth.PermissionName `json:"required_permissions,omitempty"`
+	// AnyOf lists alternatives of which one must pass completely. It is nil unless the route declares http.AnyOf.
+	AnyOf []GuardAlternativeInfo `json:"any_of,omitempty"`
 }
 
 func (a *Authentication) writeFailure(w stdhttp.ResponseWriter, r *stdhttp.Request, source auth.CredentialName, err error) {

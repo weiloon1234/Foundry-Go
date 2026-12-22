@@ -44,7 +44,7 @@ func NewRetrievalObserver[M, H any](name string) Observer[M, H] {
 // delete, soft delete and force delete. Other writes neither construct it nor
 // take the hooked path because of it, and set-based writes other than
 // deletions need no WithoutModelHooks for it. Its hooks share the model's
-// write hook type; only their deletion callbacks run.
+// write hook type; only their deletion and after-commit callbacks run.
 func NewDeletionObserver[M, H any](name string) Observer[M, H] {
 	return Observer[M, H]{name: name, kind: deletionObserver}
 }
@@ -129,7 +129,7 @@ func NewObservers(declarations ...Declaration) (Observers, error) {
 		group.factories = append(group.factories, item.factory)
 		set.groups[key] = group
 		// Deletions dispatch write and deletion observers as one write group,
-		// so both kinds of one model must share its generated hook type.
+		// so both kinds of one model must share one hook type.
 		view := key
 		if item.kind == deletionObserver {
 			view.kind = writeObserver

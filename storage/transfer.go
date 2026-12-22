@@ -3,10 +3,10 @@ package storage
 import (
 	"context"
 	"io"
-	"os"
 	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/regularfile"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -59,7 +59,11 @@ func (d *Disk) PutFile(ctx context.Context, key ObjectKey, path string, options 
 	if err := ctx.Err(); err != nil {
 		return StoredObject{}, newFailure(Unavailable, PutOperation, Unchanged, err)
 	}
-	file, err := os.Open(path)
+	// A FIFO without a writer would block an ordinary open and ignore ctx.
+	file, err := regularfile.Open(path)
+	if err == regularfile.ErrSpecial {
+		return StoredObject{}, newFailure(Invalid, PutOperation, Unchanged, err)
+	}
 	if err != nil {
 		return StoredObject{}, newFailure(Unavailable, PutOperation, Unchanged, err)
 	}
@@ -94,10 +98,15 @@ func (d *Disk) PutFile(ctx context.Context, key ObjectKey, path string, options 
 // CopyOptions reads one complete source version and publishes a destination.
 // Destination metadata defaults to the source's media type, exact size and
 // available checksum. Conditions remain explicit. Copies between disks sharing
-// one ServerCopier adapter run inside the provider; other copies stream with
-// the adapters' bounded buffers. Neither buffers the entire object.
+// one ServerCopier adapter run inside the provider unless the copy needs the
+// streamed path; all other copies stream with the adapters' bounded buffers.
+// Neither buffers the entire object.
 type CopyOptions struct {
-	Source      ReadOptions
+	// Source selects what is read. A Range is refused; MoveTo also refuses a Version and pins the
+	// ETag it finds.
+	Source ReadOptions
+	// Destination sets the write. An empty ContentType and unset Size and Checksum come from the
+	// source. Destination.Metadata is written; the source's metadata is not copied.
 	Destination PutOptions
 }
 
@@ -203,6 +212,12 @@ func sameBackend(a, b Backend) bool {
 func (d *Disk) serverCopy(ctx context.Context, copier ServerCopier, source ObjectKey, destination *Disk, target ObjectKey, options CopyOptions) (StoredObject, error) {
 	if err := d.readOptions(options.Source); err != nil {
 		return StoredObject{}, err
+	}
+	// A size-bounded conditional write needs the exact size. Without a declared
+	// one, only the streamed path can supply it from the opened source.
+	conditional := options.Destination.Condition.RequiresAbsence() || options.Destination.Condition.Match() != ""
+	if conditional && destination.capabilities.ConditionalWriteMaxBytes > 0 && !options.Destination.Size.IsSet() {
+		return StoredObject{}, errServerCopyDeclined
 	}
 	if err := destination.writeOptions(options.Destination); err != nil {
 		return StoredObject{}, err

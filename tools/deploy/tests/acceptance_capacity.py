@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lead-only real PostgreSQL/Redis sizing and explicit resize acceptance."""
+"""Real PostgreSQL/Redis sizing and explicit resize acceptance."""
 import importlib.util
 from pathlib import Path
 import sys

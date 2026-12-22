@@ -16,8 +16,10 @@ import (
 // FileResponseInfo describes declared media and native seek/range capability.
 // File content has no implicit JSON schema. MediaTypes is an owned snapshot.
 type FileResponseInfo struct {
+	// MediaTypes lists every media type the response may send.
 	MediaTypes []MediaType `json:"media_types"`
-	Seekable   bool        `json:"seekable"`
+	// Seekable is true for downloads and static assets, which honour Range requests, and false for streams.
+	Seekable bool `json:"seekable"`
 }
 
 type fileResponse struct {

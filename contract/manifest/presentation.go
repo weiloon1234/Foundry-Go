@@ -21,8 +21,8 @@ func (types typeIndex) presentation(id contract.TypeID, p contract.Presentation)
 	return p.ValidateType(types.resolved(id))
 }
 
-// passwordTypes computes sensitive reachability once through the shared
-// contract owner that route registration also uses.
+// passwordTypes computes sensitive reachability through the shared contract
+// owner that route registration also uses.
 func (types typeIndex) passwordTypes() map[contract.TypeID]bool {
 	return contract.PasswordTypes(slices.Collect(maps.Values(types)))
 }

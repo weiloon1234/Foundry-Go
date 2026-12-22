@@ -26,7 +26,8 @@ const MaxTicketRedeemers = auth.MaxCredentials
 // WebSocket, authenticate with a ticket from TicketSubprotocolPrefix. The hub
 // redeems it after the origin check, trying redeemers in order; the first that
 // knows it authenticates that guard's channels for the connection. Every later
-// auth scope re-verifies the bound credential, so revocation still disconnects.
+// auth scope re-verifies the bound credential, so revocation still disconnects a
+// connection that holds a private subscription.
 func WithTickets(redeemers ...auth.TicketRedeemer) Option {
 	return func(o *options) error {
 		if len(redeemers) == 0 || len(redeemers)+len(o.tickets) > MaxTicketRedeemers {

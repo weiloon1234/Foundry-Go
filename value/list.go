@@ -18,6 +18,9 @@ type List[T any] []T
 
 func (l List[T]) jsonInput() reflect.Value { return reflect.ValueOf([]T(l)) }
 
+// jsonListElement lets shape validation check a List like a slice of T.
+func (List[T]) jsonListElement() reflect.Type { return reflect.TypeFor[T]() }
+
 // MarshalJSON encodes a nil List as an empty array.
 func (l List[T]) MarshalJSON() ([]byte, error) {
 	if l == nil {

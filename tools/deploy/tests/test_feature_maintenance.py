@@ -60,6 +60,29 @@ class MaintenanceTransitionTests(wiring.FeatureWiringFixture):
             self.assertIn(inventory.units[inventory.identity('relay')], self.host.running)
             self.assertFalse(self.marker.exists())
 
+    def test_up_releases_the_hold_of_a_copy_that_was_not_running_before_down(self):
+        self.build_archive(independent=True)
+        plan = self.request('bootstrap-plan', topology=self.topology.projection())
+        self.request('bootstrap-apply', topology=self.topology.projection(), plan_token=plan['plan_token'], confirm=True)
+        self.request('activate', archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        relay = inventory.units[inventory.identity('relay')]
+        self.host.run(['systemctl', 'stop', relay])
+        self.request('down', confirm=True)
+        result = self.request('up', confirm=True)
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, selected, inventory, _ = lifecycle.load(self.host, entry)
+        self.assertEqual(selected.maintenance_holds, ())
+        self.assertEqual(feature_maintenance.record(self.host, entry)['holds'], [])
+        marker = feature_maintenance.marker_path(inventory.specs[inventory.identity('relay')].identity)
+        self.assertFalse(self.host.paths.p(marker).exists())
+        self.assertNotIn(relay, self.host.running)
+        self.assertEqual(result['status'], 'degraded')
+        with patch.object(lifecycle, 'request_operation') as request:
+            feature_maintenance.reconcile(self.host, self.project, self.profile)
+        request.assert_not_called()
+
     def test_unknown_shared_state_does_not_accept_http_rejection(self):
         _, inventory = self.held()
         checkpoints = Checkpoints()

@@ -14,7 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// RememberOption narrows one Remember call.
+// RememberOption configures one Remember or Flexible call.
 type RememberOption func(*rememberSettings) error
 
 type rememberSettings struct {
@@ -22,7 +22,8 @@ type rememberSettings struct {
 	// freshness, when set, makes a fill also require and publish the Flexible
 	// freshness marker (see Flexible).
 	freshness *freshness
-	// background marks a fill nobody waits for; its failure is logged.
+	// background marks a fill its starter does not wait for; its failure is logged unless it is only lease
+	// contention.
 	background bool
 }
 
@@ -54,8 +55,8 @@ func WithLoadTimeout(timeout time.Duration) RememberOption {
 // Config.Timeout bounds each backend step, not the loader. A failed publication
 // of a successfully loaded value does not fail the call: every caller receives
 // the value, and the failure is counted in Stats and logged (WithLogger). When
-// MaxFills is exhausted, the caller loads directly without coalescing rather
-// than failing; a full MaxFillWaiters returns retryable fault.Overloaded.
+// MaxFills is exhausted, the caller loads directly, under its own context and
+// without coalescing, rather than failing; a full MaxFillWaiters returns retryable fault.Overloaded.
 //
 // A fill rechecks storage after election, but is not a transaction with Put or
 // Forget: overlapping writes may be replaced and forgotten entries repopulated.
@@ -197,7 +198,8 @@ func (c Cache[K, V]) startFill(owner context.Context, access entryAccess, flight
 			data, err = c.fill(fillCtx, owner, access, ttl, loader, settings, &outcome)
 			return err
 		})
-		if err != nil && settings.background {
+		// A refresh another instance owns is not a failure of this one.
+		if err != nil && settings.background && !outcome.contended {
 			c.store.recordFailure(fillCtx, "cache background refresh failed", c.definition.name, err)
 		}
 	}()
@@ -250,7 +252,8 @@ func (c Cache[K, V]) recheck(ctx context.Context, access entryAccess) ([]byte, b
 
 // load runs one loader attempt: recheck, load, encode and publish. owner is the
 // electing caller's context (nil for a direct load); outcome records a failure
-// caused only by that ended context and a publication that did not store.
+// caused only by that ended context, a wait for another instance that expired
+// before the loader ran, and a publication that did not store.
 func (c Cache[K, V]) load(ctx, owner context.Context, access entryAccess, ttl TTL, loader func(context.Context) (V, error), settings rememberSettings, outcome *fillOutcome, waitDeadline time.Time, publish func(context.Context, []byte, TTL) error) ([]byte, error) {
 	data, found, err := c.current(ctx, access, settings)
 	if err != nil || found {
@@ -262,6 +265,7 @@ func (c Cache[K, V]) load(ctx, owner context.Context, access entryAccess, ttl TT
 	started := false
 	err = callback.Isolated("cache loader", func() error {
 		if !waitDeadline.IsZero() && !time.Now().Before(waitDeadline) {
+			outcome.contended = true
 			return fillWaitTimeout()
 		}
 		started = true

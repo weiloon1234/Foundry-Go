@@ -14,9 +14,15 @@ import (
 )
 
 const (
-	BuiltinVersion  = "foundry-countries-v1"
+	// BuiltinVersion identifies the bundled country data. Seeding stores it in ReferenceVersion and returns it
+	// in SeedResult.Version.
+	BuiltinVersion = "foundry-countries-v1"
+	// TimezoneVersion is the IANA tzdb release of the bundled country-to-zone table that seeding writes to
+	// Country.Timezones. The zone rules themselves come from Go's time zone database.
 	TimezoneVersion = "2026a"
-	BuiltinCount    = 250
+	// BuiltinCount is the number of countries in the bundled data, so the SeedResult.Rows of a successful seed.
+	// The table can hold more when the application adds rows of its own.
+	BuiltinCount = 250
 )
 
 //go:embed data/seed.json

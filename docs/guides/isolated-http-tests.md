@@ -25,7 +25,7 @@ Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `atta
 In the examples, `models` is the application's model package, and `isolatedhttp` and
 `configuredprofile` stand for the application's own packages: each has `Defaults()`
 returning its settings, `Build` assembling the application, and (for `isolatedhttp`)
-`Migrations()` and the `Receipt` type that its publisher callback receives. The
+`Migrations()` and the `Receipt` type that its after-commit callback receives. The
 example passes a callback that does nothing.
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_recipes_test.go#isolated-application -->
@@ -68,22 +68,31 @@ distinct namespaces. The default still aliases its selected named pool.
 
 `Bind` replaces deployment endpoints/credentials with the opted-in test endpoint
 and limits each pool to two connections. It preserves the global ceiling and
-rejects a selection that exceeds it. Original read routing is disabled unless
+rejects a selection that exceeds it. Other connection policy stays as configured,
+such as `statement_timeout`, `lock_timeout`, `sticky_read_window` and
+`slow_query_threshold`. Original read routing is disabled unless
 `WithReads` explicitly creates a second scoped pool on that same test database.
 This tests routing behavior; it does not simulate asynchronous replica lag.
 
 `WithDatabaseScopes` uses the same persistence targets as feature migration
-grouping. Auth, audit, outbox, notifications, extensions, reports and PostgreSQL
-cache stores follow their selected connection. Blank/`public` feature schemas
-mean the conventional default and are replaced; another explicit schema must
-already match the selected scope. Runtime handlers and consumer config types
-remain unchanged. Disabled features are not enabled by the helper.
+grouping. Auth, audit, outbox, idempotency, notifications, extensions, reports,
+telemetry, webhook and outbound capture, and PostgreSQL cache stores follow their
+selected connection. Blank/`public` feature schemas mean the conventional default
+and are replaced; another explicit schema must already match the selected scope.
+Runtime handlers and consumer config types remain unchanged. Disabled features
+are not enabled by the helper.
+
+The failed-job archive is not moved. With `Worker.Archive.Enabled`, set
+`Worker.Archive.Schema` to the schema of the scope bound to its connection (the
+default connection when `Worker.Archive.Database` is blank). Otherwise
+`Environment.Start` refuses its `public` migration target.
 
 `Environment.Start` registers application cleanup before setup. It combines the
-application's framework migrations with explicit domain targets, validates them,
-and runs one ordinary migration registry/history per retained namespace before
-starting providers. Identical contributions from intentionally shared connections
-deduplicate; conflicting migration definitions fail. Domain SQL must use ordinary
+application's declared migrations (framework features and `Builder.Migrations`)
+with the targets passed to it, validates them, and runs one ordinary migration
+registry/history per retained namespace before starting providers. Identical
+contributions from intentionally shared connections deduplicate; conflicting
+migration definitions fail. Domain SQL must use ordinary
 unqualified application tables or explicitly select the owned schema. No helper
 rewrites SQL, creates a database/server, or wraps the whole test in rollback.
 
@@ -109,9 +118,9 @@ func TestConfiguredHTTPKernel(t *testing.T) {
 }
 ```
 
-Inputs: `t testing.TB`, `app *application.App`.
-
-Run a worker kernel the same way:
+Run a worker kernel the same way. The application needs `Worker.Enabled`, and it
+runs once, so it cannot be one that `RunHTTP` runs. Inputs: `t testing.TB`,
+`app *application.App`.
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_recipes_test.go#run-worker-test -->
 ```go
@@ -132,6 +141,10 @@ and registers it with test cleanup. Stop cancels the run and waits for
 `StopDelay() + ShutdownTimeout() + 2*time.Second`. A nil or cancellation-only run
 result succeeds. A failure joined with cancellation or an expired drain wait
 fails the test. Call stop explicitly to assert on shutdown before the test ends.
+
+An application runs once. A second `RunHTTP`, `RunHTTPS` or `RunKernel` call for
+the same application fails the test. To serve HTTP and run jobs in one
+application, call `app.RunKernels(ctx, foundation.HTTP, foundation.Worker)`.
 
 The [complete integration test](../../tests/fixtures/consumer/isolatedhttp/isolation_test.go)
 shows client, kernel and application ownership. Register clients after the app
@@ -223,7 +236,7 @@ builder.Use(foundryhttp.TrustedProxy(foundryhttp.TrustedProxyConfig{
 An application that already declares its own `TrustedProxy` adds those networks
 and headers to that declaration instead. A cookie or CSRF policy with an origin
 allow-list must allow `client.URL`, whose port changes on each run.
-`RunHTTP` is unchanged and still serves cleartext.
+`RunHTTP` serves cleartext.
 
 For a browser-side client test, such as a generated TypeScript client, write
 `client.CertificateAuthority()` (PEM) to a file in `t.TempDir()` and give it to
@@ -322,8 +335,12 @@ if _, err := sender.Send(t.Context(), mailing.Welcome{Recipient: recipient, Name
 emailtest.AssertRecipientCount(t, mail, recipient, 1)
 ```
 
-To run the queued jobs, start the worker with
-`appstest.RunKernel(t, app, foundation.Worker)` and wait for their effect.
+An application runs once, so `appstest.RunKernel` cannot add a worker to the
+application that `fakedApplication` runs. To run the queued jobs, set
+`settings.Worker.Enabled = true` and, in place of `appstest.RunHTTP`, run
+`app.RunKernels(ctx, foundation.HTTP, foundation.Worker)` in a goroutine. Wait for
+`app.HTTPReady(ctx)` before dispatching, then wait for the jobs' effect. Cancel
+`ctx` and receive the run result during test cleanup.
 
 <a id="recipe-schema-cleanup"></a>
 ## Pool scope and retained data

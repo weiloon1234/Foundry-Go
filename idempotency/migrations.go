@@ -2,7 +2,10 @@ package idempotency
 
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
+// MigrationOrigin is the migration history origin of the idempotency table, used in a migrate.Key.
 const MigrationOrigin migrate.Origin = "foundry.idempotency"
+
+// CreateOutcomes is the migration that creates the foundry_idempotency table of claims and stored outcomes.
 const CreateOutcomes migrate.ID = "000001_create_outcomes"
 
 // IndexRetainedOutcomes replaces the caller index with one that also orders
@@ -10,7 +13,9 @@ const CreateOutcomes migrate.ID = "000001_create_outcomes"
 // It builds concurrently, outside a transaction, without blocking writes. The
 // build waits for older transactions, so it raises the session lock_timeout to
 // indexBuildLockTimeout for its statements and then restores the runner's value.
-// It first drops a leftover (possibly INVALID) index from an earlier attempt.
+// It first drops any index that already has the name it creates. A run resumed
+// after a failed statement starts at that statement, so one resumed at a failed
+// build repeats neither the drop nor the lock_timeout change.
 const IndexRetainedOutcomes migrate.ID = "000002_index_retained_outcomes"
 
 // indexBuildLockTimeout bounds how long the concurrent build waits for older

@@ -27,22 +27,21 @@ Installed runtime bytes must match the selected bundle exactly. Same-generation
 bundle updates are supported and retain the journaled boot-coordinator re-pin.
 
 The bundle rejects deployment attempts containing `result` metadata and backup
-receipts without `fresh_at` or journals without `configuration_revision`.
-Configuration failures continue to use `outcome: failed_applied`. The release
-archive format and protocol 2.0 are unchanged, so the baseline release of the upgrade
-phase (the oldest published release at `minimum_host_generation`) can activate the
-candidate archive during foreign-upgrade acceptance.
+receipts without `fresh_at` or journals without `configuration_revision`. A
+configuration change that fails after it was applied uses `outcome: failed_applied`.
+The baseline release of the upgrade phase (the oldest published release at
+`minimum_host_generation`) shares the release archive format and protocol 2.0, so
+it can activate the candidate archive during foreign-upgrade acceptance.
 
 Use `tools-plan`, confirmed `tools-apply`, then an ordinary deploy. Ready instances
 receive current unit templates followed by a daemon reload; enablement is preserved
 and roles are not restarted by the tool upgrade.
 
 Artifact views render each bind endpoint separately as `BindReadOnlyPaths="SRC":"DST"`.
-The same upgrade path rewrites existing artifact-view units with this quoting fix;
-protocol 2.0 is unchanged. Configuration digests and immutable
-launch records describe the declarations and views, not rendered unit text, so the
-quoting change does not invalidate them. The corrected binds take effect on the
-next service start.
+A tool upgrade rewrites existing artifact-view units in this form. Configuration
+digests and immutable launch records describe the declarations and views, not
+rendered unit text, so rewriting a unit does not invalidate them. A rewritten
+bind takes effect on the next service start.
 
 Hosts with any feature instance keep every tool bundle and completed upgrade
 journal because feature boot and runtime references need them. On these hosts,
@@ -54,8 +53,10 @@ these hosts.
 On other hosts, plans list superseded bundle digests in `prune_bundles`. After
 selection, registry publication and journal completion, installation runs the
 selected bundle's pruning code with the host lock inherited. Only canonical digest directories are removed;
-symlinks and unexpected entries require administrator review. Any incomplete upgrade
-journal blocks pruning, including an intent not yet claimed in the registry.
+symlinks and unexpected entries require administrator review. An upgrade journal that
+the registry claims, or that got past its intent, blocks pruning until it
+completes. A journal left before the registry claim (no intent, or an unclaimed
+intent) has changed nothing: it blocks nothing and stays on the host.
 Plans also list completed journals for other bundles in `prune_upgrade_journals`.
 `tools-apply`, bootstrap and ordinary deploy return `removed_bundles` and
 `removed_upgrade_journals`. Unchanged installs and deploys also prune leftovers.
@@ -77,9 +78,9 @@ including directories whose intent has been removed. Plans include those operati
 IDs; apply and resume do not mistake them for unfinished upgrades. Names, paths and
 links are validated before deletion.
 
-Deployment actions include `deploy`, `status`, `rollback`, `restart`, `stop`,
-`down`, `up`, `logs`, `migrate-status`, `shell`, `config`, `keys rotate`, `reconcile`, `report`, `sync`,
-`capacity`, `tools-plan`, `tools-apply`, `upgrade-resume`, `backup-configure`,
+Deployment actions include `validate`, `deploy`, `status`, `rollback`, `restart`,
+`stop`, `down`, `up`, `logs`, `migrate-status`, `shell`, `config`, `keys rotate`,
+`reconcile`, `report`, `sync`, `capacity`, `tools-plan`, `tools-apply`, `upgrade-resume`, `backup-configure`,
 `backup-run`, `restore-drill`, `backup-keys-rotate`, `backup-recipients-rotate`,
 and `dns-token-rotate`.
 
@@ -116,8 +117,9 @@ longer than the host report's 5-second limit and would time out in `ACTION=repor
 the client still exits zero because the status is available. When it is not readable,
 it prints JSON with `available: false`, a closed `reason`, the tool's `code` and
 `detail`, `seconds`, `report_limit_seconds`, `exit_code` when the command ran,
-bounded 8 KiB tails of `stderr` and `stdout` (on non-zero exit or invalid output;
-decoded leniently with control characters other than newline and tab removed), and
+bounded 8 KiB tails of `stderr` and, after a non-zero exit or invalid output, of
+`stdout` (decoded leniently with control characters other than newline and tab
+removed), and
 bounded per-target reconciliation `problems` and unexpected-state `migrations` (at
 most 64 entries total across both, each at most 1 KiB), then exits non-zero. The
 failure text is the application's own console output and goes only to the operator
@@ -128,8 +130,8 @@ report budget), while local host checks keep the 1-second `CHECK_TIMEOUT`. Its
 `migration_status_unavailable` problem carries the fixed detail `The probe exceeded
 its 5-second limit. Run ACTION=migrate-status to see how long the command takes.`
 when the probe exceeds its limit, and `Run ACTION=migrate-status to see why.` for
-every other failure. Install generation 20 (or update a generation-20 bundle) with
-`ACTION=tools-plan` and `ACTION=tools-apply`.
+every other failure. Bootstrap installs generation 20. Update an existing
+generation-20 bundle with `ACTION=tools-plan` and `ACTION=tools-apply`.
 
 ## Public TCP listeners
 
@@ -147,7 +149,7 @@ nginx authentication mechanism. Plans and reports state these responsibilities.
 
 Both modes use nginx stream forwarding to the service's allocated loopback
 endpoint. Profile listener bindings select public ports, IPv4/IPv6 addresses,
-source CIDRs and external DNS instructions. The service never binds directly to
+source CIDRs and external or managed DNS. The service never binds directly to
 the public address. Firewall proof, runtime-only opening, boot closure and stale
 nginx session handling are shared. Plain listeners need no certificate issuance,
 renewal or TLS probe; HTTP and edge-TLS certificates keep their lifecycle.
@@ -205,7 +207,7 @@ its rewritten source bytes. Workspaces remain beneath the repository's ignored
 `.cache/deploy-acceptance/` directory, including after a failed Docker build.
 Only the acceptance build container receives the read-only proxy mount and Go proxy
 environment. Only the framework module bypasses the checksum database; public
-modules still use `sum.golang.org`. The production builder continues to reject local
+modules still use `sum.golang.org`. The production builder rejects local
 replacements and has no proxy configuration option.
 On a native arm64 Docker host, the build step can run independently of host scenarios:
 
@@ -315,13 +317,15 @@ resolution; it never reallocates a port. The boot coordinator proves closure and
 starts the enabled selection in readiness order before requesting public opening.
 
 Application code calls `deployment.LoadBindings()` once at assembly. Its result
-is an immutable snapshot with typed `Executable(name)`, `Endpoint(name)` and
-`Bundle(name)` lookups; missing names return `fault.Missing`. The explicit
+is an immutable snapshot with typed `Executable`, `Endpoint`, `Bundle`,
+`PublicListener`, `SharedDirectory` and `Copies` lookups by name; missing names
+return `fault.Missing`. The explicit
 `FOUNDRY_DEPLOY_RUNTIME_FILE` selects a schema-2 role descriptor containing the
 frozen schema-1 `RoleBindings`. An invalid explicit descriptor is an error, never
 an empty/default binding set. `deployment.Detect()` uses that same descriptor.
-Console calls made by the deploy tool use the HTTP descriptor with only
-`shared_directories` removed; they hold no shared-directory grants. Commands typed
+Console calls made by the deploy tool use the HTTP descriptor without
+`shared_directories` and without the copies' `secret_file` paths; they hold no
+shared-directory grants. Commands typed
 in `ACTION=shell` receive no deployment bindings. The HTTP unit
 continues to receive its full descriptor. Application assembly must treat
 `fault.Missing` as no grant and use shared files only in granted roles.
@@ -340,11 +344,12 @@ and a message naming the operation (`UNSUPPORTED` in `lib/feature_lifecycle.py`)
 - Reprovisioning a selected feature instance when its profile, package requirements
   or owned network/boot files have changed (`provision.py`); unchanged bootstrap
   remains inspectable.
-- Reconciliation other than of a closed health-phase failure: `ACTION=reconcile` releases
+- Reconciliation other than of a failed start (phase `health`): `ACTION=reconcile` releases
   only that state (`operation_reconcile_unavailable` otherwise), and a request that
   meets an interrupted operation refuses (`feature_lifecycle.py` `request_operation`).
-- Helper-bundle pruning: automatic retention returns a capability diagnostic and
-  retains every bundle and upgrade journal (`upgrades.py` `_prune_bundles`). Each
+- Helper-bundle pruning: automatic retention returns the `helper_bundles_retained`
+  notice and retains every bundle and upgrade journal (`upgrades.py` `prune_tools`),
+  and a direct pruning run refuses (`_prune_bundles`). Each
   start removes the receipts, pins and views of earlier starts of its unit whose
   executors are proven gone; a bound held by entries that cannot be proven gone refuses
   the start. New reviews and operation requests can remove
@@ -394,9 +399,10 @@ See [Start receipts and their cleanup](../../docs/guides/host-capabilities-troub
 All feature tool bundles are retained.
 
 The opt-in real-systemd scenario uses a newly built ordinary deploy-acceptance
-archive. It adds one artifact-backed relay and a declared package, verifies the
-HTTP app reaches the relay through the Go binding loader, restarts the instance,
-and verifies that both maintenance operations refuse without stopping it.
+archive. It adds an artifact-backed relay, a declared package and numbered copies,
+and verifies the HTTP app reaches its services through the Go binding loader. It
+runs `down` and `up`, which stop and start only the roles that maintenance stops,
+then changes copy counts, removes old releases and runs cold boot transactions.
 The relay declares a plain public TCP listener on port 8554. A separate dual-family
 network namespace receives the fixture's HTTP readiness bytes through nginx stream;
 this tests plain TCP forwarding, not RTSP protocol handling. Real UFW and nginx

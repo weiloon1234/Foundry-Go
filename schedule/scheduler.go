@@ -32,7 +32,8 @@ var overlapFamily = lease.Define("foundry.schedule.overlap", keyspace.NewCodec(f
 
 // Scheduler borrows the shared lease manager. Run is single-use. Cancelling
 // Run's context, or Drain, stops admission and lets running tasks finish within
-// DrainTimeout while leadership is kept; Stop cancels tasks immediately. Done
+// DrainTimeout while leadership is kept; a catch-up run still waiting for its
+// overlap lease is cancelled at once. Stop cancels tasks immediately. Done
 // waits for their actual exit. Keep the manager/backend alive until Done;
 // Module supplies foundation dependency order. A Scheduler must not be copied.
 type Scheduler struct {
@@ -42,6 +43,7 @@ type Scheduler struct {
 	leadership                                  lease.Leases[Group]
 	overlaps                                    lease.Leases[overlapKey]
 	cursors                                     CursorBackend
+	leasePoll                                   time.Duration
 	logger                                      *slog.Logger
 	mu                                          sync.Mutex
 	started, running, stopped, draining, leader bool
@@ -83,7 +85,7 @@ func New(manager *lease.Manager, registry *Registry, config Config) (*Scheduler,
 	if err != nil {
 		return nil, err
 	}
-	s := &Scheduler{config: config, registry: registry, namespace: manager.Namespace(), leadership: leader, overlaps: overlaps, logger: config.Logger, done: make(chan struct{})}
+	s := &Scheduler{config: config, registry: registry, namespace: manager.Namespace(), leadership: leader, overlaps: overlaps, leasePoll: manager.PollInterval(), logger: config.Logger, done: make(chan struct{})}
 	if cursors, ok := manager.BorrowedBackend().(CursorBackend); ok {
 		s.cursors = cursors
 	}
@@ -104,9 +106,10 @@ func (s *Scheduler) bindLogger(logger *slog.Logger) {
 	}
 }
 
-// Run drops caller context values; only cancellation is inherited. Tasks receive
-// explicit system attribution. Leadership uncertainty cancels that epoch's tasks
-// and retries election after a bounded polling interval, never executing unfenced.
+// Run drops caller context values except the observability recorder and the
+// maintenance gate; cancellation is inherited. Tasks receive explicit system
+// attribution. Leadership uncertainty cancels that epoch's tasks and retries
+// election after a bounded polling interval, never executing unfenced.
 // Parent cancellation starts a graceful drain.
 func (s *Scheduler) Run(ctx context.Context) error {
 	if s == nil || s.done == nil || ctx == nil {
@@ -364,8 +367,10 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 			}
 			// Leave Next unchanged while paused. Resume uses the declaration's
 			// existing catch-up window/budget instead of creating an unbounded burst.
+			// A capacity wait ends here, so resume applies Grace again.
 			if !d.options.EvenInMaintenanceMode && gate.Admit() != nil {
 				status.Next = intended
+				pending.deferred = time.Time{}
 				break occurrences
 			}
 			if err := proof.Validate(); err != nil {
@@ -402,7 +407,10 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 				}
 				reason = CapacityReached
 				last = due[len(due)-1]
-			case d.options.WithoutOverlap && status.Active != 0:
+			// A run that an earlier leadership epoch cancelled does not skip a
+			// catch-up occurrence here: awaitOverlap waits a bounded time for that
+			// run's overlap lease.
+			case d.options.WithoutOverlap && status.Active != 0 && (!catchUp || pending.admitted == s.acquisitions):
 				reason = OverlapBusy
 			}
 			pending.deferred = time.Time{}
@@ -421,8 +429,9 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 				}
 				s.active++
 				status.Active++
+				pending.admitted = s.acquisitions
 				s.record(Record{Execution: id, Invocation: invocation, State: Running, StartedAt: now})
-				s.tasks.Go(func() { s.execute(ctx, i, id, invocation, now) })
+				s.tasks.Go(func() { s.execute(ctx, admit, i, id, invocation, now) })
 			}
 			cursor := last
 			if !catchUp || last == due[len(due)-1] {
@@ -506,7 +515,8 @@ func lastOccurrence(nextDue func(time.Time) (time.Time, error), latest, cutoff t
 }
 
 // drain stops admission and gives running tasks DrainTimeout to finish while
-// leadership is kept. The deadline then cancels them like Stop.
+// leadership is kept. The deadline then cancels them like Stop. A catch-up run
+// still waiting for its overlap lease is cancelled at once.
 func (s *Scheduler) drain() {
 	s.mu.Lock()
 	if s.stopped || s.draining {
@@ -550,7 +560,8 @@ func (s *Scheduler) Stop(ctx context.Context) error {
 }
 
 // Drain stops admission and lets running tasks finish within DrainTimeout
-// before cancelling them. ctx bounds only the caller's wait.
+// before cancelling them; a catch-up run still waiting for its overlap lease is
+// cancelled at once. ctx bounds only the caller's wait.
 func (s *Scheduler) Drain(ctx context.Context) error {
 	return s.shutdown(ctx, s.drain)
 }

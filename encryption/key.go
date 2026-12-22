@@ -17,6 +17,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+// MaxKeys is the most keys NewKeyring accepts, counting the active one. An application can therefore configure
+// at most MaxKeys-1 previous keys.
 const MaxKeys = 32
 const keyBytes = 32
 const maxEncryptions uint64 = 1 << 32

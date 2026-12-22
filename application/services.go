@@ -24,24 +24,42 @@ import (
 
 // Provider names the module that registers Services. List it in Requires from a module that resolves Services.
 const Provider foundation.ProviderID = "foundry.application"
+
+// ImageProvider names the module that registers the image engine under ImageKey. It exists only when
+// image.enabled is set.
 const ImageProvider foundation.ProviderID = "foundry.application.image"
+
+// RouterProvider names the module that registers the router under RouterKey. It exists only when HTTP is
+// enabled.
 const RouterProvider foundation.ProviderID = "foundry.application.router"
+
+// HTTPProvider names the module that registers the HTTP server under HTTPKey and its kernel. It exists only
+// when HTTP is enabled.
 const HTTPProvider foundation.ProviderID = "foundry.application.http"
 
 var servicesKey = foundation.NewKey[Services]("foundry.application.services")
+
+// ImageKey resolves the image engine; it exists only when image.enabled is set. Services.Image returns the
+// same engine.
 var ImageKey = foundation.NewKey[*imaging.Engine]("foundry.application.image")
 
 // RouterKey resolves the HTTP router registered by RouterProvider; it exists only when HTTP is enabled.
 var RouterKey = foundation.NewKey[*http.Router]("foundry.application.router")
+
+// HTTPKey resolves the HTTP server; it exists only when HTTP is enabled.
 var HTTPKey = foundation.NewKey[*http.Server]("foundry.application.http")
 
 // Services is a constructor input, never a request context value. Ordinary
 // constructors receive concrete default/named handles from its typed accessors.
 // Resolve is the explicit extension boundary for application-specific services.
 type Services struct {
+	// Services holds the configured connections (databases, Redis, disks, caches, mailers, jobs and more);
+	// its fields and accessors are promoted.
 	*infrastructure.Services
+	// Logger writes to the default log channel, or is the logger passed with WithLogger.
 	Logger *slog.Logger
-	Logs   *logging.Channels
+	// Logs resolves the configured log channels by name.
+	Logs *logging.Channels
 	// LogFiles borrows the existing logger owner for authorized file controls.
 	LogFiles *logging.ChannelSet
 	image    *imaging.Engine
@@ -89,6 +107,8 @@ func Resolve[T any](s Services, key foundation.Key[T]) (T, error) {
 // independent resources. HTTPReady reports the actual bound listener address.
 type App struct {
 	queryObserver database.QueryObserver
+	// App is the embedded foundation application, which supplies Start, Run, RunKernels, RunCLI, Shutdown and
+	// State.
 	*foundation.App
 	resources  Services
 	server     *http.Server

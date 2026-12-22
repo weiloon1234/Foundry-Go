@@ -134,7 +134,7 @@ func (c Codec[T]) Validated(validate func(T) error) Codec[T] {
 }
 
 // Nullable adds explicit SQL NULL without conflating it with T's zero value.
-// Omitted mutation fields are handled by drafts, not by a column codec.
+// An omitted mutation field is left out of the assignments; no column codec sees it.
 func Nullable[T any](base Codec[T]) Codec[value.Nullable[T]] {
 	return typed(base.parameterType, func(v value.Nullable[T]) (driver.Value, error) {
 		if base.encode == nil || base.decode == nil {

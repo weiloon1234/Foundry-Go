@@ -124,9 +124,9 @@ func validateOwnerRow[M any, K comparable](rows extensionrow.Rows[M, K], row sto
 	return rows.Validate(rowIdentity(row), row.Name)
 }
 
-// Matching yields a typed query predicate for owners with this exact canonical
-// JSON value. It is a bounded materialized scope; the subsequent model query
-// retains its own current visibility, filters and authorization constraints.
+// matchingKeys returns the owner keys whose stored value for this key, at the
+// declared version, equals input's canonical JSON. It is one bounded materialized
+// read; more than querycore.MaxIdentityBatch matches is fault.Conflict.
 func (k Key[M, K, V]) matchingKeys(ctx context.Context, m *Manager, input V) ([]K, error) {
 	if err := k.check(m); err != nil {
 		return nil, err

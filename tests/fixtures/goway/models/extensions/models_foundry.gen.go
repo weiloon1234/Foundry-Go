@@ -13,6 +13,7 @@ import (
 
 // ArticleTable binds the declared fields of Article.
 type ArticleTable struct {
+	// Table provides Article queries and writes. Example: Articles.Query().Limit(10).
 	//
 	// Table owns the primary key. Example: orm.Eq(Articles.Key(), 1).
 	//
@@ -68,6 +69,7 @@ var _ = foundryArticleFields(Article{}) // Struct changed: run foundry generate.
 
 // AuthorTable binds the declared fields of Author.
 type AuthorTable struct {
+	// Table provides Author queries and writes. Example: Authors.Query().Limit(10).
 	// See [Author.ID].
 	orm.Table[Author, int64]
 }

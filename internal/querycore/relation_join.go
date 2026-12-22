@@ -16,7 +16,8 @@ type RelationOrder struct {
 	Nulls             NullPlacement
 }
 
-// RelationThroughSelect is the shared joined-model SELECT owner for both APIs.
+// RelationThroughSelect is the shared joined-model SELECT owner for pivot
+// relation loading, predicates and aggregates.
 func RelationThroughSelect(target, pivot QueryCore, foreign, pivotForeign FieldRef, orders []RelationOrder, targetAlias, pivotAlias string) SelectNode {
 	node := SelectNode{Source: target.Model.Source(target.Table, targetAlias),
 		Selections: append(ColumnSelections(targetAlias, target.Model.Columns), ColumnSelections(pivotAlias, pivot.Model.Columns)...),
@@ -57,7 +58,7 @@ func RelationHopJoin(node SelectNode, targetAlias string, foreign FieldRef, sour
 	return node
 }
 
-// ValidateMorphName uses the persisted identifier grammar for discriminators.
+// ValidateMorphName applies the SQL identifier grammar to discriminators.
 func ValidateMorphName(name string) error {
 	if !sqlname.Valid(name) {
 		return safeerror.NewFault(fault.Invalid, "morph names use the identifier grammar")

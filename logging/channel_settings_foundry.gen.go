@@ -35,12 +35,24 @@ type ChannelSettingsSinkConfigKeySet struct {
 	//
 	Driver config.Key[ChannelSettings, SinkDriver]
 	// Path selects sink.path. Set accepts string.
+	//
+	// Path is the absolute log file path of the File driver; its directory must exist. Other drivers refuse it.
+	//
 	Path config.Key[ChannelSettings, string]
 	// Level selects sink.level. Set accepts slog.Level.
+	//
+	// Level is the lowest level written, from slog.LevelDebug to slog.LevelError; the zero value is slog.LevelInfo.
+	//
 	Level config.Key[ChannelSettings, slog.Level]
 	// AddSource selects sink.add_source. Set accepts bool.
+	//
+	// AddSource adds the source function, file and line of the logging call to each record.
+	//
 	AddSource config.Key[ChannelSettings, bool]
-	Rotation  ChannelSettingsSinkRotationConfigKeySet
+	//
+	// Rotation sets rollover and retention for the File driver; zero limits use the defaults. Other drivers refuse it.
+	//
+	Rotation ChannelSettingsSinkRotationConfigKeySet
 	// TimeZone selects sink.time_zone. Set accepts temporal.ZoneName.
 	//
 	// TimeZone controls timestamps and daily rotation; empty means UTC for direct
@@ -65,34 +77,71 @@ type ChannelSettingsSinkConfigKeySet struct {
 // ChannelSettingsSinkRotationConfigKeySet exposes compiler-checked configuration overrides.
 type ChannelSettingsSinkRotationConfigKeySet struct {
 	// MaxBytes selects sink.rotation.max_bytes. Set accepts int64.
+	//
+	// MaxBytes is the file size limit in bytes: 1 byte to 1 GiB, zero for 20 MiB. A single record above it is rejected.
+	//
 	MaxBytes config.Key[ChannelSettings, int64]
 	// MaxFiles selects sink.rotation.max_files. Set accepts int.
+	//
+	// MaxFiles is the number of archives kept beside the active file: 1 to 1,000, zero for 14.
+	//
 	MaxFiles config.Key[ChannelSettings, int]
 	// MaxAge selects sink.rotation.max_age. Set accepts time.Duration.
+	//
+	// MaxAge is how long an archive is kept before a cleanup removes it: 1 second to 365 days, zero for 14 days.
+	//
 	MaxAge config.Key[ChannelSettings, time.Duration]
 	// Disabled selects sink.rotation.disabled. Set accepts bool.
+	//
+	// Disabled appends to one file with no rollover, retention or rotation lock, for externally managed files. Such a
+	// sink offers no log file controls.
+	//
 	Disabled config.Key[ChannelSettings, bool]
 }
 
 // ChannelSettingsSinkAsyncConfigKeySet exposes compiler-checked configuration overrides.
 type ChannelSettingsSinkAsyncConfigKeySet struct {
 	// Enabled selects sink.async.enabled. Set accepts bool.
+	//
+	// Enabled turns on the queued writer, so a logging call does not wait for the destination. When false, Queue and
+	// MaxBytes must be zero.
+	//
 	Enabled config.Key[ChannelSettings, bool]
 	// Queue selects sink.async.queue. Set accepts int.
+	//
+	// Queue is the most records waiting to be written: 1 to 65,536, zero for 1,024.
+	//
 	Queue config.Key[ChannelSettings, int]
 	// MaxBytes selects sink.async.max_bytes. Set accepts int64.
+	//
+	// MaxBytes is the most record bytes waiting to be written: 1 KiB to 256 MiB, zero for 4 MiB. A single record above
+	// it is always dropped.
+	//
 	MaxBytes config.Key[ChannelSettings, int64]
 }
 
 // ChannelSettingsSinkSyslogConfigKeySet exposes compiler-checked configuration overrides.
 type ChannelSettingsSinkSyslogConfigKeySet struct {
 	// Network selects sink.syslog.network. Set accepts string.
+	//
+	// Network is empty for the local daemon, or "udp", "tcp", "unix" or "unixgram". Other values are refused.
+	//
 	Network config.Key[ChannelSettings, string]
 	// Address selects sink.syslog.address. Set accepts string.
+	//
+	// Address is host:port (at most 256 bytes) for udp and tcp, or an absolute socket path for unix and unixgram. It
+	// must be empty when Network is empty.
+	//
 	Address config.Key[ChannelSettings, string]
 	// Tag selects sink.syslog.tag. Set accepts string.
+	//
+	// Tag names the program in each message: at most 48 letters, digits, '.', '_' or '-'. Empty uses os.Args[0].
+	//
 	Tag config.Key[ChannelSettings, string]
 	// Facility selects sink.syslog.facility. Set accepts SyslogFacility.
+	//
+	// Facility is the syslog facility of every record; empty means FacilityUser.
+	//
 	Facility config.Key[ChannelSettings, SyslogFacility]
 }
 

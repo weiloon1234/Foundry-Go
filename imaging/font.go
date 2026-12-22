@@ -12,6 +12,7 @@ import (
 	"golang.org/x/image/font/sfnt"
 )
 
+// MaxFontBytes is the largest font file ParseFont accepts (8 MiB); larger or empty data is refused.
 const MaxFontBytes = 8 << 20
 
 // Font owns an immutable TrueType/OpenType font. Load application font assets
@@ -49,10 +50,15 @@ func (Font) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("image font")) }
 type FontStyle uint8
 
 const (
+	// FontRegular selects the Go Regular face; it is the zero value.
 	FontRegular FontStyle = iota
+	// FontBold selects the Go Bold face.
 	FontBold
+	// FontItalic selects the Go Italic face.
 	FontItalic
+	// FontBoldItalic selects the Go Bold Italic face.
 	FontBoldItalic
+	// FontMono selects Go Mono, a fixed-width face.
 	FontMono
 )
 

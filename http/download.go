@@ -21,7 +21,10 @@ type DownloadContent struct {
 	Name string
 	// MediaType is the content's media type unless the download overrides it; the type in effect must be valid and one the endpoint declared, otherwise the response fails with an internal error.
 	MediaType MediaType
-	Modified  time.Time
+	// Modified is sent as Last-Modified and answers date conditions; the zero time omits it.
+	Modified time.Time
+	// EntityTag is sent as ETag and answers tag conditions and If-Range; empty omits it, Download.WithEntityTag
+	// replaces it and an unquoted tag fails the response with an internal error.
 	EntityTag EntityTag
 }
 

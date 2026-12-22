@@ -49,27 +49,49 @@ func restoreScopes[M any](names []auth.AccessScopeName) (auth.AccessScopes[M], e
 // It contains no raw secret. Adapters transfer ownership of the bounded scope
 // slice; typed application code receives immutable Info instead of this record.
 type Record struct {
-	ID               model.ID[Record]
-	Address          Address
-	Subject          model.Identity
-	Name             string
-	Scopes           []auth.AccessScopeName
-	Mode             Mode
-	Assurance        auth.Assurance
-	AccessHash       Digest
-	RefreshHash      value.Optional[Digest]
-	Lifetime         Lifetime
-	RotationLimit    uint32
-	Generation       uint32
-	CreatedAt        temporal.DateTime
-	IssuedAt         temporal.DateTime
-	LastSeenAt       temporal.DateTime
-	AccessExpiresAt  temporal.DateTime
+	// ID identifies the token family. It is not a secret and stays the same across refreshes.
+	ID model.ID[Record]
+	// Address is the namespace, guard, provider and model the token belongs to.
+	Address Address
+	// Subject is the stored identity of the model the token authenticates.
+	Subject model.Identity
+	// Name is the display label from IssueOptions.Name; it may be empty.
+	Name string
+	// Scopes is the stored grant in canonical order. Info.Scopes further narrows it to the binding's allowed
+	// scopes.
+	Scopes []auth.AccessScopeName
+	// Mode is Personal, Renewable or Challenge.
+	Mode Mode
+	// Assurance is auth.PendingMFA for a Challenge token and auth.Authenticated otherwise.
+	Assurance auth.Assurance
+	// AccessHash is the digest of this generation's access secret.
+	AccessHash Digest
+	// RefreshHash is the digest of this generation's refresh secret; omitted unless Mode is Renewable.
+	RefreshHash value.Optional[Digest]
+	// Lifetime is the policy fixed at issuance; refreshes keep it.
+	Lifetime Lifetime
+	// RotationLimit is the number of refreshes the family allows; zero unless Mode is Renewable.
+	RotationLimit uint32
+	// Generation counts the refreshes before this generation, zero at issuance.
+	Generation uint32
+	// CreatedAt is when the family was issued.
+	CreatedAt temporal.DateTime
+	// IssuedAt is when this generation was issued, by issuance or by a refresh.
+	IssuedAt temporal.DateTime
+	// LastSeenAt is IssuedAt until Tokens.Touch records later activity; guard verification does not move it.
+	LastSeenAt temporal.DateTime
+	// AccessExpiresAt is when this access secret expires: IssuedAt plus Lifetime.Access, never after ExpiresAt.
+	AccessExpiresAt temporal.DateTime
+	// RefreshExpiresAt is when this refresh secret expires: IssuedAt plus Lifetime.RefreshIdle, never after
+	// ExpiresAt. It is omitted unless Mode is Renewable.
 	RefreshExpiresAt value.Optional[temporal.DateTime]
-	ExpiresAt        temporal.DateTime
-	Device           auth.Device
-	// SupersededAt is set only when Lookup returns the generation immediately
-	// before the family's current one: the successor's issue time. Its access
+	// ExpiresAt is the family's absolute expiry, CreatedAt plus Lifetime.Absolute.
+	ExpiresAt temporal.DateTime
+	// Device is the client IP and user agent captured at issuance, for display only; zero without request
+	// attribution.
+	Device auth.Device
+	// SupersededAt is set only when GraceBackend.LookupWithin returns the generation
+	// immediately before the family's current one: the successor's issue time. Its access
 	// secret authenticates only within Config.AccessGrace of that time.
 	SupersededAt value.Optional[temporal.DateTime] `json:",omitzero"`
 }
@@ -220,23 +242,37 @@ func (r Record) Refreshed(now time.Time, access, refresh Digest) (Record, bool, 
 // Creation is a trusted, bounded issuance request. Backend.Create enforces
 // Maximum live personal/renewable families and PendingMaximum live challenge
 // families, each counting only its own kind, while holding the stable subject
-// lock. Limit selects rejection or eviction for full families; challenges
-// always evict their oldest. Expired families never count.
+// lock. Limit selects rejection or eviction for full families; a challenge at
+// PendingMaximum always evicts the oldest. Expired families never count.
 type Creation struct {
-	ID             model.ID[Record]
-	Subject        model.Identity
-	Name           string
-	Scopes         []auth.AccessScopeName
-	Mode           Mode
-	Assurance      auth.Assurance
-	AccessHash     Digest
-	RefreshHash    value.Optional[Digest]
-	Lifetime       Lifetime
-	RotationLimit  uint32
-	Maximum        int
+	// ID is the identifier the stored family must take.
+	ID model.ID[Record]
+	// Subject is the stored identity of the model the token authenticates.
+	Subject model.Identity
+	// Name is the display label: at most 128 bytes, no control characters or surrounding space; empty is allowed.
+	Name string
+	// Scopes is the grant to store, sorted and without duplicates; it is empty for a Challenge.
+	Scopes []auth.AccessScopeName
+	// Mode selects a personal token, a renewable pair or a pending-MFA challenge.
+	Mode Mode
+	// Assurance must be auth.PendingMFA for a Challenge and auth.Authenticated otherwise.
+	Assurance auth.Assurance
+	// AccessHash is the digest of the generated access secret; the adapter never receives the secret itself.
+	AccessHash Digest
+	// RefreshHash is the digest of the refresh secret, required for Renewable and omitted otherwise.
+	RefreshHash value.Optional[Digest]
+	// Lifetime sets the expiries, counted from the adapter's clock, and must be valid for Mode.
+	Lifetime Lifetime
+	// RotationLimit is how often the family may refresh, from Config.MaxRotations; zero unless Renewable.
+	RotationLimit uint32
+	// Maximum is the most live personal and renewable families the subject may hold.
+	Maximum int
+	// PendingMaximum is the most live challenge tokens the subject may hold.
 	PendingMaximum int
-	Limit          auth.LimitPolicy
-	Device         auth.Device
+	// Limit is what a full family at Maximum does: evict the oldest, or fail with auth.CredentialLimit.
+	Limit auth.LimitPolicy
+	// Device is the client metadata to store with the family.
+	Device auth.Device
 }
 
 func (c Creation) metadata(address Address) Record {

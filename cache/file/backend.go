@@ -41,25 +41,41 @@ const shardLockPrefix = lockName + "."
 const lockShards = 32
 const pendingPrefix = ".pending-"
 const magic = "FOUNDRY-CACHE-1\n"
+
+// MaxPrune is the most records one Prune or Sweep call removes; a limit below 1 or above it is refused
+// with fault.Invalid.
 const MaxPrune = cacheatomic.MaxPrune
 
 // PruneResult reports one bounded prune pass, including skipped corrupt records.
 type PruneResult = cacheatomic.PruneResult
 
 // Config bounds physical record files and bytes (including record envelopes).
-// A write never fails because of expired records: at capacity the backend first
-// reclaims up to MaxPrune expired records, then rejects only if still full.
+// At capacity a write first reclaims up to MaxPrune expired records and is
+// rejected if it still does not fit. A write can also be rejected while expired
+// records still occupy the space: while another caller is still removing them,
+// or within one second of a reclaiming pass that failed or removed nothing.
 // Usage is an estimate maintained by this process and recounted by every prune
 // pass, so processes sharing a root can briefly overshoot between passes.
 // Roots must be existing trusted directories. Every process sharing a root must
 // use the same bounds, synchronized clocks and the same Foundry version.
 type Config struct {
-	Root          string
-	MaxEntries    int
-	MaxBytes      int64
+	// Root is the absolute path of an existing directory given to this cache alone. It must be empty on
+	// first use or already initialized by a file cache; Start refuses any other directory.
+	Root string
+	// MaxEntries is the most record files, expired ones not yet removed included: 1 to 1,000,000
+	// (DefaultConfig uses 10,000). A write that would exceed it is refused with fault.Invalid.
+	MaxEntries int
+	// MaxBytes is the most bytes of record files, headers and addresses included: 1 byte to 1 TiB
+	// (DefaultConfig uses 64 MiB). A write that does not fit is refused with fault.Invalid.
+	MaxBytes int64
+	// MaxValueBytes is the largest payload of one record: 20 bytes to 64 MiB (DefaultConfig uses 1 MiB). A
+	// larger write is refused, and a larger stored record reads as a miss.
 	MaxValueBytes int
-	Sync          bool
-	Clock         clock.Clock
+	// Sync flushes written records and the directory to disk before a write or removal returns;
+	// DefaultConfig sets it. Without it a crash can lose recent writes.
+	Sync bool
+	// Clock supplies the time that decides expiry. It is required; DefaultConfig uses clock.System.
+	Clock clock.Clock
 	// PruneInterval runs automatic reclamation of expired records while the
 	// backend is started. Zero disables it; otherwise 1s to 24h.
 	PruneInterval time.Duration
@@ -222,7 +238,7 @@ func initialize(ctx context.Context, root *os.Root) error {
 			return safe(closeErr)
 		}
 		for _, entry := range entries {
-			if entry.Name() != lockName {
+			if entry.Name() != lockName && entry.Name() != marker {
 				return safeerror.NewFault(fault.Invalid, "file cache root is not empty or owned")
 			}
 		}
@@ -230,7 +246,11 @@ func initialize(ctx context.Context, root *os.Root) error {
 	}
 	if _, err := root.Lstat(marker); errors.Is(err, fs.ErrNotExist) {
 		if err = checkEmpty(); err != nil {
-			return err
+			// Another process may have written the marker since the first look.
+			// The locked path below then validates it.
+			if _, missing := root.Lstat(marker); missing != nil {
+				return err
+			}
 		}
 	} else if err != nil {
 		return safe(err)
@@ -241,8 +261,11 @@ func initialize(ctx context.Context, root *os.Root) error {
 	}
 	defer release()
 	info, err := root.Lstat(marker)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return safe(err)
+	}
 	if err == nil {
-		if !info.Mode().IsRegular() || info.Size() != int64(len(magic)) {
+		if !info.Mode().IsRegular() || info.Size() > int64(len(magic)) {
 			return safeerror.NewFault(fault.Invalid, "invalid file cache marker")
 		}
 		f, err := root.Open(marker)
@@ -254,18 +277,20 @@ func initialize(ctx context.Context, root *os.Root) error {
 		if err != nil {
 			return safe(err)
 		}
-		if string(data) != magic {
+		if string(data) == magic {
+			return createShardLocks(root)
+		}
+		// A first start that was interrupted leaves the beginning of the marker
+		// in a root that holds only the initialization lock besides it, because
+		// every other file follows the marker.
+		if !strings.HasPrefix(magic, string(data)) {
 			return safeerror.NewFault(fault.Invalid, "invalid file cache marker")
 		}
-		return createShardLocks(root)
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return safe(err)
 	}
 	if err = checkEmpty(); err != nil {
 		return err
 	}
-	f, err := root.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := root.OpenFile(marker, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return safe(err)
 	}
@@ -431,8 +456,9 @@ func (b *Backend) Read(ctx context.Context, key cache.EntryKey, data bool) (*cac
 }
 
 // Access runs one atomic change under the key's shard lock. A write that does
-// not fit first reclaims expired records (at most once per second per backend)
-// and then retries; only a cache still full of live records rejects it.
+// not fit first reclaims expired records (after a pass that removes nothing, no
+// other runs for one second) and then retries; Config states when such a write
+// is rejected.
 func (b *Backend) Access(ctx context.Context, key cache.EntryKey, mode cacheatomic.Mode, change cacheatomic.Change) error {
 	root, leave, err := b.enter(ctx)
 	if err != nil {
@@ -523,8 +549,9 @@ func (b *Backend) Prune(ctx context.Context, limit int) (int, error) {
 
 // Sweep deletes at most limit expired records and orphan publications, skipping
 // (and counting) corrupt records and foreign files instead of stopping. It
-// locks one shard at a time, never the whole root. A complete pass recounts the
-// usage estimate. The scan is bounded by twice MaxEntries plus MaxPrune files.
+// locks one shard at a time, never the whole root. Every pass replaces the usage
+// estimate, an incomplete one with a lower bound. The scan is bounded by twice
+// MaxEntries plus MaxPrune files, besides the backend's own lock and marker files.
 func (b *Backend) Sweep(ctx context.Context, limit int) (PruneResult, error) {
 	if limit < 1 || limit > MaxPrune {
 		return PruneResult{}, safeerror.NewFault(fault.Invalid, "invalid cache prune limit")
@@ -538,7 +565,9 @@ func (b *Backend) Sweep(ctx context.Context, limit int) (PruneResult, error) {
 }
 
 // FlushNamespace physically removes every readable record of namespace. It
-// locks one shard at a time, so it is not a fence against concurrent writers.
+// inspects the whole root, also one holding more files than a prune pass would,
+// so only ctx bounds it. It locks one shard at a time, so it is not a fence
+// against concurrent writers.
 func (b *Backend) FlushNamespace(ctx context.Context, namespace keyspace.Namespace) (uint64, error) {
 	prefix, err := cacheatomic.NamespacePrefix(namespace)
 	if err != nil {
@@ -558,7 +587,8 @@ func (b *Backend) FlushNamespace(ctx context.Context, namespace keyspace.Namespa
 // record whose address starts with flush. Both count what remains.
 func (b *Backend) sweep(ctx context.Context, root *os.Root, limit int, flush string) (PruneResult, error) {
 	var result PruneResult
-	names, complete, err := b.list(ctx, root)
+	// A flush must reach every record; other passes inspect a bounded number.
+	names, complete, err := b.list(ctx, root, flush != "")
 	if err != nil {
 		return result, err
 	}
@@ -668,9 +698,10 @@ func (b *Backend) sweepShard(ctx context.Context, root *os.Root, shard int, name
 	return nil
 }
 
-// list returns at most a bounded number of directory names; complete is false
-// when the root holds more files than one pass may inspect.
-func (b *Backend) list(ctx context.Context, root *os.Root) ([]string, bool, error) {
+// list returns every directory name when all is set. Otherwise it returns at
+// most a bounded number; complete is false when the root holds more files than
+// one pass may inspect.
+func (b *Backend) list(ctx context.Context, root *os.Root, all bool) ([]string, bool, error) {
 	dir, err := root.Open(".")
 	if err != nil {
 		return nil, false, safe(err)
@@ -678,7 +709,7 @@ func (b *Backend) list(ctx context.Context, root *os.Root) ([]string, bool, erro
 	defer dir.Close()
 	bound := 2*b.config.MaxEntries + MaxPrune + lockShards + 3
 	var names []string
-	for len(names) <= bound {
+	for all || len(names) <= bound {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
@@ -687,7 +718,7 @@ func (b *Backend) list(ctx context.Context, root *os.Root) ([]string, bool, erro
 			names = append(names, entry.Name())
 		}
 		if errors.Is(readErr, io.EOF) {
-			return names, len(names) <= bound, nil
+			return names, all || len(names) <= bound, nil
 		}
 		if readErr != nil {
 			return nil, false, safe(readErr)

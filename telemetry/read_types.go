@@ -62,8 +62,12 @@ type EventQuery struct {
 
 // AlertQuery optionally filters incident state and selects a bounded page.
 type AlertQuery struct {
+	// State limits the page to incidents in that state. Unset returns all three states; an unknown state is
+	// refused.
 	State value.Optional[AlertState]
-	Page  orm.PageRequest
+	// Page selects the incidents, ordered by LastAt with the latest first. It must be valid and within the
+	// configured ReadLimits.MaxPage and MaxPageSize, so the zero value is refused.
+	Page orm.PageRequest
 }
 
 // Acknowledgement identifies the incident episode acknowledged in the caller's transaction.

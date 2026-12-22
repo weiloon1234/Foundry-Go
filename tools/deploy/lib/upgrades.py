@@ -106,9 +106,13 @@ INSTALLED_REQUIRED_FILES = frozenset({
     'server/templates/nginx-upload.conf',
     'server/templates/redis-server@foundry.service',
 }) | REHEARSAL_FILES
+# A candidate ships all of these. The first missing module or template would otherwise fail after the upgrade.
 REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {
-    "lib/boot_admission.py", "lib/payload_inventory.py", "lib/release_retention.py",
+    "lib/boot_admission.py", "lib/disposable.py", "lib/payload_inventory.py", "lib/rehearsal_storage.py",
+    "lib/release_retention.py", "lib/release_review.py", "lib/unix_socket_probe.py",
+    "server/templates/foundry-certbot-renew.service", "server/templates/foundry-certbot-renew.timer",
     "server/templates/foundry-postgresql-apt.conf", "server/templates/foundry-postgresql-dpkg-hook.sh",
+    "server/templates/foundry-postgresql.service",
 }
 
 
@@ -207,8 +211,24 @@ def _upgrade_journals(host) -> list[dict]:
 
 
 def _upgrade_pending(host, registry: dict) -> bool:
+    # The registry claim precedes every bundle, launcher and unit write, so an
+    # unclaimed journal that is still at its intent has changed nothing.
     return bool(registry["tools"]["upgrade_operation"]) or any(
-        journal.get("phase") != "complete" for journal in _upgrade_journals(host))
+        journal.get("phase") not in ("intent", "complete") for journal in _upgrade_journals(host))
+
+
+def _first_install_pending(host, tools: dict) -> bool:
+    """Whether the claimed operation installs the host's first bundle.
+
+    The registry names that bundle before it is installed, so the intent records it
+    as both predecessor and target.
+    """
+    if not tools["upgrade_operation"]:
+        return False
+    path = check_path(host.paths.p(HOST_PATHS["upgrades"]) / tools["upgrade_operation"] / "intent.json", "file")
+    journal = read_json(path) if path.exists() else None
+    previous = journal.get("previous_tools") if isinstance(journal, dict) else None
+    return isinstance(previous, dict) and journal.get("bundle_sha256") == previous.get("bundle_sha256") == tools["bundle_sha256"]
 
 
 def _obsolete_bundles(host, active_digest: str) -> list[Path]:
@@ -307,8 +327,13 @@ def _obsolete_upgrade_journals(host, active_digest: str) -> list[tuple[Path, dic
         for operation in sorted(directory.iterdir()):
             _check_upgrade_directory(host, operation)
             intent = check_path(operation / "intent.json", "file")
-            require(intent.exists(), "tools_upgrade_pending", "An upgrade journal has no intent; administrator review required.")
+            # An interruption before the registry claim leaves no intent, or one still
+            # at its first phase. Neither installed anything, so neither retires a bundle.
+            if not intent.exists():
+                continue
             journal = read_json(intent)
+            if isinstance(journal, dict) and journal.get("phase") == "intent":
+                continue
             require(isinstance(journal, dict) and journal.get("phase") == "complete",
                     "tools_upgrade_pending", "Complete the pending tool upgrade before pruning journals.")
             require(journal.get("schema") == 1 and journal.get("operation_id") == operation.name
@@ -507,7 +532,9 @@ def check_client(host, request: dict, action: str) -> None:
             require(not entry.get("recovered_from") or entry["provisioning"]["state"] == "ready",
                     "recovery_pending", "Resume the recorded recovery before other mutations.")
     if registry and registry["tools"]["upgrade_operation"] and action not in UPGRADE_ACTIONS | {"recover-apply"}:
-        raise DeployError("tools_upgrade_pending", "Resume the approved tool upgrade before other mutations.")
+        # Bootstrap installs the first bundle itself, so repeating it is the resume.
+        if action not in ("bootstrap-plan", "bootstrap-apply") or not _first_install_pending(host, registry["tools"]):
+            raise DeployError("tools_upgrade_pending", "Resume the approved tool upgrade before other mutations.")
     require(type(wire.get("minor")) is int and 0 <= wire["minor"] <= metadata["protocol"]["minor"],
             "client_too_old", "Bump your Foundry-Go pin to a supported deploy generation before this mutation.")
     require(action in UPGRADE_ACTIONS or client["generation"] <= metadata["generation"],
@@ -583,7 +610,10 @@ def tools_upgrade(host, registry: dict, tools_dir: Path) -> dict | None:
         if (postgres.archive_reload_required(cluster, backup._archive_command())
                 or postgres.hba_reload_required(host, registry)):
             effects.append({"service": "postgresql", "unit": cluster["unit"], "action": "reload"})
-    return {"from_digest": current["bundle_sha256"] if not fresh else None, "bundle_sha256": digest,
+    # Finishing an interrupted first install of the registered bundle replaces
+    # nothing, so it needs no more review than the fresh install did.
+    first = fresh or (digest == current["bundle_sha256"] and _first_install_pending(host, current))
+    return {"from_digest": None if first else current["bundle_sha256"], "bundle_sha256": digest,
             "generation": target["generation"], "changed_paths": sorted(k for k in new if new[k] != old.get(k)),
             "removed_paths": sorted(old.keys() - new.keys()), "instances": sorted(registry["instances"]),
             "retained_releases": retained_releases,
@@ -657,15 +687,17 @@ def install_tools(host, registry: dict, tools_dir: Path, allow_upgrade: bool = F
     require(not pending or operation_id in (None, pending), "tools_upgrade_pending", "Another tool upgrade must be resumed first.")
     journal_dir = check_path(host.paths.p(HOST_PATHS["upgrades"]) / operation, "directory")
     journal_path = journal_dir / "intent.json"
-    if journal_path.exists():
-        journal = read_json(journal_path)
+    journal = read_json(journal_path) if journal_path.exists() else None
+    if journal is not None:
         require(journal["schema"] == 1 and journal["operation_id"] == operation
                 and journal["phase"] in {"intent", "staged", "selected", "complete"}
                 and journal["host_id"] == registry["host_id"] and journal["bundle_sha256"] == digest,
                 "tools_upgrade_pending", "The pending upgrade is bound to another tool bundle.")
-        require(pending or journal["phase"] == "complete" or journal["registry_sha256"] == _hash(registry),
+        require(pending or journal["phase"] in ("intent", "complete") or journal["registry_sha256"] == _hash(registry),
                 "plan_changed", "The registry changed before the upgrade intent was claimed.")
-    else:
+    # An intent that the registry never claimed has changed nothing and is written
+    # again against the current registry.
+    if journal is None or (not pending and journal["phase"] == "intent"):
         require(not pending, "tools_upgrade_journal_missing", "The pending upgrade journal is missing.")
         if current["bundle_sha256"] == digest and _bundle_path(host, digest).exists():
             _installed(host, current)
@@ -768,11 +800,11 @@ def apply_upgrade(host, tools_dir: Path, plan_token: str, operation_id: str) -> 
         pending = registry["tools"]["upgrade_operation"]
         if not pending:
             previous = host.paths.p(HOST_PATHS["upgrades"]) / operation_id / "intent.json"
-            if previous.exists():
-                journal = read_json(previous)
-                require(journal["phase"] == "complete" and journal["bundle_sha256"] == tool_bundle(tools_dir)[2],
+            journal = read_json(previous) if previous.exists() else None
+            if journal is not None:
+                require(journal["phase"] in ("intent", "complete") and journal["bundle_sha256"] == tool_bundle(tools_dir)[2],
                         "tools_upgrade_conflict", "This operation ID belongs to a different tool upgrade.")
-            else:
+            if journal is None or journal["phase"] == "intent":
                 require(plan_upgrade(host, tools_dir)["plan_token"] == plan_token,
                         "plan_changed", "Tool upgrade preconditions changed; review a new plan.")
         else:

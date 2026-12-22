@@ -1,7 +1,7 @@
 # Shared report schemas
 
-The original result structs and package paths remain unchanged. Use these
-handwritten rows declarations with `rows.Select` and `rows.Map`/`MapSelected`:
+Use these handwritten rows declarations of the result structs with
+`rows.Select` and `rows.Map`/`MapSelected`:
 
 | Result | Schema |
 | --- | --- |
@@ -16,6 +16,6 @@ handwritten rows declarations with `rows.Select` and `rows.Map`/`MapSelected`:
 | UserOrderStats | UserOrderStatsRows |
 | ScalarReport | ScalarReports |
 
-`UserSummary.Email` retains its `contact_email` SQL alias. Nullable fields,
+`UserSummary.Email` has the `contact_email` SQL alias. Nullable fields,
 model-owned IDs, enum codecs and exact decimal aggregates keep their types.
 The handwritten schemas above are the SQL entry points for all ten results.

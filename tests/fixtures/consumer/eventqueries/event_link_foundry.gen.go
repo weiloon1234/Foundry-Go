@@ -11,6 +11,7 @@ import (
 
 // EventLinkTable binds the declared fields of EventLink.
 type EventLinkTable struct {
+	// Table provides EventLink queries and writes. Example: Links.Query().Limit(10).
 	// See [EventLink.ID].
 	orm.Table[EventLink, int64]
 	// See [EventLink.MessageID].

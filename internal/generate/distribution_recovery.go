@@ -9,7 +9,7 @@ const distributionOwnershipProof = "distribution-after.json"
 
 // A v6 journal can touch ordinary asset/scaffold filenames, so its old/new
 // ownership manifests must prove every replacement before recovery mutates a
-// target. Older journal versions retain their original narrow filename rules.
+// target. The other journal versions keep their narrow filename rules.
 func validateRecoveryDistribution(root string, log journal) error {
 	if log.Version != 6 {
 		return nil
@@ -79,11 +79,24 @@ func validateRecoveryDistribution(root string, log journal) error {
 		paths[name] = true
 	}
 	for name := range paths {
-		if before.Files[name] != after.Files[name] {
-			if _, exists := log.Files[name]; !exists {
-				return fmt.Errorf("plugin recovery omits an ownership change: %s", name)
+		if before.Files[name] == after.Files[name] {
+			continue
+		}
+		if _, exists := log.Files[name]; exists {
+			continue
+		}
+		// A release may drop a file that is already absent. Publication has
+		// nothing to change for it, so the journal does not list it.
+		if _, kept := after.Files[name]; !kept {
+			current, err := readWithin(root, name)
+			if err != nil {
+				return err
+			}
+			if !current.exists {
+				continue
 			}
 		}
+		return fmt.Errorf("plugin recovery omits an ownership change: %s", name)
 	}
 	return nil
 }

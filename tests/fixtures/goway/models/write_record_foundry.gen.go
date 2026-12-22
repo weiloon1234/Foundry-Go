@@ -12,6 +12,7 @@ import (
 
 // WriteRecordTable binds the declared fields of WriteRecord.
 type WriteRecordTable struct {
+	// Table provides WriteRecord queries and writes. Example: WriteRecords.Query().Limit(10).
 	// See [WriteRecord.Code].
 	orm.Table[WriteRecord, RecordKey]
 	// See [WriteRecord.Code].

@@ -415,3 +415,91 @@ func TestSemaphoreWaiterBetweenProbesEndsClosedWhenManagerCloses(t *testing.T) {
 		}
 	})
 }
+
+// A backend that cannot transfer a lease refuses the export, so the holder
+// keeps its guard and can still release the key.
+func TestExportRequiresATransferBackend(t *testing.T) {
+	type basic struct{ lease.Backend }
+	raw, _ := memory.New(4)
+	t.Cleanup(func() { raw.Close() })
+	_, l := manager(t, basic{raw}, nil)
+	g, ok, err := l.TryAcquire(t.Context(), "job", time.Minute)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if _, err := l.Export(g); !errors.Is(err, fault.Invalid) {
+		t.Fatal("export without owner transfer was accepted", err)
+	}
+	if err := g.Err(); err != nil {
+		t.Fatal("refused export ended the guard", err)
+	}
+	if err := g.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	next, ok, err := l.TryAcquire(t.Context(), "job", time.Minute)
+	if err != nil || !ok {
+		t.Fatal("release after a refused export kept the key", ok, err)
+	}
+	if err := next.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A caller still waiting for its lease when the manager closes gets fault.Closed,
+// so it can tell shutdown from its own cancellation.
+func TestWaitingAcquireEndsClosedWhenManagerCloses(t *testing.T) {
+	for _, phase := range []string{"between-polls", "command-in-flight"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				raw, _ := memory.New(4)
+				t.Cleanup(func() { raw.Close() })
+				backend := wrapped{Backend: raw}
+				if phase == "command-in-flight" {
+					backend.acquire = func(ctx context.Context, _ lease.Key, _ lease.Owner, _ time.Duration) (bool, error) {
+						<-ctx.Done()
+						return false, ctx.Err()
+					}
+				}
+				m, l := manager(t, backend, func(c *lease.Config) { c.PollInterval = time.Minute })
+				if phase == "between-polls" {
+					if _, ok, err := l.TryAcquire(t.Context(), "resource", time.Hour); err != nil || !ok {
+						t.Fatal(ok, err)
+					}
+				}
+				result := make(chan error, 1)
+				go func() {
+					_, _, err := l.Acquire(t.Context(), "resource", time.Hour, 15*time.Second)
+					result <- err
+				}()
+				synctest.Wait()
+				if err := m.Close(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-result; !errors.Is(err, fault.Closed) || !errors.Is(err, context.Canceled) {
+					t.Fatal("waiter ended with the wrong error", err)
+				}
+			})
+		})
+	}
+}
+
+// An empty encoded resource key is refused, as for a single lease; the slot
+// number must not turn it into one shared resource.
+func TestSemaphoreRefusesAnEmptyResourceKey(t *testing.T) {
+	m, _ := manager(t, nil, nil)
+	semaphore, err := lease.DefineSemaphore("empty", keyspace.StringKeys[string](), 2).Bind(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, ok, err := semaphore.Acquire(t.Context(), "", time.Minute, 0)
+	if g != nil || ok || !errors.Is(err, fault.Invalid) {
+		t.Fatal("empty key was admitted", ok, err)
+	}
+	ran, err := semaphore.With(t.Context(), "", time.Minute, 0, func(context.Context) error {
+		t.Error("callback ran for an empty key")
+		return nil
+	})
+	if ran || !errors.Is(err, fault.Invalid) {
+		t.Fatal("empty key was admitted", ran, err)
+	}
+}

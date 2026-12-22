@@ -16,8 +16,13 @@ const MaxRotationBatch = 256
 // carries the opaque subject key and factor generation that bind the envelope's
 // encryption context, never a model, identity or plaintext.
 type StoredCiphertext struct {
-	Owner      string
+	// Owner is the factor's opaque subject key; the listing is ordered by it and the rotation cursor
+	// follows it.
+	Owner string
+	// Generation is the factor's enrollment ID; a factor enrolled again does not match it.
 	Generation model.ID[Record]
+	// Ciphertext is the envelope as read; ReplaceCiphertext stores the replacement only while the factor
+	// holds this value.
 	Ciphertext encryption.Ciphertext
 }
 

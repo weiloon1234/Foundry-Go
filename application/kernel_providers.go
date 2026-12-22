@@ -19,21 +19,47 @@ import (
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
+// JobDeclarationsProvider names the module that registers the declared jobs on their connections. It exists
+// only when there is a job declaration, the framework's extension cleanup job included.
 const JobDeclarationsProvider foundation.ProviderID = "foundry.application.jobs"
 
 // EventProvider names the module that registers the event bus under EventKey. It exists only when events
 // are enabled; list it in Requires to start after the bus.
 const EventProvider foundation.ProviderID = "foundry.application.events"
+
+// EventDeclarationsProvider names the module that registers the Builder.Events declarations on the bus. It
+// exists only when events are enabled.
 const EventDeclarationsProvider foundation.ProviderID = "foundry.application.listeners"
+
+// WorkerProvider names the module that runs the job worker of worker.connection. It exists only when
+// worker.enabled is set.
 const WorkerProvider foundation.ProviderID = "foundry.application.worker"
+
+// SchedulerProvider names the module that registers the scheduler under SchedulerKey. It exists only when
+// scheduler.enabled is set.
 const SchedulerProvider foundation.ProviderID = "foundry.application.scheduler"
+
+// RealtimeProvider names the module that registers the WebSocket hub under RealtimeKey. It exists only when
+// realtime.enabled is set.
 const RealtimeProvider foundation.ProviderID = "foundry.application.realtime"
+
+// RealtimePublisherProvider names the module that registers the standalone publisher under
+// RealtimePublisherKey. It exists only when realtime.publisher is set.
 const RealtimePublisherProvider foundation.ProviderID = "foundry.application.realtime.publisher"
 
 // EventKey resolves the event bus registered by EventProvider; it exists only when events are enabled.
 var EventKey = foundation.NewKey[*events.Bus](string(EventProvider))
+
+// SchedulerKey resolves the scheduler; it exists only when scheduler.enabled is set. Services.Scheduler
+// resolves it.
 var SchedulerKey = foundation.NewKey[*schedule.Scheduler](string(SchedulerProvider))
+
+// RealtimeKey resolves this process's WebSocket hub; it exists only when realtime.enabled is set.
+// Services.RealtimeHub resolves it.
 var RealtimeKey = foundation.NewKey[*websocket.Hub](string(RealtimeProvider))
+
+// RealtimePublisherKey resolves the standalone publisher; it exists only when realtime.publisher is set.
+// Services.RealtimePublisher returns it, or the hub.
 var RealtimePublisherKey = foundation.NewKey[*websocket.Publisher](string(RealtimePublisherProvider))
 var realtimeDeclarationsKey = foundation.NewKey[RealtimeDeclarations](string(RealtimeProvider) + ".declarations")
 
@@ -65,6 +91,15 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 		return safeerror.NewFault(fault.Invalid, "event declarations require events to be enabled")
 	}
 	if s.Features.Events.Enabled {
+		// Without a listener queue a queued listener fails every dispatch of its
+		// topic, so its declaration is refused.
+		var unqueued error
+		if !s.Features.Events.QueuedListeners {
+			unqueued = safeerror.NewFault(fault.Invalid, "queued event listeners require features.events.queued_listeners")
+			if slices.ContainsFunc(eventDeclarations, func(d EventDeclaration) bool { return d.queued }) {
+				return unqueued
+			}
+		}
 		module := events.Module(EventProvider, EventKey, s.Features.Events.Config)
 		module.Requires = []foundation.ProviderID{Provider}
 		builder.Register(module)
@@ -78,7 +113,7 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 				if d.install == nil {
 					return safeerror.NewFault(fault.Invalid, "invalid event declaration")
 				}
-				if err := d.install(r); err != nil {
+				if err := d.install(r, unqueued); err != nil {
 					return err
 				}
 			}
@@ -113,7 +148,7 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 		return safeerror.NewFault(fault.Invalid, "schedule declarations require scheduler to be enabled")
 	}
 	// Housekeeping settings are validated in every process; only a process
-	// running the scheduler registers the leader-only schedules.
+	// with scheduler.enabled registers the leader-only schedules.
 	housekeeping, err := maintenanceSchedules(s, source)
 	if err != nil {
 		return err
@@ -213,7 +248,13 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 					if err != nil {
 						return nil, err
 					}
-					return connection.NewPublisher(registry, s.Realtime.Config)
+					resources, err := FromResolver(r)
+					if err != nil {
+						return nil, err
+					}
+					// The hub modules log through the application logger; a
+					// publisher without one reports nothing.
+					return connection.NewPublisher(registry, s.Realtime.Config, websocket.WithLogger(resources.Logger))
 				})
 			}, OnBoot: func(ctx context.Context, r *foundation.Runtime) error {
 				publisher, err := foundation.Resolve(r.Services(), RealtimePublisherKey)
@@ -323,12 +364,14 @@ func (a *App) RealtimeReady(ctx context.Context) (string, error) {
 	return hub.Ready(ctx)
 }
 
+// EventListenerQueueProvider names the module that registers the job delivering queued event listeners and
+// binds its dispatcher at boot. It exists only when events and queued_listeners are enabled.
 const EventListenerQueueProvider foundation.ProviderID = "foundry.application.events.listener-queue"
 
 var eventListenerQueueKey = foundation.NewKey[*events.ListenerQueue](string(EventListenerQueueProvider))
 
 // resolveListenerDestination owns the runtime defaults and validation shared by
-// listener registration and deployment inventory.
+// listener registration and the unconsumed queue warning.
 func resolveListenerDestination(settings EventsSettings, connections infrastructure.JobsSettings) (jobs.ConnectionName, jobs.Policy, error) {
 	connection := settings.ListenerConnection
 	if connection == "" {
@@ -386,8 +429,12 @@ func registerListenerQueue(builder *foundation.Builder, s Settings) error {
 	return nil
 }
 
+// JobArchiveProvider names the module that registers the failed-job archive under JobArchiveKey. It exists
+// only when worker.archive is enabled.
 const JobArchiveProvider foundation.ProviderID = "foundry.application.jobs.archive"
 
+// JobArchiveKey resolves the failed-job archive; it exists only when worker.archive is enabled.
+// Services.JobArchive resolves it.
 var JobArchiveKey = foundation.NewKey[*archive.Store](string(JobArchiveProvider))
 
 // JobArchive returns the durable failed-job archive when it is enabled.

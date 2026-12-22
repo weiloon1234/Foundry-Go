@@ -1,4 +1,5 @@
-// Command renderdocs renders compiled consumer regions in the existing guides.
+// Command renderdocs renders compiled consumer regions into the teaching
+// documents: the guides, the skills and every AGENTS.md.
 package main
 
 import (

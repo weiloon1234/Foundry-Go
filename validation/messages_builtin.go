@@ -125,7 +125,7 @@ func (m builtinMessage) definition() i18n.MessageDefinition {
 	return d
 }
 
-// MessageDefinitions registers every built-in rule's translation signature.
+// MessageDefinitions returns every built-in rule's translation signature.
 // The returned values are owned snapshots. English fallback text is retained
 // by the rule even when English is not an enabled catalog/request locale.
 func MessageDefinitions() []i18n.MessageDefinition {

@@ -23,9 +23,9 @@ func ExceptConnection(id ConnectionID) PublishOption {
 // Publish reaches subscriptions for exactly this room. Whole-channel subscribers
 // do not implicitly subscribe to every private room. Success means local queue
 // admission or distributed live publication was attempted, not recipient delivery.
-// Slow peers disconnect. A distributed error either follows a publication that
-// appended its history entry and published its envelope in one step, or proves
-// neither happened (see NotPublished); a lost reply cannot tell which.
+// Slow peers disconnect. A distributed error is an unknown outcome unless
+// NotPublished reports it. On a channel with history the history append and the
+// envelope publication are one step: both happened or neither did.
 func Publish[C, R, S, P any](ctx context.Context, source PublisherSource, channel Channel[C, R, S], room R, event Outgoing[C, P], payload P, options ...PublishOption) (MessageID, error) {
 	return publish(ctx, source, channel, event, payload, Room(room), options)
 }
@@ -65,7 +65,7 @@ func publish[C, R, S, P any](ctx context.Context, source PublisherSource, channe
 }
 
 // publishAttempt reports whether publication itself was attempted: after that
-// point an error may follow partial distributed publication or history.
+// point an error may follow a publication that happened.
 func publishAttempt[C, R, S, P any](ctx context.Context, source PublisherSource, channel Channel[C, R, S], event Outgoing[C, P], payload P, target Target[R], options []PublishOption) (id MessageID, attempted bool, err error) {
 	var settings publishOptions
 	for _, option := range options {

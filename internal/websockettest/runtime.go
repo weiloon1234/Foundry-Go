@@ -261,6 +261,42 @@ func Run(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace) {
 			t.Fatal("policy conflict was not terminal", err)
 		}
 	})
+	t.Run("changed_channels_wait_for_stored_state", func(t *testing.T) {
+		channel := ws.Public[RoomOwner]("kept", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+		added := ws.Public[RoomOwner]("added", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+		before, after := registry(t, ws.Register(channel)), registry(t, ws.Register(channel), ws.Register(added))
+		cluster := config("changed")
+		cluster.ConnectionTTL = 600 * time.Millisecond
+		cluster.OperationTimeout = 300 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		starting := func() *ws.Hub {
+			hub, err := ws.NewDistributed(after, nil, localConfig(), b, cluster)
+			must(t, err)
+			return hub
+		}
+		previous := serve(t, before, nil, b, cluster)
+		previous.dial(t, false).subscribe(t, "live", channel.ID(), room("1"), nil)
+		// A connection of the previous release keeps renewing its state, so the conflict stays.
+		refused := starting()
+		if err := refused.Start(ctx); !errors.Is(err, ws.PolicyConflict) {
+			t.Fatal("a hub started beside a live hub of another policy", err)
+		}
+		if err := refused.Stop(ctx); !errors.Is(err, ws.PolicyConflict) {
+			t.Fatal("the final conflict was not reported", err)
+		}
+		// A stop during the wait ends it and reports no fault.
+		stopped := starting()
+		wait, finish := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer finish()
+		if err := stopped.Start(wait); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("start did not wait for the stored state", err)
+		}
+		must(t, stopped.Stop(ctx))
+		// Nobody renews the state of a stopped release, so the next one starts by itself.
+		must(t, previous.hub.Stop(ctx))
+		serve(t, after, nil, b, cluster).dial(t, false).subscribe(t, "next", added.ID(), room("1"), nil)
+	})
 	t.Run("backend_callback_cannot_wait_for_its_hub", func(t *testing.T) {
 		channel := ws.Public[RoomOwner]("cycle", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
 		backend := &selfWaitBackend{ClusterBackend: b, result: make(chan error, 1)}

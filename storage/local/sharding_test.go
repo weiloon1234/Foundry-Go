@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/storage"
+	"github.com/weiloon1234/Foundry-Go/storage/local"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -179,6 +180,51 @@ func TestSameStoreCopyEnforcesObjectLimitsBeforePublishing(t *testing.T) {
 	}
 	if exists, err := large.Exists(t.Context(), key(t, "limit/target")); err != nil || exists {
 		t.Fatal("oversized copy left a destination", err)
+	}
+}
+
+// A lowered adapter bound stops reads of larger records, never their deletion.
+func TestObjectsAboveALoweredLimitAreSkippedAndDeletable(t *testing.T) {
+	root := t.TempDir()
+	disk, _ := openLocal(t, root)
+	plain, pinned := key(t, "limit/plain"), key(t, "limit/pinned")
+	if _, err := disk.PutBytes(t.Context(), plain, make([]byte, 64), storage.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := disk.PutBytes(t.Context(), pinned, make([]byte, 64), storage.PutOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := local.DefaultConfig(root)
+	config.MaxObjectBytes = 32
+	backend, err := local.Open(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	small, err := storage.NewDisk("small", backend, storage.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = small.Close(context.Background()) })
+	if _, err := small.Stat(t.Context(), plain, storage.ReadOptions{}); !errors.Is(err, storage.IntegrityFailed) {
+		t.Fatal("record above the adapter limit was readable", err)
+	}
+	prefix, _ := storage.ParsePrefix("limit/")
+	page, err := small.List(t.Context(), storage.ListOptions{Prefix: prefix, Limit: 10})
+	if err != nil || len(page.Objects) != 0 || page.Skipped != 2 {
+		t.Fatal("records above the limit were not counted as skipped", page.Skipped, err)
+	}
+	if err := small.Delete(t.Context(), plain, storage.DeleteOptions{}); err != nil {
+		t.Fatal("record above the limit could not be deleted", err)
+	}
+	if err := small.Delete(t.Context(), pinned, storage.DeleteOptions{IfMatch: stored.Object.ETag}); err != nil {
+		t.Fatal("record above the limit could not be deleted by its validator", err)
+	}
+	for _, object := range []storage.ObjectKey{plain, pinned} {
+		if exists, err := disk.Exists(t.Context(), object); err != nil || exists {
+			t.Fatal("deleted record remains", err)
+		}
 	}
 }
 

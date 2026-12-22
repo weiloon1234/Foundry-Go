@@ -287,8 +287,8 @@ func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
 	}
 }
 
-// Guide (docs/guides/jobs-operations.md:25): "retained successes and failures
-// never block new work while their records remain valid". An expired independent
+// Guide (docs/guides/jobs-operations.md): "Enqueue, reserve, and finish proceed
+// while cleanup is deferred". An expired independent
 // record next to more than 128 expired one-member workflows must not make the
 // maintenance that enqueue, reserve and finish run refuse (fault.Invalid).
 func TestRedisExpiredIndependentRecordAmongManyExpiredWorkflowsDoesNotBlockNewWork(t *testing.T) {

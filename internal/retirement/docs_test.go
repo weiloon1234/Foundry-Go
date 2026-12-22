@@ -132,6 +132,43 @@ func TestApplicationDocumentationRetiredTeaching(t *testing.T) {
 	}
 }
 
+// A local variable, parameter or field may share its name with a retired
+// package. Selecting from it is the application's own code.
+func TestApplicationDocumentationOwnValuesNamedLikeRetiredPackages(t *testing.T) {
+	const routes = "```go\nquery := foundryhttp.DefineEndpoint(route, SubmissionDescriptor(), foundryhttp.EmptyBody(), foundryhttp.EmptyResponse(204))\nrouter := foundryhttp.NewRouter(query.Handle(handler))\n```"
+	const paging = "```go\nquery := input.Query\nrequest := orm.PageRequest{Page: query.Page}\n```"
+	for _, text := range []string{
+		routes,
+		paging,
+		"```go\nfunc page(query ReportQuery) int { return query.Page }\n```",
+		"```go\nvar query ReportQuery\nconsume(query.Page)\n```",
+		"```go\nrows, err := load()\ntotal := rows.Count\n```",
+		"The handler reads `route.query.Page`.",
+	} {
+		if err := CheckApplicationDocument("AGENTS.md", []byte(text)); err != nil {
+			t.Errorf("own value rejected in %q: %v", text, err)
+		}
+	}
+	// A name the block does not declare still selects from the retired package.
+	for _, text := range []string{
+		"Use `query.Page`.",
+		"```go\nitems := query.Page{}\n```",
+		"```go\nquery := input.Query\nimport \"github.com/weiloon1234/Foundry-Go/database/query\"\n```",
+		"```go\nquery := input.Query\ntotal := rows.Count\n```",
+		"```go\nquery := query.ModelQueryOf[User]()\n```",
+		"```go\nquery, err := query.ModelQueryOf[User]()\n```",
+		"```go\nquery := wrap(query.ModelQueryOf[User]())\n```",
+	} {
+		if err := CheckApplicationDocument("AGENTS.md", []byte(text)); err == nil {
+			t.Errorf("accepted %q", text)
+		}
+	}
+	// Framework documents keep refusing every retired spelling.
+	if err := CheckDocument("AGENTS.md", []byte(paging)); err == nil {
+		t.Error("framework accepted a retired spelling")
+	}
+}
+
 func TestApplicationDocumentationStarterRetiredTeaching(t *testing.T) {
 	for _, tc := range []struct{ pattern, code string }{
 		{".WithBodyValidation(", "endpoint.WithBodyValidation(rule)"},

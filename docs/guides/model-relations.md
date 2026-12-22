@@ -19,7 +19,8 @@ Relations retain source model, target model and key types. The [handwritten mode
 The `models` namespace below is the application model package. The office examples
 use the application's `Office`, `Employee` and `Region` models and their generated
 `Offices`, `Employees` and `Regions` table values. The generated
-tables and [relationship declarations](../../tests/fixtures/consumer/models/orm_relations.go)
+tables and the relationship declarations of the [models](../../tests/fixtures/consumer/models/orm_relations.go)
+and [offices](../../tests/fixtures/consumer/officequeries/orm_relations.go)
 retain the concrete owners used by these functions.
 
 The application owns `models.User`, `models.Order`, `models.Group`, `models.Membership`, `Region`, `Office`, `Employee`, and `Note` and any generated tables or identities used below.
@@ -162,7 +163,7 @@ type Note struct {
 | `orm.MorphToManyOf(slot, orm.JoinKeys(o.Code, p.LabelableID), p.LabelableType, orm.JoinKeys(p.LabelID, l.ID))` | many-to-many through a pivot storing the source's morph name |
 | `orm.MorphedByManyOf(slot, orm.JoinKeys(l.ID, p.LabelID), p.LabelableType, orm.JoinKeys(p.LabelableID, o.Code))` | its inverse for one morphable target type |
 
-Every morph target shares one key type (here a unique `Code`), because one stored id column references them all. Instead of an untyped "any parent" slot, `MorphTo` gives each possible parent type its own typed `relation.One` slot: loading a note fills the slot matching its stored morph name and loads the others empty, and `orm.Has(NoteLinks.Office)` matches only notes of offices. `MorphToMany` pivot writes (`Attach`, `Sync`, ...) fill the morph name automatically. Aggregates over `MorphTo` are rejected. A `model.MorphName` outside the identifier grammar (letters, digits and underscores; for example a namespaced `App\Models\Post` or `blog-post`) makes every query, load and write through that relationship fail validation, including after descriptor composition. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises all four forms.
+Every morph target shares one key type (here a unique `Code`), because one stored id column references them all. Instead of an untyped "any parent" slot, `MorphTo` gives each possible parent type its own typed `relation.One` slot: loading a note fills the slot matching its stored morph name and loads the others empty, and `orm.Has(NoteLinks.Office)` matches only notes of offices. `MorphToMany` pivot writes (`Attach`, `Sync`, ...) fill the morph name automatically. Aggregates over `MorphTo` are rejected. A `model.MorphName` outside the identifier grammar (at most 63 bytes of letters, digits and underscores, not starting with a digit; for example a namespaced `App\Models\Post` or `blog-post`) makes every query, load and write through that relationship fail validation, including after descriptor composition. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises all four forms.
 
 ## Scopes and nested loading
 
@@ -222,7 +223,7 @@ Distinct non-null keys are queried in bounded `IN` batches through the shared qu
 
 `orm.DefaultRelationLimits()` supplies batch size, maximum related values and nesting depth. Override with `orm.WithRelationLimits`. `MaxRows` separately caps fetched SQL rows and attached model/scalar values across all branches, so duplicate input parents cannot multiply a collection beyond the same budget. A joined target/pivot row counts as one fetched row and two attached model values; each computed aggregate slot counts once per parent. Nested attachments also count. An over-budget read uses at most the remaining row allowance plus one lookahead row, then fails without publishing partial parents. Invalid limits/graphs fail before parent SQL. Parent collection size is still controlled by the caller's query limit or supplied slice.
 
-Size `MaxRows` for the whole page: with `Limit(n)` it must allow n rows for every parent, plus one per row for a second model the relation attaches. A read over the budget fails and names the limit; it never returns a shortened collection. A model that holds a loaded relation contains a slice, so Go cannot compare it with `==`; compare its key, or use `reflect.DeepEqual` in a test.
+Size `MaxRows` for the whole page: with `Limit(n)` it must allow n rows for every parent, plus one per row for a second model the relation attaches. A read over the budget fails and names the limit; it never returns a shortened collection. A model with a `relation.Many` or `relation.Through` field contains a slice, loaded or not, so Go cannot compare it with `==`; compare its key, or use `reflect.DeepEqual` in a test.
 
 Key grouping uses the declared comparable Go key after codec normalization. Database equality for relationship keys must agree with that representation. Use canonical natural keys; case-insensitive or other nondeterministic equality semantics require an explicit codec/schema design. A returned key that does not match requested keys fails instead of being silently dropped.
 

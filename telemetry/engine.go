@@ -21,14 +21,28 @@ import (
 
 // Dependencies are borrowed for the Engine's entire lifetime, through Done.
 // Schema is explicit. Recorder must have the collector's reporter registered by
-// its owner. Nil Readiness means unavailable; nil Logger disables failure logs.
+// its owner. Nil Readiness records health as unavailable, with no lifecycle state,
+// so those runs are never reclaimed as empty runs at MaxRuns. Nil Logger disables
+// failure and recovery logs. Clock is required, but capture timestamps come from
+// the collector's clock.
 type Dependencies struct {
-	DB        *database.DB
-	Schema    string
-	Recorder  *observability.Recorder
+	// DB is the database that holds the telemetry tables; reads and writes use its primary. It is required, and
+	// the pool pressure rule measures its connection pools.
+	DB *database.DB
+	// Schema is the PostgreSQL schema of the telemetry tables, a plain identifier of at most 63 bytes. It is
+	// required. Apply Migrations to it first: New does not check that the tables exist.
+	Schema string
+	// Recorder supplies the runtime and collector metric samples stored with each capture. It is required.
+	Recorder *observability.Recorder
+	// Readiness, when set, is asked for a readiness report at each capture, with a one-second limit. Its probes run
+	// then only while the application is running and not in maintenance. The run stores the report's lifecycle
+	// state, maintenance mode and probe states.
 	Readiness *diagnostics.Runtime
-	Clock     clock.Clock
-	Logger    *slog.Logger
+	// Clock must not be nil. The engine reads no time from it.
+	Clock clock.Clock
+	// Logger receives a warning when a capture, a flush or the loop's pruning fails (Engine.Prune only returns its
+	// error) and a notice when run capacity recovers. Repeated run capacity warnings are limited to one an hour.
+	Logger *slog.Logger
 }
 
 // Engine owns one collector, capture loop and final drain. It never closes its

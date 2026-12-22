@@ -61,7 +61,8 @@ func (h Handle[K]) execute(ctx context.Context, key K, fn func(context.Context, 
 	})
 }
 
-// Exists checks the key's declared Redis type, without decoding payloads.
+// Exists reports whether the resource key exists, without decoding payloads. A key
+// holding another Redis type returns an error.
 func (h Handle[K]) Exists(ctx context.Context, key K) (bool, error) {
 	var result bool
 	err := h.execute(ctx, key, func(ctx context.Context, k Key, _ Limits) error {
@@ -75,8 +76,8 @@ func (h Handle[K]) Exists(ctx context.Context, key K) (bool, error) {
 	return result, nil
 }
 
-// Expire changes expiry without replacing data. New hash/set writes are persistent
-// and later writes retain TTL. Setting expiry is a separate explicit operation;
+// Expire changes expiry without replacing data and returns false for a missing
+// key. New collections are persistent and later writes retain TTL. Setting expiry is a separate explicit operation;
 // a write followed by Expire does not claim atomic initialization with expiry.
 func (h Handle[K]) Expire(ctx context.Context, key K, ttl cache.TTL) (bool, error) {
 	if err := ttl.Validate(); err != nil {
@@ -162,7 +163,7 @@ func (h Handle[K]) DeleteMany(ctx context.Context, keys ...K) (uint64, error) {
 
 // AdapterKey explicitly exports this declaration's resolved address for advanced
 // Redis adapters. It preserves key typing and callback ownership; ordinary callers
-// should prefer the typed Hash/Set operations.
+// should prefer the typed Hash, Set, SortedSet and List operations.
 func (h Handle[K]) AdapterKey(ctx context.Context, input K) (Key, error) {
 	var key Key
 	err := h.execute(ctx, input, func(_ context.Context, resolved Key, _ Limits) error { key = resolved; return nil })

@@ -10,8 +10,10 @@
 <a id="recipe-named-services"></a>
 ## Configure and resolve services
 
-`infrastructure.Configure` assembles PostgreSQL, Redis, disks and caches from
-concrete settings. It reuses the existing providers and lifecycle. The
+`infrastructure.Configure` assembles PostgreSQL, Redis, disks, caches, mailers,
+job connections, HTTP clients, pub/sub brokers, realtime connections,
+coordination and the rate-limit and lockout stores from concrete settings. It
+reuses the existing providers and lifecycle. The
 [application builder](application-bootstrap.md) uses this same assembly layer and
 passes its typed services into ordinary domain constructors. The following API
 is also available directly for advanced composition.
@@ -51,6 +53,9 @@ func ReportsCache(configured *infrastructure.Services) (*cache.Store, error) {
 `services, err := foundation.Resolve(app.Services(), infrastructure.ServicesKey)`
 returns constructor dependencies. `services.Cache()`, `services.Database()`,
 `services.Disk()` and `services.RedisConnection()` select their configured defaults.
+`services.Mailer()`, `services.JobConnection()`, `services.HTTPClient()`,
+`services.Broker()` and `services.RealtimeConnection()` do the same for those
+families, and `services.Leases()` returns the coordination manager.
 For a named instance use `services.Caches.Store(Reports)`,
 `services.Databases.Connection(ReportingDB)`, `services.Storage.Disk(Uploads)` or
 `services.Redis.Connection(QueueRedis)`. Declare those names as `cache.StoreName`,
@@ -117,7 +122,7 @@ fail. Built-in string and secret fields reject JSON null. Other fields pass it
 to their declared decoder, including `config.JSON` and `config.NewKey` fields. Environment
 variables for a collection contain the same JSON object representation, e.g.
 `APP__SERVICES__CACHE__STORES`; individual dynamic names do not create generated
-Go identifiers. Typed `ConfigKeys().…Set` overrides keep the entire concrete
+Go identifiers. Typed `SettingsConfigKeys().…Set` overrides keep the entire concrete
 collection type. Connection/credential provenance is redacted.
 
 When the loader also receives `Environ: os.Environ`, one field of one named entry
@@ -149,9 +154,10 @@ explicitly referenced clients; namespaces, not Redis database numbers, define
 pub/sub isolation.
 
 Local storage uses its managed object format and requires an existing empty or
-previously owned root. S3 and R2 use the common disk contract. Named credential
-sources use `credentials.Settings`; `Cloud.Credentials` selects one. R2 requires
-an explicit non-chain source. `infrastructure.WithCredentials` supplies a borrowed
+previously owned root. S3, R2 and S3-compatible (`s3_compatible`) disks use the
+common disk contract. Named credential sources use `credentials.Settings`;
+`Cloud.Credentials` selects one. R2 and S3-compatible disks require an explicit
+non-chain source. `infrastructure.WithCredentials` supplies a borrowed
 rotating `credentials.Provider`; keep it alive until application shutdown.
 `Config.WithCredentials` is also available on S3 and SES without native SDK types.
 Existing native customization remains available through the advanced adapter APIs.
@@ -162,8 +168,8 @@ Existing native customization remains available through the advanced adapter API
 | --- | --- | --- | --- | --- |
 | memory | Process lifetime | Yes | Yes | No |
 | redis | Server policy | Yes | Yes | Optional, same Redis lease authority |
-| file | Owned local filesystem | No | Yes | No |
-| postgres | Explicitly migrated table | No | Yes | No |
+| file | Owned local filesystem | No tags; invalidation removes entries | Yes | No |
+| postgres | Explicitly migrated table | No tags; invalidation removes entries | Yes | No |
 | null | None (every read misses) | Yes (nothing to invalidate) | Yes (nothing retained) | No |
 
 The `null` driver disables a store without changing its declarations: writes
@@ -179,12 +185,13 @@ require `Require.DistributedFills` and matching lease/cache namespaces.
 Automatic cache namespaces append the store name to the configured application
 namespace; explicit namespaces allow deliberate sharing. Persistent reads take no
 lock: file records are published by atomic rename, and PostgreSQL reads are single
-statements on the primary with expiry evaluated in SQL. File mutations serialize
-per key through one of 32 hash-sharded process locks under `os.Root`; network
-filesystems are unsupported. PostgreSQL `Put`, `Add` and `Forget` are single
-statements, and `Increment`/`Expire` lock only their own row; no schema-wide lock
-is taken. Redis remains preferable for high-throughput shared caching. File
-syscalls cannot be interrupted; lock contention honors context cancellation.
+statements on the primary that return the database time with the row. File
+mutations serialize per key through one of 32 hash-sharded process locks under
+`os.Root`; network filesystems are unsupported. PostgreSQL `Put`, `Add` and
+`Forget` are single statements, and `Increment`/`Expire` lock only their own row;
+no schema-wide lock is taken. Redis remains preferable for high-throughput shared
+caching. File syscalls cannot be interrupted; lock contention honors context
+cancellation.
 Errors after publication may hide an applied write, and adapters never retry it
 automatically.
 
@@ -194,8 +201,10 @@ bounded scan on every prune pass, so writes neither list the directory nor count
 the table. Processes sharing one physical cache can briefly overshoot between
 passes. A write that does not fit can reclaim up to 256 expired records before
 rechecking capacity. It returns `fault.Invalid` if the write still exceeds the
-capacity estimate or reclamation is throttled. A reclamation that removes
-nothing is repeated at most once per second per backend. While the application
+capacity estimate or cannot reclaim now: another write's reclamation, begun on
+this backend within the last second, is still running, failed or removed
+nothing. Such a refusal can happen while only expired records occupy the space.
+While the application
 is started, each file or PostgreSQL store runs an owned pruner every `prune_interval` (default `1m`,
 `1s` to `24h`; `0` disables it); shutdown stops it before the borrowed database
 closes. Pruner failures are logged as redacted diagnostics and retried at the next

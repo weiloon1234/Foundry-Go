@@ -9,7 +9,7 @@ import (
 
 type draftInspectionKey struct{}
 
-// WithDraftInspection observes fresh mutation inputs in this operation's before hook.
+// WithDraftInspection observes fresh mutation inputs in the Creating hook of an insert.
 // Example: WithDraftInspection(ctx, func(w *orm.Write[Member]) error { return nil }).
 func WithDraftInspection(ctx context.Context, inspect func(*orm.Write[Member]) error) context.Context {
 	return context.WithValue(ctx, draftInspectionKey{}, inspect)

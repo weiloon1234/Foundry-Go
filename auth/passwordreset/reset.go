@@ -14,11 +14,14 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// DefaultLifetime is the suggested reset-link lifetime (one hour). New does not apply it by itself: pass it
+// as the lifetime argument.
 const DefaultLifetime = time.Hour
 
 // Token is a password-reset secret retaining its model type.
@@ -33,7 +36,8 @@ func ParseToken[M any](raw secret.String) (Token[M], error) {
 }
 
 // Model describes domain behavior using stored fields and generated mutations.
-// Lock uses ForUpdate on tx. SetPassword must return the full updated model.
+// Lock reads with a row lock on tx (orm.FirstLocked with orm.Lock). SetPassword
+// must return the full updated model.
 // ValidatePassword owns domain strength rules, not encoding/hashing policy.
 // Invalidate MUST invalidate applicable credentials in the SAME transaction;
 // failure rolls back the password change and link consumption. Do not call a
@@ -45,14 +49,30 @@ func ParseToken[M any](raw secret.String) (Token[M], error) {
 // Additional outbox/audit writes may use tx. These callbacks must not send email.
 // Eligible optionally replaces the provider's eligibility for this flow.
 type Model[M model.Identifiable, K any] struct {
-	Lock             func(context.Context, *database.Tx, K) (value.Optional[M], error)
-	Email            func(M) string
-	EmailRevision    func(M) challenge.Revision[M]
-	Hash             func(M) password.Hash
-	SetPassword      func(context.Context, *database.Tx, M, password.Hash) (M, error)
+	// Lock loads the model by key on tx with a row lock, at issue and at completion. It is required; an
+	// unset result (no such row) refuses with auth.Unauthenticated.
+	Lock func(context.Context, *database.Tx, K) (value.Optional[M], error)
+	// Email returns the stored address the link is bound to. It is required, and SetPassword must leave the
+	// address unchanged.
+	Email func(M) string
+	// EmailRevision returns the persisted revision bound into the link with the address. It is required,
+	// and a zero revision is refused.
+	EmailRevision func(M) challenge.Revision[M]
+	// Hash returns the stored password hash, also bound into the link, so changing the password invalidates
+	// it. It is required; an account without a valid hash gets no link.
+	Hash func(M) password.Hash
+	// SetPassword stores the hash on tx and returns the updated model. It is required; Complete fails when
+	// the result has another identity, email, revision or hash.
+	SetPassword func(context.Context, *database.Tx, M, password.Hash) (M, error)
+	// ValidatePassword applies the application's strength rules before hashing. It is required; its error
+	// is returned by Complete and leaves the link usable.
 	ValidatePassword func(context.Context, password.Plaintext) error
-	Invalidate       func(context.Context, *database.Tx, M) error
-	Eligible         func(context.Context, M) (bool, error)
+	// Invalidate revokes the account's credentials on tx, for example with auth.Revocations.Invalidate. It
+	// is required; its error rolls back the password change and keeps the link usable.
+	Invalidate func(context.Context, *database.Tx, M) error
+	// Eligible, when set, replaces the provider's login eligibility for password reset; false refuses with
+	// auth.Unauthenticated. Nil keeps the provider's rule.
+	Eligible func(context.Context, M) (bool, error)
 }
 
 // Reset binds single-use password-reset challenges to password policy and transactional
@@ -67,8 +87,9 @@ type Reset[M model.Identifiable, K any] struct {
 }
 
 // WithLockout returns a reset view that clears the login throttle for the
-// reset account after the reset commits, using key to derive the same login
-// key the PasswordLogin uses (for example the stored email). It clears the
+// reset account after each Complete whose commit is confirmed, even one that
+// returns an error, using key to derive the same login key the PasswordLogin
+// uses (for example the stored email). It clears the
 // account ceiling and the resetting client's window. Clearing is best effort:
 // the committed reset is never undone, and a lockout backend failure leaves the
 // old windows to expire on their own.
@@ -97,7 +118,8 @@ func WithLockout[M model.Identifiable, K, I any](reset *Reset[M, K], throttle lo
 	return &next, nil
 }
 
-// WithObserver reports EventPasswordReset after each committed reset.
+// WithObserver reports EventPasswordReset after each Complete whose commit is
+// confirmed, also one that returns an error.
 func (r *Reset[M, K]) WithObserver(observer auth.Observer) (*Reset[M, K], error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -154,28 +176,34 @@ func (r *Reset[M, K]) Issue(ctx context.Context, reference model.Reference[M, K]
 // Complete checks the link and current model before expensive hashing. The
 // bounded KDF runs while the model is locked, avoiding a gap between validation
 // and replacement. Apply request throttling before this operation. It returns
-// no authentication proof; MFA requirements remain unchanged.
+// no authentication proof; MFA requirements remain unchanged. With an error, it
+// returns the model only when the error confirms that the reset committed; the
+// lockout is then cleared and the reset reported as on success.
 func (r *Reset[M, K]) Complete(ctx context.Context, token Token[M], plain password.Plaintext) (M, error) {
 	if err := r.Validate(); err != nil {
 		return *new(M), err
 	}
-	updated, err := r.consume(ctx, token, plain)
-	if err != nil {
+	updated, committed, err := r.consume(ctx, token, plain)
+	if !committed {
 		return *new(M), err
 	}
 	if r.unlock != nil {
-		// Best effort after commit: failure cannot undo the reset.
-		_ = r.unlock(ctx, updated)
+		// Best effort after commit: failure cannot undo the reset. A client that
+		// disconnected must not stay locked out; the store's own timeout bounds this.
+		_ = r.unlock(context.WithoutCancel(ctx), updated)
 	}
 	if r.observer != nil {
 		if identity, err := updated.FoundryIdentity(); err == nil {
 			auth.Notify(ctx, r.observer, auth.Event{Kind: auth.EventPasswordReset, Provider: r.provider, Subject: value.Set(identity)})
 		}
 	}
-	return updated, nil
+	return updated, err
 }
-func (r *Reset[M, K]) consume(ctx context.Context, token Token[M], plain password.Plaintext) (M, error) {
-	return r.flow.Consume(ctx, token, func(op context.Context, tx *database.Tx, subject M) (M, error) {
+
+// consume also reports whether the changed model is committed.
+func (r *Reset[M, K]) consume(ctx context.Context, token Token[M], plain password.Plaintext) (M, bool, error) {
+	applied := false
+	updated, err := r.flow.Consume(ctx, token, func(op context.Context, tx *database.Tx, subject M) (M, error) {
 		if err := plain.Validate(); err != nil {
 			return *new(M), err
 		}
@@ -209,8 +237,10 @@ func (r *Reset[M, K]) consume(ctx context.Context, token Token[M], plain passwor
 		if err := r.model.Invalidate(op, tx, updated); err != nil {
 			return *new(M), err
 		}
+		applied = true
 		return updated, nil
 	})
+	return updated, applied && sqloutcome.ConfirmedOuterCommit(err), err
 }
 
 // Revoke removes the subject's reset challenge and reports whether one existed.

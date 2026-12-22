@@ -31,17 +31,18 @@ var AuthorIdentity = orm.IdentityOf(Authors.Table, Authors.Key())
 var ArticleOwner = extensions.DefineORMOwner("articles", ArticleIdentity, extensions.OwnerOptions{StorageModel: "articles"})
 
 // doc-example:begin article-slot-handles
-// ArticleSlotHandles groups the thin external-store handles. Example: ArticleSlots.From(runtime).
+// ArticleSlotHandles groups the thin external-store handles. The field examples use
+// bound := ArticleSlots.From(runtime); ArticleSlots itself is not bound to any manager.
 type ArticleSlotHandles struct {
-	// Title is the localized article heading shown to readers; it keeps its locale input and owner. Example: ArticleSlots.Title.Rule().
+	// Title is the localized article heading shown to readers; it keeps its locale input and owner. Example: bound.Title.Rule(); the unbound ArticleSlots.Title.Rule() always fails validation.
 	Title translations.TextHandle[Article, model.ID[Article]]
-	// Summary keeps its optional locale input. Example: ArticleSlots.Summary.MergeRule().
+	// Summary keeps its optional locale input. Example: bound.Summary.MergeRule().
 	Summary translations.TextHandle[Article, model.ID[Article]]
-	// Logo keeps single-file capability. Example: ArticleSlots.Logo.Accepts(ctx,file).
+	// Logo keeps single-file capability. Example: bound.Logo.Accepts(ctx,file).
 	Logo attachments.OneHandle[Article, model.ID[Article]]
-	// Galleries keeps multi-file capability. Example: ArticleSlots.Galleries.Accepts(ctx,file).
+	// Galleries keeps multi-file capability. Example: bound.Galleries.Accepts(ctx,file).
 	Galleries attachments.ManyHandle[Article, model.ID[Article]]
-	// SEO keeps its concrete value type. Example: ArticleSlots.SEO.Save(ctx,article,SEO{}).
+	// SEO keeps its concrete value type. Example: bound.SEO.Save(ctx,article,SEO{}).
 	SEO metadata.ValueHandle[Article, model.ID[Article], SEO]
 }
 
@@ -79,7 +80,8 @@ func (d ArticleSlotHandles) All() []orm.Relation[Article] {
 
 // doc-example:end slot-relations
 
-// ORMExtensionDeclaration registers only the ORM cleanup observer family.
+// ORMExtensionDeclaration declares the article slots and their ORM deletion
+// cleanup observer.
 // Example: builder.Models(ORMExtensionDeclaration()).
 func ORMExtensionDeclaration() slots.Declaration {
 	return slots.DeclareORM(ArticleOwner, slots.Parts{

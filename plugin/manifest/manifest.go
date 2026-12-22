@@ -97,21 +97,30 @@ func (r Requirement) Accepts(v Version) (bool, error) {
 
 // Dependency declares a plugin dependency and its version requirement.
 type Dependency struct {
-	ID      ID          `json:"id"`
+	// ID names a plugin that must also be installed; it registers and boots before the dependent plugin.
+	ID ID `json:"id"`
+	// Version is the range the installed dependency's version must satisfy, or the build fails.
 	Version Requirement `json:"version"`
 }
 
 // Manifest is copied at registration. Description is display-only; identity,
 // compatibility and dependencies are validated before any registration callback.
 type Manifest struct {
-	ID          ID          `json:"id"`
-	Version     Version     `json:"version"`
-	Framework   Requirement `json:"framework"`
-	Description string      `json:"description,omitempty"`
+	// ID is unique among installed plugins: lowercase letters, digits, "_", "." or "-", starting with a letter or
+	// digit, at most 128 bytes.
+	ID ID `json:"id"`
+	// Version is this plugin's release as a full semantic version, for example "1.2.0".
+	Version Version `json:"version"`
+	// Framework is the range that FrameworkVersion, the plugin API version and not the framework release tag, must
+	// satisfy, for example "^0.1.0".
+	Framework Requirement `json:"framework"`
+	// Description is optional text of at most 4096 bytes of UTF-8 without NUL.
+	Description string `json:"description,omitempty"`
 	// ConfigNamespace optionally declares a full plugins.* namespace when the
 	// semantic ID cannot be used as a configuration key (for example a hyphen).
-	ConfigNamespace string       `json:"config_namespace,omitempty"`
-	Dependencies    []Dependency `json:"dependencies,omitempty"`
+	ConfigNamespace string `json:"config_namespace,omitempty"`
+	// Dependencies lists the plugins this one requires, at most 256 with no repeated ID.
+	Dependencies []Dependency `json:"dependencies,omitempty"`
 }
 
 // Snapshot returns a manifest copy with an independent dependency slice.

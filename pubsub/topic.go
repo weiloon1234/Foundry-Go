@@ -30,7 +30,7 @@ func (t Topic[K, V]) Validate() error {
 func (t Topic[K, V]) address(ctx context.Context, key K) (Channel, error) {
 	logical, err := t.definition.keys.Encode(key)
 	if err != nil {
-		return Channel{}, err
+		return Channel{}, failedKey(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return Channel{}, err
@@ -40,6 +40,19 @@ func (t Topic[K, V]) address(ctx context.Context, key K) (Channel, error) {
 	}
 	return NewChannel(t.broker.config.Namespace, t.Name(), t.Version(), logical)
 }
+
+// failedKey marks a key codec error, keeping its classification and any framework
+// diagnostic text, so supervision can tell that no retry can succeed.
+func failedKey(cause error) error { return safeerror.Retain(cause, keyFailure{cause}) }
+
+// keyFailure marks a key codec error. Codecs are deterministic.
+type keyFailure struct{ cause error }
+
+// Error returns a fixed description without formatting the application error.
+func (e keyFailure) Error() string { return "pub/sub key codec failed" }
+
+// Unwrap returns the key codec failure.
+func (e keyFailure) Unwrap() error { return e.cause }
 
 // Publish snapshots typed JSON using Foundry's shared value validation. The return
 // count describes subscriptions at the authority, not completed application work.

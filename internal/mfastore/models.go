@@ -15,7 +15,6 @@ import (
 //
 //foundry:model table=foundry_mfa_factors var=Factors key=Key identity=false
 type Factor struct {
-	// Table provides Factor queries and writes. Example: Factors.Query().Limit(10).
 	Key string
 	// Scope binds the persisted Factor.Scope column.
 	// Example: orm.Set(Factors.Scope, scope).

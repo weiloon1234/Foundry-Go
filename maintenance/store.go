@@ -12,8 +12,10 @@ import (
 const (
 	// DefaultPollInterval is how often an instance reloads the shared state.
 	DefaultPollInterval = 5 * time.Second
-	// MinPollInterval and MaxPollInterval bound shared-state polling.
+	// MinPollInterval is the shortest shared-state poll interval Watch accepts.
 	MinPollInterval = 100 * time.Millisecond
+	// MaxPollInterval is the longest shared-state poll interval Watch accepts; a
+	// longer one is refused as invalid.
 	MaxPollInterval = 10 * time.Minute
 	maxLoadTimeout  = 5 * time.Second
 )

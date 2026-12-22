@@ -18,7 +18,12 @@ type contractArgs struct {
 	Dir, Title, Version string
 }
 
-func contractFlags() cli.Decoder[contractArgs] {
+const (
+	contractsExport = "contracts:export"
+	contractsCheck  = "contracts:check"
+)
+
+func contractFlags(command string) cli.Decoder[contractArgs] {
 	return cli.Flags(func(f *flag.FlagSet, a *contractArgs) {
 		addConfigurationFlags(f, &a.configArgs)
 		f.StringVar(&a.Dir, "dir", "", "existing dedicated generated-client directory (required)")
@@ -26,20 +31,20 @@ func contractFlags() cli.Decoder[contractArgs] {
 		f.StringVar(&a.Version, "api-version", "", "public API version (required)")
 	}, func(a contractArgs) error {
 		if a.Dir == "" || a.Version == "" {
-			return clidiag.Usage("contracts:export requires --dir and --api-version")
+			return clidiag.Usage(command + " requires --dir and --api-version")
 		}
 		return nil
 	})
 }
 
-func (s *session[S]) contracts(check bool) cli.Handler[contractArgs] {
+func (s *session[S]) contracts(command string) cli.Handler[contractArgs] {
 	return func(ctx context.Context, a contractArgs, streams cli.Streams) (err error) {
 		settings, _, err := s.load(a.configArgs)
 		if err != nil {
 			return err
 		}
 		if !s.console.app.Framework(&settings).HTTP.Enabled {
-			return safeerror.NewFault(fault.Missing, "contracts:export requires http.enabled=true in the framework settings")
+			return safeerror.NewFault(fault.Missing, command+" requires http.enabled=true in the framework settings")
 		}
 		settings = s.console.headless(settings)
 		app, err := s.console.build(ctx, settings)
@@ -54,7 +59,7 @@ func (s *session[S]) contracts(check bool) cli.Handler[contractArgs] {
 		if a.Title == "" {
 			a.Title = contracts.Title
 		}
-		report, err := typescript.Generate(ctx, contracts.Manifest, typescript.Options{Dir: s.console.inputPath(a.Dir), Check: check, OpenAPI: openapi.Options{Title: a.Title, APIVersion: a.Version}, Surfaces: contracts.Surfaces})
+		report, err := typescript.Generate(ctx, contracts.Manifest, typescript.Options{Dir: s.console.inputPath(a.Dir), Check: command == contractsCheck, OpenAPI: openapi.Options{Title: a.Title, APIVersion: a.Version}, Surfaces: contracts.Surfaces})
 		if err != nil {
 			return err
 		}

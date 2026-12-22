@@ -15,7 +15,7 @@ func (r ThroughRelation[M, N, P]) withScopePlan(p *relationPlan) ThroughRelation
 }
 
 // WithoutRelationGlobalScope removes named target defaults without changing the
-// relation kind or its pivot defaults. Example: WithoutRelationGlobalScope(UserRelations.Orders, orderTenantScope).Where(orm.Eq(Orders.Active, true)).
+// relation kind or its pivot defaults. Example: WithoutRelationGlobalScope(UserLinks.Orders, orderTenantScope).Where(orm.Eq(Orders.Active, true)).
 func WithoutRelationGlobalScope[M, N any, R scopeRelation[M, N, R]](r R, scopes ...GlobalScope[N]) R {
 	p := copyRelationPlan(r.relationPlan(nil))
 	p.query = withoutGlobalScope(p.query, scopes)
@@ -23,7 +23,7 @@ func WithoutRelationGlobalScope[M, N any, R scopeRelation[M, N, R]](r R, scopes 
 }
 
 // WithoutRelationGlobalScopes removes all target defaults from this descriptor.
-// Example: WithoutRelationGlobalScopes(UserRelations.Orders).
+// Example: WithoutRelationGlobalScopes(UserLinks.Orders).
 func WithoutRelationGlobalScopes[M, N any, R scopeRelation[M, N, R]](r R) R {
 	p := copyRelationPlan(r.relationPlan(nil))
 	p.query.ast.AllScopesOff = true
@@ -31,7 +31,7 @@ func WithoutRelationGlobalScopes[M, N any, R scopeRelation[M, N, R]](r R) R {
 }
 
 // WithoutPivotGlobalScope removes named pivot defaults only.
-// Example: WithoutPivotGlobalScope(UserRelations.Groups, membershipTenantScope).
+// Example: WithoutPivotGlobalScope(UserLinks.Groups, membershipTenantScope).
 func WithoutPivotGlobalScope[M, N, P any](r ThroughRelation[M, N, P], scopes ...GlobalScope[P]) ThroughRelation[M, N, P] {
 	p := copyJoined(r.plan)
 	if p.join != nil {
@@ -42,7 +42,7 @@ func WithoutPivotGlobalScope[M, N, P any](r ThroughRelation[M, N, P], scopes ...
 }
 
 // WithoutPivotGlobalScopes removes every pivot default only.
-// Example: WithoutPivotGlobalScopes(UserRelations.Groups).
+// Example: WithoutPivotGlobalScopes(UserLinks.Groups).
 func WithoutPivotGlobalScopes[M, N, P any](r ThroughRelation[M, N, P]) ThroughRelation[M, N, P] {
 	p := copyJoined(r.plan)
 	if p.join != nil {

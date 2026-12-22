@@ -1,4 +1,5 @@
-// Package safeerror redacts extension failures without adding classifications.
+// Package safeerror redacts extension failures and keeps framework-owned
+// diagnostics. Redaction alone adds no classification.
 package safeerror
 
 import (
@@ -80,7 +81,7 @@ type redacted struct {
 }
 
 // Diagnostic retains a cause for errors.Is/As that must not supply an HTTP
-// classification. Use only where retaining a previously discarded cause.
+// classification. Use only for a cause the boundary would otherwise discard.
 func Diagnostic(message string, cause error) error {
 	if cause == nil {
 		return nil

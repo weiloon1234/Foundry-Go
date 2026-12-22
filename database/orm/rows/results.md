@@ -62,7 +62,7 @@ iteration waits for a running callback to exit. Use `rows.CompileRead(rows.Read(
 [report reads](README.md#report-reads). Transaction-only sources are rejected by
 these ordinary terminals before I/O.
 
-`SelectTransactionValue(source, expr.AsSelected(field))` keeps the scalar type and
+`SelectTransactionValue(source, expr.AsSelected(expr.Row(field)))` keeps the scalar type and
 requires `*database.Tx` for every terminal. `TransactionRead` and
 `TransactionValue` expose `First`, `RequireFirst`, `Count` and `Exists` in addition
 to `All`. There is no conversion to ordinary result sources.

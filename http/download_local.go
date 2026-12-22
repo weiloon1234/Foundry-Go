@@ -2,11 +2,12 @@ package http
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
+	"syscall"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -14,6 +15,8 @@ import (
 // The caller owns the root's lifecycle; Foundry owns each opened file. Paths use
 // fs.ValidPath's relative slash-separated form and never come from display names.
 // The root confines symlink resolution; a valid-looking path alone does not.
+// The file reports application/octet-stream; set WithMediaType to a type the
+// endpoint declared unless it declared that one.
 func LocalDownload(root *os.Root, path string) Download {
 	if root == nil || !fs.ValidPath(path) || path == "." {
 		return Download{err: safeerror.NewFault(fault.Invalid, "local download requires a root and relative file path")}
@@ -58,8 +61,22 @@ func LocalDownload(root *os.Root, path string) Download {
 }
 
 func localDownloadError(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
+	if missingFileError(err) {
 		return NotFound.WithCause(err)
 	}
 	return err
+}
+
+// missingFileError reports a name that cannot name a file: nothing is there, the
+// path continues below a regular file, or the filesystem refuses the name as too
+// long. One bounded walk also covers errors from an application's filesystem.
+func missingFileError(err error) bool {
+	missing := false
+	complete := errorgraph.Walk(err, func(current error) bool {
+		missing = errorgraph.Matches(current, fs.ErrNotExist) ||
+			errorgraph.Matches(current, syscall.ENOTDIR) ||
+			errorgraph.Matches(current, syscall.ENAMETOOLONG)
+		return !missing
+	})
+	return complete && missing
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // TransportDeclaration exposes existing directive metadata to read-only source
-// tools and the external migration. It does not create a second wire schema.
+// tools such as the route check. It does not create a second wire schema.
 type TransportDeclaration struct {
 	Key, Name, Kind, Role, HTTP string
 	Position, Directive         token.Position

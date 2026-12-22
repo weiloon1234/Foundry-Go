@@ -171,8 +171,9 @@ func (r *Registry) SubjectKey(owner OwnerName, identity model.Identity) (string,
 // AdoptSubject is the explicit re-scope maintenance boundary. It attributes a
 // persisted identity recorded under one of the owner's declared models (see
 // DeclaresModel) to its current model, decodes the key through the current
-// codec and returns the subject in the owner's current scope. An identity of
-// any other model is rejected. It performs no I/O and grants nothing.
+// codec and returns the subject in the owner's current scope, whose identity
+// records the storage model. An identity of any other model is rejected. It
+// performs no I/O and grants nothing.
 func (r *Registry) AdoptSubject(owner OwnerName, identity model.Identity) (Subject, error) {
 	if !r.DeclaresModel(owner, identity.ModelName()) {
 		return Subject{}, invalid("persisted identity names an undeclared owner model")
@@ -235,9 +236,10 @@ func (o Owner[M, K]) Check(r *Registry) error {
 	return nil
 }
 
-// RetainedSubjects is the explicit maintenance boundary. It includes soft-
-// deleted owners, preventing them from being misclassified as orphans. Unknown
-// owner declarations fail closed; maintenance never guesses a table name.
+// RetainedSubjects is the explicit maintenance boundary. It includes every
+// stored owner, also one that soft deletion or a global scope hides, preventing
+// it from being misclassified as an orphan. Unknown owner declarations fail
+// closed; maintenance never guesses a table name.
 func (r *Registry) RetainedSubjects(ctx context.Context, executor database.Executor, owner OwnerName, identities []model.Identity) (map[string]bool, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err

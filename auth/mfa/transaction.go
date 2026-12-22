@@ -107,6 +107,9 @@ func (f *Factors[M, K]) mutate(ctx context.Context, identity model.Identity, wit
 		if wantPresent != gotPresent || wantPresent && !want.same(got) {
 			return safeerror.NewFault(fault.Invalid, "MFA backend returned a different mutation")
 		}
-		return op.Err()
+		// The change is committed, or belongs to the caller's transaction, which
+		// checks its own context before commit. A context that ends now cannot
+		// undo it, so the result is not discarded.
+		return nil
 	})
 }

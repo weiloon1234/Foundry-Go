@@ -15,6 +15,7 @@ import (
 
 // UserTable binds the declared fields of User.
 type UserTable struct {
+	// Table provides User queries and writes. Example: Users.Query().Limit(10).
 	//
 	// ID selects the stored user key. Example: orm.Eq(Users.ID, id).
 	//
@@ -204,6 +205,7 @@ var _ = foundryUserFields(User{}) // Struct changed: run foundry generate.
 
 // OrderTable binds the declared fields of Order.
 type OrderTable struct {
+	// Table provides Order queries and writes. Example: Orders.Query().Limit(10).
 	// See [Order.ID].
 	orm.Table[Order, model.ID[Order]]
 	// See [Order.ID].
@@ -243,6 +245,7 @@ var _ = foundryOrderFields(Order{}) // Struct changed: run foundry generate.
 
 // CountryTable binds the declared fields of Country.
 type CountryTable struct {
+	// Table provides Country queries and writes. Example: Countries.Query().Limit(10).
 	//
 	// Code selects the stored natural key. Example: orm.Eq(Countries.Code, models.CountryCode("MY")).
 	//

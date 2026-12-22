@@ -23,7 +23,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// Masked replaces a credential value in every mode.
+// Masked replaces a credential value that capture masks.
 const Masked = "[masked]"
 
 const (
@@ -425,7 +425,8 @@ type multipartPart struct {
 
 // summarizeMultipart describes each part. File parts keep their submitted
 // name, media type and measured size, never their bytes. A value part without
-// a form name has no name the credential rule can clear, so it is masked.
+// a form name, or with header parameters that cannot be read, has no name the
+// credential rule can clear, so it is masked.
 func summarizeMultipart(raw []byte, boundary string, p Policy) ([]byte, error) {
 	if boundary == "" {
 		return nil, errMalformed
@@ -451,10 +452,17 @@ func summarizeMultipart(raw []byte, boundary string, p Policy) ([]byte, error) {
 		name, _ := clip(part.FormName(), maxPartText)
 		summary := multipartPart{Name: name, Bytes: size}
 		summary.ContentType, _ = clip(part.Header.Get("Content-Type"), 256)
-		if filename := part.FileName(); filename != "" {
-			clipped, _ := clip(filename, maxPartText)
+		// The filename parameter marks a file part even when it is empty or in an
+		// encoding that cannot be read, which FileName cannot tell apart from no
+		// parameter. A header with unreadable parameters leaves the question
+		// open, so its content is masked.
+		header := part.Header.Get("Content-Disposition")
+		_, disposition, err := mime.ParseMediaType(header)
+		_, declared := disposition["filename"]
+		if declared || part.FileName() != "" || strings.Contains(strings.ToLower(header), "filename*") {
+			clipped, _ := clip(part.FileName(), maxPartText)
 			summary.Filename = value.Set(clipped)
-		} else if part.FormName() == "" {
+		} else if err != nil || part.FormName() == "" {
 			summary.Value = value.Set(Masked)
 		} else {
 			summary.Value = value.Set(redactValue(part.FormName(), content.String(), p, p.credential))

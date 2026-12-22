@@ -184,7 +184,7 @@ def profile(runner, name, consumer, go, foundry, gopls, base_env, rounds):
     build_env = dict(base_env, GOCACHE=str(runner.output / (name + "-build-cache")))
     runner.run(name + "-build-cold", [go, "build", "./..."], consumer, build_env)
     runner.run(name + "-build-unchanged", [go, "build", "./..."], consumer, build_env)
-    # One schema edit, confined to the cloned consumer, tests actual incremental
+    # One source edit, confined to the cloned consumer, tests actual incremental
     # regeneration and dependent compilation rather than a timestamp-only touch.
     source = consumer / "productionprofile/record.go"
     original = source.read_text()

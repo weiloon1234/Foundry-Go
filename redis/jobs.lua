@@ -513,7 +513,7 @@ if op == 'workflow' then
         for _, step in ipairs(request.steps) do
             if expire(load(step.id)) then return {-3} end
             if corrupt then return {-2} end
-            if step.available > now + limits.max_delay then return {-2} end
+            if step.available > now + limits.max_delay then return {-10} end
             total = total + step.bytes
         end
         local active_groups = redis.call('HLEN', KEYS[7]) - redis.call('ZCARD', KEYS[8])
@@ -569,7 +569,7 @@ elseif op == 'enqueue' then
         end
         local available = request.available
         if available == 0 then available = now end
-        if available > now + limits.max_delay then return {-2} end
+        if available > now + limits.max_delay then return {-10} end
         envelope_writes[request.id] = request.envelope
         r = {id=request.id, name=request.name, version=request.version,
              maximum=request.maximum, attempts=0, available=available, expiry=0, created=now,

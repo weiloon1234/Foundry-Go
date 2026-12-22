@@ -8,18 +8,31 @@ import "database/sql/driver"
 type ParameterType uint8
 
 const (
+	// TypeBoolean casts a bound parameter to PostgreSQL boolean; Bool reports it.
 	TypeBoolean ParameterType = iota + 1
+	// TypeInteger casts a bound parameter to bigint; Signed and Unsigned report it.
 	TypeInteger
+	// TypeFloat casts a bound parameter to double precision; Float reports it.
 	TypeFloat
+	// TypeText casts a bound parameter to text; String reports it. Only codecs of this kind can be collatable.
 	TypeText
+	// TypeUUID casts a bound parameter to uuid; ID reports it.
 	TypeUUID
+	// TypeDecimal casts a bound parameter to numeric; Decimal reports it.
 	TypeDecimal
+	// TypeDate casts a bound parameter to date; Date reports it.
 	TypeDate
+	// TypeTime casts a bound parameter to time without time zone; WallTime reports it.
 	TypeTime
+	// TypeLocalDateTime casts a bound parameter to timestamp without time zone; LocalDateTime reports it.
 	TypeLocalDateTime
+	// TypeDateTime casts a bound parameter to timestamp with time zone; Time and DateTime report it.
 	TypeDateTime
+	// TypeBytes casts a bound parameter to bytea; Bytes reports it.
 	TypeBytes
+	// TypeInterval casts a bound parameter to interval; Interval reports it.
 	TypeInterval
+	// TypeJSON casts a bound parameter to jsonb; JSON reports it.
 	TypeJSON
 )
 

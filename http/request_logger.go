@@ -65,16 +65,6 @@ func logRouteFailure(r *stdhttp.Request, message string, err error) {
 	logger.ErrorContext(r.Context(), message, slog.String("route_id", string(info.ID)), slog.Any("error", err))
 }
 
-// reportServerFailure records a redacted diagnostic for every 5xx response: in
-// the request log and on the request's observation for error reporters. The
-// diagnostic holds type names, framework fault notes/attributes (for example a
-// SQLSTATE) and panic frames; it never formats the error or request payloads.
-// The one exception is the log record of a server built WithFailureText, which
-// only a development or testing application can request.
-// A request whose client already went away is not reported as a server failure.
-// Neither is an admission rejection (see admissionRejection): it is counted as a
-// rejected request outcome, and describing and logging each one would amplify
-// load exactly while the server is saturated or draining.
 // admissionRejection reports a deliberate refusal rather than a failure:
 // capacity exhaustion (fault.Overloaded), a closing server (fault.Closed), or the
 // bare Unavailable decision used for draining and maintenance. A cause such as
@@ -97,6 +87,17 @@ func admissionRejection(err error) bool {
 	return rejected
 }
 
+// reportServerFailure records a redacted diagnostic for a 5xx shared error
+// response: in the request log and on the request's observation for error
+// reporters. The diagnostic holds type names, framework fault notes/attributes
+// (for example a database error code) and panic frames; it never formats the
+// error or request payloads. The one exception is the log record of a server
+// built WithFailureText, which only a development or testing application can
+// request.
+// A request whose client already went away is not reported as a server failure.
+// Neither is an admission rejection (see admissionRejection): it is counted as a
+// rejected request outcome, and describing and logging each one would amplify
+// load exactly while the server is saturated or draining.
 func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error, describe func(error) fault.Diagnostic) {
 	ctx := r.Context()
 	if errors.Is(ctx.Err(), context.Canceled) || payload.Code == Unavailable && admissionRejection(err) {

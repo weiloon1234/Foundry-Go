@@ -10,10 +10,22 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// MaxAttempts is the largest Policy.Attempts, and the most entries Policy.Backoff can hold.
 const MaxAttempts = 1000
+
+// MaxDelay is the longest retry or release delay, schedule lead time, uniqueness window and queue
+// retention.
 const MaxDelay = 365 * 24 * time.Hour
+
+// MaxTimeout is the longest Policy.Timeout.
 const MaxTimeout = 24 * time.Hour
+
+// MaxEnvelopeBytes is the largest encoded envelope, payload and metadata together, 1 MiB; a larger one
+// is refused.
 const MaxEnvelopeBytes = value.JSONMaxBytes
+
+// MaxPayloadBytes is the largest payload JSON, 960 KiB, counted after encryption for an Encrypted
+// definition; a larger one is refused.
 const MaxPayloadBytes = MaxEnvelopeBytes - (64 << 10)
 
 // Policy owns delivery defaults for one declared job. Backoff contains retry
@@ -43,9 +55,13 @@ type Policy struct {
 	// Backoff lists the retry delay after each failed attempt, the last entry repeating for later attempts. It needs 1 to MaxAttempts entries, each at most MaxDelay minus Jitter.
 	Backoff []time.Duration `json:"backoff"`
 	// Jitter is the lower bound of the retry spread: each retry adds a random duration between 0 and max(Jitter, delay/5), capped at MaxDelay. It is from 0 to MaxDelay; zero disables jitter.
-	Jitter        time.Duration `json:"jitter"`
-	MaxExceptions uint32        `json:"max_exceptions,omitzero"`
-	RetryUntil    time.Time     `json:"retry_until,omitzero"`
+	Jitter time.Duration `json:"jitter"`
+	// MaxExceptions fails the job with ExceptionLimit once this many attempts ended with a handler
+	// error, panic or timeout. Zero disables it; it may not exceed Attempts.
+	MaxExceptions uint32 `json:"max_exceptions,omitzero"`
+	// RetryUntil is the deadline for invoking the handler; after it the job fails with RetryExpired.
+	// Zero sets none; a set value needs a year from 1970 to 9999.
+	RetryUntil time.Time `json:"retry_until,omitzero"`
 }
 
 // DefaultPolicy returns the default policy for queue: 5 attempts, a 5 minute

@@ -17,8 +17,13 @@ import (
 // httpclient.PublicDestinations) that keeps imports away from internal
 // services. OriginalName defaults to the URL's last path segment.
 type RemoteSource struct {
-	Client       *httpclient.Client
-	URL          string
+	// Client is required. A client without a restricted destination policy is refused with fault.Invalid.
+	Client *httpclient.Client
+	// URL is fetched with GET through Client. It is an absolute http or https address; when the client has a BaseURL it
+	// must instead be a path relative to it, and an absolute address is refused.
+	URL string
+	// OriginalName replaces that default and is validated like Upload.OriginalName. A URL without a usable segment
+	// gives "download".
 	OriginalName string
 }
 

@@ -15,6 +15,8 @@ import (
 // It is distinct from a locale or arbitrary configuration string.
 type ZoneName string
 
+// UTC names Coordinated Universal Time, the default application time zone. NewService, LoadTimeZone and
+// ParseTimeZone refuse an empty name; an empty application.Settings.TimeZone means UTC.
 const UTC ZoneName = "UTC"
 
 // Location validates the name and returns an owned location value. Modifying

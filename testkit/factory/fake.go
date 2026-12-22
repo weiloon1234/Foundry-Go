@@ -39,7 +39,7 @@ func (f *Faker) intN(n int) int {
 // Pick returns one of items; it panics when items is empty, like an index.
 func Pick[T any](f *Faker, items ...T) T { return items[f.intN(len(items))] }
 
-// FirstName, LastName and Name return fictional personal names.
+// FirstName returns a fictional first name.
 func (f *Faker) FirstName() string { return Pick(f, fakeFirstNames...) }
 
 // LastName selects a last name from the fake name list.
@@ -59,7 +59,7 @@ func (f *Faker) Email() string {
 	return first + "." + last + "." + strconv.FormatUint(number, 10) + "@example.test"
 }
 
-// Word returns one lowercase word; Words returns count words.
+// Word returns one lowercase word.
 func (f *Faker) Word() string { return Pick(f, fakeWords...) }
 
 // Words returns the requested number of fake words, or an empty slice for a negative count.
@@ -102,15 +102,25 @@ func (f *Faker) Float() float64 {
 // Bool returns true or false with equal probability.
 func (f *Faker) Bool() bool { return f.intN(2) == 1 }
 
-// TimeBetween returns an instant in [from, to), truncated to microseconds so
-// it round-trips through PostgreSQL timestamps.
+// TimeBetween returns an instant in [from, to) on a whole microsecond, so it
+// round-trips through PostgreSQL timestamps. A range too short to contain a
+// whole microsecond returns from. An empty range, where to is not after from,
+// returns the first whole microsecond at or after from.
 func (f *Faker) TimeBetween(from, to time.Time) time.Time {
-	if !to.After(from) {
-		return from.Truncate(time.Microsecond)
+	at, empty := from, !to.After(from)
+	if !empty {
+		span := to.Sub(from)
+		f.mu.Lock()
+		at = from.Add(time.Duration(f.random.Int64N(int64(span))))
+		f.mu.Unlock()
 	}
-	span := to.Sub(from)
-	f.mu.Lock()
-	offset := time.Duration(f.random.Int64N(int64(span)))
-	f.mu.Unlock()
-	return from.Add(offset).Truncate(time.Microsecond)
+	instant := at.Truncate(time.Microsecond)
+	if instant.Before(from) {
+		// Truncation passed below from: take the next microsecond.
+		instant = instant.Add(time.Microsecond)
+		if !empty && !instant.Before(to) {
+			return from
+		}
+	}
+	return instant
 }

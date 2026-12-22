@@ -29,18 +29,32 @@ var MaintenanceKey = foundation.NewKey[*maintenance.Gate](string(MaintenanceProv
 // MaintenanceStoreKey resolves the shared maintenance store when Store is set.
 var MaintenanceStoreKey = foundation.NewKey[maintenance.Store](string(MaintenanceProvider) + ".store")
 
+// maintenanceLocalStoreKey is registered only when the maintenance store is a
+// memory cache, which a command process cannot share with serving processes.
+var maintenanceLocalStoreKey = foundation.NewKey[struct{}](string(MaintenanceProvider) + ".store.local")
+
 // MaintenanceSettings configure admission while the application is paused.
 // Store names a configured cache store (Redis or PostgreSQL for a fleet) that
 // shares operator state written by the down/up commands; every instance polls
 // it every PollInterval. Empty Store keeps maintenance local to this process.
+// A memory store is local to one process, so the maintenance commands refuse it.
 // Exempt rules ("[METHOD ]/path[/*]" as JSON Rule objects) and Allow networks
 // admit matching requests while paused; draining still rejects everything.
 type MaintenanceSettings struct {
-	Store        cache.StoreName
+	// Store is checked by Build: an unknown cache store name and the null driver are refused. The down and up
+	// commands need it.
+	Store cache.StoreName
+	// PollInterval is how often Store is read, 100 milliseconds to 10 minutes (default 5 seconds); ignored
+	// without Store.
 	PollInterval time.Duration
-	Exempt       []maintenance.Rule `config:",json"`
-	Allow        []netip.Prefix     `config:",json"`
-	BypassTTL    time.Duration
+	// Exempt may hold 64 rules in total with the GET and HEAD rules Build adds for the enabled public probes.
+	Exempt []maintenance.Rule `config:",json"`
+	// Allow lists at most 64 canonical CIDR prefixes. Behind a proxy, add http.TrustedProxy with Builder.Use
+	// so that the client address is matched.
+	Allow []netip.Prefix `config:",json"`
+	// BypassTTL is the lifetime of a maintenance bypass cookie, in whole seconds up to 7 days; zero selects
+	// 12 hours.
+	BypassTTL time.Duration
 }
 
 // DefaultMaintenanceSettings returns default maintenance polling and bypass durations.
@@ -110,7 +124,8 @@ func prepareMaintenance(s Settings, o options, keys *encryption.Keyring) (*maint
 
 // registerMaintenance provides the gate and, with a shared store, polls it for
 // the application lifetime. A store outage retains the last applied state.
-func registerMaintenance(builder *foundation.Builder, s MaintenanceSettings, gate *maintenance.Gate, logger *slog.Logger) {
+// localStore marks a store that only this process can read.
+func registerMaintenance(builder *foundation.Builder, s MaintenanceSettings, localStore bool, gate *maintenance.Gate, logger *slog.Logger) {
 	var requires []foundation.ProviderID
 	if s.Store != "" {
 		requires = append(requires, infrastructure.CacheProvider(s.Store))
@@ -121,6 +136,11 @@ func registerMaintenance(builder *foundation.Builder, s MaintenanceSettings, gat
 		}
 		if s.Store == "" {
 			return nil
+		}
+		if localStore {
+			if err := foundation.Provide(r, maintenanceLocalStoreKey, struct{}{}); err != nil {
+				return err
+			}
 		}
 		return foundation.Factory(r, MaintenanceStoreKey, func(resolver foundation.Resolver) (maintenance.Store, error) {
 			store, err := foundation.Resolve(resolver, infrastructure.CacheKey(s.Store))

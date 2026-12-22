@@ -44,8 +44,14 @@ type LeaveContext[R any] struct {
 
 // Hooks declares callbacks for channel joins and leaves.
 type Hooks[R, S any] struct {
+	// Joined runs once for a subscribe that passed authorization and the capacity checks, before the
+	// subscription is active. An error refuses the subscribe and Left is not called for it. Nil is
+	// allowed.
 	Joined func(context.Context, MessageContext[R, S]) error
-	Left   func(context.Context, LeaveContext[R]) error
+	// Left runs after the subscription is removed: on unsubscribe, on connection close, and when a
+	// subscribe fails after its join step passed. Its context outlives the connection and ends after
+	// Config.OperationTimeout. An error does not restore the subscription. Nil is allowed.
+	Left func(context.Context, LeaveContext[R]) error
 }
 
 // Channel binds a nominal owner, room key and concrete authenticated subject.

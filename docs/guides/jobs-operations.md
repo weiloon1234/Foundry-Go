@@ -71,7 +71,7 @@ configuration that does not fit.
 
 ## Failure logging and hooks
 
-Configured workers and `jobs.WorkerModule`/`Module` borrow the application's logger.
+Configured workers and `jobs.WorkerModule` borrow the application's logger.
 `Worker.Config.FailureLog` defaults to true. Disable it through settings or the
 generated `SettingsConfigKeys().Worker.Config.FailureLog` override when supplying
 another logging policy. Standalone `jobs.NewWorker` accepts
@@ -83,7 +83,8 @@ work, ordinary rate-limit release and normal cancellation are not failure logs.
 An attempt interrupted by shutdown is released with a refund and stays quiet;
 its handler never observed completion, so it is not counted as a failure.
 A backend operation the worker survives logs `job backend operation failed` at
-ERROR with `operation` (reserve, start, renew or finish), `queue` and a redacted
+ERROR with `operation` (reserve, start, renew, or archive for a failure sink that
+returned an error), `queue` and a redacted
 `diagnostic` (Go type names and framework fault codes, never error text).
 Fields include job ID/name/version, queue, attempt/max attempts, manual retry cycle,
 safe reason, requested state, retry delay and whether finalization was acknowledged.
@@ -320,7 +321,7 @@ a corrupt record or delete shared Redis data to clear a stall.
 serves the latest `jobs.QueueDepth` readings without I/O (`Snapshot`): the
 connection, queue, `QueueStats`, sample time and whether the last sample
 succeeded. Configured applications with observability enabled run one monitor
-for each job connection's default queue and export it as the `foundry.jobs`
+over the default queue of each job connection and export it as the `foundry.jobs`
 collector (see [observability](observability.md)). Only processes running the
 worker or scheduler kernel (or started without selecting a kernel) sample, so
 HTTP replicas and CLI commands add no queue-authority load.
@@ -368,7 +369,11 @@ position. The cursor still works if that entry was pruned. Pass it as
 `Store.Retry` re-dispatches an entry as a new job through
 `Dispatcher.Redispatch` (fresh execution ID, immediate availability, no
 uniqueness window or retry deadline) and records `RetriedAt`, and `Store.Prune` deletes entries
-older than a cutoff in bounded batches. Register
+older than a cutoff in bounded batches. Once the queue has been asked to take
+the new job, `Redispatch` and `Store.Retry` return its ID beside any error: it
+may have been queued. `failed-jobs retry` then writes it with
+`acceptance=unknown`; inspect that job before retrying again. `failed-jobs list`
+shows a recorded `RetriedAt` as `retried_at`. Register
 `jobs/archive/command.Declaration` for the `failed-jobs list|retry|prune`
 commands; configured applications resolve the store with
 `services.JobArchive()`, include `archive.Migrations()` in `app.Migrations()`, and

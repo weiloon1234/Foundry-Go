@@ -60,8 +60,9 @@ There is no untyped string-key step for a declared struct property.
 
 `JSONScalar(path, codec)` returns `value.Nullable[P]`. `expr.OrderNullableRow(expr.JSONScalar(...))` and
 `JSONTextScalar` retain supported ordered/text capabilities and accept present
-comparison values. Exact named types and codecs survive extraction; enums do
-not acquire LIKE through their string representation. Unsupported or opaque
+comparison values. Exact named types and codecs survive extraction.
+`JSONTextScalar` accepts a string enum; with its generated codec, a LIKE pattern
+or substring must be one of its cases. Unsupported or opaque
 custom shapes fail validation. Byte slices follow base64 JSON encoding, not
 array indexing. Declared `,string` properties are unquoted before inspection.
 
@@ -94,7 +95,7 @@ shared identity, including in retained report DTOs.
 
 `JSONContains`/`JSONContainedBy` compare typed document operands. Capture a child
 fragment with `value.NewJSON`, handle its error, and use
-`expr.NullableEq(expr.JSONContainsNullable(path.JSON(), expr.ParamOf(path.JSON(), value.Of(fragment))), value.Of(true))`. SQL containment ignores array
+`expr.NullableEq(expr.JSONContainsNullable(path.JSON(), expr.ParamOf(path.JSON(), value.Of(fragment))), true)`. SQL containment ignores array
 order/duplicates, while whole-document equality preserves them. Optional payload
 fields support partial containment documents. No raw SQL is needed.
 

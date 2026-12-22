@@ -15,7 +15,6 @@ import (
 //
 //foundry:model table=foundry_session_subjects var=Subjects key=Key identity=false
 type Subject struct {
-	// Table provides Subject queries and writes. Example: Subjects.Query().Limit(10).
 	Key string
 	// Scope binds the persisted Subject.Scope column.
 	// Example: orm.Set(Subjects.Scope, scope).
@@ -30,8 +29,6 @@ type Subject struct {
 //
 //foundry:model table=foundry_sessions var=Entries key=ID identity=false
 type Entry struct {
-	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
-	//
 	// ID binds the persisted Entry.ID column.
 	// Example: orm.Eq(Entries.ID, id).
 	ID model.ID[Entry] `foundry:"member=ID"`

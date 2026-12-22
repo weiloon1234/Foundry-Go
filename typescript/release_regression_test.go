@@ -380,7 +380,7 @@ type RequestOnlyBody struct {
 	State RegistryErrorState `json:"state"`
 }
 
-// Audit 4 claim 10. client-contracts.md:472: "`decodeReceived(type, input)`
+// client-contracts.md, "Tolerant server output": "`decodeReceived(type, input)`
 // applies tolerant decoding to a standalone value". Its declared result type
 // must therefore admit UnknownEnumValue wherever the runtime can return one,
 // including for a schema only a request body uses.
@@ -415,9 +415,9 @@ export const standaloneAdmitsUnknown: StandaloneAdmitsUnknown = true;
 	runReleaseTypeScript(t, output, `assert.ok(sdk.decodeReceived("req.State", '"future"') instanceof sdk.UnknownEnumValue);`)
 }
 
-// Audit 4 claim 17. The generated signature of a HEAD event stream is
-// Promise<void> (render.go:1053): the caller never receives a response to
-// close, so the SDK must release the response itself and return undefined.
+// The generated signature of a HEAD event stream is Promise<void>: the caller
+// never receives a response to close, so the SDK must release the response
+// itself and return undefined.
 func TestHeadEventStreamReleasesItsResponseAndReturnsVoid(t *testing.T) {
 	endpoint := foundryhttp.DefineEndpoint(
 		foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "items.probe", Method: foundryhttp.HEAD, Access: foundryhttp.Public}, foundryhttp.StaticPath("/events")),

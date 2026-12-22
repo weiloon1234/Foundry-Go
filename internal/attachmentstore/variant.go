@@ -12,8 +12,6 @@ import (
 //
 //foundry:model table=foundry_attachment_variants var=Variants key=ID identity=false
 type Variant struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Variants.Query()).
-	//
 	// ID binds Variant.ID.
 	// Example: orm.Set(Variants.ID, id).
 	ID model.ID[Variant] `foundry:"member=ID"`

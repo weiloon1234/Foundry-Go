@@ -12,13 +12,20 @@ import (
 
 const (
 	// MaxPasswordBytes is the longest plaintext password NewPlaintext accepts.
-	MaxPasswordBytes        = 4096
-	MaxEncodedBytes         = 512
-	MaxMemoryKiB     uint32 = 1024 * 1024
-	MaxIterations    uint32 = 16
-	MaxParallelism   uint8  = 16
-	SaltBytes               = 16
-	KeyBytes                = 32
+	MaxPasswordBytes = 4096
+	// MaxEncodedBytes is the longest encoded hash ParseHash and Check accept.
+	MaxEncodedBytes = 512
+	// MaxMemoryKiB is the highest Argon2 memory cost in KiB (1 GiB) accepted in Parameters and in stored
+	// hashes.
+	MaxMemoryKiB uint32 = 1024 * 1024
+	// MaxIterations is the highest Argon2 pass count accepted in Parameters and in stored hashes.
+	MaxIterations uint32 = 16
+	// MaxParallelism is the highest Argon2 lane count accepted in Parameters and in stored hashes.
+	MaxParallelism uint8 = 16
+	// SaltBytes is the salt length of hashes Hash creates; NeedsRehash reports any other length.
+	SaltBytes = 16
+	// KeyBytes is the derived key length of hashes Hash creates; NeedsRehash reports any other length.
+	KeyBytes = 32
 )
 
 // Parameters measures memory in KiB and iterations in passes. These values
@@ -49,20 +56,27 @@ func (p Parameters) within(limit Parameters) bool {
 // hashes. At most MaxConcurrent KDFs run, each bounded by VerifyLimit.MemoryKiB.
 // Each running Argon2 check allocates its hash's memory cost: 64 MiB with the
 // default Parameters, up to VerifyLimit.MemoryKiB (128 MiB by default) for
-// stored legacy hashes. The default of 4 therefore bounds KDF memory to about
+// stored hashes with other costs. The default of 4 therefore bounds KDF memory to about
 // 256 MiB (512 MiB worst case); size it to the instance's memory budget.
 // Excess requests queue for at most min(Timeout, 5s), then fail with
 // fault.Overloaded (HTTP 503) before any KDF work starts.
 // Timeout bounds admission. A started KDF owns its slot until it completes and
 // its result is returned even if the deadline passed while it ran.
 type Config struct {
-	Parameters  Parameters
+	// Parameters are the Argon2id costs Hash uses and NeedsRehash compares against: at least 19 MiB and two
+	// passes, within VerifyLimit (DefaultConfig: 64 MiB, 3 passes, 4 lanes).
+	Parameters Parameters
+	// VerifyLimit is the highest cost of a stored Argon2 hash that Check runs; a costlier hash is an error,
+	// not a mismatch (DefaultConfig: 128 MiB, 6 passes, 8 lanes).
 	VerifyLimit Parameters
 	// MaxBcryptCost bounds verification of imported bcrypt hashes; each step
 	// doubles the work (12 is roughly 250ms). Zero rejects bcrypt hashes.
 	MaxBcryptCost int
+	// MaxConcurrent is how many key derivations run at once, from 1 to 64 (DefaultConfig: 4).
 	MaxConcurrent int
-	Timeout       time.Duration
+	// Timeout bounds admission to a derivation slot (DefaultConfig: 5s); a started derivation is not cut
+	// off. Zero or negative is refused.
+	Timeout time.Duration
 }
 
 // DefaultConfig returns default Argon2id parameters, verification ceilings, bcrypt

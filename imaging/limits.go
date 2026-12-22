@@ -14,11 +14,28 @@ import (
 // process heap or OS memory quota; codec/runtime bookkeeping and garbage
 // collection are separate. There is deliberately no unbounded input option.
 type Limits struct {
-	InputBytes, OutputBytes int64
-	Width, Height           int
-	Pixels                  int64
-	Frames                  int
-	WorkingBytes            int64
+	// InputBytes is the largest encoded input of one operation in bytes: the source plus every layer,
+	// font, text and path of the plan. From 1 to 1 GiB; DefaultLimits sets 50 MiB.
+	InputBytes int64
+	// OutputBytes is the largest encoded result in bytes, also reserved in full against WorkingBytes
+	// while encoding. From 1 to 1 GiB; DefaultLimits sets 50 MiB.
+	OutputBytes int64
+	// Width is the widest the input and every intermediate and output canvas may be, in pixels. From 1
+	// to 65535; DefaultLimits sets 12000.
+	Width int
+	// Height is the tallest the input and every intermediate and output canvas may be, in pixels. From
+	// 1 to 65535; DefaultLimits sets 12000.
+	Height int
+	// Pixels is the largest area of one canvas (resize intermediates included) and of all animation
+	// frames, TIFF pages or ICO images added together. AVIF input also adds up every coded picture, the
+	// alpha picture included. From 1 to 1<<30; DefaultLimits sets 25,000,000.
+	Pixels int64
+	// Frames is the most animation frames, TIFF pages or ICO images one input may hold. From 1 to 1024;
+	// DefaultLimits sets 64.
+	Frames int
+	// WorkingBytes is the admission ceiling in bytes for each processing phase of one operation; every
+	// concurrent operation gets the full amount. From 1 to 16 GiB; DefaultLimits sets 640 MiB.
+	WorkingBytes int64
 }
 
 // DefaultLimits returns the default input, output, dimension, frame and workspace bounds.
@@ -113,10 +130,17 @@ func (p Plan) encodeWorkspace(f Format, bounds image.Rectangle) int64 {
 
 // Config sets codec discovery, resource limits, admission capacity and operation timeout.
 type Config struct {
-	Backend   Backend
-	Limits    Limits
+	// Backend selects codec discovery: AutoBackend, PortableBackend or LibvipsBackend. An empty value
+	// is refused.
+	Backend Backend
+	// Limits bounds each operation separately. A zero field is refused, so start from DefaultLimits.
+	Limits Limits
+	// MaxActive is how many operations run at once, from 1 to 64; DefaultConfig uses 2. Further calls
+	// wait up to the smaller of Timeout and 5 seconds, then fail with fault.Overloaded.
 	MaxActive int
-	Timeout   time.Duration
+	// Timeout is the deadline of each admitted operation, above zero and at most 10 minutes;
+	// DefaultConfig uses 1 minute. A running codec call can overrun it and keeps its slot until it returns.
+	Timeout time.Duration
 }
 
 // DefaultConfig returns automatic codec discovery, default limits, two active calls and

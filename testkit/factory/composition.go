@@ -80,7 +80,8 @@ func (f *Factory[M, D]) CreateWith(ctx context.Context, writer database.Transact
 // belongs to it. assign copies the parent's key into the child's draft. For an
 // ORM factory whose own draft leaves that column unset it appends it:
 // `func(d []orm.Assignment[Post], u User) []orm.Assignment[Post] { return append(d, orm.Set(Posts.AuthorID, u.ID)) }`.
-// Both inserts use writer and their ordinary model lifecycle.
+// Both inserts use writer and their ordinary model lifecycle. They are separate
+// writes: pass a transaction to keep both rows or neither.
 func CreateFor[M, D, P, PD any](ctx context.Context, writer database.Transactor, child *Factory[M, D], parent *Factory[P, PD], assign func(D, P) D) (M, P, error) {
 	if assign == nil {
 		return *new(M), *new(P), fault.New(fault.Invalid, "factory relationship requires an assignment")
@@ -97,7 +98,8 @@ func CreateFor[M, D, P, PD any](ctx context.Context, writer database.Transactor,
 }
 
 // CreateHas creates one model through f, then count children that belong to it
-// through the child factory in one bounded CreateMany batch.
+// through the child factory in one bounded CreateMany batch. The parent and the
+// batch are separate writes: pass a transaction to keep both or neither.
 func CreateHas[M, D, C, CD any](ctx context.Context, writer database.Transactor, f *Factory[M, D], child *Factory[C, CD], count int, assign func(CD, M) CD) (M, []C, error) {
 	if assign == nil {
 		return *new(M), nil, fault.New(fault.Invalid, "factory relationship requires an assignment")

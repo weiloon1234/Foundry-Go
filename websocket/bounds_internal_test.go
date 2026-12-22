@@ -228,6 +228,94 @@ func TestHubBudgetEvictsLargestQueueHolder(t *testing.T) {
 	}
 }
 
+// A received frame and a frame buffered for a pending subscription evict the
+// holder of an exhausted hub budget, as a queued frame does.
+func TestInboundAndPendingFramesEvictTheLargestHubBudgetHolder(t *testing.T) {
+	type owner struct{}
+	channel := Public[owner]("shared", DefineRooms(foundryhttp.IntegerPath[int64]()))
+	r, err := NewRegistry(Register(channel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := DefaultConfig()
+	config.MaxQueuedBytes = config.MaxFrameBytes
+	config.MaxTotalQueuedBytes = int64(config.MaxFrameBytes) + 8
+	h, err := New(r, nil, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		// These states have no loops; unregister them so Stop can complete.
+		h.mu.Lock()
+		clear(h.connections)
+		h.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := h.Stop(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	connection := func() (*connectionState, context.Context) {
+		id, err := model.NewIDAt[Connection](time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(h.ctx)
+		t.Cleanup(cancel)
+		c := &connectionState{hub: h, id: id, ctx: ctx, cancel: cancel, outbound: make(chan []byte, 64), inbound: make(chan []byte, 1)}
+		h.mu.Lock()
+		h.connections[id] = c
+		h.mu.Unlock()
+		return c, ctx
+	}
+	hold := func(bytes int) context.Context {
+		slow, ctx := connection()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if !slow.enqueueLocked(make([]byte, bytes)) {
+			t.Fatal("holder was not admitted")
+		}
+		return ctx
+	}
+	reader, readerCtx := connection()
+	slowCtx := hold(config.MaxFrameBytes - 8)
+	if !reader.reserve(32) || readerCtx.Err() != nil || slowCtx.Err() == nil {
+		t.Fatal("a received frame did not evict the largest holder")
+	}
+	// The reader keeps its 32 bytes, so this holder leaves 8 bytes of budget.
+	slowCtx = hold(config.MaxFrameBytes - 32)
+	key := subscriptionKey{channel: channel.ID()}
+	h.mu.Lock()
+	reader.reservePendingLocked(&subscriptionState{key: key, channel: r.channels[channel.ID()]})
+	reader.bufferPendingLocked(reader.pending[key], Response{Type: EventResponse, Channel: channel.ID()}, make([]byte, 32), framePosition{})
+	buffered := len(reader.pending[key].frames)
+	reader.dropPendingLocked(key)
+	h.mu.Unlock()
+	if buffered != 1 || readerCtx.Err() != nil || slowCtx.Err() == nil {
+		t.Fatal("a pending frame did not evict the largest holder", buffered)
+	}
+	if h.Snapshot().QueuedBytes != 32 || h.Snapshot().SlowConsumers != 2 {
+		t.Fatal("evicted queues kept their budget", h.Snapshot().QueuedBytes, h.Snapshot().SlowConsumers)
+	}
+	// Frames buffered for a pending subscription are freed with their holder, so
+	// one eviction is enough and the next largest connection stays.
+	pending, pendingCtx := connection()
+	h.mu.Lock()
+	pending.reservePendingLocked(&subscriptionState{key: key, channel: r.channels[channel.ID()]})
+	pending.bufferPendingLocked(pending.pending[key], Response{Type: EventResponse, Channel: channel.ID()}, make([]byte, config.MaxFrameBytes-40), framePosition{})
+	h.mu.Unlock()
+	last, lastCtx := connection()
+	if !last.reserve(64) || lastCtx.Err() != nil || pendingCtx.Err() == nil || readerCtx.Err() != nil {
+		t.Fatal("the bytes of the largest holder's pending subscription were not freed")
+	}
+	h.mu.Lock()
+	pending.dropPendingLocked(key)
+	h.mu.Unlock()
+	if h.Snapshot().QueuedBytes != 96 || h.Snapshot().SlowConsumers != 3 {
+		t.Fatal("a pending subscription released its bytes twice", h.Snapshot().QueuedBytes, h.Snapshot().SlowConsumers)
+	}
+}
+
 func TestRateLimitedReplyRecoversOnlyALeadingRequestID(t *testing.T) {
 	for frame, want := range map[string]RequestID{
 		`{"v":2,"action":"message","id":"r7","channel":"chat","payload":{"x":1}}`: "r7",

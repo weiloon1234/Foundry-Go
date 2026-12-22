@@ -12,18 +12,33 @@ import (
 // ClusterConfig distinguishes authority-wide quotas from Config's local limits.
 // Transient authority failures fail only the affected operation. A lost fan-out
 // stream is resubscribed with backoff; no mutation retry is inferred from the
-// Redis client's ability to reconnect. Only a policy conflict terminates a Hub.
+// Redis client's ability to reconnect. A started Hub is terminated only by a
+// policy conflict; a failed initial subscription is terminal too.
 type ClusterConfig struct {
-	Namespace                keyspace.Namespace
-	MaxConnections           int
+	// Namespace is the application and environment whose processes form one cluster. It is required.
+	Namespace keyspace.Namespace
+	// MaxConnections is how many connections the whole cluster admits: 1 to 1048576, default 65536.
+	// Every process of the namespace must use the same value.
+	MaxConnections int
+	// MaxConnectionsPerSubject is how many connections, cluster-wide, one subject may hold private
+	// subscriptions on: 1 to MaxConnections, default 8. Every process of the namespace must use the
+	// same value.
 	MaxConnectionsPerSubject int
-	ConnectionTTL            time.Duration
-	OperationTimeout         time.Duration
-	Buffer                   pubsub.Limits
+	// ConnectionTTL is the lease of a connection, renewed every third of it: 100ms to 5m in whole
+	// milliseconds, default 30s. Leases of a crashed process expire after it. Every process of the
+	// namespace must use the same value.
+	ConnectionTTL time.Duration
+	// OperationTimeout bounds one cluster operation, which may make several adapter calls: 1ms to half
+	// of ConnectionTTL, default 5s.
+	OperationTimeout time.Duration
+	// Buffer bounds the fan-out subscription (default 4096 messages, 32 MiB, 128 KiB per payload). A
+	// full buffer loses the stream. PayloadBytes must hold Config.MaxFrameBytes in base64 plus 2 KiB.
+	Buffer pubsub.Limits
 	// RetainConnectionsOnGap keeps local sockets open across a lost fan-out
-	// stream; events published during the gap are then missed silently. The
-	// default closes them with a retryable status so clients reconnect and
-	// request replay.
+	// stream. Events published during the gap are then missed: silently on a
+	// channel without history, while a channel with history sends a resync frame
+	// once the stream is restored. The default closes the sockets with a
+	// retryable status so clients reconnect and resume or request replay.
 	RetainConnectionsOnGap bool
 	// MaxHistoryScopes caps the scopes (a channel's rooms and its whole-channel
 	// scope) that retain history, per channel. It is an argument of each

@@ -11,6 +11,7 @@ import (
 
 // NodeTable binds the declared fields of Node.
 type NodeTable struct {
+	// Table provides Node queries and writes. Example: Nodes.Query().Limit(10).
 	// See [Node.Code].
 	orm.Table[Node, NodeCode]
 	// See [Node.Code].

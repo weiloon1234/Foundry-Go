@@ -14,6 +14,7 @@ import (
 
 // DocumentTable binds the declared fields of Document.
 type DocumentTable struct {
+	// Table provides Document queries and writes. Example: Documents.Query().Limit(10).
 	// See [Document.ID].
 	orm.Table[Document, model.ID[Document]]
 	// See [Document.TenantID].
@@ -77,6 +78,7 @@ var _ = foundryDocumentFields(Document{}) // Struct changed: run foundry generat
 
 // TagTable binds the declared fields of Tag.
 type TagTable struct {
+	// Table provides Tag queries and writes. Example: Tags.Query().Limit(10).
 	// See [Tag.Code].
 	orm.Table[Tag, TagCode]
 	// See [Tag.Name].
@@ -107,6 +109,7 @@ var _ = foundryTagFields(Tag{}) // Struct changed: run foundry generate.
 
 // DocumentTagTable binds the declared fields of DocumentTag.
 type DocumentTagTable struct {
+	// Table provides DocumentTag queries and writes. Example: DocumentTags.Query().Limit(10).
 	// See [DocumentTag.ID].
 	orm.Table[DocumentTag, model.ID[DocumentTag]]
 	// See [DocumentTag.DocumentID].

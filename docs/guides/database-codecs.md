@@ -82,7 +82,7 @@ The codec cannot override a database column's declared scale. PostgreSQL rounds 
 
 `Time()` maps Go `time.Time` and `DateTime()` maps Foundry's UTC instant to `timestamptz`. Both normalize UTC and discard monotonic readings. `Date()` preserves a calendar date, `WallTime()` preserves a time of day, and `LocalDateTime()` preserves wall components without inferring an instant or timezone.
 
-These codecs accept years 1–9999 and microsecond precision. Sub-microsecond timestamps fail rather than being silently truncated. Absent dates/local date-times fail; zero wall time is midnight and zero instant is Go's year-one instant. Infinity, leap seconds and PostgreSQL's 24:00 wall-time representation are outside the Foundry value contract. PostgreSQL date/time storage has its own ranges and precision limits. [PostgreSQL date/time types](https://www.postgresql.org/docs/18/datatype-datetime.html)
+These codecs accept years 1–9999 and microsecond precision. Sub-microsecond timestamps fail rather than being silently truncated. The `temporal` constructors, such as `NewDateTime` and `NewTime`, do truncate to microseconds when they build a value, so only a `time.Time` or a database value can carry finer precision into a codec. Absent dates/local date-times fail; zero wall time is midnight and zero instant is Go's year-one instant. Infinity, leap seconds and PostgreSQL's 24:00 wall-time representation are outside the Foundry value contract. PostgreSQL date/time storage has its own ranges and precision limits. [PostgreSQL date/time types](https://www.postgresql.org/docs/18/datatype-datetime.html)
 
 Text decoded by `WallTime()` and `LocalDateTime()` can contain at most six fractional digits. Trailing zeros count toward the six-digit limit.
 

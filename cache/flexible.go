@@ -48,13 +48,15 @@ func (c Cache[K, V]) markFresh(ctx context.Context, settings rememberSettings) {
 // Flexible is Remember with stale-while-revalidate. A value younger than fresh
 // is returned as is. An older value, up to fresh+stale, is returned immediately
 // while one Store-owned background fill (coalesced with other fills of the key)
-// loads and publishes a replacement; its failure is only logged (WithLogger). A
-// missing or expired value is loaded like Remember and stored for fresh+stale.
+// loads and publishes a replacement; its failure is only logged (WithLogger). On
+// a coordinated store, a refresh that ends only because another instance holds
+// the fill lease is not a failure and is not logged. A missing or expired value
+// is loaded like Remember and stored for fresh+stale.
 //
 // Freshness is a separate marker entry written after the value with TTL fresh
 // and read with it in one batch, so no clock comparison is involved. The marker
 // is an ordinary stored entry: it counts toward adapter capacity (MaxEntries and
-// MaxBytes of file and PostgreSQL stores) and invalidation removes it with the
+// MaxBytes of file and PostgreSQL stores) and invalidation covers it like the
 // value. The value stays an ordinary entry of this family (Get, Forget and
 // invalidation apply). Put, PutMany, Add, Increment and Expire leave the marker
 // unchanged: a value written while a marker lives counts as fresh until that

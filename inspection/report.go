@@ -28,13 +28,24 @@ import (
 // inspection runs repeatable Register callbacks, never constructors or Boot.
 // Supply either a job registry or its already assembled dispatcher, not both.
 type Sources struct {
-	Builder       *foundation.Builder
-	HTTP          *foundryhttp.Router
-	Jobs          *jobs.Registry
-	Dispatcher    *jobs.Dispatcher
-	Schedules     *schedule.Registry
-	Commands      *cli.Registry
-	Contracts     *manifest.Manifest
+	// Builder supplies the providers, plugins and contributions in Report.Assembly; nil leaves Assembly empty.
+	Builder *foundation.Builder
+	// HTTP supplies the routes; nil leaves Report.Routes empty.
+	HTTP *foundryhttp.Router
+	// Jobs is the job registry to describe. Leave it nil when Dispatcher is set; Collect refuses both together.
+	Jobs *jobs.Registry
+	// Dispatcher is an assembled job dispatcher whose registry is described in place of Jobs.
+	Dispatcher *jobs.Dispatcher
+	// Schedules is the schedule registry to describe; nil leaves Report.Schedules empty.
+	Schedules *schedule.Registry
+	// Commands is the CLI registry to describe. A collector given to Command can set it to the registry that holds that
+	// command, so the commands are not declared twice.
+	Commands *cli.Registry
+	// Contracts is a built contract manifest copied into Report.Contracts; nil leaves that empty. An uninitialized
+	// manifest is refused.
+	Contracts *manifest.Manifest
+	// Configuration holds the provenance reports from configuration loading. A setting name that appears twice is
+	// refused with fault.Duplicate.
 	Configuration []config.Report
 	// Models lists handwritten model extension declarations, constructed with
 	// slots.DeclareORM.
@@ -43,14 +54,22 @@ type Sources struct {
 
 // Report contains inspection data for application assembly and registered declarations.
 type Report struct {
-	Assembly      foundation.Inspection   `json:"assembly"`
-	Routes        []foundryhttp.RouteInfo `json:"routes"`
-	Jobs          []jobs.Description      `json:"jobs"`
-	Schedules     []schedule.Description  `json:"schedules"`
-	Commands      []cli.Description       `json:"commands"`
-	Configuration []config.Entry          `json:"configuration"`
-	Contracts     *manifest.Document      `json:"contracts,omitempty"`
-	Extensions    []slots.Description     `json:"extensions"`
+	// Assembly lists the providers, plugins and contributions of Sources.Builder; it is empty without a builder.
+	Assembly foundation.Inspection `json:"assembly"`
+	// Routes lists the routes of Sources.HTTP, sorted by route ID.
+	Routes []foundryhttp.RouteInfo `json:"routes"`
+	// Jobs lists each declared job with its version, payload type and policy, sorted by name and version.
+	Jobs []jobs.Description `json:"jobs"`
+	// Schedules lists each declared schedule with its timing and options, sorted by ID.
+	Schedules []schedule.Description `json:"schedules"`
+	// Commands lists the declared CLI commands, sorted by name.
+	Commands []cli.Description `json:"commands"`
+	// Configuration lists each setting name with its source and secret marker, sorted by name. It holds no values.
+	Configuration []config.Entry `json:"configuration"`
+	// Contracts is the document of Sources.Contracts, nil when no manifest was supplied.
+	Contracts *manifest.Document `json:"contracts,omitempty"`
+	// Extensions lists the owner and slots of each declaration in Sources.Models, sorted by owner name.
+	Extensions []slots.Description `json:"extensions"`
 }
 
 // Collect returns owned snapshots using each feature's existing metadata API.
@@ -112,29 +131,42 @@ func Collect(ctx context.Context, sources Sources) (Report, error) {
 type Section string
 
 const (
-	All           Section = "all"
-	Routes        Section = "routes"
-	Jobs          Section = "jobs"
-	Schedules     Section = "schedules"
-	Plugins       Section = "plugins"
-	Commands      Section = "commands"
+	// All writes the whole report.
+	All Section = "all"
+	// Routes writes only Report.Routes.
+	Routes Section = "routes"
+	// Jobs writes only Report.Jobs.
+	Jobs Section = "jobs"
+	// Schedules writes only Report.Schedules.
+	Schedules Section = "schedules"
+	// Plugins writes the plugin manifests in Report.Assembly, which are collected only with Sources.Builder.
+	Plugins Section = "plugins"
+	// Commands writes only Report.Commands.
+	Commands Section = "commands"
+	// Configuration writes setting names, sources and secret markers, never values.
 	Configuration Section = "configuration"
-	Contracts     Section = "contracts"
-	Extensions    Section = "extensions"
+	// Contracts writes the contract document, which is null when no manifest was supplied.
+	Contracts Section = "contracts"
+	// Extensions writes the model extension declarations.
+	Extensions Section = "extensions"
 )
 
 // Format selects the inspection output encoding.
 type Format string
 
 const (
+	// JSON writes the selected section as compact JSON on one line.
 	JSON Format = "json"
+	// Text writes the selected section as indented JSON, not as a table. Command uses it unless --format says otherwise.
 	Text Format = "text"
 )
 
 // Arguments selects the inspection section and output format.
 type Arguments struct {
+	// Section is the report section to write. Validate refuses the zero value; Command defaults it to All.
 	Section Section
-	Format  Format
+	// Format is the output encoding. Validate refuses the zero value; Command defaults it to Text.
+	Format Format
 }
 
 // Validate validates the requested section and output format, returning usage errors for

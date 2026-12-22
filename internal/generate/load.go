@@ -56,11 +56,13 @@ type packageInput struct {
 	importer  types.Importer
 	types     *types.Package
 	checked   *types.Package
+
+	httpDependency   bool
+	frameworkPackage bool
+	testDefinedAt    map[string]token.Pos
 	// persistenceDependent reports that the package's imports reach
-	// database/orm; persistence retains its complete check for recognition.
-	httpDependency       bool
-	frameworkPackage     bool
-	testDefinedAt        map[string]token.Pos
+	// database/orm or that it declares a model; persistence then retains its
+	// complete check for recognition.
 	persistenceDependent bool
 	persistence          *persistenceSource
 	enumTypes            map[*types.Named]bool

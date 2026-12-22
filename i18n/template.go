@@ -11,7 +11,11 @@ import (
 // include Other, and its registered message must declare the numeric parameter.
 // Text and Forms cannot be combined. Catalog construction copies all data.
 type Template struct {
-	Text  string
+	// Text is the template of a message without a plural parameter, with
+	// {{name}} placeholders. It must be empty for a plural message.
+	Text string
+	// Forms holds a plural message's template for each form the language needs; a
+	// selected form without an entry renders Other. Leave it nil otherwise.
 	Forms map[PluralForm]string
 }
 
@@ -19,12 +23,24 @@ type Template struct {
 type PluralForm string
 
 const (
+	// Other is the form every plural template must have. It renders when the
+	// number's category is other or has no entry of its own.
 	Other PluralForm = "other"
-	Zero  PluralForm = "zero"
-	One   PluralForm = "one"
-	Two   PluralForm = "two"
-	Few   PluralForm = "few"
-	Many  PluralForm = "many"
+	// Zero is the CLDR zero category, which only some languages' rules select,
+	// such as Arabic. In English the number 0 selects Other.
+	Zero PluralForm = "zero"
+	// One is the CLDR one category. Which numbers select it depends on the
+	// language: English counts only 1 (or -1), Malay and Chinese counts never do.
+	One PluralForm = "one"
+	// Two is the CLDR two category, selected for example by an Arabic count of 2
+	// or an English ordinal such as 2nd.
+	Two PluralForm = "two"
+	// Few is the CLDR few category, selected for example by a Polish count of 3
+	// or an English ordinal such as 3rd.
+	Few PluralForm = "few"
+	// Many is the CLDR many category, selected for example by a Polish count of 5
+	// or an Arabic count of 11.
+	Many PluralForm = "many"
 )
 
 type templatePart struct{ text, parameter string }

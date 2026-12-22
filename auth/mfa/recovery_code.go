@@ -12,7 +12,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+// MaxRecoveryCodes is the most recovery codes a factor holds; a larger Config.RecoveryCodes is refused.
 const MaxRecoveryCodes = 16
+
+// DefaultRecoveryCodes is the number of codes DefaultConfig issues at confirmation and regeneration.
 const DefaultRecoveryCodes = 10
 
 // RecoveryCode is a distinct canonical 256-bit random factor encoded as 43

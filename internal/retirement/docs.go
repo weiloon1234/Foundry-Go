@@ -9,6 +9,7 @@ import (
 	"golang.org/x/net/html"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -53,11 +54,40 @@ func newSpelling(literal, pattern string) spellingPattern {
 	return spellingPattern{literal: literal, pattern: regexp.MustCompile(pattern)}
 }
 
-func (s spellingPattern) find(line string) string {
+// find returns the first match in line that own does not claim. own receives the
+// text before a match and the match itself.
+func (s spellingPattern) find(line string, own func(before, spelling string) bool) string {
 	if !strings.Contains(line, s.literal) {
 		return ""
 	}
-	return s.pattern.FindString(line)
+	for _, span := range s.pattern.FindAllStringIndex(line, -1) {
+		if spelling := line[span[0]:span[1]]; !own(line[:span[0]], spelling) {
+			return spelling
+		}
+	}
+	return ""
+}
+
+// ownSelector reports whether a spelling in an application document selects from
+// a value of the application's own rather than from a retired package: the
+// qualifier is a name the code block declares, or it follows a dot and so is a
+// field. The right side of `name := ...` cannot see the name being declared, so
+// `query := query.New()` still selects from the package.
+func ownSelector(declared map[string]bool, before, spelling string) bool {
+	qualifier, _, selector := strings.Cut(spelling, ".")
+	if !selector {
+		return false
+	}
+	if strings.HasSuffix(before, ".") {
+		return true
+	}
+	if define := strings.LastIndex(before, ":="); define >= 0 && !strings.ContainsAny(before[define:], ";{") {
+		names := strings.FieldsFunc(before[:define], func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+		if slices.Contains(names, qualifier) {
+			return false
+		}
+	}
+	return declared[qualifier]
 }
 
 // DocumentChecker compiles immutable retirement rules once for a document run.
@@ -131,7 +161,9 @@ func (c *DocumentChecker) Check(name string, data []byte) error {
 	retired := func(line int, spelling string) {
 		failures = append(failures, diagnostic.RetiredAPI.At(name, line, 0).Text("", strings.TrimSuffix(c.rules.retirementMessage(spelling), ".")).Err())
 	}
-	checkText := func(text string, line int) {
+	// declared holds the names a Go code block of an application declares.
+	checkText := func(text string, line int, declared map[string]bool) {
+		own := func(before, spelling string) bool { return !c.strict && ownSelector(declared, before, spelling) }
 		for i, value := range strings.Split(text, "\n") {
 			for pattern, replacement := range c.commands {
 				if match := pattern.FindString(value); match != "" {
@@ -140,7 +172,7 @@ func (c *DocumentChecker) Check(name string, data []byte) error {
 				}
 			}
 			for _, pattern := range c.patterns {
-				if spelling := pattern.find(value); spelling != "" {
+				if spelling := pattern.find(value, own); spelling != "" {
 					if _, exists := c.rules.replacements[retirementName(spelling)]; exists {
 						retired(line+i, spelling)
 					} else {
@@ -159,7 +191,7 @@ func (c *DocumentChecker) Check(name string, data []byte) error {
 				if kind != html.TextToken {
 					return
 				}
-				checkText(raw, line)
+				checkText(raw, line, nil)
 				for _, selector := range proseSelector.FindAllString(raw, -1) {
 					failures = append(failures, c.rules.checkCode(name, selector, line, !c.strict)...)
 				}
@@ -177,25 +209,30 @@ func (c *DocumentChecker) Check(name string, data []byte) error {
 		}
 		code := withoutJSXElements(block.Text)
 		failures = append(failures, c.rules.checkCode(name, code, line, !c.strict)...)
-		if spelling, relative := retiredCodeName(code, c.unqualified); (block.Info == "" || block.Info == "go" || block.Info == "golang") && spelling != "" {
+		goBlock := block.Info == "" || block.Info == "go" || block.Info == "golang"
+		var declared map[string]bool
+		if goBlock && !c.strict {
+			declared = declaredNames(code)
+		}
+		if spelling, relative := retiredCodeName(code, c.unqualified, declared); goBlock && spelling != "" {
 			retired(line+relative-1, spelling)
 		}
-		checkText(code, line)
+		checkText(code, line, declared)
 	}
 	for _, node := range parsed.Inlines {
 		switch node.Kind {
 		case markdown.CodeSpan:
 			node.Text = withoutJSXElements(node.Text)
 			failures = append(failures, c.rules.checkCode(name, node.Text, node.First, !c.strict)...)
-			if spelling, _ := retiredCodeName(node.Text, c.unqualified); spelling != "" {
+			if spelling, _ := retiredCodeName(node.Text, c.unqualified, nil); spelling != "" {
 				retired(node.First, spelling)
 			}
-			checkText(node.Text, node.First)
+			checkText(node.Text, node.First, nil)
 		case markdown.Text:
 			for _, selector := range proseSelector.FindAllString(node.Text, -1) {
 				failures = append(failures, c.rules.checkCode(name, selector, node.First, !c.strict)...)
 			}
-			checkText(node.Text, node.First)
+			checkText(node.Text, node.First, nil)
 		}
 	}
 	return safeerror.Join("documentation retirement check failed", failures...)
@@ -254,25 +291,71 @@ func withoutJSXElements(text string) string {
 	return string(masked)
 }
 
-// Scan code rather than prose or string contents. A selector rooted at another
-// package/type is not an unqualified reference to a removed package declaration.
-func retiredCodeName(code string, denied map[string]bool) (string, int) {
+type lexeme struct {
+	kind token.Token
+	name string
+	line int
+}
+
+// lexemes reads the Go tokens of code, which need not parse.
+func lexemes(code string) []lexeme {
 	var scan scanner.Scanner
 	fs := token.NewFileSet()
 	scan.Init(fs.AddFile("", -1, len(code)), []byte(code), func(token.Position, string) {}, 0)
-	type lexeme struct {
-		kind token.Token
-		name string
-		line int
-	}
 	var tokens []lexeme
 	for {
 		pos, kind, literal := scan.Scan()
 		if kind == token.EOF {
-			break
+			return tokens
 		}
 		tokens = append(tokens, lexeme{kind, literal, fs.Position(pos).Line})
 	}
+}
+
+// declaredNames lists the names a code block declares or assigns for itself: the
+// left side of := or =, var and const names, and parameters. Such a name is the
+// block's own value even when a retired package has the same name.
+func declaredNames(code string) map[string]bool {
+	tokens := lexemes(code)
+	kind := func(i int) token.Token {
+		if i < 0 || i >= len(tokens) {
+			return token.EOF
+		}
+		return tokens[i].kind
+	}
+	names := map[string]bool{}
+	for i := range tokens {
+		// A name after a period is a field or method, not a declaration.
+		if kind(i) != token.IDENT || kind(i-1) == token.PERIOD {
+			continue
+		}
+		end := i + 1
+		for kind(end) == token.COMMA && kind(end+1) == token.IDENT {
+			end += 2
+		}
+		declares := kind(i-1) == token.VAR || kind(i-1) == token.CONST
+		switch kind(end) {
+		case token.DEFINE, token.ASSIGN:
+			declares = true
+		case token.IDENT, token.MUL, token.LBRACK, token.MAP, token.FUNC, token.CHAN, token.INTERFACE, token.STRUCT, token.ELLIPSIS:
+			// A parameter is a name and its type after "(" or ",".
+			declares = declares || kind(i-1) == token.LPAREN || kind(i-1) == token.COMMA
+		}
+		if !declares {
+			continue
+		}
+		for j := i; j < end; j += 2 {
+			names[tokens[j].name] = true
+		}
+	}
+	return names
+}
+
+// Scan code rather than prose or string contents. A selector rooted at another
+// package/type is not an unqualified reference to a removed package declaration,
+// and neither is a selector of a name in declared.
+func retiredCodeName(code string, denied, declared map[string]bool) (string, int) {
+	tokens := lexemes(code)
 	brackets := 0
 	for i, item := range tokens {
 		if item.kind == token.LBRACK {
@@ -327,6 +410,9 @@ func retiredCodeName(code string, denied map[string]bool) (string, int) {
 		reference := brackets == 0 && previous != token.IDENT && previous != token.RPAREN && next != token.IDENT && next != token.PERIOD && next != token.COLON && next != token.LSS
 		if qualifier == "" && denied[item.name] && (bare || call || assigned || reference) {
 			return item.name, item.line
+		}
+		if qualifier == "" && declared[item.name] {
+			continue
 		}
 		if end+1 < len(tokens) && tokens[end].kind == token.PERIOD && tokens[end+1].kind == token.IDENT && denied[qualifier+item.name+"."+tokens[end+1].name] {
 			return qualifier + item.name + "." + tokens[end+1].name, item.line

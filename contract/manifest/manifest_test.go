@@ -344,6 +344,11 @@ func TestManifestBuildPublicConfigValidationAndOrder(t *testing.T) {
 	if _, err := manifest.Build(t.Context(), manifest.Sources{PublicConfig: dupName}); !errors.Is(err, fault.Duplicate) {
 		t.Fatalf("expected fault.Duplicate on duplicate name, got: %v", err)
 	}
+
+	// The generated client writes the key as a property name.
+	if _, err := manifest.Build(t.Context(), manifest.Sources{PublicConfig: []manifest.PublicSetting{{Name: "appName", Env: "VITE-APP-NAME"}}}); !errors.Is(err, fault.Invalid) {
+		t.Fatalf("expected fault.Invalid on an env key that is not an identifier, got: %v", err)
+	}
 }
 
 func TestManifestOptionalPublicConfig(t *testing.T) {
@@ -387,10 +392,10 @@ func TestManifestOptionalPublicConfig(t *testing.T) {
 	}
 }
 
-// Audit 3 claim 12. Guide (docs/guides/client-contracts.md:1605): catalog leaves
-// are "string or `$plural` leaves with known forms including `other`", "under the
-// Go rules". A frontend plural without `other` must fail the export, not only
-// the browser's catalog loader.
+// Guide docs/guides/client-contracts.md: catalog leaves are strings or `$plural`
+// leaves with known forms including `other`, under the Go rules. A frontend
+// plural without `other` must fail the export, not only the browser's catalog
+// loader.
 func TestManifestBuildRejectsFrontendPluralWithoutOther(t *testing.T) {
 	locales, err := i18n.NewLocaleSet("en", "en")
 	if err != nil {
@@ -408,10 +413,10 @@ func TestManifestBuildRejectsFrontendPluralWithoutOther(t *testing.T) {
 	}
 }
 
-// Audit 4 claim 9. Guide (docs/guides/client-contracts.md:1605): leaves are
-// "string or `$plural` leaves with known forms including `other`" "under the Go
-// rules". A misspelled form beside a valid `other` passes Go discovery but the
-// browser loader rejects it, so the export must reject it with the key named.
+// Guide docs/guides/client-contracts.md: catalog leaves are strings or `$plural`
+// leaves with known forms including `other`, under the Go rules. A misspelled
+// form beside a valid `other` passes Go discovery but the browser loader rejects
+// it, so the export must reject it with the key named.
 func TestManifestBuildRejectsFrontendPluralWithUnknownForm(t *testing.T) {
 	locales, err := i18n.NewLocaleSet("en", "en")
 	if err != nil {
@@ -426,5 +431,33 @@ func TestManifestBuildRejectsFrontendPluralWithUnknownForm(t *testing.T) {
 	}
 	if _, err := manifest.Build(t.Context(), manifest.Sources{Catalog: catalog, Frontend: frontend}); err == nil || !strings.Contains(err.Error(), "auth.locked") {
 		t.Fatalf("a plural with the unknown form %q was exported: %v", "ones", err)
+	}
+}
+
+func TestManifestExampleBoundIgnoresTheIndentedEncoding(t *testing.T) {
+	// The compact encoding is about 41 KiB; the written manifest indents the
+	// list, which takes it beyond MaxExampleBytes.
+	labels := contract.DefineJSONField[[]string](contract.Schema{Root: "test.Labels", Types: []contract.Type{{ID: "test.Labels", Kind: contract.ArrayKind, Element: "test.Label"}, {ID: "test.Label", Kind: contract.StringKind}}})
+	d := foundryhttp.DefineEndpoint(foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "labels.list", Method: foundryhttp.GET, Access: foundryhttp.Public}, foundryhttp.StaticPath("/labels")), foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.JSONResponse(200, labels))
+	d = foundryhttp.ResponseExample(d, slices.Repeat([]string{"abcd"}, 6000))
+	router, err := foundryhttp.NewRouter(d.Handle(func(context.Context, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) ([]string, error) {
+		return nil, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := source.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Decode(data); err != nil {
+		t.Fatal("a written manifest was refused:", err)
+	}
+	if _, err := source.Project(manifest.Selection{Routes: []foundryhttp.RouteID{"labels.list"}}); err != nil {
+		t.Fatal("a built manifest cannot be projected:", err)
 	}
 }

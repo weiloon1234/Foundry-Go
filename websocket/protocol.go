@@ -14,7 +14,12 @@ const ProtocolVersion = 2
 
 // Subprotocol is the WebSocket subprotocol a client must offer.
 const Subprotocol = "foundry.v2"
+
+// MaxRoomBytes is the longest room key in UTF-8 bytes. A longer or empty key, or one with control
+// characters, is refused.
 const MaxRoomBytes = 512
+
+// MaxReplayMessages is the most events a channel may keep per scope and a subscribe may ask to replay.
 const MaxReplayMessages = 1024
 
 // ChannelID identifies a declared channel in the wire protocol.
@@ -42,22 +47,35 @@ type MessageID = model.ID[Publication]
 type Action string
 
 const (
-	Subscribe   Action = "subscribe"
+	// Subscribe asks to join a channel, or one room of it.
+	Subscribe Action = "subscribe"
+	// Unsubscribe ends a subscription the connection holds.
 	Unsubscribe Action = "unsubscribe"
-	Message     Action = "message"
+	// Message sends a client-to-server event on a subscription the connection holds.
+	Message Action = "message"
 )
 
 // Request is the wire boundary only. Normal domain handlers receive typed
 // MessageContext and payload values; no JSON map inspection is necessary.
 type Request struct {
-	Version int             `json:"v"`
-	Action  Action          `json:"action"`
-	ID      RequestID       `json:"id"`
-	Channel ChannelID       `json:"channel"`
-	Room    *string         `json:"room,omitempty"`
-	Event   EventID         `json:"event,omitempty"`
+	// Version must be ProtocolVersion; another value gets unsupported_version.
+	Version int `json:"v"`
+	// Action says what the frame asks for.
+	Action Action `json:"action"`
+	// ID is required and is echoed in replies. Reusing one does not prevent a second execution.
+	ID RequestID `json:"id"`
+	// Channel is the ID of a declared channel; required.
+	Channel ChannelID `json:"channel"`
+	// Room is the canonical text of the room key, or nil for the whole channel. Unsubscribe and
+	// message name the room that was subscribed.
+	Room *string `json:"room,omitempty"`
+	// Event is the event of a message; it is refused on subscribe and unsubscribe.
+	Event EventID `json:"event,omitempty"`
+	// Payload is the event's JSON; required on a message and refused on subscribe and unsubscribe.
 	Payload json.RawMessage `json:"payload,omitempty"`
-	Replay  *int            `json:"replay,omitempty"`
+	// Replay asks a subscribe for up to this many retained events. Nil means the channel's
+	// ReplayConfig.Messages, 0 means none, and a higher number is malformed.
+	Replay *int `json:"replay,omitempty"`
 	// Resume is the id of the last event of the subscribed scope that the
 	// client processed. It is valid only on subscribe and excludes Replay.
 	Resume *MessageID `json:"resume,omitempty"`
@@ -67,21 +85,44 @@ type Request struct {
 type Code string
 
 const (
-	Malformed          Code = "malformed"
+	// Malformed reports a request the hub cannot accept: bad JSON, unknown or repeated members, a bad
+	// identifier, a room that is not the canonical text of a key, or a replay above the channel's
+	// count.
+	Malformed Code = "malformed"
+	// UnsupportedVersion reports a frame whose version is not ProtocolVersion.
 	UnsupportedVersion Code = "unsupported_version"
-	UnknownChannel     Code = "unknown_channel"
-	UnknownEvent       Code = "unknown_event"
-	WrongDirection     Code = "wrong_direction"
-	Unauthenticated    Code = "unauthenticated"
-	Forbidden          Code = "forbidden"
-	NotSubscribed      Code = "not_subscribed"
-	AlreadySubscribed  Code = "already_subscribed"
-	InvalidPayload     Code = "invalid_payload"
-	CapacityExceeded   Code = "capacity_exceeded"
-	OperationFailed    Code = "operation_failed"
-	OperationTimedOut  Code = "operation_timed_out"
-	Stopping           Code = "stopping"
-	RateLimited        Code = "rate_limited"
+	// UnknownChannel reports a channel ID that is not registered.
+	UnknownChannel Code = "unknown_channel"
+	// UnknownEvent reports an event ID that the channel does not register.
+	UnknownEvent Code = "unknown_event"
+	// WrongDirection reports a client sending a server-to-client event.
+	WrongDirection Code = "wrong_direction"
+	// Unauthenticated reports a missing or invalid credential for the channel's guard, or one that
+	// still needs MFA.
+	Unauthenticated Code = "unauthenticated"
+	// Forbidden reports that authorization refused the subscribe or the message.
+	Forbidden Code = "forbidden"
+	// NotSubscribed reports a message or unsubscribe for a channel and room the connection does not
+	// hold.
+	NotSubscribed Code = "not_subscribed"
+	// AlreadySubscribed reports a subscribe for a channel and room the connection already holds.
+	AlreadySubscribed Code = "already_subscribed"
+	// InvalidPayload reports a payload that fails the event's JSON contract.
+	InvalidPayload Code = "invalid_payload"
+	// CapacityExceeded reports a full limit, such as subscriptions per connection, connections per
+	// subject, presence scopes or presence members.
+	CapacityExceeded Code = "capacity_exceeded"
+	// OperationFailed reports a panic, or an error from a handler, hook or policy that maps to no
+	// other code.
+	OperationFailed Code = "operation_failed"
+	// OperationTimedOut reports that the request passed Config.OperationTimeout or was canceled before
+	// its reply.
+	OperationTimedOut Code = "operation_timed_out"
+	// Stopping reports that the hub is shutting down, or that maintenance mode refuses a subscribe or
+	// message. Server-side calls also return it on a stopping hub.
+	Stopping Code = "stopping"
+	// RateLimited reports a frame over Config.MessageRate; it was dropped unprocessed.
+	RateLimited Code = "rate_limited"
 	// Unavailable is a retryable transient failure, such as a cluster
 	// authority timeout or exhausted management capacity.
 	Unavailable Code = "unavailable"
@@ -94,14 +135,24 @@ func (c Code) Error() string { return string(c) }
 type ResponseType string
 
 const (
-	Subscribed      ResponseType = "subscribed"
-	Unsubscribed    ResponseType = "unsubscribed"
-	Acknowledged    ResponseType = "ack"
-	Accepted        ResponseType = "accepted"
-	ErrorResponse   ResponseType = "error"
-	EventResponse   ResponseType = "event"
-	PresenceJoined  ResponseType = "presence_joined"
-	PresenceLeft    ResponseType = "presence_left"
+	// Subscribed accepts a subscribe and carries its continuity status.
+	Subscribed ResponseType = "subscribed"
+	// Unsubscribed confirms an unsubscribe.
+	Unsubscribed ResponseType = "unsubscribed"
+	// Acknowledged reports that a message handler returned without error.
+	Acknowledged ResponseType = "ack"
+	// Accepted reports that a message passed decoding and authorization and its handler is about to
+	// run; sent for events declared with AcknowledgeAccepted.
+	Accepted ResponseType = "accepted"
+	// ErrorResponse reports a failed request; Code says why.
+	ErrorResponse ResponseType = "error"
+	// EventResponse delivers a server-to-client event, live or replayed.
+	EventResponse ResponseType = "event"
+	// PresenceJoined reports that a subject's first connection entered the presence scope.
+	PresenceJoined ResponseType = "presence_joined"
+	// PresenceLeft reports that a subject's last connection left the presence scope.
+	PresenceLeft ResponseType = "presence_left"
+	// PresenceUpdated reports a change of a present subject's connection count or member data.
 	PresenceUpdated ResponseType = "presence_updated"
 	// ResyncResponse tells a subscriber that the hub cannot prove it delivered
 	// every event of the subscription since the last frame; the client reloads
@@ -129,32 +180,50 @@ type MemberID string
 // MemberFrame carries a presence member's ID, JSON data and connection count on the
 // wire.
 type MemberFrame struct {
-	ID          MemberID        `json:"id"`
-	Data        json.RawMessage `json:"data"`
-	Connections int             `json:"connections"`
+	// ID is a digest of the subject's guard, provider and stored identity, shared by all its
+	// connections.
+	ID MemberID `json:"id"`
+	// Data is the member DTO that the channel's mapper returned, as JSON.
+	Data json.RawMessage `json:"data"`
+	// Connections is how many connections the subject has in this scope; 0 on presence_left.
+	Connections int `json:"connections"`
 }
 
 // Response is the server wire envelope for acknowledgements, errors, events and
 // presence updates.
 type Response struct {
-	Version   int             `json:"v"`
-	Type      ResponseType    `json:"type"`
-	ID        RequestID       `json:"id,omitempty"`
-	Channel   ChannelID       `json:"channel,omitempty"`
-	Room      *string         `json:"room,omitempty"`
-	Event     EventID         `json:"event,omitempty"`
-	MessageID MessageID       `json:"message_id,omitzero"`
-	Payload   json.RawMessage `json:"payload,omitempty"`
-	Code      Code            `json:"code,omitempty"`
+	// Version is ProtocolVersion on every frame the hub sends.
+	Version int `json:"v"`
+	// Type is the kind of frame and so says which fields are set.
+	Type ResponseType `json:"type"`
+	// ID echoes the request's ID on a reply. It is empty on event, resync and presence frames, and on
+	// an error whose request ID could not be read.
+	ID RequestID `json:"id,omitempty"`
+	// Channel is the channel concerned. It is empty on the error for a frame that was rate limited or
+	// could not be decoded.
+	Channel ChannelID `json:"channel,omitempty"`
+	// Room is the room concerned, or nil for the whole channel.
+	Room *string `json:"room,omitempty"`
+	// Event is the declared event, set on event frames.
+	Event EventID `json:"event,omitempty"`
+	// MessageID identifies the publication, set on event frames. A client sends it as resume.
+	MessageID MessageID `json:"message_id,omitzero"`
+	// Payload is the event's JSON, set on event frames.
+	Payload json.RawMessage `json:"payload,omitempty"`
+	// Code is the reason of a failure, set on error frames.
+	Code Code `json:"code,omitempty"`
 	// Status is always present on subscribed.
 	Status SubscriptionStatus `json:"status,omitempty"`
 	// Head is the newest retained event id of the subscription's scope at the
 	// read, on channels with history that retain one; it is stream information,
 	// never a resume position by itself.
-	Head     MessageID     `json:"head,omitzero"`
-	Members  []MemberFrame `json:"members,omitempty"`
-	Member   *MemberFrame  `json:"member,omitempty"`
-	Replayed bool          `json:"replayed,omitempty"`
+	Head MessageID `json:"head,omitzero"`
+	// Members lists who is present, set on the subscribed frame of a presence channel.
+	Members []MemberFrame `json:"members,omitempty"`
+	// Member is the member that changed, set on presence frames.
+	Member *MemberFrame `json:"member,omitempty"`
+	// Replayed marks an event sent from history in answer to a subscribe; it is absent on live events.
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 func validRoom(room string) bool {

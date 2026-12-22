@@ -2,6 +2,7 @@ package redis
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -176,5 +177,88 @@ func TestRedisWebSocketRevisionsTrackPresenceChangesOnly(t *testing.T) {
 	websocketOK(t, err)
 	if left.Revision <= again.Revision || len(left.Members) != 1 {
 		t.Fatal("a presence leave did not advance the revision", left.Revision, again.Revision)
+	}
+}
+
+// Whoever removes an expired presence entry advances the revision, so the next
+// members read is applied and the member is reported as left.
+func TestRedisWebSocketExpiredPresenceAdvancesTheRevisionOnRequestsThatChangeNoPresence(t *testing.T) {
+	presence := ws.Scope{Channel: "members", Room: "1", HasRoom: true}
+	plain, unjoined := ws.Scope{Channel: "news"}, ws.Scope{Channel: "alerts"}
+	first, second := ws.MemberID(strings.Repeat("b", 64)), ws.MemberID(strings.Repeat("c", 64))
+	member := func(subject ws.MemberID, data string) ws.ClusterMembership {
+		return ws.ClusterMembership{Scope: presence, Subject: subject, Presence: true, Data: json.RawMessage(data)}
+	}
+	type request struct {
+		backend                  *WebSocketBackend
+		key                      ws.ClusterKey
+		instance                 ws.InstanceID
+		staying, lapsing, coming ws.ConnectionID
+	}
+	for _, test := range []struct {
+		name string
+		// members bounds the presence members; lapsed is the subject of the
+		// connection whose lease lapses.
+		members int
+		lapsed  ws.MemberID
+		send    func(context.Context, request) error
+		want    error
+	}{
+		{name: "join without presence", members: 4, lapsed: second, send: func(ctx context.Context, r request) error {
+			_, err := r.backend.WebSocketJoin(ctx, r.key, r.instance, r.staying, ws.ClusterMembership{Scope: unjoined})
+			return err
+		}},
+		{name: "leave without presence", members: 4, lapsed: second, send: func(ctx context.Context, r request) error {
+			return r.backend.WebSocketLeave(ctx, r.key, r.instance, r.staying, plain)
+		}},
+		{name: "refused repeated join", members: 4, lapsed: second, want: ws.MembershipConflict, send: func(ctx context.Context, r request) error {
+			_, err := r.backend.WebSocketJoin(ctx, r.key, r.instance, r.staying, member(first, `{"n":2}`))
+			return err
+		}},
+		{name: "refused new member", members: 1, lapsed: first, want: ws.CapacityExceeded, send: func(ctx context.Context, r request) error {
+			_, err := r.backend.WebSocketJoin(ctx, r.key, r.instance, r.coming, member(second, `{"n":1}`))
+			return err
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, namespace, track := integrationAddresses(t, nil)
+			backend, err := NewWebSocketBackend(client)
+			websocketOK(t, err)
+			// No lease lapses by itself here: the test drops the one it needs gone.
+			limits := ws.ClusterLimits{Connections: 3, ConnectionsPerSubject: 2, Subscriptions: 4, PresenceMembers: test.members, MemberBytes: 128, FrameBytes: 8192, ConnectionTTL: time.Minute, Retention: 2 * time.Minute}
+			key, err := ws.NewClusterKey(namespace, strings.Repeat("a", 64), limits, false)
+			websocketOK(t, err)
+			track(key.String() + ":metadata")
+			track(key.String() + ":connections")
+			track(key.String() + ":subject:" + string(first))
+			track(key.String() + ":subject:" + string(second))
+			track(key.String() + ":presence:" + presence.Hash() + ":leases")
+			track(key.String() + ":presence:" + presence.Hash() + ":data")
+			ctx := t.Context()
+			r := request{backend: backend, key: key, instance: websocketID[ws.Instance](t), staying: websocketID[ws.Connection](t), lapsing: websocketID[ws.Connection](t), coming: websocketID[ws.Connection](t)}
+			for _, id := range []ws.ConnectionID{r.staying, r.lapsing, r.coming} {
+				track(key.String() + ":connection:" + id.String())
+				websocketOK(t, backend.WebSocketOpen(ctx, key, r.instance, id))
+			}
+			_, err = backend.WebSocketJoin(ctx, key, r.instance, r.staying, member(first, `{"n":1}`))
+			websocketOK(t, err)
+			before, err := backend.WebSocketJoin(ctx, key, r.instance, r.lapsing, member(test.lapsed, `{"n":1}`))
+			websocketOK(t, err)
+			_, err = backend.WebSocketJoin(ctx, key, r.instance, r.staying, ws.ClusterMembership{Scope: plain})
+			websocketOK(t, err)
+			// The authority drops a lapsed connection lease before it runs a request.
+			websocketOK(t, client.raw.ZRem(ctx, key.String()+":connections", r.lapsing.String()).Err())
+			if err := test.send(ctx, r); !errors.Is(err, test.want) {
+				t.Fatal("unexpected result", err)
+			}
+			after, err := backend.WebSocketMembers(ctx, key, presence)
+			websocketOK(t, err)
+			if len(after.Members) != 1 || after.Members[0].ID != first || after.Members[0].Connections != 1 {
+				t.Fatal("lapsed connection stayed present", after.Members)
+			}
+			if after.Revision <= before.Revision {
+				t.Fatal("removing a lapsed member did not advance the revision", before.Revision, after.Revision)
+			}
+		})
 	}
 }

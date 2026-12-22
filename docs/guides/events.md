@@ -43,9 +43,12 @@ models: choose the fields to publish, and keep credentials out of them.
 
 ## Application assembly and listeners
 
-Register `events.Module` through the same application builder used by all five
-kernels. Use `events.RegisterListener` in a domain provider, resolving its service
-dependencies once through `foundation.Resolver`. The returned `events.Handler[E]`
+A configured application (`application.New`) registers the bus itself when
+`features.events.enabled` is true; declare its listeners with
+`builder.Events(application.Listen(topic, name, constructor))`. With direct
+foundation assembly, register `events.Module` through the same builder used by all
+five kernels and use `events.RegisterListener` in a domain provider, resolving its
+service dependencies once through `foundation.Resolver`. The returned `events.Handler[E]`
 is an ordinary typed function; business handlers receive context and E directly.
 The [consumer domain](../../tests/fixtures/consumer/eventqueries/events.go) shows
 listener registration and a model observer without another service container.
@@ -88,7 +91,9 @@ dispatcher before dispatching. Dispatching an event with a queued listener and n
 bound queue fails with `fault.Invalid`. Configured applications enable this with
 `features.events.queued_listeners = true`, optionally selecting
 `listener_connection` (default: the default job connection) and
-`listener_queue` (default `default`); a worker must consume that queue.
+`listener_queue` (default `default`); a worker must consume that queue. While the
+flag is off, `Build` refuses an `application.ListenQueued` declaration and an
+`application.Subscribe` subscriber with a queued listener.
 
 A subscriber groups related listeners in one type: implement
 `events.Subscriber` (`Declarations() ([]events.Declaration, error)`, typically
@@ -100,7 +105,9 @@ or `application.Subscribe(id, constructor)` for a configured application.
 for the rest of the test: listeners (sync and queued) do not run, while payloads
 are still validated and captured. `Dispatched`, `AssertDispatched`,
 `AssertNotDispatched` and `AssertDispatchedCount` decode the recorded payloads
-of a typed topic and apply typed predicates without printing payloads. The fake
+of a typed topic and apply typed predicates without printing payloads. It records
+at most `MaxEvents` (10,000) dispatches; after more, each of those four fails the
+test. The fake
 uses a module-internal interception seam (`Bus.Intercept` requires a token only
 framework test helpers can obtain, so production code cannot suppress
 listeners) and is removed at cleanup.
@@ -282,7 +289,9 @@ listeners may run again after a later listener fails.
 With `features.events.queued_listeners`, each `application.ListenQueued` listener
 is enqueued as its own `foundry.events.listener` job and follows that job's retry
 policy. A queued listener has its own job identity; it does not inherit the inline
-delivery's `OutboxID`. Its configured queue also needs a worker subscription.
+delivery's `OutboxID`. Each delivery attempt enqueues another job with a new
+identity, so a retried delivery can run a queued listener again; deduplicate on
+payload data. Its configured queue also needs a worker subscription.
 
 The [configured consumer](../../tests/fixtures/consumer/eventqueries/configured_outbox.go)
 and [PostgreSQL/Redis test](../../tests/fixtures/consumer/eventqueries/configured_outbox_postgres_test.go)

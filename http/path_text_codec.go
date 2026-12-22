@@ -21,8 +21,9 @@ type PathTextPointer[V any] interface {
 // of truth. Custom methods must be deterministic, respect input ownership and be
 // safe for concurrent calls. Path catches panic/Goexit, waits for codec completion
 // and validates the resulting text. Direct codec calls do not add that boundary.
-// Known decimal/temporal types carry automatic metadata. Use EnumPath for enum
-// case metadata, or DescribeURL to describe a custom type explicitly.
+// Known decimal/temporal types, and types whose JSONContract declares one
+// non-nullable string schema, carry automatic metadata. Use EnumPath for enum
+// case metadata, or DescribeURL to describe another custom type explicitly.
 func TextPath[V any, P PathTextPointer[V]]() PathCodec[V] { return knownTextURLCodec[V, P]() }
 
 type textPathCodec[V any, P PathTextPointer[V]] struct{}

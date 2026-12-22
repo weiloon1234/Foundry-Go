@@ -31,7 +31,8 @@ func (v Optional[T]) IsZero() bool { return !v.set }
 func (v Optional[T]) Get() (T, bool) { return v.value, v.set }
 
 // MarshalJSON encodes a present value; an omitted value returns a missing fault and requires
-// omitzero at its containing field.
+// omitzero at its containing field. A present value that encodes as null, such as a nil slice,
+// map or pointer, is rejected unless T is a Nullable or a JSON document.
 func (v Optional[T]) MarshalJSON() ([]byte, error) {
 	if !v.set {
 		return nil, safeerror.NewFault(fault.Missing, "omitted field has no JSON value; use omitzero")
@@ -39,7 +40,7 @@ func (v Optional[T]) MarshalJSON() ([]byte, error) {
 	return marshalPresent(v.value)
 }
 
-// UnmarshalJSON decodes a present value, rejecting null unless T supports null or is a JSON
+// UnmarshalJSON decodes a present value, rejecting null unless T is a Nullable or a JSON
 // document. The receiver changes only on success.
 func (v *Optional[T]) UnmarshalJSON(data []byte) error {
 	var decoded T
@@ -73,7 +74,9 @@ func (v Nullable[T]) IsNull() bool { return !v.valid }
 func (v Nullable[T]) Get() (T, bool) { return v.value, v.valid }
 func (v Nullable[T]) nullableValue() {}
 
-// MarshalJSON encodes null or the present value as JSON.
+// MarshalJSON encodes null or the present value as JSON. A present value that itself encodes
+// as null, such as a nil slice, map or pointer passed to Of, is rejected unless T is a Nullable
+// or a JSON document.
 func (v Nullable[T]) MarshalJSON() ([]byte, error) {
 	if !v.valid {
 		return []byte("null"), nil

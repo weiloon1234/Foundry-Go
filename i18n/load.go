@@ -17,6 +17,8 @@ import (
 // Catalog directory bounds. Raw directory listings are bounded separately from
 // catalog files so ignored entries cannot force unbounded materialization.
 const (
+	// MaxCatalogFiles is the most .json files, over all locales, that Load and
+	// ReadTemplates read from one tree; more are refused with fault.Invalid.
 	MaxCatalogFiles        = 1024
 	maxDirectoryEntries    = 4096
 	maxCatalogFileBytes    = 1 << 20
@@ -60,9 +62,10 @@ func Load(ctx context.Context, source fs.FS, locales LocaleCatalog, options Cata
 // without message definitions, so an application can declare its own keys
 // before NewCatalog compiles the templates against them. Locale directories must
 // belong to locales; duplicate JSON names, flattened keys and keys repeated
-// across files fail with fault.Invalid naming the locale, file and key. Plural
-// leaves become Template.Forms; their forms are checked when NewCatalog compiles
-// them against a declaration. The result is owned by the caller.
+// across files fail with fault.Invalid naming the locale and file, and the key
+// where it is known. Plural leaves become Template.Forms; their forms are checked
+// when NewCatalog compiles them against a declaration. The result is owned by
+// the caller.
 func ReadTemplates(ctx context.Context, source fs.FS, locales LocaleCatalog) (map[LocaleID]map[MessageKey]Template, error) {
 	if ctx == nil || source == nil {
 		return nil, invalidMessage()

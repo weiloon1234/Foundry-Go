@@ -79,7 +79,10 @@ const rateLimitMiddlewarePrefix = "foundry.rate-limit."
 // would let one client rotate through unlimited quotas. Prefix lengths are
 // 1-32 for IPv4 and 1-128 for IPv6; zero values select the defaults.
 type IPRateLimitOptions struct {
+	// IPv4Prefix is how many leading bits of an IPv4 address share one quota, 1 to 32. Zero means 32,
+	// one quota per address.
 	IPv4Prefix int
+	// IPv6Prefix is how many leading bits of an IPv6 address share one quota, 1 to 128. Zero means 64.
 	IPv6Prefix int
 }
 

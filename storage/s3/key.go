@@ -21,7 +21,7 @@ func (c Config) requiresNFC() bool {
 }
 
 // AWS listing responses encode spaces as + and literal plus signs as %2B.
-// R2 keeps the existing path-style decoding contract; compatible providers
+// R2 listings use path-style decoding; compatible providers
 // follow AWS unless they declare path encoding. Decode exactly once so literal
 // percent sequences remain part of the object key.
 func (b *Backend) decodeListedKey(encoded string) (string, error) {

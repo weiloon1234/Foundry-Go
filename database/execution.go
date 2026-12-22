@@ -26,7 +26,11 @@ type Executor interface {
 
 // Result reports affected rows. PostgreSQL generated IDs use RETURNING with Query
 // rather than the non-portable database/sql LastInsertId contract.
-type Result struct{ RowsAffected int64 }
+type Result struct {
+	// RowsAffected is the row count the server reports: rows inserted, updated, deleted or selected, and zero
+	// for a statement without a count such as DDL. An UPDATE counts every matched row, changed or not.
+	RowsAffected int64
+}
 
 type sqlExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -82,7 +86,7 @@ func queryStatement(ctx context.Context, executor sqlExecutor, classify classifi
 	// A query can finish as its context ends. Publish the stop hook while
 	// holding the same mutex as Close, before the cancellation callback reads it.
 	result.mu.Lock()
-	result.stop = context.AfterFunc(ctx, func() { _ = result.Close() })
+	result.stop = context.AfterFunc(ctx, result.closeEnded)
 	result.mu.Unlock()
 	transferred = true
 	return result, nil
@@ -171,6 +175,7 @@ type Rows struct {
 	stop           func() bool
 	autocommit     bool
 	closed         bool
+	ended          bool // the context ended while the stream was still open
 	err            error
 	// afterClose runs once when the stream closes, for read-your-writes marking.
 	afterClose func()
@@ -272,6 +277,14 @@ func (r *Rows) Close() error {
 
 func (r *Rows) close() error { return r.closeWithDecoderError(nil) }
 
+// closeEnded closes a stream that is still open when its context ends.
+func (r *Rows) closeEnded() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ended = !r.closed
+	_ = r.close()
+}
+
 func (r *Rows) closeWithDecoderError(decodeErr error) (err error) {
 	if r.closed {
 		return r.err
@@ -287,6 +300,11 @@ func (r *Rows) closeWithDecoderError(decodeErr error) (err error) {
 		r.err = r.autocommitDecodeOutcome(decodeErr, closeErr, iterateErr)
 	} else {
 		r.err = safeerror.Join("operation failed", r.err, r.wrap("close rows", closeErr), r.wrap("iterate", iterateErr))
+		// The driver may already hold the remaining rows and close without an
+		// error. A result its context cut short must not look complete.
+		if r.ended && r.err == nil {
+			r.err = r.wrap("iterate", r.ctx.Err())
+		}
 	}
 	defer func() {
 		released := r.release()

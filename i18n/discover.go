@@ -11,7 +11,8 @@ import (
 // dynamic message definitions from its template placeholders and plural forms.
 // An explicit LocaleCatalog is required; all declared supported locales must be present.
 // Plural forms across all locales must contain exactly one distinct placeholder,
-// which becomes numeric. Messages needing additional plural-form arguments must
+// which becomes numeric. A key with plural forms in one locale needs them in every
+// locale that defines it. Messages needing additional plural-form arguments must
 // use an explicit MessageDefinition.Plural in a shared catalog instead.
 func DiscoverDefinitions(ctx context.Context, source fs.FS, locales LocaleCatalog) ([]MessageDefinition, error) {
 	if ctx == nil || source == nil {
@@ -34,7 +35,9 @@ func DiscoverDefinitions(ctx context.Context, source fs.FS, locales LocaleCatalo
 		}
 	}
 	type keyData struct {
-		isPlural         bool
+		isPlural bool
+		// plainLocale is the lowest locale whose template has no plural forms.
+		plainLocale      LocaleID
 		pluralParameters map[string]bool
 		parameters       map[string]bool
 	}
@@ -73,7 +76,10 @@ func DiscoverDefinitions(ctx context.Context, source fs.FS, locales LocaleCatalo
 						}
 					}
 				}
-			} else if tmpl.Text != "" {
+			} else {
+				if data.plainLocale == "" || locale < data.plainLocale {
+					data.plainLocale = locale
+				}
 				parts, problem := parseTemplate(tmpl.Text, nil)
 				if problem != "" {
 					return nil, catalogError(locale, "", string(key), string(problem))
@@ -96,6 +102,9 @@ func DiscoverDefinitions(ctx context.Context, source fs.FS, locales LocaleCatalo
 		data := keys[key]
 		pluralParam := ""
 		if data.isPlural {
+			if locale := data.plainLocale; locale != "" {
+				return nil, catalogError(locale, sources[locale][key], string(key), "every locale of a plural message requires $plural forms")
+			}
 			if len(data.pluralParameters) != 1 {
 				return nil, definitionError(key, "frontend plural discovery requires exactly one placeholder across all plural forms and locales; use a single numeric placeholder or move the message to a shared catalog with an explicit MessageDefinition.Plural")
 			}

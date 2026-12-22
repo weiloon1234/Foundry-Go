@@ -107,8 +107,8 @@ func (c *Client) RestrictsDestinations() bool {
 	return c != nil && c.config.Destination.Mode == RestrictedDestinations
 }
 
-// Close stops admission and waits for active operations before closing owned idle
-// connections. A canceled wait does not stop active operations.
+// Close stops admission, cancels active operations and waits for them to return
+// before closing owned idle connections. A canceled ctx ends only the waiting.
 func (c *Client) Close(ctx context.Context) error {
 	if c == nil || c.operations == nil {
 		return invalid()
@@ -179,6 +179,7 @@ func replayGuarded(request Request) bool {
 // Stream lends one response body to consume. It always closes the stream, and
 // retains admission until consume and actual body closure finish. Retained readers
 // reject use after return. Once consume starts, the request is never retried.
+// Config.ResponseBytes bounds the body, as for Do.
 func (c *Client) Stream(ctx context.Context, request Request, consume func(context.Context, *StreamResponse) error) error {
 	if consume == nil {
 		return invalid()
@@ -287,6 +288,7 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 	var requestBody, responseBody *ownedstream.Body
 	stage := stageRequestBody
 	var denied, timedOut bool
+	var info responseInfo
 	defer func() {
 		var cleanup error
 		if requestBody != nil {
@@ -304,7 +306,7 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 			err = parent.Err()
 		}
 		if exchange != nil {
-			exchange.Finish(retry, classify(stage, err, parent, op, denied, timedOut, requestBody, responseBody), requestBody.BytesRead(), responseBody.BytesRead())
+			exchange.Finish(retry, classify(stage, err, parent, op, denied, timedOut, requestBody, responseBody, info), requestBody.BytesRead(), responseBody.BytesRead())
 		}
 	}()
 	// An empty body is sent as http.NoBody: net/http then neither probes the
@@ -399,7 +401,10 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 	if response == nil || responseBody == nil || response.StatusCode < 100 || response.StatusCode > 599 {
 		return false, 0, failure(TransportFailed, c.Name(), request.method, number, 0, invalid())
 	}
-	if response.ContentLength < -1 || request.method != http.MethodHead && response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusNotModified && response.ContentLength > limit {
+	// A Download consumer never reads a non-2xx body, so a declared length above
+	// the maximum refuses only a successful response; the status decides first.
+	unread := request.successOnly && (response.StatusCode < 200 || response.StatusCode >= 300)
+	if response.ContentLength < -1 || !unread && request.method != http.MethodHead && response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusNotModified && response.ContentLength > limit {
 		stage = stageTooLarge
 		return false, 0, failure(BodyFailed, c.Name(), request.method, number, response.StatusCode, invalid())
 	}
@@ -421,7 +426,7 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 		}
 		return true, delay, nil
 	}
-	info := responseInfo{name: c.Name(), method: request.method, status: response.StatusCode, attempt: number, headers: headers, maximum: limit}
+	info = responseInfo{name: c.Name(), method: request.method, status: response.StatusCode, attempt: number, headers: headers, maximum: limit}
 	stage = stageConsume
 	var consumeErr error
 	if err := callback.Isolated("HTTP response consumer", func() error { consumeErr = consume(op, info, responseBody); return nil }); err != nil {

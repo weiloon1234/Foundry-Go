@@ -12,15 +12,25 @@ import (
 type SyslogFacility string
 
 const (
-	FacilityUser   SyslogFacility = "user"
+	// FacilityUser is the syslog user facility; an empty Facility also selects it.
+	FacilityUser SyslogFacility = "user"
+	// FacilityDaemon is the syslog facility for system daemons.
 	FacilityDaemon SyslogFacility = "daemon"
+	// FacilityLocal0 sends records as local0, a facility left for the daemon's own routing rules.
 	FacilityLocal0 SyslogFacility = "local0"
+	// FacilityLocal1 sends records as local1, a facility left for the daemon's own routing rules.
 	FacilityLocal1 SyslogFacility = "local1"
+	// FacilityLocal2 sends records as local2, a facility left for the daemon's own routing rules.
 	FacilityLocal2 SyslogFacility = "local2"
+	// FacilityLocal3 sends records as local3, a facility left for the daemon's own routing rules.
 	FacilityLocal3 SyslogFacility = "local3"
+	// FacilityLocal4 sends records as local4, a facility left for the daemon's own routing rules.
 	FacilityLocal4 SyslogFacility = "local4"
+	// FacilityLocal5 sends records as local5, a facility left for the daemon's own routing rules.
 	FacilityLocal5 SyslogFacility = "local5"
+	// FacilityLocal6 sends records as local6, a facility left for the daemon's own routing rules.
 	FacilityLocal6 SyslogFacility = "local6"
+	// FacilityLocal7 sends records as local7, a facility left for the daemon's own routing rules.
 	FacilityLocal7 SyslogFacility = "local7"
 )
 
@@ -30,9 +40,14 @@ const (
 // the process name; Facility defaults to user. Record severity follows the
 // record level: debug, info, warning or err.
 type SyslogConfig struct {
-	Network  string
-	Address  string
-	Tag      string
+	// Network is empty for the local daemon, or "udp", "tcp", "unix" or "unixgram". Other values are refused.
+	Network string
+	// Address is host:port (at most 256 bytes) for udp and tcp, or an absolute socket path for unix and unixgram. It
+	// must be empty when Network is empty.
+	Address string
+	// Tag names the program in each message: at most 48 letters, digits, '.', '_' or '-'. Empty uses os.Args[0].
+	Tag string
+	// Facility is the syslog facility of every record; empty means FacilityUser.
 	Facility SyslogFacility
 }
 

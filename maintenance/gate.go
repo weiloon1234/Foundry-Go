@@ -18,12 +18,22 @@ import (
 type Mode string
 
 const (
-	Serving  Mode = "serving"
-	Paused   Mode = "maintenance"
+	// Serving admits all work. It is the mode of a nil or zero Gate.
+	Serving Mode = "serving"
+	// Paused holds or refuses arriving work until Set or Apply resumes admission,
+	// apart from exemptions and work declared to run during maintenance.
+	Paused Mode = "maintenance"
+	// Draining is the permanent mode Drain selects, as application shutdown does.
+	// Exemptions and bypass cookies stop applying.
 	Draining Mode = "draining"
 )
 
+// ErrMaintenance is returned by Admit while the gate is paused, and so by a CLI
+// command that is not allowed during maintenance. Wait blocks instead.
 var ErrMaintenance = safeerror.New("application is in maintenance mode")
+
+// ErrDraining is returned by Admit, Wait, WaitHeld, Set and Apply after Drain.
+// The gate never serves again, so retrying on it cannot succeed.
 var ErrDraining = safeerror.New("application is draining")
 
 // Gate is application-owned and concurrency-safe. Pausing admission is

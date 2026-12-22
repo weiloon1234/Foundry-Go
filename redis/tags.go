@@ -14,10 +14,13 @@ import (
 
 const tagMetadataPrefix = "\x00foundry:cache:tag:v1\x00"
 
-// tagMetadataRetention is how long tag and namespace metadata survives without
-// use. Every read or write refreshes it, and it never expires before a finite
-// tagged entry written under it. Idle expiry creates a fresh version on next
-// use, so old entries become misses; it never resurrects stale data.
+// tagMetadataRetention is the expiry given to tag and namespace metadata. Reads
+// and writes extend it when less than half remains (batch removal and an Add
+// that finds its entry do not), so it expires after 15 to 30 days without use, or
+// later under a longer entry TTL. A finite tagged write also extends it so that it
+// never expires before the entry written under it. Idle expiry creates
+// a fresh version on next use, so old entries become misses; it never resurrects
+// stale data.
 const tagMetadataRetention = 30 * 24 * time.Hour
 
 //go:embed tag_metadata.lua

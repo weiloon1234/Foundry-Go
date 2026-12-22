@@ -3,9 +3,11 @@ package events
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/internal/eventseam"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -181,6 +183,15 @@ func RegisterSubscriber(r *foundation.Registrar, busKey foundation.Key[*Bus], id
 		declarations, err := Subscribe(subscriber)
 		if err != nil {
 			return eventContribution{}, err
+		}
+		// A subscriber's listeners are first known here, so an application that
+		// delivers no queued listeners refuses them at this point.
+		if inline, ok := subscriber.(eventseam.InlineSubscriber[Declaration]); ok {
+			for _, declaration := range declarations {
+				if slices.ContainsFunc(declaration.listeners, func(item listener) bool { return item.queued }) {
+					return eventContribution{}, inline.Refusal
+				}
+			}
 		}
 		return eventContribution{bus: bus, declarations: declarations}, nil
 	})

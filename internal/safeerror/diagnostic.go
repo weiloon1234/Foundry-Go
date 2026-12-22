@@ -30,9 +30,10 @@ func WrapFault(code fault.Code, message string, cause error) error {
 	}
 }
 
-// Join retains immutable diagnostics across cleanup aggregation. Unmarked
-// siblings contribute only fallback text; every original cause remains in order.
-// A single failure keeps its exact identity, including unmarked failures.
+// Join retains immutable diagnostics across cleanup aggregation. When any failure
+// is marked, unmarked siblings contribute only fallback text. When none is, the
+// result is a plain errors.Join, whose text formats every cause. Every original
+// cause remains in order, and a single failure keeps its exact identity.
 func Join(fallback string, failures ...error) error {
 	var messages []string
 	var only error

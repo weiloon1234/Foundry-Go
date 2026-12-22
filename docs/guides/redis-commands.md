@@ -72,7 +72,8 @@ executable `Command[R]`. Add further keys with `Key`, and raw values with `Arg`.
 are snapshotted. Commands and builders are immutable values: appending to a copy
 does not change the original. Invalid constructors or oversize arguments fail
 before execution. Prefix arguments support commands such as
-`NewCommand("XGROUP", DecodeString()).Arg(Text("CREATE")).Key(streamKey)`.
+`raw.NewCommand("XGROUP", raw.DecodeString()).Arg(raw.Text("CREATE")).Key(streamKey)`,
+followed by `.Arg` calls for the group name and starting ID.
 
 Decoders include exact signed/unsigned integers, booleans restricted to 0/1,
 strings, arrays and `value.Nullable[T]`; `DecodeWith` builds any other result. Redis nil is distinct from a
@@ -169,7 +170,7 @@ Lua numeric behavior still applies to script results; use the normal typed count
 API when its exact arithmetic guarantees are needed.
 
 Bound `Keys[K]` also expose `Exists`, `Expire`, `Delete` and bounded `DeleteMany`
-for native strings, hashes, sets, sorted sets and streams. `Expire` reuses
+for native strings, hashes, lists, sets, sorted sets and streams. `Expire` reuses
 `cache.TTL`, preserves contents, returns false for a missing key and true for an
 existing one, including repeated `Forever`. Batch deletion encodes every key before
 one DEL and counts distinct existing keys. None of these methods enumerate a
@@ -208,6 +209,6 @@ server errors use redacted ordinary error messages.
 The client and adapter never retry an uncertain command, script or pipeline. Losing
 an acknowledgement can leave a completed write unconfirmed; returned typed values
 remain zero/error. Redis persistence, access permissions and failover behavior are
-server deployment concerns. This client continues to target explicit standalone
-Redis connections.
+server deployment concerns. This client targets explicit standalone Redis
+connections.
 

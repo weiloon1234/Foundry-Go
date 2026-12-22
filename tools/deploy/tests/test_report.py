@@ -154,6 +154,22 @@ class ReportTests(unittest.TestCase):
                         self.assertEqual(observations[identities[1]]["readiness"], {"status": "ready", "ready": True})
                         self.assertEqual(probe.call_count, 2)
 
+    def test_several_copies_before_first_deploy_do_not_report_degraded(self):
+        from test_contracts import registry
+        from test_copies_ops import expanded_inventory
+        inventory, _ = expanded_inventory()
+        instance_id = inventory.profile.instance_id
+        entry = instance(instance_id=instance_id)
+        # expanded_inventory replaces the parsed counts only; the projected document keeps one copy.
+        entry["profile"] = {**inventory.profile.projection(), "placement": dict(inventory.profile.placement)}
+        entry["topology"] = {**inventory.topology.projection(), "sha256": inventory.topology.sha256}
+        self.host.registry = registry(entry)
+        self.host.states = {instance_id: {**self.host.states[INSTANCE_ID], "instance_id": instance_id}}
+        result = report.collect_report(self.host)
+        self.assertEqual(len(self.item(result)["services"]["relay"]["copies"]), 2)
+        self.assertEqual(self.item(result)["status"], "never_deployed")
+        self.assertNotIn({"code": "instance_degraded", "instance_id": instance_id}, result["problems"])
+
     def test_declared_network_reports_unknown_dhcp_owner_with_actionable_details(self):
         import listeners
         import release

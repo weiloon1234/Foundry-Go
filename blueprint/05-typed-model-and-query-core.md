@@ -38,7 +38,7 @@ window-aware count/existence, deterministic order and retrieval callbacks.
 callback error identity. [Model writes](../docs/guides/model-writes.md) share the
 transactional mutation owner, managed fields, hooks and observer validation.
 Keyed writes reject ambiguous/malformed returning rows; typed outcome errors keep
-reconciliation identity when commit confirmation is uncertain. A transaction
+reconciliation identity when commit confirmation is uncertain. A `database.Transactor`
 opens a transaction or a nested savepoint without changing these semantics.
 
 [Pagination](../docs/guides/model-pagination.md) keeps separate numbered-page

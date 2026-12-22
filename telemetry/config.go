@@ -78,12 +78,13 @@ type Thresholds struct {
 	// ErrorRatio is the share of requests answered with status 500 or above at or over which the HTTP
 	// errors rule is bad. It must be finite and in (0,1].
 	ErrorRatio float64
-	// PoolUsageRatio is the database connection pool usage (open connections in use over the pool's
-	// maximum, the higher of the primary and read pools) at or over which the pool pressure rule is bad.
+	// PoolUsageRatio is the telemetry database's connection pool usage (open connections in use over the
+	// pool's maximum, the higher of the primary and read pools) at or over which the pool pressure rule is bad.
 	// It must be finite and in (0,1].
 	PoolUsageRatio float64
 	// MinimumRequests is the request count a capture needs before the latency and HTTP errors rules are
-	// judged; below it those rules neither worsen nor recover. It must be 1..1,000,000.
+	// judged; below it those rules neither worsen nor recover. A capture judges the requests of its
+	// current minute or, while that holds fewer, of the captures of the last minute. It must be 1..1,000,000.
 	MinimumRequests int
 	// AuthFailures is the number of authentication_failed and rate_limited security issues in one
 	// capture at or over which the authentication burst rule is bad. It must be 1..4096 and at most
@@ -128,8 +129,10 @@ type RetentionPolicy struct {
 	Issue time.Duration
 	// Security is how long security issues and their events are kept. It must be one hour to seven days.
 	Security time.Duration
-	// MaxRuns bounds the stored process runs. At the bound, a new run is stored only if enough empty runs (quiet for
-	// EmptyRunQuietPeriod) can be reclaimed; otherwise its batch is refused as overloaded. It must be 100..10,000.
+	// MaxRuns bounds the stored process runs. At the bound, a new run is stored only if enough empty runs whose
+	// stored state is stopping (quiet for EmptyRunQuietPeriod) can be reclaimed; otherwise its batch is refused as
+	// overloaded. A run records that state only with a readiness runtime (Dependencies.Readiness, or
+	// Builder.TelemetryReadiness in configured assembly). It must be 100..10,000.
 	MaxRuns int
 	// MaxReceiptRows bounds the stored flush receipts; at the bound a flush fails as overloaded. It must
 	// be positive.
@@ -231,7 +234,7 @@ func (p BrowserPolicy) Validate() error {
 	return nil
 }
 
-// Validate checks identity, nested policies and Starter-compatible memory ranges:
+// Validate checks identity, nested policies and memory ranges:
 // series/events 1..4096, pending batches 1..60, retention one minute to one hour.
 func (c CollectorConfig) Validate() error {
 	if !validIdentity(string(c.Instance)) || !validIdentity(string(c.Release)) || c.MaxSeries < 1 || c.MaxSeries > maxSeries || c.MaxEvents < 1 || c.MaxEvents > maxEvents || c.MaxPendingBatches < 1 || c.MaxPendingBatches > maxPendingBatches || c.PendingRetention < time.Minute || c.PendingRetention > time.Hour {

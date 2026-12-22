@@ -24,9 +24,9 @@ func (p *Publisher) publicationHub() *Hub {
 	return p.hub
 }
 
-// Close stops publication and waits, bounded by ctx, for admitted operations
-// and the cluster subscription to finish. A timeout ends only the wait; keep
-// the borrowed adapter open until Done closes.
+// Close stops publication and waits, bounded by ctx, for admitted operations to
+// finish. A timeout ends only the wait; keep the borrowed adapter open until Done
+// closes.
 func (p *Publisher) Close(ctx context.Context) error {
 	if p == nil {
 		return safeerror.NewFault(fault.Invalid, "WebSocket publisher is not initialized")

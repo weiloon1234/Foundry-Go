@@ -1,5 +1,5 @@
 // Package migration holds the model examples of the ORM guides that use the
-// hook, order and mutator fixtures; its tests check the migrated behavior.
+// hook and order fixtures, and tests of how the fixture models behave.
 package migration
 
 import (

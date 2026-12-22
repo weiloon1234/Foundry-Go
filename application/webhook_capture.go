@@ -23,15 +23,23 @@ var WebhookCaptureKey = foundation.NewKey[*capture.Store](string(WebhookCaptureP
 
 // WebhookCaptureSettings are deployment values for declared webhook capture
 // (features.webhook_capture). Builder.CaptureWebhooks owns the prefixes and
-// full-body opt-ins; without a declaration these settings have no effect.
+// full-body opt-ins; without a declaration nothing is captured, but Database
+// and Schema still place the prune command and the feature-disabled migration
+// history, so Build refuses an unknown Database.
 // Enabled false stops capturing new requests while the store still serves
 // the viewer and prunes. Config.ForceRedacted stores every prefix redacted.
 // Empty Database selects the default connection; empty Schema selects its
 // primary schema, or public for an unscoped connection.
 type WebhookCaptureSettings struct {
-	Enabled  bool
+	// Enabled is true by default; it matters only for prefixes declared with Builder.CaptureWebhooks.
+	Enabled bool
+	// Database is the connection that holds captured requests; empty selects the default connection.
 	Database database.ConnectionName
-	Schema   string
+	// Schema is the PostgreSQL schema of the capture table; empty follows the connection's primary schema,
+	// else public.
+	Schema string
+	// Config sets body and queue limits, masking and retention. Start from capture.DefaultConfig: zero limits
+	// are refused.
 	Config   capture.Config
 	declared bool `config:"-"`
 }
@@ -43,11 +51,11 @@ func DefaultWebhookCaptureSettings() WebhookCaptureSettings {
 }
 
 // CaptureWebhooks declares path prefixes whose requests the HTTP kernel
-// records, best effort, for the developer viewer (capture.Routes). Each
-// declaration is snapshotted now. Build fails when HTTP is disabled, for the
-// root prefix, duplicate prefixes, more than 32 prefixes in total, or an
-// authenticated route under a declared prefix. The most specific prefix
-// selects the body mode.
+// records, best effort, for the developer viewer (capture.Routes). The
+// declarations are copied when passed. Build fails when HTTP is disabled, for
+// the root prefix, duplicate prefixes, more than 32 prefixes in total, or an
+// authenticated, admitted-upload or plain WebSocket route under a declared
+// prefix. The most specific prefix selects the body mode.
 //
 // Example: builder.CaptureWebhooks(http.CapturePrefix(webhooks))
 func (b *Builder) CaptureWebhooks(declarations ...http.CaptureDeclaration) *Builder {

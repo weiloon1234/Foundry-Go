@@ -31,6 +31,9 @@ func (t RetryToken) Validate() error {
 	return nil
 }
 
+// ErrNotRetryable is returned when the job cannot be retried: it is missing, not failed, a workflow
+// member, at MaxManualRetries, or the token does not match its failed state. Inspect the job before
+// deciding again.
 var ErrNotRetryable = safeerror.Sentinel(fault.Conflict, "job is not retryable in the observed failed state")
 
 // RetryToken returns a token for an independent failed job. Workflow members must
@@ -59,8 +62,10 @@ func (r Record) RetryToken() (RetryToken, error) {
 
 // RetryRequest is the explicit heterogeneous adapter/operations boundary.
 type RetryRequest struct {
+	// Target is the exact failed job to reopen.
 	Target Target
-	Token  RetryToken
+	// Token is the Record.RetryToken of the failed state that the caller observed.
+	Token RetryToken
 }
 
 // Validate checks the exact job target and observed-state retry token.

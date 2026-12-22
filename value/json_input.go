@@ -9,6 +9,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
+	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 )
 
 // Inspect ordinary input before the standard encoder can allocate a document.
@@ -55,7 +56,7 @@ func (t jsonInputType) hasEncoder(addressable bool) bool {
 }
 
 func (b *jsonInputBudget) check(input reflect.Value, depth int) error {
-	limits := JSONEncodingLimits{Bytes: JSONMaxBytes, Depth: JSONMaxDepth, Nodes: JSONMaxNodes, Steps: JSONMaxNodes}
+	limits := JSONEncodingLimits{Bytes: JSONMaxBytes, Depth: JSONMaxDepth, Nodes: JSONMaxNodes, Steps: jsonwire.GraphSteps}
 	if b.limits != nil {
 		limits = *b.limits
 	}

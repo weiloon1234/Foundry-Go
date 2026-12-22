@@ -26,7 +26,7 @@ import (
 //  3. Starts all configured Helpers concurrently in their own process groups.
 //  4. Performs initial compilation of Target via `go build -ldflags=-w -o <Binary> <Target>`,
 //     inheriting GOFLAGS and adding `-gcflags=all=-dwarf=false` only when GOFLAGS has no compiler flags.
-//  5. Starts the server child executable in its own process group.
+//  5. Starts the server child and each of Options.Commands in their own process groups.
 //  6. Enters filesystem watch loop with debounce settling.
 //  7. On change: executes OnChange hook, rebuilds binary, and gracefully restarts
 //     server child on success while preserving the existing server on build failure.
@@ -316,7 +316,9 @@ func startChild(ctx context.Context, dir, executable string, args, env []string,
 	cmd.WaitDelay = childWaitDelay
 	finish := configureProcess(cmd)
 	var inputWriter *os.File
-	if input, ok := streams.In.(*os.File); ok {
+	// source is copied into the child's input pipe.
+	var source io.Reader
+	if input, ok := streams.In.(*os.File); ok && !isTerminal(input) {
 		cmd.Stdin = input
 	} else if streams.In != nil {
 		// Passing a file keeps exec.Wait independent of the caller's Read.
@@ -327,6 +329,11 @@ func startChild(ctx context.Context, dir, executable string, args, env []string,
 		defer reader.Close()
 		cmd.Stdin = reader
 		inputWriter = writer
+		// A terminal is never read for the child: its pipe only stays open
+		// until the child exits, so the child sees no end of input.
+		if !ok {
+			source = streams.In
+		}
 	}
 	if err := cmd.Start(); err != nil {
 		if inputWriter != nil {
@@ -334,10 +341,10 @@ func startChild(ctx context.Context, dir, executable string, args, env []string,
 		}
 		return nil, safeerror.WrapFault(fault.Missing, "cannot start "+filepath.Base(executable)+"; check that it is installed and the project directory exists", err)
 	}
-	if inputWriter != nil {
+	if source != nil {
 		go func() {
 			defer inputWriter.Close()
-			_, _ = io.Copy(inputWriter, streams.In)
+			_, _ = io.Copy(inputWriter, source)
 		}()
 	}
 	return func() error {
@@ -345,6 +352,11 @@ func startChild(ctx context.Context, dir, executable string, args, env []string,
 		finish()
 		if inputWriter != nil {
 			inputWriter.Close()
+		}
+		for _, output := range []io.Writer{streams.Out, streams.Err} {
+			if prefixed, ok := output.(*prefixWriter); ok {
+				prefixed.flush()
+			}
 		}
 		return err
 	}, nil
@@ -400,4 +412,19 @@ func (w *prefixWriter) Write(p []byte) (int, error) {
 		w.pending = w.pending[end:]
 	}
 	return len(p), nil
+}
+
+// flush emits a buffered incomplete line. It runs when a child that writes to w
+// exits, so the line is not lost or continued by a later child. A build shares
+// the server's writer, so its exit also ends a line the server has not finished.
+func (w *prefixWriter) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.pending) == 0 {
+		return
+	}
+	line := append([]byte(w.prefix), w.pending...)
+	// The child is gone: nothing can be done about a failing output.
+	_, _ = w.out.Write(append(line, '\n'))
+	w.pending = nil
 }

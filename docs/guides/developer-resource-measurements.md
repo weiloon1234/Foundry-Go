@@ -43,17 +43,18 @@ The runner measures the following profiles when present in the candidate:
   Its command compiles query ASTs and opens no service.
 - **Configured:** one typed model plus `application.New` startup, two named memory
   caches and HTTP, with no external database or cloud account required. It uses
-  the same model schema edit and probes typed default-cache completion/hover.
+  the same incremental source edit and probes typed default-cache completion/hover.
 - **Full consumer:** the independent acceptance fixture, including its query
   combinations and plugin imports. Its build excludes test execution; the full
   framework test/compiler-negative/race/editor suite is measured separately.
 
 For each profile, generation uses a prebuilt candidate generator with an empty
-dedicated Go build cache, then an unchanged repeat. Existing generated files and
-ownership manifests must reproduce byte-for-byte. The build phase uses a
+dedicated Go build cache, then an unchanged repeat. Existing generated files
+must reproduce byte-for-byte. The build phase uses a
 different empty cache, followed by an unchanged build. A `Revision string` field
-is then added to the copied profile model; regeneration and the dependent build
-measure an actual incremental schema edit. Report generated file counts/bytes
+tagged `foundry:"-"`, which keeps it out of the table, is then added to the copied
+profile model; regeneration and the dependent build measure an actual incremental
+source edit. Report generated file counts/bytes
 before and after the edit. The original checkout is never changed by this probe.
 
 Cold here means an empty dedicated Go or gopls cache with module downloads already
@@ -70,7 +71,8 @@ separates process startup/initialize from the request/response interval. Request
 time includes gopls loading caused by that request; full wall time additionally
 includes source preparation and process shutdown. These are fresh-process agent
 latencies, not claims about a continuously running IDE server. The response must
-contain the expected generated method and the source must remain unchanged.
+contain the probed symbol (`orm.Set`, or `services.Cache` in the configured
+profile) and the source must remain unchanged.
 
 ## Memory and interpretation
 

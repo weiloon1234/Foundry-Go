@@ -15,8 +15,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
 )
 
-// Retired managed notices are excluded from source help copied into generated contracts.
-
+// fieldHelp is handwritten field documentation copied into generated contracts,
+// without //foundry: directive lines.
 type fieldHelp string
 
 type sourceDocumentation struct {

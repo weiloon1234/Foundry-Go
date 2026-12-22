@@ -27,6 +27,9 @@ type enumField struct {
 	// collection says the column holds an array of the enum, as a JSON array.
 	collection  bool
 	enumPackage *generate.AnalysisPackage
+	// outside says the enum's package is not one the check selected, so a finding
+	// about a case is anchored at the field instead of the case.
+	outside bool
 }
 
 // distinctPackages keeps one package per import path, the one without test
@@ -58,27 +61,41 @@ func distinctPackages(pkgs []*generate.AnalysisPackage) []*generate.AnalysisPack
 
 // enumListStats counts what the enum list check examined.
 type enumListStats struct {
-	// Fields is the number of enum-typed model fields, Compared those whose CHECK
-	// constraints the rule read and compared with the enum, and Equal those
-	// among them without a finding.
+	// Fields is the number of enum-typed model fields, without those whose enum or
+	// values= option already has a finding; Compared those whose CHECK constraints
+	// the rule read and compared with the enum, and Equal those among them without
+	// a finding.
 	Fields, Compared, Equal int
 }
 
 // checkEnumLists compares the CHECK constraints in the migrations with the
 // enums of the model fields they constrain, and finds migration functions that
-// are never registered. It also counts the enum columns it compared.
-func checkEnumLists(root string, all []*generate.AnalysisPackage, analyses map[*generate.AnalysisPackage]*Analysis) ([]diagnostic.Diagnostic, enumListStats) {
+// are never registered. It also counts the enum columns it compared. load reads
+// the package of an enum that is not among all, for its cases only.
+func checkEnumLists(root string, all []*generate.AnalysisPackage, analyses map[*generate.AnalysisPackage]*Analysis, load func(path string) (*generate.AnalysisPackage, error)) ([]diagnostic.Diagnostic, enumListStats) {
 	var stats enumListStats
 	pkgs := distinctPackages(all)
 	byPath := make(map[string]*generate.AnalysisPackage, len(pkgs))
 	for _, pkg := range pkgs {
 		byPath[pkg.Types.Path()] = pkg
 	}
+	loaded := make(map[string]*generate.AnalysisPackage)
+	outside := func(path string) *generate.AnalysisPackage {
+		pkg, done := loaded[path]
+		if !done {
+			// A package that cannot be loaded stays nil: its field reports unknown cases.
+			if found, err := load(path); err == nil {
+				pkg = found
+			}
+			loaded[path] = pkg
+		}
+		return pkg
+	}
 	var result []diagnostic.Diagnostic
 	var fields []enumField
 	watch := make(map[tableKey]map[string]bool)
 	for _, pkg := range pkgs {
-		found, findings := enumFields(pkg, byPath)
+		found, findings := enumFields(pkg, byPath, outside)
 		fields = append(fields, found...)
 		result = append(result, findings...)
 	}
@@ -128,7 +145,8 @@ func checkEnumLists(root string, all []*generate.AnalysisPackage, analyses map[*
 	return result, stats
 }
 
-// concerns reports whether the problem's migration names a table of a model.
+// concerns reports whether the problem's migration names a table that has an enum
+// column. A problem without a word set concerns every such table.
 func (p migrationProblem) concerns(watch map[tableKey]map[string]bool) bool {
 	if p.words == nil {
 		return len(watch) != 0
@@ -142,7 +160,7 @@ func (p migrationProblem) concerns(watch map[tableKey]map[string]bool) bool {
 }
 
 // enumFields lists the enum-typed fields of the package's models.
-func enumFields(pkg *generate.AnalysisPackage, byPath map[string]*generate.AnalysisPackage) ([]enumField, []diagnostic.Diagnostic) {
+func enumFields(pkg *generate.AnalysisPackage, byPath map[string]*generate.AnalysisPackage, outside func(path string) *generate.AnalysisPackage) ([]enumField, []diagnostic.Diagnostic) {
 	var fields []enumField
 	var findings []diagnostic.Diagnostic
 	for _, declaration := range generate.ModelDeclarations(sourceFiles(pkg)) {
@@ -173,8 +191,10 @@ func enumFields(pkg *generate.AnalysisPackage, byPath map[string]*generate.Analy
 			if f.column == "" {
 				f.column = modelmeta.Snake(field.Name())
 			}
-			if enum.Obj().Pkg() != nil {
-				f.enumPackage = byPath[enum.Obj().Pkg().Path()]
+			if owner := enum.Obj().Pkg(); owner != nil {
+				if f.enumPackage = byPath[owner.Path()]; f.enumPackage == nil {
+					f.enumPackage, f.outside = outside(owner.Path()), true
+				}
 			}
 			if f.enumPackage != nil {
 				f.cases, _ = f.enumPackage.EnumCases(enum.Obj().Name())
@@ -282,7 +302,7 @@ func capped(values []string) string {
 	return fmt.Sprintf("%s, and %d more", strings.Join(values[:maxListed], ", "), len(values)-maxListed)
 }
 
-// plural picks the verb form for a list of values.
+// plural picks the singular or plural wording for a count.
 func plural(count int, one, many string) string {
 	if count == 1 {
 		return one
@@ -293,7 +313,8 @@ func plural(count int, one, many string) string {
 // compareField evaluates the constraints that are live for one enum field's
 // column after the last migration, once per case, and reports the cases a
 // constraint can never store, the literals a constraint admits that are no
-// case, and what it cannot read.
+// case, the cases that values= leaves out and every constraint admits, and what
+// it cannot read.
 func compareField(f enumField, h *history) (findings []diagnostic.Diagnostic, compared bool) {
 	subject := f.table + "." + f.column
 	at := f.at
@@ -357,12 +378,10 @@ func compareField(f enumField, h *history) (findings []diagnostic.Diagnostic, co
 		}
 		live = append(live, c)
 	}
-	if where := table.dynamic[f.column]; where != "" {
-		reason := unreadableReason{text: where + ", so the rule cannot tell which constraints the column has"}
-		if strings.HasPrefix(where, "the column's type ") {
-			reason = unreadableReason{text: where, literal: true}
-		}
-		dynamic = append(dynamic, reason)
+	if why := table.valueTypes[f.column]; why != "" {
+		dynamic = append(dynamic, unreadableReason{text: why, literal: true})
+	} else if where := table.dynamic[f.column]; where != "" {
+		dynamic = append(dynamic, unreadableReason{text: where + ", so the rule cannot tell which constraints the column has"})
 	}
 	if n, ok := table.padded[f.column]; ok {
 		// Padding changes no comparison when every value the column is compared with
@@ -375,7 +394,7 @@ func compareField(f enumField, h *history) (findings []diagnostic.Diagnostic, co
 		for _, c := range table.checks {
 			if c.idents[f.column] && !c.notEnforced && c.constrains(f.column) {
 				constrained = true
-				values = append(values, c.comparedLiterals(f.column, f.collection)...)
+				values = append(values, c.testedLiterals(f.column)...)
 			}
 		}
 		for _, v := range values {
@@ -523,7 +542,10 @@ func compareField(f enumField, h *history) (findings []diagnostic.Diagnostic, co
 			scopes[i] = scope(c)
 		}
 		by := strings.Join(scopes, " and ")
-		position := f.enumPackage.Fset.Position(missing[0].Pos)
+		position := at
+		if !f.outside {
+			position = f.enumPackage.Fset.Position(missing[0].Pos)
+		}
 		names := make([]string, len(missing))
 		for i, m := range missing {
 			names[i] = fmt.Sprintf("%s (%s)", f.value(m), m.Name)

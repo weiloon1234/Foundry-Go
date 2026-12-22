@@ -16,16 +16,24 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// BrowserSessionMiddlewareID identifies the middleware from BrowserSessions.Middleware in route inspection.
+// ApplyMiddleware refuses a chain that runs it before TrustedProxy.
 const BrowserSessionMiddlewareID MiddlewareID = "foundry.browser-session"
 
 // BrowserSessionConfig owns browser scope and CSRF trust. Persistence lifetimes
 // come from session.Config; MaxAge/Expires are computed from issued metadata.
 // Clock must agree with the persistence adapter's clock. No I/O occurs at assembly.
 type BrowserSessionConfig struct {
-	Cookie  CookieName
+	// Cookie is the session cookie's name. A __Host- name, like the default, requires Secure, no Domain and Path "/".
+	Cookie CookieName
+	// Options are the session cookie's attributes. HTTPOnly must be true, and MaxAge and Expires must be zero
+	// because the issued session decides them. With Secure, a request that is not HTTPS is refused with BadRequest.
 	Options CookieOptions
-	CSRF    CSRFConfig
-	Clock   clock.Clock
+	// CSRF lists the origins, besides the request's own, that may send unsafe requests to session routes.
+	CSRF CSRFConfig
+	// Clock computes the cookie lifetime and checks expiry before the cookie is sent. It is required
+	// and must agree with the session store's clock.
+	Clock clock.Clock
 }
 
 // DefaultBrowserSessionConfig returns a host-only session cookie with default options
@@ -333,7 +341,8 @@ func (b *BrowserSessions[M, K]) Rotate(ctx context.Context) (session.Info[M, K],
 }
 
 // Logout revokes the current credential, when present, and stages a clearing cookie in
-// the bound request.
+// the bound request. It revokes through Sessions.Logout, so a binding with an
+// observer reports EventLogout when this removes a session.
 func (b *BrowserSessions[M, K]) Logout(ctx context.Context) error {
 	state, err := b.state(ctx)
 	if err != nil {
@@ -341,7 +350,7 @@ func (b *BrowserSessions[M, K]) Logout(ctx context.Context) error {
 	}
 	return state.operation(ctx, func(op context.Context) (string, time.Time, error) {
 		if old, present := state.credential.Get(); present {
-			if _, err := b.sessions.Revoke(op, old); err != nil {
+			if _, err := b.sessions.Logout(op, old); err != nil {
 				return "", time.Time{}, err
 			}
 		}

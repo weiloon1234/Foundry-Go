@@ -176,8 +176,8 @@ type Stale struct {
 
 // RescopePage lists stale rows moved (or movable) into the current scope and
 // the rows left in place: Conflicts already have a current-scope equivalent,
-// Missing belong to a subject that no longer exists (including soft-deleted
-// subjects' absence), and Undeclared were recorded under a model the owner
+// Missing belong to a subject that does not exist (a soft-deleted subject
+// still exists), and Undeclared were recorded under a model the owner
 // does not declare in OwnerOptions.PreviousModels. Entries are opaque row keys.
 type RescopePage struct {
 	Rows       []Stale

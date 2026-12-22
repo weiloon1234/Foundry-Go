@@ -16,6 +16,8 @@ import (
 //
 //foundry:config
 type EncryptionKeySettings struct {
+	// Key is the retired material of the key ID that names this entry; it still decrypts what was written
+	// under that ID.
 	Key secret.String
 }
 
@@ -43,8 +45,13 @@ func (m *EncryptionKeys) UnmarshalText(data []byte) error {
 // keys from secret files or environment (NAME_FILE); never commit them. An
 // empty KeyID disables application encryption.
 type EncryptionSettings struct {
-	KeyID    encryption.KeyID
-	Key      secret.String
+	// KeyID is the semantic name stored with everything the active key encrypts. Never give an existing ID
+	// other material.
+	KeyID encryption.KeyID
+	// Key is the secret material of KeyID. Setting it without a KeyID fails Build.
+	Key secret.String
+	// Previous maps at most 31 retired key IDs to their material. It must not repeat KeyID, and entries
+	// without a KeyID fail Build.
 	Previous EncryptionKeys `config:",secret"`
 }
 
@@ -80,6 +87,8 @@ func (s EncryptionSettings) keyring() (*encryption.Keyring, error) {
 	return encryption.NewKeyring(s.KeyID, keys...)
 }
 
+// EncryptionProvider names the module that registers the key ring under EncryptionKey. It exists only when
+// Encryption.KeyID is set.
 const EncryptionProvider foundation.ProviderID = "foundry.application.encryption"
 
 // EncryptionKey resolves the application key ring when Encryption.KeyID is set.

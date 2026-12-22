@@ -219,10 +219,23 @@ var idempotencyDefinitions = [...]ErrorDefinition{
 }
 
 var (
-	IdempotencyBadKey      = ErrorDeclaration{definition: idempotencyDefinitions[0]}
-	IdempotencyMismatch    = ErrorDeclaration{definition: idempotencyDefinitions[1]}
-	IdempotencyInProgress  = ErrorDeclaration{definition: idempotencyDefinitions[2]}
-	IdempotencyCapacity    = ErrorDeclaration{definition: idempotencyDefinitions[3]}
+	// IdempotencyBadKey is the 400 response for a request that lacks exactly one well-formed Idempotency-Key header
+	// within the store's length limit.
+	IdempotencyBadKey = ErrorDeclaration{definition: idempotencyDefinitions[0]}
+	// IdempotencyMismatch is the 409 response for a key that already stored the outcome of a different input or declared
+	// request contract. The client sends a different input under another key. An unchanged retry that gets this answer
+	// follows a committed submission: the client reads the affected resource instead of using a new key.
+	IdempotencyMismatch = ErrorDeclaration{definition: idempotencyDefinitions[1]}
+	// IdempotencyInProgress is the 409 response when the submission holding this key has not committed within
+	// DuplicateWait. The client retries with the same key.
+	IdempotencyInProgress = ErrorDeclaration{definition: idempotencyDefinitions[2]}
+	// IdempotencyCapacity is the 429 response when the caller's unexpired outcomes reach MaxRetainedPerCaller. The
+	// operation does not run; quota frees only as stored outcomes expire.
+	IdempotencyCapacity = ErrorDeclaration{definition: idempotencyDefinitions[3]}
+	// IdempotencyUnavailable is the 503 response when no operation slot is free, a commit or stored outcome cannot be
+	// resolved or replayed, or a lock wait inside the operation other than the duplicate claim times out (in the
+	// handler, only without a strict error policy). The client retries with the same key and input. Other database
+	// failures are not this.
 	IdempotencyUnavailable = ErrorDeclaration{definition: idempotencyDefinitions[4]}
 )
 

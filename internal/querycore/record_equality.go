@@ -23,7 +23,9 @@ func EncodeModelKey(raw driver.Value) (sqlvalue.Value, error) {
 	return key, nil
 }
 
-// RecordEqualityKey agrees with SQL equality, including PostgreSQL intervals.
+// RecordEqualityKey agrees with SQL equality for canonical codec values,
+// including PostgreSQL intervals. It does not follow looser column equality such
+// as citext or a nondeterministic collation.
 func RecordEqualityKey(kind codec.ParameterType, raw driver.Value) (sqlvalue.Value, error) {
 	if kind == codec.TypeInterval && raw != nil {
 		v, err := codec.Interval().Decode(raw)

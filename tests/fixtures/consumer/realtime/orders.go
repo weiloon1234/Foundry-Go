@@ -67,8 +67,8 @@ func Module(service OrderService, config websocket.Config, server websocket.Serv
 	return websocket.Module("realtime", HubKey, server, nil, func(foundation.Resolver) (*websocket.Hub, error) { return NewHub(service, config) })
 }
 
-// UserInbox is a separate authenticated channel with a different nominal owner.
-// The helper checks the guard and stored key; IDs alone never grant access.
+// InboxOwner is the nominal owner of UserInbox, a separate authenticated channel.
+// Its owned rooms check the guard and stored key; IDs alone never grant access.
 // doc-example:begin owned-rooms
 type InboxOwner struct{}
 

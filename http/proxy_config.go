@@ -69,6 +69,8 @@ func (h ProxyHeader) Validate() error {
 // networks or a CDN. A nonempty network list requires explicit IP or origin header sources.
 // A trusted peer must append trustworthy chain entries or overwrite single-IP
 // headers; CIDR membership alone cannot prove its forwarding configuration.
+// Declare only the headers that peer writes: any other declared header arrives
+// as the client sent it and can decide the client IP or the public origin.
 type TrustedProxyConfig struct {
 	// Proxies lists the peer networks trusted to forward client addresses; at most 256, and a nonempty list needs Headers or OriginHeaders.
 	Proxies []netip.Prefix

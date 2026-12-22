@@ -29,15 +29,17 @@ the disk, stage, and storage error code. Check that disk's bucket and credential
 If deletion fails or a write may have applied without acknowledgement,
 `leftover_key` identifies the probe object to inspect. No list permission is
 needed for the successful probe path. A release without this command is refused
-with `storage_probe_unavailable` when the instance has cloud disks. Register the
-command in the application's console catalog and rebuild the release.
+with `storage_probe_unavailable` when the instance has cloud disks. The
+[application console](application-console.md#recipe-console-application)
+registers the command itself, and refuses a second command of that name. An
+application with its own command catalog registers it there.
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`.
 
 Inputs: `ctx context.Context`, `builder *application.Builder`, `output io.Writer`.
 
-The command catalog and settings loader remain application-owned. Compose the
-builder with web serving disabled, then call the public helper:
+With its own catalog, the application owns the command and its settings loader.
+Compose the builder with web serving disabled, then call the public helper:
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/readiness.go#storage-probe -->
 ```go

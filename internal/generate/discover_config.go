@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/weiloon1234/Foundry-Go/config"
+	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 )
 
 type configDeclaration struct {
@@ -220,6 +221,9 @@ func configFields(p *packageInput, typ types.Type, source documentedType, path, 
 			if envKey == "" {
 				return fail("public config field requires client:\"env=...\" with full environment variable key")
 			}
+			if !identifier.JavaScript(envKey) {
+				return fail("public config env key must be a JavaScript identifier: " + envKey)
+			}
 			var publicKind config.PublicKind
 			if kind != "" {
 				switch kind {
@@ -265,6 +269,9 @@ func configFields(p *packageInput, typ types.Type, source documentedType, path, 
 				} else {
 					publicKind = config.PublicString
 				}
+			}
+			if maxLen > 0 && publicKind != config.PublicString {
+				return fail("public config max applies to string fields only")
 			}
 			node.public = &config.PublicSetting{
 				Name:        camelCase(field.Name()),

@@ -9,7 +9,9 @@ import (
 // Field is one header, query or form name with its retained values. Capture
 // tables store lists of it as JSON.
 type Field struct {
-	Name   string   `json:"name"`
+	// Name is the header, query parameter or form field name.
+	Name string `json:"name"`
+	// Values lists what was retained for Name, in order of appearance.
 	Values []string `json:"values"`
 }
 

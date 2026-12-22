@@ -9,7 +9,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"image/color"
+	"image/gif"
 	"image/png"
 	"io"
 	"os"
@@ -208,6 +210,35 @@ func TestNativeMetadataCapabilitiesRoundTripProfiles(t *testing.T) {
 				t.Fatal("advertised metadata capability lost or changed its RGB profile")
 			}
 		})
+	}
+}
+
+func TestNativeFirstFrameAllowsColorAndMetadataProcessing(t *testing.T) {
+	e := nativeEngine(t)
+	red, blue := color.NRGBA{R: 255, A: 255}, color.NRGBA{B: 255, A: 255}
+	colors := color.Palette{red, blue}
+	first := image.NewPaletted(image.Rect(0, 0, 4, 4), colors)
+	second := image.NewPaletted(image.Rect(0, 0, 4, 4), colors)
+	for i := range second.Pix {
+		second.Pix[i] = 1
+	}
+	var animated bytes.Buffer
+	if err := gif.EncodeAll(&animated, &gif.GIF{Image: []*image.Paletted{first, second}, Delay: []int{1, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, plan := range []Plan{NewPlan().ToSRGB(), NewPlan().Metadata(PreserveColorProfile)} {
+		result, err := e.ProcessBytes(t.Context(), animated.Bytes(), plan.Frames(FirstFrame).Format(PNG))
+		if err != nil {
+			t.Fatal("first frame of an animation was refused", err)
+		}
+		if info := result.Info(); info.Images != 1 || info.Animated {
+			t.Fatal("first frame output is not a still image", info)
+		}
+		assertPixel(t, resultImage(t, result), 0, 0, red)
+	}
+	// libvips would load the primary item of an AVIF sequence, not its first frame.
+	if out, err := e.ProcessBytes(t.Context(), avifFixture(t, "anim"), NewPlan().Frames(FirstFrame).ToSRGB().Format(PNG)); err == nil || out.Size() != 0 {
+		t.Fatal("AVIF sequence was processed from its primary item")
 	}
 }
 

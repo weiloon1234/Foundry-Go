@@ -21,9 +21,10 @@ type PasswordModel[M model.Identifiable, I any] struct {
 	// models return an omitted Optional. Enforce uniqueness in the database.
 	Lookup func(context.Context, I) (value.Optional[M], error)
 	// Lock uses the supplied issuance transaction and the prior model's typed
-	// primary key to return a current full model with a generated ForUpdate query.
-	// It is invoked when a credential is issued, after password verification. This
-	// closes the gap where a reset could otherwise precede issuance of an old proof.
+	// primary key to return a current full model locked FOR UPDATE (orm.Lock with
+	// orm.FirstLocked). It is invoked when a credential is issued, after password
+	// verification, and by Provider.RecheckPassword. This closes the gap where a
+	// reset could otherwise precede issuance of an old proof.
 	Lock func(context.Context, *database.Tx, M) (value.Optional[M], error)
 	// Hash returns the stored value, never a presentation getter's replacement.
 	// Zero means an account has no usable password; login rejects it uniformly.

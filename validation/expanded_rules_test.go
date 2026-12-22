@@ -65,6 +65,13 @@ func TestExpandedTextRules(t *testing.T) {
 	}
 }
 
+func TestULIDRefusesNonASCIILetters(t *testing.T) {
+	// U+017F is two bytes and upper-cases to "S", so both inputs are 26 bytes.
+	for _, input := range []string{"01ARZ3NDEKTSV4RRFFQ69G5F\u017f", "0" + strings.Repeat("\u017f", 12) + "0"} {
+		rejection(t, validation.Check(validation.ULID[string](), t.Context(), input, validation.DefaultLimits()))
+	}
+}
+
 func TestExpandedNumbersConsentAndComparisons(t *testing.T) {
 	type units uint64
 	rule := validation.Between(units(9007199254740993), units(math.MaxUint64))

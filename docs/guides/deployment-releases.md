@@ -67,12 +67,14 @@ move forward only. Interrupted application resumes the recorded operation rather
 than creating a second upgrade or downgrading the host. Bundle staging excludes
 Python bytecode and preserves the manifest's ownership of installed files.
 
-`tools-plan` lists the bundle digests to remove in `prune_bundles`. The first
-`tools-apply` removes superseded bundles after saving the active
-selection and completing its upgrade journal. `tools-apply`, bootstrap and ordinary
-deploy report removed digests in `removed_bundles` and removed operation IDs in
+`tools-plan` lists the bundle digests to remove in `prune_bundles`. `tools-apply`
+removes superseded bundles after saving the active selection and completing its
+upgrade journal. `tools-apply`, bootstrap and ordinary deploy report removed
+digests in `removed_bundles` and removed operation IDs in
 `removed_upgrade_journals`. Plans list the latter in `prune_upgrade_journals`.
-Unchanged installs and deploys also finish leftover cleanup.
+Unchanged installs and deploys also finish leftover cleanup. A host with any
+feature instance keeps every bundle and completed journal, and reports
+`helper_bundles_retained`.
 
 Pruning runs from the selected bundle under the host lock. Any pending upgrade
 journal blocks pruning. Only directories with canonical 64-character lowercase
@@ -100,17 +102,42 @@ planning, application or resume.
 ## Release lifecycle and configuration
 
 Activation validates the release identity and configuration before switching the
-`current` pointer. It stops background roles before forward migrations, obtains
-an off-host recovery point when migrations are pending, starts HTTP, waits for
-readiness, and then starts the declared background roles. Readiness checks every
-role and verifies its running executable through `/proc/<pid>/exe` against the
-selected release. `ACTION=status` returns live observations per role;
+`current` pointer. It stops background roles. When migrations are pending, it
+obtains an off-host recovery point and then migrates. It runs `db:seed` even when
+no migration is pending, so seeders must be safe to repeat. A feature instance
+takes no recovery point on its first release. Activation then switches the
+pointer, starts HTTP, waits for readiness, and starts the declared background
+roles. On a standard instance, deploying the healthy current release again does
+not migrate, seed or restart. A feature instance has no such shortcut: the deploy
+checks migrations, runs `db:seed` and restarts its enabled units that are
+running, failed or restarting, unless a maintenance hold or a stopped required
+role keeps them stopped.
+Readiness checks every role and verifies its running executable through
+`/proc/<pid>/exe` against the selected release. `ACTION=status` returns live observations per role;
 `ACTION=logs ROLE=scheduler` reads that role's journal.
 HTTP readiness requires status 200 and exactly `{"ready":true}` at `/health/ready`,
 within 4096 bytes. When the live maintenance probe reports down, `/health/live`
 must instead return status 200 and exactly `{"status":"ok"}`, within the same bound. Keep both paths
-reachable while paused through `http.server.maintenance_read_paths`. Listener PID,
-executable identity and stability checks still apply.
+reachable while paused through `http.server.maintenance_read_paths`. The
+application declares both routes: the framework's `http.probes` routes answer with
+other bodies. Listener PID, executable identity and stability checks still apply.
+
+A release that adds, removes or changes a realtime channel under the same realtime
+namespace waits for the stored channel policy of the previous release to expire, up
+to 60 seconds at the default connection TTL. With `Realtime.Shared` HTTP starts
+after the wait; otherwise only the realtime listener starts later. When a channel
+of the previous release keeps history longer than that, the start fails; deploy
+such a change under a new namespace. See
+[rolling deploys and cutover](websocket-distributed.md#rolling-deploys-and-cutover).
+
+When a new release does not become ready, a standard instance switches back to
+the previous release and starts it; a first release has none to return to. A
+feature instance does not switch back. Cleanup stops the services of the deploy,
+and they stay stopped until you
+[reconcile the failure](host-capabilities-troubleshooting.md#recover-a-closed-health-failure)
+and then roll back or deploy again. A failure before the start, such as a failed
+migration, cannot be reconciled on a feature instance; the same section says what
+remains.
 
 The nonroot report can read systemd state and HTTP readiness, but Linux may deny
 access to another account's executable link. In that case it reports
@@ -118,17 +145,25 @@ access to another account's executable link. In that case it reports
 report must prove the executable identity; a matching unit configuration alone
 does not establish which release is running.
 
-Rollback requires an explicit retained `TARGET`, `EXPECTED_CURRENT`, and durable
-operation UUID. The local CLI records the operation under `.deploy/operations/`
-and prints its ID before sending the request. A feature rollback can replay the same intent
-and UUID while its request and result remain together. After that trail retires, a new feature
-rollback requires a fresh UUID. Changing the intent refuses. Rollback selects code
+A rollback names a retained `TARGET`, the `EXPECTED_CURRENT` release and a durable
+operation UUID. The local CLI asks for an unset `TARGET` and takes an unset
+`EXPECTED_CURRENT` from status. It records the operation under
+`.deploy/operations/` and prints its ID before sending the request. A feature
+rollback can replay the same intent and UUID while its request and result remain
+together. After that trail retires, a new feature rollback requires a fresh UUID. Changing the intent refuses. Rollback selects code
 and does not reverse database migrations. `ACTION=reconcile` inspects interrupted
 operations and requires process identity evidence before adopting a live release.
 An unproven outcome remains blocked for reconciliation.
 
 For a standard instance, confirm `ACTION=rollback` directly with `EXPECTED_CURRENT`.
 Release plans and rollback plan tokens are available only for feature instances.
+
+A standard instance prunes release directories after each deploy that starts,
+whether it succeeds or fails. A deploy that ends with `code_recovery_failed` or
+`role_enablement_pending` prunes nothing. It keeps the
+`retention.server_releases` highest versions, plus the current, previous and last
+attempted releases. Feature instances follow
+[feature release retention](#feature-release-retention).
 
 Feature rollback can review any retained target with its recorded declaration and published artifact
 trees, including after its last launch record has been cleaned. Review verifies each tree against
@@ -143,7 +178,7 @@ review keeps its target on the host. A review token has no clock expiry. History
 compaction can retire the review, and a later deploy can make it stale.
 
 Configuration edits accept 1 through 16 string-valued settings in one revision.
-The current application's `config:inspect` and `config:check` commands own key
+The running release's `config:inspect` and `config:check` commands own key
 validation, including supported `_FILE` aliases. Supply configuration files, service-secret aliases
 and release archives from outside cleanup-managed history, using normalized paths with a
 single root. Keep the upload at its reviewed path until activation completes. The executor
@@ -156,6 +191,24 @@ The server validates
 candidate Redis key and channel inventories, widens grants before the switch,
 and narrows them after every required role is ready. Failed narrowing remains a
 durable cleanup obligation retried by reconciliation and later transitions.
+
+A release that requires a setting the server does not have stops at its
+configuration check. No service has stopped at that point, and the release stays
+on the host. While it is the newest release there, `ACTION=config` also accepts
+the keys it declares:
+
+1. Run `make deploy`. It stops at the configuration check.
+2. Run `ACTION=config make deploy` with every newly required setting in one
+   change. The running release restarts and ignores keys it does not declare.
+3. Run `make deploy` again.
+
+One change holds at most 16 settings. A release that newly requires more must
+give the others a default.
+
+When the newer release still cannot load with the change, because a value is
+wrong, a required setting is missing or a name is misspelled, the change is
+refused with `configuration_rejected`. A key that neither release declares is
+refused with `unknown_configuration`. Both leave the settings unchanged.
 
 A failed restart after configuration publication is `failed_applied`: the new
 revision is on disk, and the operator can submit a corrective revision. The
@@ -224,6 +277,7 @@ mounts or managed paths fall outside the lifetime guarantee.
 
 `ACTION="keys rotate"` replaces the active encryption ID and key atomically and
 retains the prior active key and all older keys. A ring holds at most 32 keys.
+A feature instance refuses it with `capability_unavailable`.
 Existing IDs cannot acquire different material. Rotation does not rewrite stored
 application data or retire keys needed by old records or retained backups.
 The CLI records and prints an operation UUID before sending the request. Retry

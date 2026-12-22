@@ -47,5 +47,5 @@ type Label struct {
 }
 
 // Labels demonstrate that stored natural keys, not presentation methods, own
-// audit subjects. AuditHistory must retain the concrete LabelCode type.
+// audit subjects. audit.ModelHistory must keep the concrete LabelCode type.
 func (LabelCode) MarshalJSON() ([]byte, error) { panic("stored audit key must use its database codec") }

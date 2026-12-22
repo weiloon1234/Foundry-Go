@@ -15,8 +15,11 @@ import (
 // MaxBulkRecipients bounds one EnqueueMany call; MaxBulkBatch bounds the
 // notifications stored per transaction.
 const (
+	// MaxBulkRecipients is the most recipients one EnqueueMany call accepts; a longer list is refused before
+	// anything is stored.
 	MaxBulkRecipients = 10000
-	MaxBulkBatch      = 500
+	// MaxBulkBatch is the largest batch size EnqueueMany accepts; a batch argument of 0 selects 100.
+	MaxBulkBatch = 500
 )
 
 // BulkResult reports every notification ID in recipient order, grouped by

@@ -12,16 +12,13 @@ import (
 
 // VariantTable binds the declared fields of Variant.
 type VariantTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Variants.Query()).
+	// Table provides Variant queries and writes. Example: Variants.Query().Limit(10).
 	//
 	// ID binds Variant.ID.
 	// Example: orm.Set(Variants.ID, id).
 	//
 	// See [Variant.ID].
 	orm.Table[Variant, model.ID[Variant]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Variants.Query()).
 	//
 	// ID binds Variant.ID.
 	// Example: orm.Set(Variants.ID, id).

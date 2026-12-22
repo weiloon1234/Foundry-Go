@@ -40,7 +40,7 @@ func (b *Backend) info(key storage.ObjectKey, size *int64, media, tag, version *
 	if err := info.Validate(); err != nil {
 		return storage.ObjectInfo{}, newFailure(storage.IntegrityFailed, storage.StatOperation, storage.NotApplicable, err)
 	}
-	if info.Size > b.config.MaxObjectBytes || info.ETag == "" {
+	if info.ETag == "" {
 		return storage.ObjectInfo{}, newFailure(storage.IntegrityFailed, storage.StatOperation, storage.NotApplicable, nil)
 	}
 	return info, nil
@@ -49,6 +49,18 @@ func (b *Backend) info(key storage.ObjectKey, size *int64, media, tag, version *
 // Stat reads and validates complete metadata with replayable HEAD retries; byte ranges
 // are rejected.
 func (b *Backend) Stat(ctx context.Context, key storage.ObjectKey, options storage.ReadOptions) (storage.ObjectInfo, error) {
+	info, err := b.head(ctx, key, options)
+	if err != nil {
+		return storage.ObjectInfo{}, err
+	}
+	if info.Size > b.config.MaxObjectBytes {
+		return storage.ObjectInfo{}, newFailure(storage.IntegrityFailed, storage.StatOperation, storage.NotApplicable, nil)
+	}
+	return info, nil
+}
+
+// head is Stat without the size limit, which a copy reports as LimitExceeded.
+func (b *Backend) head(ctx context.Context, key storage.ObjectKey, options storage.ReadOptions) (storage.ObjectInfo, error) {
 	if err := b.ready(ctx, storage.StatOperation); err != nil {
 		return storage.ObjectInfo{}, err
 	}
@@ -138,6 +150,9 @@ func (b *Backend) Open(ctx context.Context, key storage.ObjectKey, options stora
 	if err == nil {
 		info, err = b.info(key, size, result.ContentType, result.ETag, result.VersionId, result.LastModified, result.Metadata)
 	}
+	if err == nil && info.Size > b.config.MaxObjectBytes {
+		err = safeerror.Owned(string(storage.IntegrityFailed), storage.IntegrityFailed)
+	}
 	if err == nil && (options.IfMatch != "" && info.ETag != options.IfMatch || options.Version != "" && info.Version != options.Version) {
 		err = safeerror.Owned(string(storage.PreconditionFailed), storage.PreconditionFailed)
 	}
@@ -177,7 +192,7 @@ func parseContentRange(text string) (offset, length, total int64, err error) {
 }
 
 // Delete sends one validated provider deletion and preserves uncertain outcomes; it
-// does not retry publication.
+// is never retried automatically.
 func (b *Backend) Delete(ctx context.Context, key storage.ObjectKey, options storage.DeleteOptions) error {
 	if err := b.ready(ctx, storage.DeleteOperation); err != nil {
 		return err

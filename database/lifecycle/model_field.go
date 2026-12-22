@@ -7,10 +7,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// CompareModelField is a generated declaration boundary. One concrete M owns
-// both snapshots and the persisted-field getter, and V owns the codec and change
+// CompareModelField compares one persisted field of two model snapshots. One
+// concrete M owns both snapshots and the getter, and V owns the codec and change
 // result. The getter must only extract its persisted field, without I/O or read
-// accessors. Generated model comparisons enumerate these declarations.
+// accessors. orm.Compare captures the changes of a whole declared model.
 func CompareModelField[M, V any](c codec.Codec[V], before, after value.Optional[M], assigned bool, get func(M) V) (FieldChange[V], error) {
 	if get == nil {
 		return FieldChange[V]{}, safeerror.NewFault(fault.Invalid, "model field comparison requires a getter")

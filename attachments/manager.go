@@ -30,20 +30,35 @@ type Config struct {
 	// TempDirectory owns operation spools; empty uses the OS temporary directory.
 	// Provision a private capacity-limited volume for large policies.
 	TempDirectory string
-	MaxActive     int
+	// MaxActive is the number of uploads and other mutations running at once, from 1 to 256. Zero is refused;
+	// DefaultConfig uses 8.
+	MaxActive int
 	// MaxLargeActive limits policies above MaxBufferedBytes before shared admission.
 	// Zero disables the sublimit; a positive value must leave small-work capacity.
 	MaxLargeActive int
-	MaxReads       int
-	Timeout        time.Duration
+	// MaxReads is the number of reads running at once, at most 4096; zero selects DefaultMaxReads.
+	MaxReads int
+	// Timeout is the deadline of one admitted operation, including its storage transfers, counted once it has a slot.
+	// It is required and at most 30 minutes; DefaultConfig uses two minutes.
+	Timeout time.Duration
+	// CleanupTimeout bounds journal recovery and storage deletion that continue after the caller's context ends.
+	// It is required and at most one minute; DefaultConfig uses 10 seconds.
 	CleanupTimeout time.Duration
-	CleanupGrace   time.Duration
-	StoredGrace    time.Duration
-	SettleAfter    time.Duration
+	// CleanupGrace is how long a retired or replaced object is kept, counted from retirement. Zero, the DefaultConfig
+	// value, deletes right after commit. Set it longer than the interval of your object backups.
+	CleanupGrace time.Duration
+	// StoredGrace is how old a stored, unpublished upload, such as a Prepare result, must be before Reconcile or
+	// ReconcilePending retires it. It is required, from one minute to 24 hours; DefaultConfig uses five minutes.
+	StoredGrace time.Duration
+	// SettleAfter is the time allowed for a storage provider to finish a request it already received. Zero selects
+	// DefaultSettleAfter; otherwise from one minute to seven days.
+	SettleAfter time.Duration
 }
 
 const (
-	DefaultMaxReads    = 64
+	// DefaultMaxReads is the read capacity used when Config.MaxReads is zero.
+	DefaultMaxReads = 64
+	// DefaultSettleAfter is the settlement delay used when Config.SettleAfter is zero.
 	DefaultSettleAfter = 15 * time.Minute
 	// MaxOwnerCleanup bounds concurrent owner-delete observers per manager.
 	MaxOwnerCleanup = 4096
@@ -76,9 +91,16 @@ func (c Config) normalized() Config {
 // Dependencies are borrowed. Image and Locales are required only by collections
 // that use them. Their owners must outlive this manager's actual operations.
 type Dependencies struct {
-	Store   *extensions.Store
-	Disks   *storage.Registry
-	Image   *imaging.Engine
+	// Store is required. It holds the attachment journal and the model owner registry, and methods taking a transaction
+	// accept only one of its database pool.
+	Store *extensions.Store
+	// Disks is required. New resolves each collection's Policy.Disk in it, and the disk must support conditional
+	// create and conditional read.
+	Disks *storage.Registry
+	// Image inspects and processes images. New requires it for a collection with Image or Variants, and
+	// Collection.Image needs it too; otherwise it may be nil.
+	Image *imaging.Engine
+	// Locales lists the supported locales. New requires it for a Localized collection; otherwise it may be nil.
 	Locales i18n.LocaleCatalog
 }
 

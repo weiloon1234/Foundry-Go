@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,5 +103,8 @@ func TestPostgresRoutingConfigurationRejectsBoundsBeforeConnecting(t *testing.T)
 	}
 	if err := (postgres.RoutingConfig{Primary: primary, Read: value.Set(read), MaxConnections: 32}).Validate(); err != nil {
 		t.Fatal(err)
+	}
+	if err := (postgres.RoutingConfig{Primary: primary, MaxConnections: 32, StickyReadWindow: -1}).Validate(); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "sticky read window") {
+		t.Fatal("refusal names another setting", err)
 	}
 }

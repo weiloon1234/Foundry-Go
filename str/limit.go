@@ -19,8 +19,8 @@ func Limit(text string, limit int, suffix string) string {
 }
 
 // Truncate shortens text so the result, including suffix, has at most width
-// runes: Truncate("The quick fox", 8, "…") is "The qui…". When suffix alone
-// does not fit, the first width runes are returned without it.
+// runes: Truncate("The quick fox", 8, "…") is "The qui…". When the suffix
+// leaves no room for text, the first width runes are returned without it.
 func Truncate(text string, width int, suffix string) string {
 	width = max(width, 0)
 	if utf8.RuneCountInString(text) <= width {

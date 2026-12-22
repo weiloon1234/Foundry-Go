@@ -32,7 +32,7 @@ type Selected[S any] struct {
 }
 
 // DatabaseOptions adjusts the database-only runtime of a Database command. The
-// zero value joins the selected primary pool and nothing else.
+// zero value adds nothing to the runtime that Database describes.
 type DatabaseOptions[S any] struct {
 	// Identity requires --database to name the enabled token database.
 	Identity bool
@@ -67,10 +67,11 @@ func addDatabaseFlags(f *flag.FlagSet, a *databaseSelection) {
 	})
 }
 
-// Database declares a command that joins only the selected primary database:
-// replicas, Redis, HTTP and workers are never booted. The console adds
-// --database, --config and --env-file. construct resolves what the command needs
-// before its handler runs.
+// Database declares a command that joins only the selected primary database, not
+// its replicas, and runs no HTTP server or worker. Redis, caches, disks and job
+// connections that Defaults declares still boot, with their Defaults values
+// unless options.Profile changes them. The console adds --database, --config and
+// --env-file. construct resolves what the command needs before its handler runs.
 //
 // Example: console.Database("user:create", "Create an account", userArguments, createUser, console.DatabaseOptions[config.Settings]{Identity: true})
 func Database[S, A any](name cli.Name, summary string, arguments Arguments[A], construct func(Selected[S]) (cli.Handler[A], error), options DatabaseOptions[S]) Command[S] {
@@ -243,8 +244,9 @@ func (s *session[S]) migrate(ctx context.Context, a databaseArgs, streams cli.St
 	return app.RunDatabaseCommand(ctx, a.operation, application.DatabaseCommandResources{}, streams.Out)
 }
 
-// runSelected boots only the selected primary pool, plus what the command's
-// options name, and runs the command in it.
+// runSelected runs the command in a runtime built from Defaults, with the
+// selected primary pool in place of its databases, plus what the command's
+// options add.
 func (s *session[S]) runSelected(ctx context.Context, invocation cli.Invocation, streams cli.Streams) error {
 	app, plan := s.console.app, s.plan
 	settings, _, err := s.load(plan.files)
@@ -271,6 +273,7 @@ func (s *session[S]) runSelected(ctx context.Context, invocation cli.Invocation,
 	target.Log = framework.Log
 	target.ShutdownTimeout = framework.ShutdownTimeout
 	target.TimeZone = framework.TimeZone
+	target.Encryption = framework.Encryption
 	target.Features.Locales = framework.Features.Locales
 	target.Services.Namespace = framework.Services.Namespace
 	target.Services.Database.Default = plan.name

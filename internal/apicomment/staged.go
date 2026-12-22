@@ -106,8 +106,8 @@ func RecordedCopy(staged []byte, tag string) []byte {
 
 // Compare judges the analysed declarations against the staging file and the
 // copy recorded at the last release. Every finding is something to fix by
-// editing a source file or by removing a line of the staging file; none asks
-// for a line to be added.
+// editing a source file or by cleaning the staging file (removing, sorting or
+// rewriting lines); none asks for a line to be added.
 func Compare(declarations []Declaration, staged Staged, recorded Recorded) []diagnostic.Diagnostic {
 	findings := append([]diagnostic.Diagnostic(nil), staged.Findings...)
 	required := make(map[string]Declaration, len(declarations))

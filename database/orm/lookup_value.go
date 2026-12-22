@@ -49,13 +49,13 @@ func (l ValueLookup[M, V]) Exists(ctx context.Context, ex database.Executor, inp
 }
 
 // AllExist checks SQL equality in batches of 64, including duplicate representations.
-// Empty input performs no I/O. Example: lookup.AllExist(ctx, db, emails).
+// Empty input performs no I/O and returns true. Example: lookup.AllExist(ctx, db, emails).
 func (l ValueLookup[M, V]) AllExist(ctx context.Context, ex database.Executor, input []V) (bool, error) {
 	return l.batch(ctx, ex, input, true)
 }
 
 // AnyExist checks IN predicates in batches of 64 and stops on the first match.
-// Empty input performs no I/O. Example: lookup.AnyExist(ctx, db, emails).
+// Empty input performs no I/O and returns false. Example: lookup.AnyExist(ctx, db, emails).
 func (l ValueLookup[M, V]) AnyExist(ctx context.Context, ex database.Executor, input []V) (bool, error) {
 	return l.batch(ctx, ex, input, false)
 }

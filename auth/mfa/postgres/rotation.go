@@ -11,8 +11,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
-// Rotation statements are schema-qualified set operations: the typed query
-// layer has no prefix predicate or compare-and-set update. The schema passed
+// Rotation statements are hand-written, schema-qualified SQL run directly on the
+// pool, without the transaction that scopes the search path. The schema passed
 // the shared identifier validator at construction; every value is bound.
 func (b *Backend) factorTable() string { return `"` + b.config.Schema + `".foundry_mfa_factors` }
 

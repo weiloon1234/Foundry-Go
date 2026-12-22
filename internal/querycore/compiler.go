@@ -11,12 +11,18 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// Statement is a compiled parameterized PostgreSQL statement. SQL and Arguments
-// are explicit inspection/integration boundaries. Formatting omits bindings.
+// Statement is a compiled parameterized PostgreSQL statement. SQLText and
+// Bindings are explicit inspection/integration boundaries. It has no redacting
+// formatter: a value that applications can format keeps it in a *StatementState,
+// behind its own redacting Format, as orm.Statement does.
 type Statement struct {
-	SQLText  string
+	// SQLText is the PostgreSQL text, with $1-style placeholders for Bindings.
+	SQLText string
+	// Bindings holds the parameter values in placeholder order: Bindings[0] is $1. They are not redacted.
 	Bindings []any
-	Shape    string
+	// Shape is the statement text with bound values written as ? and repeated lists and rows collapsed, used to
+	// group repeated statements. It is empty without active statement diagnostics, and for raw SQL.
+	Shape string
 }
 
 type ReadKind uint8
@@ -28,28 +34,51 @@ const (
 )
 
 type Compiler struct {
-	fragments     *statementFragments
-	opaque        bool
-	AllowLocks    bool
-	LockWork      int
-	Ctes          map[string]*CteNode
-	Self          *RecursiveReference
-	DirectSelf    bool
-	InWindow      bool
-	IndexTarget   bool
-	Outer         *OuterScope
-	Keys          *SelectKeys
+	fragments *statementFragments
+	opaque    bool
+	// AllowLocks permits row locks and sources that require a transaction; without it both are refused.
+	AllowLocks bool
+	// LockWork counts the row lock validation work of the statement; compilation fails above MaxExpressionNodes.
+	LockWork int
+	// Ctes holds the statement's WITH definitions by name; a CTE source must point to the one registered here.
+	Ctes map[string]*CteNode
+	// Self is the working-table reference of the recursive CTE being compiled, nil outside one.
+	Self *RecursiveReference
+	// DirectSelf marks a SELECT that reads the recursive working table in FROM or a join; it refuses aggregates.
+	DirectSelf bool
+	// InWindow marks a position that refuses window functions, such as inside another window or in HAVING checks.
+	InWindow bool
+	// IndexTarget selects the ON CONFLICT index target form: values are inlined as literals, columns are
+	// unqualified and raw SQL is refused.
+	IndexTarget bool
+	// Outer is the enclosing visibility a correlated subquery may read, nil when the SELECT is not correlated.
+	Outer *OuterScope
+	// Keys holds the GROUP BY and DISTINCT ON keys of the SELECT being compiled, nil until one is registered.
+	Keys *SelectKeys
+	// FieldObserver, when not nil, receives each column reference the compiler checks, with the SELECT depth of
+	// that check. A correlated reference is reported again with the enclosing depth.
 	FieldObserver func(int, FieldRef)
-	Arguments     []any
-	Columns       map[string]Column
-	Sources       map[string]map[string]Column
-	// scopeContext is the executing call's context; it resolves context
+	// Arguments collects the bound values in placeholder order: $n refers to Arguments[n-1].
+	Arguments []any
+	// Columns holds the target model's columns by name; references are checked against it when Sources is nil.
+	Columns map[string]Column
+	// Sources holds, by alias or table name, the columns of each source of the SELECT being compiled.
+	Sources map[string]map[string]Column
+	// ScopeContext is the executing call's context; it resolves context
 	// global scopes, including those lowered from related queries.
-	ScopeContext                              context.Context
-	ScopeShapeOnly                            bool
-	SelectDepth, SelectNodes, ExpressionNodes int
-	ValueDepth                                int
-	ScalarSQLBytes                            int
+	ScopeContext context.Context
+	// ScopeShapeOnly compiles a global scope that has no context as TRUE, for checks that discard the SQL.
+	ScopeShapeOnly bool
+	// SelectDepth is the nesting depth of the SELECT being compiled, limited to MaxExpressionDepth.
+	SelectDepth int
+	// SelectNodes counts the SELECTs compiled for the statement, limited to MaxExpressionNodes.
+	SelectNodes int
+	// ExpressionNodes counts the expression nodes validated for the statement, limited to MaxExpressionNodes.
+	ExpressionNodes int
+	// ValueDepth is the nesting depth of the value expression being validated, limited to MaxExpressionDepth.
+	ValueDepth int
+	// ScalarSQLBytes counts expanded scalar, literal and raw SQL text, limited to MaxScalarSQLBytes.
+	ScalarSQLBytes int
 }
 
 func NewCompiler(columns []Column) Compiler {
@@ -273,7 +302,7 @@ func (c *Compiler) Comparison(e Comparison, grouped map[FieldRef]bool, grouping 
 	return result + ")", nil
 }
 
-// likePattern escapes literal text for LIKE/ILIKE with '!' as the escape.
+// LikeEscaper escapes literal text for LIKE/ILIKE with '!' as the escape.
 // Fixed SQL escaping grammar, safe for concurrent use across applications.
 var LikeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 
@@ -289,7 +318,7 @@ func LikePattern(op Operator, text string) string {
 	}
 }
 
-// rowComparison compiles (a, b) > ($1, $2) for keyset traversal.
+// RowComparison compiles (a, b) > ($1, $2) for keyset traversal.
 func (c *Compiler) RowComparison(e RowComparison, grouped map[FieldRef]bool, grouping bool) (string, error) {
 	op, ok := ComparisonOperator(e.Operator)
 	if !ok || len(e.Operands) != len(RowValues(e.Values)) || len(e.Operands) == 0 {

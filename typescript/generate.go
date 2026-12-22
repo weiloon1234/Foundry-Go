@@ -15,7 +15,9 @@ import (
 // requires the application's title/version. Check is strictly read-only.
 type Options struct {
 	// Dir is the output directory for the generated files; it is required.
-	Dir    string
+	Dir string
+	// Prefix starts every generated file name; empty means "contracts". It is a letter followed by at most 63 letters,
+	// digits or underscores. Changing it removes the unedited files generated under the old prefix.
 	Prefix string
 	// Check compares the generated files with those on disk without writing or removing anything, and returns an error when they differ.
 	Check bool
@@ -25,7 +27,8 @@ type Options struct {
 	Surfaces []Surface
 }
 
-// Report lists TypeScript output paths written and removed during generation.
+// Report lists the names of the client artifacts, the manifest and OpenAPI documents included, that generation wrote
+// and removed. A failed check lists those it would write and remove.
 type Report struct{ Written, Removed []string }
 
 var prefixPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,63}$`)
@@ -33,7 +36,8 @@ var prefixPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,63}$`)
 // Generate publishes the manifest, SDK and OpenAPI together. The SDK is the
 // full entry <prefix>_foundry.gen.ts and one entry per surface, which import
 // the shared runtime modules <prefix>_runtime_foundry.gen.ts and
-// <prefix>_runtime_realtime_foundry.gen.ts. Obsolete owned artifacts are
+// <prefix>_runtime_realtime_foundry.gen.ts, and with a Surface.Auth also
+// <prefix>_runtime_auth_foundry.gen.ts. Obsolete owned artifacts are
 // removed, edited/unowned files are refused, and an interrupted publication
 // uses the same recovery journal as foundry generate.
 func Generate(ctx context.Context, source *manifest.Manifest, options Options) (Report, error) {

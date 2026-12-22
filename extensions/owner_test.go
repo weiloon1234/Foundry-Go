@@ -49,6 +49,29 @@ func TestOwnerScopeFollowsTheDeclaredStorageModel(t *testing.T) {
 	}
 }
 
+// An identity written between two renames still restores after the second.
+func TestSubjectIdentitiesStayReadableAcrossRenames(t *testing.T) {
+	options := extensions.OwnerOptions{StorageModel: "extension_members"}
+	renamed := extensions.DefineORMOwner("members", extensiontest.MemberIdentity("extension_people"), options)
+	subject, err := renamed.Subject(extensions.ORMIdentity(renamed).Reference(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := subject.Identity.Decode()
+	if err != nil || identity.ModelName() != "extension_members" {
+		t.Fatal("identity does not record the storage model", identity.ModelName(), err)
+	}
+	again := extensions.DefineORMOwner("members", extensiontest.MemberIdentity("extension_archive"), options)
+	registry, err := extensions.NewRegistry(again.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := registry.Subject("members", identity)
+	if err != nil || restored.Scope != subject.Scope || restored.Key != subject.Key {
+		t.Fatal("a second rename lost the stored identity", err)
+	}
+}
+
 func TestRegistryRejectsStorageModelCollisionsAndAdoptsRenamedIdentities(t *testing.T) {
 	pinned := extensions.DefineORMOwner("members", extensiontest.MemberIdentity("extension_people"), extensions.OwnerOptions{StorageModel: "extension_others"})
 	if _, err := extensions.NewRegistry(extensiontest.Others.Registration(), pinned.Registration()); !errors.Is(err, fault.Duplicate) {

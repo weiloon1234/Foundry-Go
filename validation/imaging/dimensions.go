@@ -28,7 +28,8 @@ type File interface {
 // Larger, absent, unsupported or
 // malformed files reject; read and open failures are execution failures.
 // EXIF-style orientations that rotate by 90 degrees swap width and height, so
-// constraints apply to the displayed image.
+// constraints apply to the displayed image, except that an AVIF is measured
+// before its clean-aperture crop.
 type Measurer[F File] struct {
 	limits imaging.Limits
 	engine *imaging.Engine
@@ -58,7 +59,8 @@ func (m Measurer[F]) Measure(ctx context.Context, file F) (validation.ImageSize,
 	return info.Size, ok, err
 }
 
-// Inspect reads once and returns the container format and displayed dimensions.
+// Inspect reads once and returns the container format and displayed dimensions
+// (an AVIF before its clean-aperture crop).
 // It retains Measure's bounds and rejection/execution-error distinction.
 func (m Measurer[F]) Inspect(ctx context.Context, file F) (validation.ImageInspection[imaging.Format], bool, error) {
 	if err := m.Validate(); err != nil {
@@ -103,8 +105,9 @@ func (m Measurer[F]) Inspect(ctx context.Context, file F) (validation.ImageInspe
 	return validation.ImageInspection[imaging.Format]{Size: validation.ImageSize{Width: info.Width, Height: info.Height}, Format: info.Format}, true, nil
 }
 
-// Dimensions checks an uploaded image's displayed pixel size. Put FileMaxSize
-// and FileContentTypes before it in Bail so cheap metadata rejects first.
+// Dimensions checks an uploaded image's displayed pixel size (an AVIF before its
+// clean-aperture crop). Put FileMaxSize and FileContentTypes before it in Bail so
+// cheap metadata rejects first.
 func Dimensions[F File](limits imaging.Limits, constraints validation.DimensionConstraints) validation.Rule[F] {
 	return validation.Dimensions[F](NewMeasurer[F](limits), constraints)
 }

@@ -111,7 +111,7 @@ def running(entry):
 
 
 def selected(host, entry):
-    # Canonical release paths come from the F0 path owner.
+    # Canonical release paths come from host.paths.
     return (host.paths.opt(entry["name"]) / "current").resolve(strict=True)
 
 

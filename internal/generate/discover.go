@@ -374,10 +374,6 @@ func exportedName(name string) string {
 	return out.String()
 }
 
-// checkEncryptedFields keeps encrypted values bound to a key known before the
-// insert, and leaves their plaintext untransformed: a mutator would run on an
-// envelope boundary the framework owns.
-
 // directiveComment is shared by the discovery prefilter and the parser.
 func directiveComment(comment string) (string, bool) {
 	if !strings.HasPrefix(comment, "//") {

@@ -14,6 +14,7 @@ import (
 
 // SampleTable binds the declared fields of Sample.
 type SampleTable struct {
+	// Table provides Sample queries and writes. Example: Samples.Query().Limit(10).
 	// See [Sample.ID].
 	orm.Table[Sample, int]
 	// See [Sample.ID].
@@ -83,6 +84,7 @@ var _ = foundrySampleFields(Sample{}) // Struct changed: run foundry generate.
 
 // PlanTable binds the declared fields of Plan.
 type PlanTable struct {
+	// Table provides Plan queries and writes. Example: Plans.Query().Limit(10).
 	// See [Plan.ID].
 	orm.Table[Plan, int]
 	// See [Plan.ID].
@@ -132,6 +134,7 @@ var _ = foundryPlanFields(Plan{}) // Struct changed: run foundry generate.
 
 // LabelTable binds the declared fields of Label.
 type LabelTable struct {
+	// Table provides Label queries and writes. Example: Labels.Query().Limit(10).
 	// See [Label.ID].
 	orm.Table[Label, temporal.Interval]
 	// See [Label.ID].
@@ -161,6 +164,7 @@ var _ = foundryLabelFields(Label{}) // Struct changed: run foundry generate.
 
 // LinkTable binds the declared fields of Link.
 type LinkTable struct {
+	// Table provides Link queries and writes. Example: Links.Query().Limit(10).
 	// See [Link.ID].
 	orm.Table[Link, temporal.Interval]
 	// See [Link.ID].

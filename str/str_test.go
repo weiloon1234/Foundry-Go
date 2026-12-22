@@ -30,6 +30,34 @@ func TestSlug(t *testing.T) {
 	}
 }
 
+func TestSlugKeepsTheMarksThatBelongToALetter(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		// Japanese voiced and semi-voiced kana, and Cyrillic short i.
+		{"\u304c\u3063\u3053\u3046", "\u304c\u3063\u3053\u3046"},
+		{"\u30d1\u30f3", "\u30d1\u30f3"},
+		{"\u0419\u043e\u0433\u0443\u0440\u0442", "\u0439\u043e\u0433\u0443\u0440\u0442"},
+		// Thai vowel and tone marks, the am vowel, and Devanagari.
+		{"\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48", "\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48"},
+		{"\u0e19\u0e49\u0e33", "\u0e19\u0e49\u0e33"},
+		{"\u0939\u093f\u0928\u094d\u0926\u0940", "\u0939\u093f\u0928\u094d\u0926\u0940"},
+		// A joiner does not end the letter before a virama.
+		{"\u09b0\u200d\u09cd\u09af", "\u09b0\u09cd\u09af"},
+		// Hangul stays composed, and Arabic keeps its hamza.
+		{"\ud55c\uae00", "\ud55c\uae00"},
+		{"\u0623\u062d\u0645\u062f", "\u0623\u062d\u0645\u062f"},
+		// Arabic vowel points, Hebrew points, a Cyrillic stress mark and a
+		// variation selector are removed.
+		{"\u0645\u064f\u062d\u064e\u0645\u0651\u064e\u062f", "\u0645\u062d\u0645\u062f"},
+		{"\u05e9\u05b8\u05c1\u05dc\u05d5\u05b9\u05dd", "\u05e9\u05dc\u05d5\u05dd"},
+		{"\u0437\u0430\u043c\u043e\u0301\u043a", "\u0437\u0430\u043c\u043e\u043a"},
+		{"\u845b\U000e0100", "\u845b"},
+	} {
+		if got := str.Slug(tc.input); got != tc.want {
+			t.Fatalf("Slug(%+q) = %+q, want %+q", tc.input, got, tc.want)
+		}
+	}
+}
+
 func TestLimitTruncateAndMaskAreRuneSafe(t *testing.T) {
 	for _, tc := range []struct{ got, want string }{
 		{str.Limit("The quick fox", 9, "..."), "The quick..."},
@@ -63,6 +91,9 @@ func TestEnglishInflection(t *testing.T) {
 		"hero": "heroes", "person": "people", "child": "children", "mouse": "mice", "knife": "knives",
 		"analysis": "analyses", "status": "statuses", "index": "indices", "blog post": "blog posts",
 		"sales_person": "sales_people", "Person": "People", "CITY": "CITIES", "Box": "Boxes",
+		"cache": "caches", "headache": "headaches", "niche": "niches", "calorie": "calories",
+		"menu": "menus", "emoji": "emojis", "api": "apis", "Menu": "Menus",
+		"submenu": "submenus", "taxi": "taxis", "ski": "skis", "brownie": "brownies", "hoodie": "hoodies", "selfie": "selfies",
 	} {
 		if got := str.Plural(singular); got != plural {
 			t.Fatalf("Plural(%q) = %q, want %q", singular, got, plural)
@@ -80,6 +111,9 @@ func TestEnglishInflection(t *testing.T) {
 		if got := str.Singular(same); got != same {
 			t.Fatalf("Singular(%q) = %q", same, got)
 		}
+	}
+	if got := str.Singular("public APIs"); got != "public API" {
+		t.Fatalf("Singular of capitals with a lowercase ending = %q", got)
 	}
 	if str.Pluralize("item", 1) != "item" || str.Pluralize("item", -1) != "item" || str.Pluralize("item", 0) != "items" || str.Pluralize("item", 3) != "items" {
 		t.Fatal("count-based pluralization")

@@ -477,8 +477,8 @@ func memberCastOK(v listValue, family castFamily) bool {
 }
 
 // readMembers reads literal members from tokens[start:] until the closing
-// punctuation, each a string or an integer with an optional ::type cast. end
-// is the index of the closing token.
+// punctuation, each a string, an integer or NULL with an optional ::type cast.
+// end is the index of the closing token.
 func readMembers(tokens []sqlToken, start int, closing string) (values []listValue, end int, why string) {
 	i := start
 	for {

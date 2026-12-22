@@ -110,9 +110,10 @@ Media mappings are typed, bounded and snapshotted; host MIME files and global
 MIME registration do not alter the declaration.
 
 Use `router.WithSPA(routeID, assets, config)` with `DefaultSPAConfig()` for a
-separate fallback. It returns an independent router view and only runs after a
-native unmatched 404. Existing API handler errors and native method errors
-remain unchanged. Configure absolute `Exclude` prefixes for API namespaces.
+separate fallback. It returns an independent router view. It answers a native
+unmatched 404, and the requests a matching asset mount defers to it (below).
+Existing API handler errors and native method errors remain unchanged.
+Configure absolute `Exclude` prefixes for API namespaces.
 Existing assets serve normally, but a missing extensionless path falls back to
 the configured entry only when Accept explicitly permits text/html. Missing
 JavaScript/CSS/images and hidden files retain shared errors. Missing paths
@@ -139,7 +140,7 @@ so it answers the mount's misses inside that mount's route middleware; keep that
 middleware free of assumptions about which directory answers.
 
 For an application-rendered not-found page, retain
-`WithNavigationFallback(siteLost)` on the asset mount and declare it through
+`WithNavigationFallback(lost)` on the asset mount and declare it through
 `AssetMount.Fallback(config)` in `Builder.Fallback`. The handler runs inside the
 mount's middleware only for a missing, allowed asset path that passes
 `http.IsHTMLNavigation(request, name)`: GET/HEAD, an extensionless asset name,
@@ -252,10 +253,11 @@ func DeclareSPA(builder *application.Builder, source foundryhttp.AssetSource, ru
 ```
 
 Build checks each declaration before any asset directory opens: an unknown
-assets key, an invalid configuration, or a route ID or prefix that repeats
-another SPA or a declared route fails Build. Route inspection lists each SPA with
-its prefix, index and exclusions; contract export is unchanged because SPAs and
-mounts are not operations. Applications assembling their own router from
+assets key, an invalid configuration, a route ID that repeats another SPA or a
+declared route, or a prefix that repeats another SPA or a raw fallback fails
+Build. Route inspection lists each SPA with its prefix, index and exclusions;
+contract export is unchanged because SPAs and mounts are not operations.
+Applications assembling their own router from
 contributions use `foundryhttp.RegisterSPA(registrar, routerKey, id, assetsKey,
 config)`, which `Builder.SPA` uses too. The
 [portal consumer](../../tests/fixtures/consumer/spaportals/portals.go) exercises

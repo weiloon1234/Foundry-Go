@@ -73,8 +73,9 @@ checked before addition; maximum uint32 capacity cannot wrap into fresh quota.
 `Decision` contains `Allowed`, `Limit`, `Remaining`, `ResetAfter`, and `RetryAfter`.
 `RetryAfter` is zero for admitted work; for denied work it equals `ResetAfter`.
 Durations describe the authority's decision time and are not computed from the
-client clock. Network latency can make them conservatively stale. Any operation
-error returns a zero decision, including a response received after cancellation.
+client clock. Network latency can make them conservatively stale. An admission or
+inspection error returns a zero decision, including a response received after
+cancellation.
 
 Fixed windows can admit bursts around a boundary; this is not a sliding window or
 a concurrency limit. Admission consumes capacity before the protected work runs.
@@ -89,8 +90,12 @@ conversion when the new window ends later than the live bucket, so carried usage
 is never released early: tightening 10 per minute to 10 per hour after ten
 requests keeps the key limited for the rest of the hour instead of reopening when
 the old minute ends. A denial that would end sooner leaves the live bucket (and
-its full usage) in place. During a rolling policy change, instances alternating between two
-policies therefore keep counting usage instead of failing or granting fresh quota.
+its full usage) in place. That denial still reports the requested policy's window,
+so its `ResetAfter` and `RetryAfter` can end before the live bucket does, and a
+retry at that time is denied again. An admitted request always persists its policy,
+so when it shortens the window, the carried usage ends with that shorter window.
+Instances alternating between two policies during a rolling change do not fail, but
+a shorter window can reopen quota before the longer one would.
 Use an explicit new declaration name when intentionally granting fresh quota.
 Renaming, clearing, losing or resetting authority state resets its quota; it is
 not an idempotency guarantee.
@@ -217,13 +222,14 @@ same policy conversion and clock rules as `Take` but writes nothing. A peek is a
 observation, not a reservation; a later `Take` can still be denied. A missing or
 expired bucket reports full capacity and the reset of the window that would open.
 
-`Clear` removes the key's bucket, including unreadable state at its address, so the
-next request starts a fresh window. It grants new quota: use it deliberately (for
-example after a successful verification), never as error recovery. `Attempt` takes
-the cost and runs the callback only when admitted, returning the callback's error;
-a denial or admission error never runs it. The callback runs in the caller's
-goroutine after the bounded admission operation has finished, and consumed capacity
-is not refunded when it fails.
+`Clear` removes the key's bucket, including unreadable state at its address, so
+the next request starts a fresh window. It grants new quota: use it deliberately
+(for example after a successful verification), never as error recovery. `Attempt`
+takes the cost and runs the callback only when admitted, returning the admitted
+decision and the callback's error. A denial returns `Allowed == false` with a nil
+error, and neither a denial nor an admission error runs the callback. The callback
+runs in the caller's goroutine after the bounded admission operation has finished,
+and consumed capacity is not refunded when it fails.
 
 Inspection is the optional `ratelimit.InspectBackend` capability. Memory and Redis
 implement it; a custom `Backend` without it keeps working for `Take`/`Allow`, and
@@ -243,14 +249,17 @@ middleware := foundryhttp.RateLimit(limiter,
 )
 ```
 
-The resolver is a typed domain boundary. Resolvers that need the authenticated
-model run in [middleware after authentication](authentication.md#middleware-after-authentication)
-through `http.ActorMiddleware[M]`, where `guard.Require(r.Context())` reads the request's
-concrete actor. `RateLimitByActor` provides the existing authenticated-model quota
-with an anonymous IP fallback. Other resolvers can use route `http.Use` / scope `WithMiddleware`
-or global `ApplyMiddleware`. Route middleware can inspect `MatchedRoute` and native
-path values. The handler receives its original request and response writer after
-admission; resolver deadlines do not cancel the downstream handler context.
+The resolver is a typed domain boundary. Outside strict scopes, resolvers that need
+the authenticated model run in
+[middleware after authentication](authentication.md#middleware-after-authentication)
+through `http.ActorMiddleware[M]`, where `guard.Require(r.Context())` reads the
+request's concrete actor. `RateLimitByActor` provides the existing authenticated-model
+quota with an anonymous IP fallback: bind a declaration that uses `http.ActorKeys()`
+and install it through `http.ActorMiddleware`. Other resolvers can use route
+`http.Use` / scope `WithMiddleware` or global `ApplyMiddleware`. Route middleware can
+inspect `MatchedRoute` and native path values. The handler receives its original
+request and response writer after admission; resolver deadlines do not cancel the
+downstream handler context.
 
 For IP limits, declare `keyspace.TextKeys[netip.Addr]()` and use
 `foundryhttp.RateLimitByIP(limiter)`. Foundry first uses existing `ClientIP`
@@ -322,8 +331,10 @@ func (r *workReservations) reserve(_ context.Context, in workInput) (QueueStatus
 ```
 
 A strict rate-key callback receives a metadata-only request view. Read the
-attributed IP or copied headers within the callback. Move keys derived from a
-decoded payload into the endpoint's own bounded processing.
+attributed IP or copied headers within the callback. Its context carries no
+other request values, so `guard.Require`, `MatchedRoute` and native path values
+do not work there; use `RateLimitByActor` for an authenticated-model quota. Move
+keys derived from a decoded payload into the endpoint's own bounded processing.
 [Strict middleware](http-middleware.md#migrate-global-middleware-to-strict-scopes)
 
 Reusing a declaration across routes intentionally shares quota. Use distinct names
@@ -335,7 +346,7 @@ installing the same declaration twice in one chain is detected as a duplicate.
 
 Use the existing [Redis lifecycle](redis.md) and approved go-redis adapter. This
 capability requires **Redis 7 or newer** on the supported standalone connection.
-One EVAL uses [Redis TIME](https://redis.io/docs/latest/commands/time/) for the
+One Lua script uses [Redis TIME](https://redis.io/docs/latest/commands/time/) for the
 authority clock, reads bounded metadata and atomically returns admission. Redis 7
 uses [script effects replication](https://redis.io/docs/latest/develop/programmability/eval-intro/#script-replication),
 so server time can drive writes without relying on synchronized application clocks.
@@ -390,7 +401,7 @@ admit another key; a table full of live buckets returns `fault.Conflict`. Closin
 releases its state.
 
 Shared memory/real-Redis tests cover weighted decisions, exact maximum counts,
-concurrency, policy conflicts, cancellation and independent resources. Additional
+concurrency, policy changes, cancellation and independent resources. Additional
 tests cover window boundaries, namespaces, corrupt state, callback ownership,
 uncertain acknowledgements, HTTP behavior, wrong Go types and real gopls discovery.
-[Pub/sub](pubsub.md) and [authenticated actor quotas](authentication.md#middleware-after-authentication) use the same limiter.
+[Job rate limits](jobs.md) and [authenticated actor quotas](authentication.md#middleware-after-authentication) use the same limiter.

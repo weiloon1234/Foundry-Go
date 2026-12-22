@@ -39,7 +39,7 @@ func state(file oldFile) fileState {
 }
 func (s fileState) matches(file oldFile) bool { return s == state(file) }
 
-// Recovery reports whether a interrupted publication was kept or rolled back.
+// Recovery reports whether an interrupted publication was kept or rolled back.
 type Recovery struct{ Found, Kept, RolledBack bool }
 
 // Recover acquires the package's process guard, validates every journal target,

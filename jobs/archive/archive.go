@@ -29,10 +29,16 @@ import (
 )
 
 const (
-	MigrationOrigin migrate.Origin  = "foundry.jobs.archive"
-	CreateArchive   migrate.ID      = "000001_create_failed_jobs"
-	StoreEnvelopes  migrate.ID      = "000002_store_original_envelopes"
-	Introduced      migrate.Version = "v0.1.0"
+	// MigrationOrigin is the migration history origin of the archive table, used in a migrate.Key.
+	MigrationOrigin migrate.Origin = "foundry.jobs.archive"
+	// CreateArchive creates the foundry_failed_jobs table.
+	CreateArchive migrate.ID = "000001_create_failed_jobs"
+	// StoreEnvelopes changes the envelope column to text, so that rows keep the original envelope
+	// bytes.
+	StoreEnvelopes migrate.ID = "000002_store_original_envelopes"
+	// Introduced is the release recorded as the Version of each archive migration, not the installed
+	// version.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 const scopeFailuresToQueue migrate.ID = "000003_scope_failed_jobs_to_queue"
@@ -202,8 +208,12 @@ const MaxPage = 100
 // Next value of the previous page, with the same Name; Name narrows to one job
 // name.
 type ListOptions struct {
-	Name  jobs.Name
+	// Name keeps only the failures of this job name; empty lists every job.
+	Name jobs.Name
+	// After is the Next cursor of the previous page, used with the same Name; zero starts at the first
+	// page.
 	After Cursor
+	// Limit is the most entries of one page, from 1 to MaxPage; zero means 20.
 	Limit int
 }
 
@@ -295,7 +305,9 @@ func entry(row jobarchive.Failure) Entry {
 // Retry re-dispatches one archived failure as a new job through dispatcher
 // (see jobs.Dispatcher.Redispatch) and records when it was retried. Retrying the
 // same entry again creates another job: check RetriedAt first. The new job's
-// ID is returned.
+// ID is returned. An error beside a nonzero ID means the job was or may have
+// been queued (the queue did not confirm it, or RetriedAt was not recorded):
+// inspect that ID before retrying again.
 func (s *Store) Retry(ctx context.Context, dispatcher *jobs.Dispatcher, id ID) (jobs.ExecutionID, error) {
 	if s == nil || ctx == nil || dispatcher == nil || id.IsZero() {
 		return jobs.ExecutionID{}, safeerror.NewFault(fault.Invalid, "job archive retry requires a dispatcher and entry")
@@ -315,7 +327,7 @@ func (s *Store) Retry(ctx context.Context, dispatcher *jobs.Dispatcher, id ID) (
 	}
 	execution, err := dispatcher.Redispatch(ctx, envelope)
 	if err != nil {
-		return jobs.ExecutionID{}, err
+		return execution, err
 	}
 	now, err := temporal.NewDateTime(s.clock.Now().UTC().Truncate(time.Microsecond))
 	if err != nil {

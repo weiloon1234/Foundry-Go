@@ -73,8 +73,11 @@ snapshotted before resources start.
 
 `app.Resources().Telemetry()` returns the engine. Inside a service factory,
 `Services.Telemetry()` resolves the same instance. A disabled feature creates no
-collector, reporter, observer, loop, or migration target; resolution then returns
-`fault.Missing`. An externally supplied recorder through
+collector, reporter, observer, or loop, and `migrate up` does not run its
+migrations; resolution then returns `fault.Missing`. With a database configured,
+those definitions stay in the migration history as
+[feature-disabled](migrations-and-seeding.md#application-migration-targets). An
+externally supplied recorder through
 `application.WithObservability` is rejected with enabled telemetry because the
 builder cannot add its reporter to that recorder.
 
@@ -152,7 +155,14 @@ Enabled alerts require a distinct rule list and all thresholds, even when only
 some rules are selected. There are no hidden alert thresholds.
 `RoutePolicy` matches declared route IDs and operation names, never arbitrary
 request paths. Excluded routes still produce traffic and security observations,
-but are omitted from ordinary traffic summaries and HTTP incident evaluation.
+but collect no backend issues and are omitted from ordinary traffic summaries and
+HTTP incident evaluation.
+
+A security `unmatched_path` issue records a 404 for a request that matched no
+declared route or that a fallback, asset or SPA route answered. A 404 from any
+other declared route is that route's own answer and is not recorded. A probe
+path is recorded under its probe code for any status. A collector assembled by
+hand needs `SetRoutes` to recognize fallback, asset and SPA routes.
 
 Fixed limits include 512 runtime samples, 1,024 label bytes, and 20 frames.
 Capture counts samples rejected by the storage JSON encoder, including labels
@@ -160,6 +170,11 @@ containing NUL, as dropped.
 Browser events have one quarter of `MaxEvents`; security events have one half.
 These shares and the total bound apply before persistence. Small capacities can
 therefore leave a source with no available share.
+
+Backend issues group by code, route and release. The code of an HTTP issue is
+the outer error type, or `request` when no error type was recorded. Jobs and
+schedules have no route, so their code is the operation name, its kind and any
+error type, cut to 128 bytes (`invoice.send job *fmt.wrapError`).
 
 ## Loss, receipts, and unknown outcomes
 
@@ -232,6 +247,10 @@ runs, ordered by heartbeat and then ID. Eligibility requires a version 1 stored
 snapshot whose `Health.State` is `stopping`, a heartbeat strictly older than
 `EmptyRunQuietPeriod` by PostgreSQL time, no metric bucket, no alert and no
 unexpired flush receipt. Missing or malformed stopping state is kept.
+A run records that state only when its engine has a readiness runtime
+(`Builder.TelemetryReadiness`, or `Dependencies.Readiness` in direct assembly).
+Without one the stored state is empty, the run is never reclaimed this way, and
+only ordinary run retention removes it.
 
 Issues and events are not attached to a run and are never touched by run
 reclamation. They neither prevent reclamation nor lose rows, counts or detail
@@ -332,13 +351,17 @@ fingerprints return an empty page.
 
 The built-in rules are `RuleLatency`, `RuleHTTPErrors`, `RulePoolPressure`,
 `RuleLogFailures`, `RuleTelemetryLoss`, and `RuleAuthenticationBurst`. They use
-P95 latency, HTTP status counts of at least 500, database pool usage, log-write
+P95 latency, HTTP status counts of at least 500, pool usage of the telemetry
+database connection (the higher of its primary and read pools), log-write
 counter increases, telemetry loss/failure counter increases, and authentication
 or rate-limit security observations respectively.
 
 Sustain and recovery count captures, not elapsed minutes. Repeated captures of
-the same cumulative minute histogram still count. Insufficient HTTP traffic
-resets both progress counts without recovering an existing incident. Counter
+the same cumulative minute histogram still count. The latency and HTTP errors
+rules judge the requests of the current minute or, while it holds fewer than the
+minimum, those of the captures less than a minute old. Too little HTTP traffic
+in both resets both progress counts of those rules without recovering an
+existing incident. Counter
 resets do not become increases. Progress publishes only after confirmed commit,
 including receipt reconciliation.
 
@@ -526,7 +549,8 @@ but the other config fields still require valid values.
 `Store.Prune` removes oldest fully manifest-owned releases to meet age and size
 bounds, always preserving `Config.Release`. Age follows the newest file
 modification time in the release. Unknown files or portals preserve the whole
-release and are outside managed storage accounting. Inventories are bounded to
+release and are outside managed storage accounting. A malformed manifest stops
+the whole prune with an error before any deletion. Inventories are bounded to
 1,024 root entries, 32 portals per release, 1,024 files per portal, and 65,536 total
 entries. Exceeding an inventory bound fails before deletion. An active release
 that alone exceeds capacity returns `fault.Conflict` with completed progress.
@@ -586,10 +610,10 @@ run identity, the ID its persisted run and buckets carry, so an application can
 bind process-local operations, such as log-file maintenance, to the current owner.
 
 `Engine.Run` is single-use. Cancellation stops its loop and leaves finalization
-to `Close`. Cleanup seals intake and read admission, waits for active work,
-captures once more, and attempts a FIFO drain within `DrainTimeout`. Ordinary
-storage and prune failures are counted and retried on later ticks rather than
-terminating the application's critical task.
+to `Close`. Cleanup seals intake and read admission and waits for active work.
+An engine that persists then captures once more and attempts a FIFO drain within
+`DrainTimeout`. Ordinary storage and prune failures are counted and retried on
+later ticks rather than terminating the application's critical task.
 
 `Close` is idempotent; its context bounds the caller's wait. `Done` closes only
 after callbacks and database work actually exit. A callback that ignores its

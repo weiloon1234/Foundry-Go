@@ -101,11 +101,15 @@ var statusCommand = cli.Define("maintenance:status", "Read maintenance status fr
 
 // MaintenanceCommands returns `down`, `up`, and `maintenance:status`, in that order.
 // They run while maintenance is paused and use the configured shared store, which
-// every instance polls; without Maintenance.Store they fail with fault.Missing.
-// Register them in the application's CLI registry and run them through the
-// ordinary CLI kernel.
+// every instance polls; without Maintenance.Store they fail with fault.Missing,
+// and with a memory cache store, which no other process can read, they fail with
+// fault.Invalid. Register them in the application's CLI registry and run them
+// through the ordinary CLI kernel.
 func MaintenanceCommands() ([]cli.Declaration, error) {
 	resolveStore := func(r foundation.Resolver) (maintenance.Store, error) {
+		if _, err := foundation.Resolve(r, maintenanceLocalStoreKey); err == nil {
+			return nil, safeerror.NewFault(fault.Invalid, "maintenance commands cannot use a memory cache store, which only one process can read")
+		}
 		store, err := foundation.Resolve(r, MaintenanceStoreKey)
 		if err != nil {
 			return nil, safeerror.WrapFault(fault.Missing, "maintenance commands require a configured maintenance store", err)
@@ -226,9 +230,10 @@ type About struct {
 type aboutArguments struct{ JSON bool }
 
 // AboutCommand describes the framework version, Go toolchain and the configured
-// kernels/service drivers from settings. It prints names and drivers only:
-// hosts, users, credentials and paths are never included. It performs no I/O
-// beyond writing output, so it can run before Build.
+// kernels/service drivers from settings. It prints names, drivers, the HTTP
+// listen address and the realtime URL path: service hosts, users, credentials
+// and file paths are never included. It performs no I/O beyond writing output,
+// so it can run before Build.
 func AboutCommand(name cli.Name, settings Settings) (cli.Declaration, error) {
 	command := cli.Define(name, "Describe the framework version, runtime and configured drivers", cli.Flags(func(flags *flag.FlagSet, args *aboutArguments) {
 		flags.BoolVar(&args.JSON, "json", false, "write JSON instead of a table")

@@ -207,15 +207,20 @@ templates and address no issue.
 Within one form state a binding keeps its identity while its field's value,
 label and issues and what it enforces are unchanged, whatever `update` function
 the call passes (its `onChange` writes through the committed one), so memoised
-controls skip renders. Each operation of a form has its own bindings; a
-first-bound value belongs to the field, whichever operation bound it.
+controls skip renders. The row accessor of a list without a label of its own
+(`f.links`), and the binding of a list or map whose entries are objects, lists
+or maps, also need the same `label` function to keep their identity, because
+their entries translate with it; keep one function per locale. Each operation of
+a form has its own bindings; a first-bound value belongs to the field, whichever
+operation bound it.
 
 A field that is renamed or removed in Go fails to compile at `f.<name>`; a field
 a control would show without a Go label has no binding (add `client:"label=…"`
 to the Go field). A
 binder's label function receives `FieldMessageKey`, the union of the label and
 help keys that request fields of the entry declare; when one has no catalog
-text, the application's `fieldLabel` line fails to compile and names the key.
+text, the line that passes the application's translator to `fieldBinder` fails to
+compile and names the key.
 
 ## Supply the form state
 
@@ -259,17 +264,18 @@ Build each request body with exactly its fields, as a fresh object literal
 typed as the request (or, for a PATCH, an object of the request's type assigned
 field by field). The request encoder rejects a key the request does not
 declare. The compiler checks undeclared keys only in a fresh literal without a
-spread: a spread, or a wider variable given to the request, compiles. A
-type-aware convention test in the application rejects both at any depth (nested
-objects, rows, map entries, and both branches of a conditional expression), a
-second binder call in one component, a binder call outside a component's body
-(named functions, anonymous default exports and expression-bodied arrow
-components are recognised), and a form that validates or submits a body- or
+spread: a spread, or a wider variable given to the request, compiles.
+
+The framework ships no check for this. An application can own a type-aware
+convention test that rejects a spread or a wider variable in a request at any
+depth (nested objects, rows, map entries, and both branches of a conditional
+expression), a second binder call in one component, a binder call outside a
+component's body, and a form that validates or submits a body- or
 multipart-carrying operation (`validateRequest("…")`, a generated API method
 including destructured and bracket calls, an operation descriptor's `validate`
-or `call`) it did not pass to its binder call; read, delete and action calls
-without a request body pass. It cannot see an operation named only inside a
-wrapper module, so a form keeps its validation call, or the generated API
+or `call`) it did not pass to its binder call. Read, delete and action calls
+without a request body need no binder. Such a test cannot see an operation named
+only inside a wrapper module, so keep the validation call, or the generated API
 call, in the component.
 
 <a id="recipe-field-facts"></a>

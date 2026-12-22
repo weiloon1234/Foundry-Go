@@ -17,13 +17,13 @@ type NullableJSON[M, T any] = ColumnHandle[M, value.JSON[T], value.JSON[T], valu
 
 // JSONOf binds immutable typed JSON through its existing codec. Example: JSONOf(b,&m.Settings).
 func JSONOf[M, T any](b Builder[M], ptr *value.JSON[T], opts ...ColumnOption[value.JSON[T]]) JSON[M, T] {
-	c := bindModel[M](b.state, ptr, optionCodec(codec.JSON[T](), opts), false, opts...)
+	c := bindModel[M](b.state, ptr, optionCodec(codec.JSON[T](), opts), false)
 	return JSON[M, T]{stored: c, input: c.assign}
 }
 
 // NullableJSONOf binds nullable typed JSON. Example: NullableJSONOf(b,&m.MaybeSettings).
 func NullableJSONOf[M, T any](b Builder[M], ptr *value.Nullable[value.JSON[T]], opts ...ColumnOption[value.JSON[T]]) NullableJSON[M, T] {
-	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.JSON[T](), opts), opts...)
+	c := bindNullableModel[M](b.state, ptr, optionCodec(codec.JSON[T](), opts))
 	return NullableJSON[M, T]{stored: c, input: c.assign}
 }
 

@@ -16,6 +16,7 @@ import (
 
 // RecordTable binds the declared fields of Record.
 type RecordTable struct {
+	// Table provides Record queries and writes. Example: Records.Query().Limit(10).
 	// See [Record.Code].
 	orm.Table[Record, Code]
 	// See [Record.Code].
@@ -90,6 +91,7 @@ var _ = foundryRecordFields(Record{}) // Struct changed: run foundry generate.
 
 // DurationTable binds the declared fields of Duration.
 type DurationTable struct {
+	// Table provides Duration queries and writes. Example: Durations.Query().Limit(10).
 	// See [Duration.Period].
 	orm.Table[Duration, temporal.Interval]
 	// See [Duration.Period].

@@ -164,12 +164,14 @@ def plan(host, topology, profile, package_plan, *, entry=None, review_operation=
             from contracts import AdmissionDisposition, record_document
             store, selection, inventory, _ = load(host, entry)
             import dns
-            from operations import cleanup_reconciled
+            import operations
             attempt = store._operations().get(selection.admission.operation_id, {})
+            # A failed configuration apply or maintenance change is closed by its own cleanup.
             cleaned = (review_operation is not None and selection.admission.disposition is AdmissionDisposition.PENDING
-                       and attempt.get("outcome") == "failed"
-                       and (dns.rejected_operation(host, entry, selection.admission.operation_id)
-                            or cleanup_reconciled(attempt)))
+                       and (attempt.get("outcome") == "failed_applied" or attempt.get("outcome") == "failed"
+                            and ("maintenance_action" in attempt
+                                 or dns.rejected_operation(host, entry, selection.admission.operation_id)
+                                 or operations.cleanup_reconciled(attempt))))
             if cleaned:
                 store.require_cleanup_clear(review_operation)
             require(record_document(selection) == entry["deployment_selection"]
@@ -177,9 +179,18 @@ def plan(host, topology, profile, package_plan, *, entry=None, review_operation=
                     and inventory.topology == topology and inventory.profile == profile,
                     "network_selection", "Network inspection requires committed declarations or a reconciled closed failure under release review.")
             import feature_maintenance
+            import release
             import services
             held = feature_maintenance.active_holds(host, entry, inventory)
-            exposed = set() if cleaned else set(services.enabled_units(host, inventory.units)) - held
+            enabled = set(services.enabled_units(host, inventory.units)) - held
+            # A unit's route files are its open exposure. Cleanup, a reboot under pending admission and an
+            # `up` that leaves a copy stopped remove them, and such a listener is expected closed.
+            routes = tuple(path.name for path in host.paths.p(edge.RUNTIME + "/" + profile.instance_id).glob("*.conf"))
+            exposed = {name for name in enabled if any(edge.route_belongs_to(route, name) for route in routes)}
+            if not cleaned:
+                # A committed selection also exposes every running copy, with or without its route.
+                exposed |= {name for name in enabled - exposed
+                            if release.service(host, inventory.units[name])["ActiveState"] == "active"}
             opened = tuple(c for c in claims if c.identity in exposed)
             closed = tuple(c for c in claims if c.identity not in exposed)
             observation = firewall.observe(host, profile.instance_id, closed or opened, integrated=True,
@@ -270,11 +281,12 @@ def allocate(host, entry, topology, profile, operation_id, *, retained=None):
     return endpoints, contract_digest(projection)
 
 
-def close(host, entry, transition, resolution, units, *, boot_proof=None):
+def close(host, entry, transition, resolution, units, *, boot_proof=None, cleanup=False):
     """Observe complete application closure for the exact transition's units/addresses."""
     from contracts import record_document, UnitIdentity
     evidence = capability().feature_close(host, entry, transition, resolution, units,
-                                          **({"boot_proof": boot_proof} if boot_proof else {}))
+                                          **({"boot_proof": boot_proof} if boot_proof else {}),
+                                          **({"cleanup": True} if cleanup else {}))
     evidence = ClosureEvidence.parse(record_document(evidence))
     require(evidence.stage is ClosureStage.APPLICATION_CLOSED and evidence.operation_id == transition.operation_id
             and evidence.candidate_resolution_id == resolution.id
@@ -284,13 +296,13 @@ def close(host, entry, transition, resolution, units, *, boot_proof=None):
     return evidence
 
 
-def withdraw(host, entry, transition, resolution, units):
+def withdraw(host, entry, transition, resolution, units, *, cleanup=False):
     """Withdraw new ingress before stopping live workloads.
 
     The final close call must still prove complete closure after verified exit.
     An ingress-only observation never authorizes a start or completed cleanup.
     """
-    return capability().feature_withdraw(host, entry, transition, resolution, units)
+    return capability().feature_withdraw(host, entry, transition, resolution, units, **({"cleanup": True} if cleanup else {}))
 
 
 def open_public(host, entry, resolution, evidence, *, deadline=None):

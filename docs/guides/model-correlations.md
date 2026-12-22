@@ -44,7 +44,7 @@ already nullable. A scalar COUNT yields a present zero over empty input,
 but the general scalar result stays nullable because a SELECT can yield no row.
 Multiple rows cause a database cardinality error; no implicit limit is added.
 
-`reports` is the application's package of result schemas: `reports.UserOrderStats` is the result struct with `ID`, `Email`, an `int64` `Orders` and a nullable decimal `Total`, and `reports.UserOrderStatsRows` its `rows.Define` schema.
+`reports` is the application's package of result schemas: `reports.UserOrderStats` is the result struct with `ID`, `Email`, a nullable `int64` `Orders` and a nullable decimal `Total`, and `reports.UserOrderStatsRows` its `rows.Define` schema.
 
 Inputs: `counts rows.CorrelatedScalar[models.User, models.Order, int64]`, `totals rows.CorrelatedScalar[models.User, models.Order, value.Nullable[decimal.Decimal]]`.
 

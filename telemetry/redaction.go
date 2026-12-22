@@ -59,6 +59,23 @@ func safeIdentifier(text string, limit int) string {
 	}, text))
 }
 
+// environmentFile reports whether the lowercased path names a dotenv file such as
+// /.env, /app/.env.local or /prod.env. ".env" counts when it starts a segment or
+// no letter a-z follows it, so /users/jane.envoy is not one.
+func environmentFile(path string) bool {
+	for start := 0; ; {
+		found := strings.Index(path[start:], ".env")
+		if found < 0 {
+			return false
+		}
+		found += start
+		start = found + len(".env")
+		if found == 0 || path[found-1] == '/' || start == len(path) || path[start] < 'a' || path[start] > 'z' {
+			return true
+		}
+	}
+}
+
 func classifySecurityPath(raw string) (string, bool) {
 	// The HTTP owner already bounds this input. Keep direct callers bounded too.
 	raw = raw[:min(len(raw), http.MaxSecurityPathBytes)]
@@ -68,7 +85,7 @@ func classifySecurityPath(raw string) (string, bool) {
 	}
 	lower := strings.ToLower(decoded)
 	switch {
-	case strings.Contains(lower, ".env"):
+	case environmentFile(lower):
 		return "environment_probe", true
 	case strings.Contains(lower, "/.git"):
 		return "repository_probe", true

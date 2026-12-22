@@ -1,5 +1,5 @@
-// Package cleanupfixture reads expectations captured from the legacy model API
-// at 0ada5ac7 before its directives and owned outputs were removed.
+// Package cleanupfixture reads the frozen identity, query and extension
+// expectations that each calling package keeps in testdata/legacy-model.json.
 package cleanupfixture
 
 import (
@@ -31,7 +31,7 @@ type Snapshot struct {
 	Subject *extensions.Subject
 }
 
-// Read loads the calling package's frozen legacy expectations. Example: Read(t).
+// Read loads the calling package's frozen expectations. Example: Read(t).
 func Read(t testing.TB) Snapshot {
 	t.Helper()
 	data, err := os.ReadFile("testdata/legacy-model.json")

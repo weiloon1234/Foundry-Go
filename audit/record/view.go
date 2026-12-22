@@ -63,8 +63,9 @@ func (v FieldValue[V]) Get() (value.Optional[V], error) {
 }
 
 // FieldChange contains a stored audit field with concrete before/after types.
-// The surrounding Optional returned by generated readers represents a field
-// omitted by policy or absent from an older record's schema.
+// The surrounding Optional returned by the field readers is absent for a field
+// omitted by policy, absent from the record's schema or left untouched by an
+// update, soft deletion or restoration.
 type FieldChange[V any] struct {
 	before, after     FieldValue[V]
 	assigned, changed bool
@@ -87,10 +88,11 @@ func (FieldChange[V]) Format(state fmt.State, _ rune) {
 	_, _ = state.Write([]byte("typed audit change"))
 }
 
-// View indexes an immutable model audit once for generated typed field readers.
+// View indexes an immutable model audit once for typed field readers.
 // Its map is private and owned; reading many fields does not repeatedly decode
-// the entire payload. A zero view is invalid. A field missing from an update
-// record was neither assigned nor changed by that operation.
+// the entire payload. A zero view is invalid. A field missing from an update,
+// soft deletion or restoration record was excluded by policy, is not in the
+// record's schema, or was neither assigned nor changed by that operation.
 type View[M, K any] struct {
 	_      [0]*M
 	_      [0]*K
@@ -114,8 +116,8 @@ func Inspect[M, K any](record Model[M, K]) (View[M, K], error) {
 	return view, nil
 }
 
-// ReadField is a generated declaration boundary. Model adapters supply the
-// column and existing codec; ordinary application code uses their named fields.
+// ReadField reads one captured field by column name with its codec. Ordinary
+// application code uses orm.AuditRead and orm.AuditReadNullable instead.
 func ReadField[M, K, V any](view View[M, K], name string, c codec.Codec[V]) (value.Optional[FieldChange[V]], error) {
 	return readField(view, name, c.ParameterType(), c.Decode)
 }

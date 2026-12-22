@@ -13,8 +13,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeformat/formattest"
 )
 
-// A live callback replaces inspection of legacy Mutation/MutationValues. Input
-// getters must expose the original input only at the explicit inspection boundary.
+// A live hook callback is where pending assignments are inspected. Input getters
+// must expose the original input only at that explicit inspection boundary.
 func TestWriteDraftRetentionAndExplicitInput(t *testing.T) {
 	type record struct{ ID string }
 	type input struct{ Text string }

@@ -34,7 +34,8 @@ type Document struct {
 	State    value.JSON[value.Nullable[string]]
 }
 
-// Handwritten declarations are resolved once and validated during application startup.
+// Handwritten declarations are resolved once, when the package initializes. Check
+// validates them.
 var Theme = expr.JSONFieldOf(func(p *Preferences) *value.Optional[string] { return &p.Theme })
 var Labels = expr.JSONFieldOf(func(p *Preferences) *value.Optional[map[string]string] { return &p.Labels })
 var Quota = expr.JSONFieldOf(func(p *Preferences) *value.Optional[decimal.Decimal] { return &p.Quota })

@@ -15,7 +15,7 @@ import (
 )
 
 // TextHandle retains typed slot capabilities behind shared callback state.
-// Example: slot.From(manager).Relation(Fields.Slot).
+// Example: slot.From(manager).Relation(Articles.Title).
 type TextHandle[M any, K comparable] struct {
 	_    [0]*M
 	_    [0]*K
@@ -172,7 +172,7 @@ func (s TextHandle[M, K]) Save(ctx context.Context, owner M, input map[i18n.Loca
 	return s.core.save(ctx, unsafe.Pointer(&owner), input)
 }
 
-// SaveIn merges supplied locales in the manager transaction inside the caller transaction.
+// SaveIn merges supplied locales inside the caller transaction.
 // Example: slot.SaveIn(ctx,tx,article,input).
 func (s TextHandle[M, K]) SaveIn(ctx context.Context, tx *database.Tx, owner M, input map[i18n.LocaleID]string) error {
 	if s.core == nil {
@@ -200,7 +200,8 @@ func (s TextHandle[M, K]) SyncIn(ctx context.Context, tx *database.Tx, owner M, 
 	return s.core.syncIn(ctx, tx, unsafe.Pointer(&owner), input)
 }
 
-// Forget removes stored text and returns the removed amount.
+// Forget removes one locale's stored text and reports whether it was removed.
+// With an error, it returns true only when the error confirms the commit.
 // Example: slot.Forget(ctx,article,locale).
 func (s TextHandle[M, K]) Forget(ctx context.Context, owner M, locale i18n.LocaleID) (bool, error) {
 	if s.core == nil {
@@ -209,8 +210,8 @@ func (s TextHandle[M, K]) Forget(ctx context.Context, owner M, locale i18n.Local
 	return s.core.forget(ctx, unsafe.Pointer(&owner), locale)
 }
 
-// ForgetIn removes stored text inside the caller transaction; with an error it
-// returns false.
+// ForgetIn removes one locale's stored text inside the caller transaction; with
+// an error it returns false.
 // Example: slot.ForgetIn(ctx,tx,article,locale).
 func (s TextHandle[M, K]) ForgetIn(ctx context.Context, tx *database.Tx, owner M, locale i18n.LocaleID) (bool, error) {
 	if s.core == nil {
@@ -219,7 +220,8 @@ func (s TextHandle[M, K]) ForgetIn(ctx context.Context, tx *database.Tx, owner M
 	return s.core.forgetIn(ctx, tx, unsafe.Pointer(&owner), locale)
 }
 
-// Clear removes stored text and returns the removed amount.
+// Clear removes every locale's stored text of the field and returns the number
+// removed. With an error, the count is 0 unless the error confirms the commit.
 // Example: slot.Clear(ctx,article).
 func (s TextHandle[M, K]) Clear(ctx context.Context, owner M) (int, error) {
 	if s.core == nil {

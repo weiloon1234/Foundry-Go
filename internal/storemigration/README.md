@@ -14,10 +14,13 @@ integration coverage. Do not regenerate them from the migrated implementation.
 | extensionstore | Metadata, setting and translation declarations; narrow projection codecs; conditional setting conflicts and deletion batches. Owner scopes and persisted identities retain their existing definitions. |
 | auditstore | Typed append assignments, payload-free activity projection and bounded DeleteUsing pruning ordered by database insertion sequence. |
 
-Translation deletion uses `rows.DeleteUsing` after the existing owner lock. It
-selects keys and deletes in one set-based data statement without reading text.
+Translation deletion for a whole field or a whole owner uses `rows.DeleteUsing`,
+after the owner lock or after the owner is deleted. It selects keys and deletes
+in one set-based data statement without reading text.
 Audit pruning uses the same source-write compiler with its existing cutoff,
 ordering and limit. Neither path introduces per-row lifecycle callbacks.
+Removing one locale is a separate path: it uses `orm.DeleteEach` with a limit of
+one.
 
 The store declarations bind the original model fields and retain their tags and
 codecs. Timestamp carriers follow the current declarations: paired creation/update

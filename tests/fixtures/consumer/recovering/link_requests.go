@@ -28,9 +28,9 @@ func NewVerificationRequests(verification *Verification, limiter ratelimit.Limit
 	return challenge.NewRequests(verification, limiter, challenge.RequestCallbacks[Member, model.ID[Member], string, challenge.EmailVerification]{Lookup: lookup, Deliver: deliver}, logger, auth.DefaultConfig())
 }
 
-// RequestLinks shows the generic outward contract. Neither function returns a
-// model or link. Validate/canonicalize submittedEmail and apply ingress rate limits
-// before calling this boundary; the same value owns recipient quota and lookup.
+// RequestReset and RequestVerification show the generic outward contract. Neither
+// returns a model or link. Validate/canonicalize submittedEmail and apply ingress
+// rate limits before calling them; the same value owns recipient quota and lookup.
 func RequestReset(ctx context.Context, requests *ResetRequests, submittedEmail string) error {
 	return requests.Request(ctx, submittedEmail)
 }

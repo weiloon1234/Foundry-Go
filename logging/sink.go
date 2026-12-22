@@ -22,12 +22,14 @@ import (
 type SinkDriver string
 
 const (
+	// Stderr writes to the process standard error. A record that fails to write there has no fallback.
 	Stderr SinkDriver = "stderr"
+	// Stdout writes to the process standard output; a failed record is rewritten to stderr within MaxFallbackBytes.
 	Stdout SinkDriver = "stdout"
 	// File appends records to the file at SinkConfig.Path, which must be absolute. Rotation applies unless
 	// SinkConfig.Rotation.Disabled is set.
 	File SinkDriver = "file"
-	// Syslog writes each JSON record to a local or remote syslog daemon with a
+	// Syslog writes each encoded record to a local or remote syslog daemon with a
 	// severity derived from the record level. It is unavailable on Windows/Plan 9.
 	Syslog SinkDriver = "syslog"
 )
@@ -53,11 +55,15 @@ const MaxFallbackBytes = 256 << 10
 type SinkConfig struct {
 	// Driver selects the destination. Stderr is the default of DefaultSinkConfig; the zero value is
 	// refused as an unsupported sink.
-	Driver    SinkDriver
-	Path      string
-	Level     slog.Level
+	Driver SinkDriver
+	// Path is the absolute log file path of the File driver; its directory must exist. Other drivers refuse it.
+	Path string
+	// Level is the lowest level written, from slog.LevelDebug to slog.LevelError; the zero value is slog.LevelInfo.
+	Level slog.Level
+	// AddSource adds the source function, file and line of the logging call to each record.
 	AddSource bool
-	Rotation  RotationConfig
+	// Rotation sets rollover and retention for the File driver; zero limits use the defaults. Other drivers refuse it.
+	Rotation RotationConfig
 	// TimeZone controls timestamps and daily rotation; empty means UTC for direct
 	// sinks and inherits the application timezone during configured assembly.
 	TimeZone temporal.ZoneName
@@ -74,8 +80,13 @@ type SinkConfig struct {
 // blocking the logging caller. Close drains every accepted record. Zero limits
 // select 1,024 records and 4 MiB of pending record bytes.
 type AsyncConfig struct {
-	Enabled  bool
-	Queue    int
+	// Enabled turns on the queued writer, so a logging call does not wait for the destination. When false, Queue and
+	// MaxBytes must be zero.
+	Enabled bool
+	// Queue is the most records waiting to be written: 1 to 65,536, zero for 1,024.
+	Queue int
+	// MaxBytes is the most record bytes waiting to be written: 1 KiB to 256 MiB, zero for 4 MiB. A single record above
+	// it is always dropped.
 	MaxBytes int64
 }
 
@@ -323,8 +334,8 @@ func (state *sinkState) open() error {
 	return nil
 }
 
-// Write accepts one complete record. Handlers created by Logger call it once
-// per record; direct callers must also supply whole records.
+// Write accepts one complete record at INFO severity. Handlers created by Logger
+// deliver one whole record per call; direct callers must also supply whole records.
 func (s *Sink) Write(data []byte) (int, error) { return s.writeRecord(data, slog.LevelInfo) }
 
 func (s *Sink) writeRecord(data []byte, level slog.Level) (int, error) {

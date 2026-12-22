@@ -392,7 +392,8 @@ func (s *Sessions[M, K]) RevokeAll(ctx context.Context, reference model.Referenc
 		if _, err := s.provider.Parse(identity); err != nil {
 			return err
 		}
-		// The revocation has committed; its count is reported as returned.
+		// The count is kept beside an error; the check below decides whether to
+		// report it.
 		count, err = s.store.backend.RevokeAll(op, s.address, identity)
 		return err
 	})

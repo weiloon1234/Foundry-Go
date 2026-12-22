@@ -29,6 +29,14 @@ func configureProcess(cmd *exec.Cmd) func() {
 	}
 }
 
+// isTerminal reports a character device such as the controlling terminal. A
+// child runs outside the foreground process group, so reading the terminal would
+// stop its whole group with SIGTTIN.
+func isTerminal(input *os.File) bool {
+	info, err := input.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 func notifyHangup(ctx context.Context) (context.Context, context.CancelFunc) {
 	if !signal.Ignored(syscall.SIGHUP) {
 		return signal.NotifyContext(ctx, syscall.SIGHUP)

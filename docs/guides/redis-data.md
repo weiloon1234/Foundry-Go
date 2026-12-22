@@ -204,7 +204,8 @@ if err != nil {
 display, found := values[0].Get() // value.Optional[Profile], in input order
 ```
 
-`GetMany` reads up to `Limits.Entries` fields in one atomic script. The result has
+`GetMany` reads between one and `Limits.Entries` fields in one atomic script; a
+call with no fields fails with `fault.Invalid`. The result has
 one `value.Optional[V]` per requested field in input order; a missing field is unset
 and a repeated field repeats its value. Stored sizes are checked against the value
 and reply budgets before any payload is transferred.
@@ -350,7 +351,7 @@ if err != nil {
 Members use canonical JSON identity, as in sets; each carries a `float64` score.
 Order follows Redis: by score, then by encoded member bytes (`Descending` reverses
 both). `data.Window` selects `data.Window.Count` members after `Offset` (`First(n)`/`Last(n)`
-are shortcuts); `data.Window.Count` must be within `Limits.Entries`. `data.ScoreRange` bounds
+are shortcuts); `data.Window.Count` must be from 1 to `Limits.Entries`. `data.ScoreRange` bounds
 are inclusive unless `ExcludeMin`/`ExcludeMax` is set; use `math.Inf` for open
 ends. NaN scores, NaN increment results and invalid ranges fail with
 `fault.Invalid`. `Add` reports whether the member is new; a full sorted set can
@@ -366,7 +367,7 @@ The blocks in this section continue one scope: an `Inputs:` line names only what
 var Recent = data.DefineList[models.GroupCode, Activity]("group-activity", 1, keyspace.StringKeys[models.GroupCode]())
 ```
 
-Inputs: `ctx context.Context`, `member Member`, `store *data.Store`, `groupID models.GroupCode`, `newest Activity`.
+Inputs: `ctx context.Context`, `member Member`, `store *data.Store`, `groupID models.GroupCode`, `backfill Activity`.
 
 <!-- compiled-source: tests/fixtures/consumer/redisdata/guide_operations.go#redis-data-7 -->
 ```go
@@ -388,7 +389,7 @@ Prepend a supplied activity.
 
 <!-- compiled-source: tests/fixtures/consumer/redisdata/guide_operations.go#redis-data-7-prepend -->
 ```go
-length, err = recent.PushFront(ctx, groupID, newest)
+length, err = recent.PushFront(ctx, groupID, backfill)
 if err != nil {
 	return err
 }
@@ -404,7 +405,7 @@ if err != nil {
 }
 ```
 
-Pop the oldest activity.
+Pop the element at the head.
 
 <!-- compiled-source: tests/fixtures/consumer/redisdata/guide_operations.go#redis-data-7-pop -->
 ```go
@@ -418,8 +419,9 @@ A list's length is bounded by `Limits.Entries`: a push that would exceed it inse
 nothing and fails with `fault.Invalid`, so trim before pushing when you want a
 capped window. `Push` appends in order; `PushFront` inserts each value at the head
 in turn (like Redis LPUSH), so the last argument becomes the first element. Both
-return the new length. `Range` and `Trim` use Redis index semantics, where negative
-indices count from the tail. A pop checks the element's size before removing it;
+return the new length, and each needs at least one value. `Range` and `Trim` use
+Redis index semantics, where negative indices count from the tail; an index outside
+-4096 to 4096 (`data.MaxEntries`) fails with `fault.Invalid`. A pop checks the element's size before removing it;
 an element that then fails JSON decoding is reported as an error and stays removed.
 
 ## Existence, expiry and deletion
@@ -428,7 +430,7 @@ The blocks in this section continue one scope: an `Inputs:` line names only what
 
 Inputs: `ctx context.Context`, `member Member`, `groups MemberGroups`.
 
-Every handle exposes `Exists`, `Expire`, `.Count`, `Delete` and `DeleteMany` while
+Every handle exposes `Exists`, `Expire`, `Count`, `Delete` and `DeleteMany` while
 retaining the declaration's resource key type:
 
 <!-- compiled-source: tests/fixtures/consumer/redisdata/guide_operations.go#redis-data-8 -->

@@ -10,7 +10,7 @@
 
 Further reading: [Transaction outcomes](#transaction-ownership-and-failures).
 
-`orm.Table[M, K]` creates, updates and deletes complete models with concrete key and assignment types. `orm.Set`, `orm.SetNull`, `orm.SetNullable` and their `IfPresent` forms construct `orm.Assignment[M]` values. Writes use the shared mutation compiler, codecs and complete `RETURNING` hydration.
+`orm.Table[M, K]` creates, updates and deletes complete models with concrete key and assignment types. `orm.Set`, `orm.SetNull` and `orm.SetNullable` construct `orm.Assignment[M]` values; `orm.SetIfPresent` and `orm.SetNullableIfPresent` append one only for a supplied value. Writes use the shared mutation compiler, codecs and complete `RETURNING` hydration.
 
 <a id="recipe-write-models"></a>
 ## Create and update

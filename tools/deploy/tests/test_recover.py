@@ -293,6 +293,17 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(metadata, source)
         self.assertEqual(self.profile["listeners"], metadata["profile"]["listeners"])
 
+    def test_public_override_preserves_one_port_per_placed_copy(self):
+        _, metadata = self.feature(public=True)
+        metadata["profile"]["placement"]["relay"] = 2
+        metadata["profile"]["listeners"]["relay.ingress"]["ports"] = [9551, 9552]
+        parsed = recover.replacement_binding(self.binding(metadata), metadata, self.profile, self.operation, "takeover")
+        self.assertEqual(parsed.listeners[0].ports, (9551, 9552))
+        partial = self.binding(metadata)
+        partial["listeners"][0]["ports"] = [9551]
+        with self.assertRaises(DeployError):
+            recover.replacement_binding(partial, metadata, self.profile, self.operation, "takeover")
+
     def test_replacement_addresses_are_token_bound_and_dns_remains_separate(self):
         import listeners
         from contracts import DNSObservation
@@ -807,6 +818,15 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("max_connections = 200\n", limits)
         self.assertIn("max_locks_per_transaction = 128\n", limits)
         self.assertEqual(identifier, "123")
+
+    def test_replay_connection_limit_covers_every_capacity_allocation(self):
+        output = "\n".join(name + " setting: " + value for name, value in
+            (("max_connections", "48"), ("max_worker_processes", "16"), ("max_wal_senders", "10"),
+             ("max_prepared_xacts", "0"), ("max_locks_per_xact", "128")))
+        self.host.run = lambda *a, **k: subprocess.CompletedProcess([], 0, output, "")
+        limits, _ = postgres._restored_limits(self.host, 16, self.root / "data")
+        self.assertIn("max_connections = 200\n", limits)
+        self.assertIn("max_worker_processes = 16\n", limits)
 
     def test_postgres_recovery_resumes_each_phase_without_second_restore(self):
         for failed_phase in ("reserve", "restore", "restored", "replay", "promoted", "managed", "complete"):

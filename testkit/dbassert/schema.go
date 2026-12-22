@@ -11,7 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 )
 
-// SchemaMatches compares every declared model table with the live PostgreSQL
+// SchemaMatches compares each supplied model table with the live PostgreSQL
 // catalogue and reports all differences at once, one sorted line each. Run it
 // after migrations. Tables resolve through the executor's search_path, and only
 // pg_catalog is read. It reports missing tables and columns, NOT NULL columns

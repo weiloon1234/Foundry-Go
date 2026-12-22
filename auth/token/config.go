@@ -12,8 +12,14 @@ import (
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 )
 
+// MaxLifetime is the longest Lifetime.Access, RefreshIdle or Absolute that Validate accepts.
 const MaxLifetime = 365 * 24 * time.Hour
+
+// MaxTokens is the most token families List returns for one subject in one guard. Config.Validate refuses
+// MaxPerSubject + MaxPendingPerSubject above it.
 const MaxTokens = 1024
+
+// MaxRotations is the highest Config.MaxRotations: the most times one renewable family can ever refresh.
 const MaxRotations = 4096
 
 // MaxPruneFamilies is the most token families one prune batch may remove; a larger batch or limit is refused.
@@ -24,6 +30,8 @@ const MaxPrefixBytes = 16
 
 // MaxTicketLifetime and MaxFamilyTickets bound single-use handshake tickets.
 const MaxTicketLifetime = 5 * time.Minute
+
+// MaxFamilyTickets is the highest Config.MaxTicketsPerFamily that Validate accepts.
 const MaxFamilyTickets = 64
 
 // Mode distinguishes nonrenewable personal credentials, renewable pairs and
@@ -31,8 +39,12 @@ const MaxFamilyTickets = 64
 type Mode uint8
 
 const (
+	// Personal is one access token with a fixed expiry and no refresh, issued to a full login without
+	// IssueOptions.Refresh.
 	Personal Mode = iota + 1
+	// Renewable is an access and refresh token pair, issued when IssueOptions.Refresh is true.
 	Renewable
+	// Challenge is the short, scopeless token of a pending-MFA login, which CompleteMFA exchanges for a full one.
 	Challenge
 )
 
@@ -79,31 +91,59 @@ func (l Lifetime) Validate(mode Mode) error {
 // Config bounds the store and fixes new tokens' lifetimes.
 // MaxPerSubject caps a subject's live personal/renewable families per guard;
 // Limit selects rejection with auth.CredentialLimit (default) or evicting the
-// oldest. Pending-MFA challenge tokens only count toward MaxPendingPerSubject
-// and always replace the oldest pending one. Expired families never count.
+// oldest. Pending-MFA challenge tokens only count toward MaxPendingPerSubject,
+// and a new one at that cap replaces the oldest. Expired families never count.
 // AccessGrace keeps a refreshed family's previous access token valid for this
 // long after the refresh (never beyond its own expiry), so requests already in
 // flight with it do not fail; zero disables it. Prefix is prepended to newly
-// issued access/refresh secrets for secret scanning (for example "myapp_");
+// issued access, refresh and ticket secrets for secret scanning (for example "myapp_");
 // secrets with or without a prefix are accepted, since only the random part is
 // hashed. TicketLifetime bounds a single-use handshake ticket from IssueTicket
 // (between one second and MaxTicketLifetime; zero disables tickets), and
 // MaxTicketsPerFamily caps one family's unexpired tickets, dropping the oldest.
 type Config struct {
-	Namespace            keyspace.Namespace
-	Personal             Lifetime
-	Renewable            Lifetime
-	Challenge            Lifetime
-	MaxPerSubject        int
+	// Namespace is the application and environment the tokens belong to; other namespaces do not see them. With
+	// application.New, a zero value becomes the application's namespace with ".auth.tokens" added to Application.
+	Namespace keyspace.Namespace
+	// Personal is the lifetime of tokens issued without refresh: Access equals Absolute and RefreshIdle is zero.
+	// DefaultConfig sets 30 days.
+	Personal Lifetime
+	// Renewable is the lifetime of access and refresh pairs. DefaultConfig sets 15 minutes of access, 7 days of
+	// refresh idle and 30 days in total.
+	Renewable Lifetime
+	// Challenge is the lifetime of pending-MFA tokens: Access equals Absolute, at most 15 minutes. DefaultConfig
+	// sets five minutes.
+	Challenge Lifetime
+	// MaxPerSubject caps one subject's live personal and renewable families in one guard: at least 1.
+	// DefaultConfig sets 32.
+	MaxPerSubject int
+	// MaxPendingPerSubject caps one subject's live challenge tokens: at least 1. One over the cap replaces the
+	// oldest. DefaultConfig sets 8.
 	MaxPendingPerSubject int
-	Limit                auth.LimitPolicy
-	MaxRotations         int
-	AccessGrace          time.Duration
-	Prefix               string
-	MaxConcurrent        int
-	Timeout              time.Duration
-	TicketLifetime       time.Duration
-	MaxTicketsPerFamily  int
+	// Limit is what issuance at MaxPerSubject does: auth.RejectNew (DefaultConfig) or auth.EvictOldest. An empty
+	// value is refused.
+	Limit auth.LimitPolicy
+	// MaxRotations is how often a family can refresh, from 1 to the MaxRotations constant; the refresh after the
+	// last one revokes the family. It is fixed at issuance, and DefaultConfig sets the maximum.
+	MaxRotations int
+	// AccessGrace is how long the previous access token keeps authenticating after a refresh, with a GraceBackend
+	// such as the PostgreSQL one; zero disables it. Whole microseconds, at most Renewable.Access; default 30 seconds.
+	AccessGrace time.Duration
+	// Prefix is put before issued access, refresh and ticket secrets: lowercase letters, digits and underscores,
+	// at most MaxPrefixBytes. Empty, the default, adds none.
+	Prefix string
+	// MaxConcurrent is how many store operations run at once, from 1 to 65536; DefaultConfig sets 128. A further
+	// one waits at most the shorter of Timeout and five seconds, then fails with fault.Overloaded.
+	MaxConcurrent int
+	// Timeout is the context deadline of each store operation, not counting the wait for a slot. It must be
+	// positive; DefaultConfig sets five seconds.
+	Timeout time.Duration
+	// TicketLifetime is how long an IssueTicket ticket stays redeemable: zero disables tickets, otherwise one
+	// second to MaxTicketLifetime in whole microseconds. DefaultConfig sets 30 seconds.
+	TicketLifetime time.Duration
+	// MaxTicketsPerFamily caps one family's unexpired tickets, dropping the oldest: 1 to MaxFamilyTickets while
+	// tickets are enabled. DefaultConfig sets 8.
+	MaxTicketsPerFamily int
 }
 
 // DefaultConfig returns default token lifetimes, capacity, rotation, access-grace,

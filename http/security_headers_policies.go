@@ -13,10 +13,16 @@ import (
 type CrossOriginOpenerPolicy string
 
 const (
-	OpenerSameOrigin            CrossOriginOpenerPolicy = "same-origin"
+	// OpenerSameOrigin shares window references only with same-origin pages that send the same policy.
+	OpenerSameOrigin CrossOriginOpenerPolicy = "same-origin"
+	// OpenerSameOriginAllowPopups isolates like same-origin but keeps links to popups this page opens that do
+	// not isolate themselves, as OAuth and payment popups need.
 	OpenerSameOriginAllowPopups CrossOriginOpenerPolicy = "same-origin-allow-popups"
-	OpenerNoOpenerAllowPopups   CrossOriginOpenerPolicy = "noopener-allow-popups"
-	OpenerUnsafeNone            CrossOriginOpenerPolicy = "unsafe-none"
+	// OpenerNoOpenerAllowPopups cuts the link to the opening window, even a same-origin one, unless it sends
+	// the same value. The page can still open popups.
+	OpenerNoOpenerAllowPopups CrossOriginOpenerPolicy = "noopener-allow-popups"
+	// OpenerUnsafeNone states the browser default: no isolation from other windows.
+	OpenerUnsafeNone CrossOriginOpenerPolicy = "unsafe-none"
 )
 
 // Validate accepts an omitted or supported cross-origin opener policy.
@@ -34,9 +40,12 @@ func (p CrossOriginOpenerPolicy) Validate() error {
 type CrossOriginEmbedderPolicy string
 
 const (
-	EmbedderRequireCORP    CrossOriginEmbedderPolicy = "require-corp"
+	// EmbedderRequireCORP loads a cross-origin resource only when it opts in through CORP or CORS.
+	EmbedderRequireCORP CrossOriginEmbedderPolicy = "require-corp"
+	// EmbedderCredentialless loads cross-origin no-cors resources without CORP but requests them without cookies.
 	EmbedderCredentialless CrossOriginEmbedderPolicy = "credentialless"
-	EmbedderUnsafeNone     CrossOriginEmbedderPolicy = "unsafe-none"
+	// EmbedderUnsafeNone states the browser default: cross-origin resources load without opting in.
+	EmbedderUnsafeNone CrossOriginEmbedderPolicy = "unsafe-none"
 )
 
 // Validate accepts an omitted or supported cross-origin embedder policy.
@@ -53,8 +62,11 @@ func (p CrossOriginEmbedderPolicy) Validate() error {
 type CrossOriginResourcePolicy string
 
 const (
-	ResourceSameOrigin  CrossOriginResourcePolicy = "same-origin"
-	ResourceSameSite    CrossOriginResourcePolicy = "same-site"
+	// ResourceSameOrigin lets only pages of the same origin load the response.
+	ResourceSameOrigin CrossOriginResourcePolicy = "same-origin"
+	// ResourceSameSite lets pages of the same site, including sibling subdomains, load the response.
+	ResourceSameSite CrossOriginResourcePolicy = "same-site"
+	// ResourceCrossOrigin lets pages of any site load the response.
 	ResourceCrossOrigin CrossOriginResourcePolicy = "cross-origin"
 )
 
@@ -73,26 +85,41 @@ func (p CrossOriginResourcePolicy) Validate() error {
 type PermissionFeature string
 
 const (
-	PermissionCamera          PermissionFeature = "camera"
-	PermissionMicrophone      PermissionFeature = "microphone"
-	PermissionGeolocation     PermissionFeature = "geolocation"
-	PermissionPayment         PermissionFeature = "payment"
-	PermissionUSB             PermissionFeature = "usb"
-	PermissionFullscreen      PermissionFeature = "fullscreen"
-	PermissionDisplayCapture  PermissionFeature = "display-capture"
-	PermissionClipboardWrite  PermissionFeature = "clipboard-write"
-	PermissionBrowsingTopics  PermissionFeature = "browsing-topics"
+	// PermissionCamera controls access to video input devices.
+	PermissionCamera PermissionFeature = "camera"
+	// PermissionMicrophone controls access to audio input devices.
+	PermissionMicrophone PermissionFeature = "microphone"
+	// PermissionGeolocation controls use of the Geolocation API.
+	PermissionGeolocation PermissionFeature = "geolocation"
+	// PermissionPayment controls use of the Payment Request API.
+	PermissionPayment PermissionFeature = "payment"
+	// PermissionUSB controls use of the WebUSB API.
+	PermissionUSB PermissionFeature = "usb"
+	// PermissionFullscreen controls whether elements may request fullscreen.
+	PermissionFullscreen PermissionFeature = "fullscreen"
+	// PermissionDisplayCapture controls screen capture with getDisplayMedia.
+	PermissionDisplayCapture PermissionFeature = "display-capture"
+	// PermissionClipboardWrite controls writing to the clipboard through the Clipboard API.
+	PermissionClipboardWrite PermissionFeature = "clipboard-write"
+	// PermissionBrowsingTopics controls the Topics API used for interest-based advertising.
+	PermissionBrowsingTopics PermissionFeature = "browsing-topics"
+	// PermissionPublicKeyCreate controls registering a WebAuthn credential, such as a passkey.
 	PermissionPublicKeyCreate PermissionFeature = "publickey-credentials-create"
-	PermissionPublicKeyGet    PermissionFeature = "publickey-credentials-get"
+	// PermissionPublicKeyGet controls signing in with a WebAuthn credential, such as a passkey.
+	PermissionPublicKeyGet PermissionFeature = "publickey-credentials-get"
 )
 
 // PermissionDirective grants one feature to an allowlist. The zero allowlist
 // disables the feature everywhere (feature=()). Any grants every origin (*)
 // and excludes Self and Origins. Origins are exact HTTP(S) origins.
 type PermissionDirective struct {
+	// Feature is the controlled feature: a lowercase token of at most 64 bytes, listed once per policy.
 	Feature PermissionFeature
-	Self    bool
-	Any     bool
+	// Self allows the page's own origin to use the feature.
+	Self bool
+	// Any allows every origin (*). It cannot be combined with Self or Origins.
+	Any bool
+	// Origins lists up to 32 exact HTTP(S) origins that may use the feature.
 	Origins []Origin
 }
 

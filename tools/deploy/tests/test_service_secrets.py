@@ -36,6 +36,30 @@ class ServiceSecretTests(unittest.TestCase):
         return config.stage_service_secrets(self.host, self.entry, self.topology,
                                            changes if changes is not None else {self.key: self.value})
 
+    def test_intake_takes_every_required_secret_beyond_the_change_limit(self):
+        count = config.MAX_CONFIGURATION_CHANGES + 1
+        self.raw["secrets"] = {f"token-{n}": {} for n in range(count)}
+        self.raw["roles"][1]["secret_files"] = {f"TOKEN_{n}_FILE": f"token-{n}" for n in range(count)}
+        self.topology = t.parse_topology(self.raw)
+        self.profile = t.parse_profile(profile(), self.topology)
+        self.entry["topology"] = {**self.raw, "sha256": self.topology.sha256}
+        secrets = {t.SERVICE_SECRET_PREFIX + f"TOKEN_{n}": f"value-{n}" for n in range(count)}
+        requirements, private = config.review_intent_inputs(self.host, self.entry, self.topology, self.profile, secrets)
+        self.assertTrue(all(item["present"] for item in requirements))
+        self.assertIsNotNone(private)
+        self.host.owned_write(self.host.paths.instance_config(self.entry["name"]) / "secrets.json",
+                              json.dumps({"instance_id": self.entry["profile"]["instance_id"],
+                                          "database_password": "d" * 43, "redis_password": "r" * 43}), mode=0o600)
+        credentials = config.initialize_bootstrap_secrets(self.host, self.entry, {"configuration": secrets})
+        self.assertEqual(credentials["configuration"], secrets)
+        # Application settings keep the limit at intake; configuration edits count every key.
+        settings = {f"SETTING_{n}": "value" for n in range(count)}
+        for refuse in (lambda: config.initialize_bootstrap_secrets(self.host, self.entry, {"configuration": settings}),
+                       lambda: config.validate_configuration_changes(secrets, self.entry)):
+            with self.assertRaises(c.DeployError) as error:
+                refuse()
+            self.assertEqual(error.exception.code, "invalid_configuration")
+
     def test_private_snapshot_and_declared_file_delivery(self):
         paths = self.stage()
         self.assertEqual(config.service_secret_snapshot(self.host, self.entry), {})

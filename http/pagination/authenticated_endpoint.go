@@ -34,8 +34,9 @@ func Authenticated[P, F, W, A, Page, Response any](endpoint pageEndpoint[P, F, W
 	}
 }
 
-// AuthorizeActor receives the actor and validated page request before the read.
-// It uses HTTP request-hook isolation and error mapping, including nil validation.
+// AuthorizeActor receives the actor and the decoded page request before
+// validation and the read. It uses HTTP request-hook isolation and error mapping;
+// a nil callback fails validation.
 func AuthorizeActor[P, F, W, A, Page, Response any](e authenticatedPageEndpoint[P, F, W, A, Page, Response], authorize func(context.Context, A, pageRequest[P, F, W]) error) authenticatedPageEndpoint[P, F, W, A, Page, Response] {
 	var hook func(context.Context, A, foundryhttp.Input[P, parameters[F, W], foundryhttp.NoBody]) error
 	if authorize != nil {

@@ -1,4 +1,4 @@
-"""Operations over expanded inventories without lifting the profile count gate."""
+"""Operations over expanded inventories."""
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -29,7 +29,7 @@ from test_services import inventory_fixture
 
 
 def expanded_inventory(count=2):
-    """Use expansion and immutable descriptors directly while profiles remain gated."""
+    """Raise the copy count of a single-copy fixture by replacing its placement and descriptors."""
     inventory, entry, _ = inventory_fixture()
     original = dict(inventory.specs)
     inventory.profile = replace(inventory.profile, placement=(("http", 1), ("relay", count), ("worker", 1)))

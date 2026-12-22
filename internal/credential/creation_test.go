@@ -47,3 +47,20 @@ func TestCheckedCreationRejectsOmittedRepeatedAndSuppressedChecks(t *testing.T) 
 		})
 	}
 }
+
+// An adapter's success stands for a committed credential, so a context that ends
+// after the check cannot discard it.
+func TestCheckedCreationKeepsASuccessWhenTheContextEndsLater(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result, err := CheckCreation(ctx, func(context.Context, *database.Tx) error { return nil }, func(check func(context.Context, *database.Tx) error) (int, error) {
+		if err := check(t.Context(), &database.Tx{}); err != nil {
+			return 0, err
+		}
+		cancel()
+		return 42, nil
+	})
+	if err != nil || result != 42 {
+		t.Fatal("committed result was discarded", result, err)
+	}
+}

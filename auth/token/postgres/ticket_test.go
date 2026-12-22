@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -207,5 +208,111 @@ func TestTicketIssuanceNeedsAnAuthenticatedTokenAndEnabledTickets(t *testing.T) 
 	invalid.TicketLifetime = token.MaxTicketLifetime + time.Second
 	if err := invalid.Validate(); !errors.Is(err, fault.Invalid) {
 		t.Fatal("unbounded ticket lifetime accepted")
+	}
+}
+
+// blockedBy waits until a backend waits for a lock that holder owns and returns
+// that backend.
+func blockedBy(t *testing.T, s *setup, holder int) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting int
+		if err := database.ScanOne(ctx, s.db, `SELECT COALESCE((SELECT waiting.pid FROM pg_catalog.pg_locks AS waiting
+WHERE NOT waiting.granted AND $1::integer = ANY(pg_catalog.pg_blocking_pids(waiting.pid)) LIMIT 1), 0)`, []any{holder}, &waiting); err != nil {
+			t.Fatal("observe blocked backend", err)
+		}
+		if waiting != 0 {
+			return waiting
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatal("no backend waited for the lock", ctx.Err())
+		}
+	}
+}
+
+// A refresh that commits while issuance waits for the family lock leaves the
+// family live, so the ticket is still issued.
+func TestPostgresTicketIssuanceSurvivesAConcurrentRefresh(t *testing.T) {
+	s := prepare(t)
+	issued := issue(t, s, 7, true)
+	// The request authenticates before the rotation, as one already in flight.
+	credentials, err := auth.NewCredentials(auth.Credential{Name: "api.bearer", Secret: issued.AccessSecret()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := s.registry.NewScope(t.Context(), credentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scope.Close()
+	if _, err := s.tokens.Current(scope.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Holding the generation row stops the refresh after it locked the family.
+	locked, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	held := make(chan error, 1)
+	var holder int // backend of the lock holder, read after locked is closed
+	go func() {
+		held <- s.db.Transaction(t.Context(), func(tx *database.Tx) error {
+			var generation string
+			if err := database.ScanOne(t.Context(), tx, `SELECT id::text FROM "`+s.schema+`".foundry_token_generations FOR UPDATE`, nil, &generation); err != nil {
+				return err
+			}
+			if err := database.ScanOne(t.Context(), tx, `SELECT pg_backend_pid()`, nil, &holder); err != nil {
+				return err
+			}
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	select {
+	case <-locked:
+	case err := <-held:
+		t.Fatal("generation lock", err)
+	}
+	raw := refreshSecret(t, issued)
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := s.tokens.Refresh(t.Context(), raw)
+		refreshed <- err
+	}()
+	refresher := blockedBy(t, s, holder)
+	type outcome struct {
+		ticket token.Ticket[member, int64]
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		ticket, err := s.tokens.IssueTicket(scope.Context())
+		done <- outcome{ticket, err}
+	}()
+	blockedBy(t, s, refresher)
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-refreshed; err != nil {
+		t.Fatal(err)
+	}
+	result := <-done
+	if result.err != nil || result.ticket.Family() != issued.Info().ID() {
+		t.Fatal("a concurrent refresh refused the ticket of a live family", result.err)
+	}
+	if rows := ticketRows(t, s); rows != 1 {
+		t.Fatal("ticket was not stored", rows)
 	}
 }

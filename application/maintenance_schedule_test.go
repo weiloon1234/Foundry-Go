@@ -170,6 +170,7 @@ func TestMaintenanceScheduleIsOptInAndValidatedBeforeResources(t *testing.T) {
 		"interval":       func(s *application.Settings) { s.Features.Maintenance.Defaults.Interval = time.Millisecond },
 		"timeout":        func(s *application.Settings) { s.Features.Maintenance.Defaults.Timeout = 48 * time.Hour },
 		"max batches":    func(s *application.Settings) { s.Features.Maintenance.Defaults.MaxBatches = -1 },
+		"disabled":       func(s *application.Settings) { s.Features.Maintenance.Defaults.Disabled = true },
 		"custom batch":   func(s *application.Settings) { s.Features.Maintenance.Custom.Batch = 11 },
 		"outbox retain":  func(s *application.Settings) { enableOutbox(s); s.Features.Maintenance.Outbox.Retention = -time.Hour },
 		"scheduler-less": func(s *application.Settings) { s.Scheduler.Enabled = false; s.Features.Maintenance.Defaults.Batch = -1 },

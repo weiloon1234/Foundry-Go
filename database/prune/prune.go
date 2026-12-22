@@ -73,7 +73,11 @@ func (r *Registry) Names() []Name {
 
 // Options bounds one run. Each batch is its own transaction.
 type Options struct {
-	BatchSize  int
+	// BatchSize is the most models removed per transaction, from 1 to 1000. Zero is refused, so start from
+	// DefaultOptions, which uses 500.
+	BatchSize int
+	// MaxBatches is the most batches one Run executes per declaration, at least 1 (DefaultOptions: 100). Reaching
+	// it sets Count.Remaining.
 	MaxBatches int
 }
 

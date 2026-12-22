@@ -84,13 +84,19 @@ plus the digest of the verified signed content (the body, with the signed
 timestamp when there is one). Provider headers such as `X-GitHub-Delivery` are
 unauthenticated: set `DeliveryHeader` to expose one as
 `Delivery.UnverifiedProviderID` for diagnostics, never for deduplication or
-authorization. Without a signed timestamp (GitHub, Shopify) no freshness check
-is possible, and the content-digest ID protects only against replays of the
-identical body: durable idempotency rejects a captured request replayed with a
-fresh delivery header, but a provider's legitimate resend of an identical body
-is also treated as a duplicate. Prefer a scheme with a signed timestamp when the
-provider offers one. Secrets are used verbatim as HMAC keys and must be at least
-16 bytes. The scheme must be zero for the Standard and Stripe protocols.
+authorization. A configured `DeliveryHeader` is required: a request without
+exactly one such value (visible ASCII without `.` or `,`) is refused. The GitHub
+and Shopify presets set one. Without a signed timestamp (GitHub, Shopify) no
+freshness check is possible, and the content-digest ID protects only against
+replays of the identical body: durable idempotency rejects a captured request
+replayed with a fresh delivery header, but a provider's legitimate resend of an
+identical body is also treated as a duplicate. Prefer a scheme with a signed
+timestamp when the provider offers one. `Delivery.ID` then covers the timestamp:
+a retry that the provider signs with another timestamp has a new ID and is not
+deduplicated by `http.Idempotent` (see
+[durable duplicate handling](#recipe-webhook-deduplication)). Secrets are used
+verbatim as HMAC keys and must be at least 16 bytes. The scheme must be zero for
+the Standard and Stripe protocols.
 
 | Preset | Signature header | Signed content | Delivery ID (unverified header) |
 | --- | --- | --- | --- |
@@ -102,14 +108,17 @@ Outbound signed delivery lives in `webhook/outbound`; see
 [sending webhooks](#sending-webhooks).
 
 The HTTP adapter returns the shared error envelope: 401 for signature/freshness
-failure, 413 for body limits, 400 for unreadable bodies, 408 for cancellation or
-deadline expiry, and 500 for internal verification failure. Verifier formatting
-redacts both pointers and copied values.
+failure, 413 for body limits (`MaxBodyBytes`, or a lower server or route limit),
+400 for unreadable bodies, 408 for cancellation or deadline expiry, and 500 for
+internal verification failure. Verifier formatting redacts both pointers and
+copied values.
 
 `verifier.FromContext(ctx)` returns a `webhook.Delivery[BillingAccountID]` from
 that exact verifier. Its `Account`, `Provider`, `ID` and `Timestamp` methods expose
-verified metadata without turning it into a global service container. Metadata
-is not current resource authorization; apply ordinary account/resource policy.
+verified metadata without turning it into a global service container.
+`Timestamp` is the zero time for an HMAC scheme without `TimestampHeader`.
+Metadata is not current resource authorization; apply ordinary account/resource
+policy.
 
 <a id="recipe-webhook-deduplication"></a>
 ## Durable duplicate handling
@@ -145,9 +154,17 @@ any replay. The transaction callback is the sole owner of the database effect.
 
 The HTTP adapter replaces untrusted `Idempotency-Key` with a stable digest of the
 verified provider and delivery ID. Scope the existing idempotency operation using
-both provider and typed account. A valid redelivery is authenticated again and
-then can replay the existing committed result. Freshness does not replace durable
-deduplication, and no process-local webhook replay store is introduced.
+both provider and typed account. A redelivery with the same delivery ID is
+authenticated again and can then replay the existing committed result. Standard
+Webhooks and Stripe keep that ID across retries. An HMAC scheme's ID digests the
+signed content, so with `TimestampHeader` (`SlackConfig`) a retry signed with
+another timestamp is a new delivery and the callback runs again. For such a
+provider, also deduplicate inside the transaction callback: record the event ID
+from the verified body under a unique constraint with `orm.Upsert` and
+`DoNothing`, and when it returns no row, succeed without repeating the effect so
+the provider stops retrying (see [upserts](model-upserts.md)). Freshness does not
+replace durable deduplication, and no process-local webhook replay store is
+introduced.
 
 The [compiling PostgreSQL consumer](../../tests/fixtures/consumer/idempotenthttp/publication_test.go)
 uses the real middleware, checks expiry/invalid signatures on replay, and proves
@@ -230,17 +247,19 @@ func CaptureRoutes(captures *capture.Store, binding foundryhttp.GuardBinding[Act
 
 The group's IDs become `<group>.webhook-captures.list` and `.show`. The list
 takes `from` (required), `until`, `method`, `path_prefix`, `status` and `mode`,
-spans at most 30 days and pages newest first with 30 items by default and 100
-at most. Show takes the request ID from `X-Request-ID`. Both are generated
-client operations, such as `developerWebhookCapturesList`.
+spans at most 30 days (without `until` it ends at the request time) and pages
+newest first with 30 items by default and 100 at most. Show takes the request ID
+from `X-Request-ID`. Both are generated client operations, such as
+`developerWebhookCapturesList`.
 
 The root prefix, duplicate prefixes, more than 32 declarations, capture without
-HTTP and an authenticated or upload-admission route under a capturing prefix
-fail `Build`. Exclusions do not relax the route restriction. Each exclusion
-requires a strictly shorter capturing prefix that contains it at a path segment
-boundary. Combining `FullCaptureBody()` with `ExcludeFromCapture()`, or
-declaring only exclusions, also fails validation. At least one declaration must
-capture; exclusions count toward the 32-declaration limit.
+HTTP and an authenticated, upload-admission or plain WebSocket route under a
+declared prefix fail `Build`. Exclusions do not relax the route restriction.
+Each exclusion requires a strictly shorter capturing prefix that contains it at
+a path segment boundary. Combining `FullCaptureBody()` with
+`ExcludeFromCapture()`, or declaring only exclusions, also fails validation. At
+least one declaration must capture; exclusions count toward the 32-declaration
+limit.
 
 ### Settings
 
@@ -254,7 +273,7 @@ declaration allows.
 | `config.force_redacted` | `false` | store every prefix redacted |
 | `config.mask_names` | `[]` | extra credential names under every prefix, exact and case-insensitive (at most 64, each 1 to 128 bytes, no control characters) |
 | `config.body_bytes` | 2 MiB (1 KiB to 8 MiB) | body read before the handler; larger bodies are omitted |
-| `config.value_bytes` | 4 KiB (64 B to 1 MiB) | longer redacted values read `[omitted N bytes]` |
+| `config.value_bytes` | 4 KiB (64 B to 1 MiB) | longer query values in every mode, and longer string and field values in redacted bodies, read `[omitted N bytes]` |
 | `config.rate`, `config.burst` | 50, 50 (1 to 10,000) | captures admitted per second per process |
 | `config.queue_rows` | 256 (1 to 256) | captures being read, queued or written |
 | `config.retained_bytes` | 64 MiB (up to 1 GiB) | memory those captures may hold |
@@ -264,7 +283,10 @@ declaration allows.
 Apply the framework migrations `foundry.webhook_capture/000001_create_webhook_captures`
 and `foundry.webhook_capture/000002_add_response_headers` with the ordinary
 migration command before relying on capture. Rolling the framework back keeps
-the table, and `webhook-captures prune --apply` deletes rows past the configured retention and row cap (`--before <time>` deletes rows older than that time).
+the table. Register `application.WebhookCaptureCommand()` in the CLI registry to
+get `webhook-captures prune`. It only counts unless `--apply` is given, which
+deletes rows past the configured retention and row cap (`--before <time>` selects
+rows older than that time instead).
 
 ### Privacy
 
@@ -277,9 +299,10 @@ omitted with a reason, never stored raw. Credential request headers such as
 mode; signature headers such as `Stripe-Signature` stay visible. Request
 headers, query values and body fields use the credential-name rule shared with
 [outbound capture](http-client.md#recipe-outbound-capture): the audit
-sensitive-name rule plus the word `auth`, a final word `key` (but not
-`Idempotency-Key`), a few joined `...key` names and, in query strings, the
-`ticket`, `signature` and `sig` parameters. The same query rule masks values in
+sensitive-name rule plus the word `auth`, `key` alone or as a final word set off
+by `-`, `_` or `.` (but not `Idempotency-Key`), a few joined `...key` names and,
+in query strings, the `ticket` parameter and names with the word `signature` or
+`sig`. The same query rule masks values in
 the query or fragment of a URL-valued request header (`Location`,
 `Content-Location`, `Referer`, `Link`, `Refresh`); paths are never masked.
 Multipart value parts without a form name are masked. `config.mask_names` adds
@@ -407,7 +430,8 @@ return outbound.Send(ctx, tx, queue, endpoint, InvoicePaid, payload)
 return outbound.Publish(ctx, tx, queue, InvoicePaid, payload)
 ```
 
-Apply `outbound.Migrations()` in the same schema as the job outbox;
+Apply `outbound.Migrations()` in the same schema as the job outbox and name it in
+`Config.Schema` (`public` by default);
 `outbound.Module` owns the service in foundation assembly and drains it on
 shutdown after workers stop. Events are
 typed by their generated JSON contract; the body is the Standard Webhooks
@@ -425,19 +449,21 @@ services. `Send` targets one active endpoint; `Publish` targets every active
 subscribed endpoint, each with its own delivery. Both only write the delivery
 log and enqueue the job in the caller's transaction: a rollback sends nothing.
 
-**Signing and secrets.** `CreateEndpoint` returns the first secret
-(`whsec_` + base64 of 32 random bytes) once; only its encryption envelope is
-stored, bound to the endpoint and secret record with the application's
-`encryption.Keyring`. Each attempt sends `webhook-id` (`msg_` + the delivery ID,
-stable across retries and replays), `webhook-timestamp` and `webhook-signature`
-with one `v1,<base64 HMAC-SHA256>` of `id.timestamp.body` per signing secret,
-verifiable by `webhook.Standard` above. `RotateSecret(ctx, endpoint)` adds a new
-current secret; previous secrets keep signing alongside it for
-`Config.SecretGrace` (24 hours by default). `RotateSecretWithGrace(ctx, endpoint,
-grace)` takes an explicit overlap, and zero revokes previous secrets at once. At
-most `MaxSigningSecrets` sign at a time. With an error, `CreateEndpoint` returns
-the endpoint ID and secret, and `RotateSecret` and `RotateSecretWithGrace`
-return the new secret, only when the error confirms the commit.
+**Signing and secrets.** `CreateEndpoint` returns the first secret (`whsec_` +
+base64 of 32 random bytes) once; only its encryption envelope is stored, bound
+to the endpoint and secret record with the application's `encryption.Keyring`.
+Each attempt sends `webhook-id` (`msg_` + the delivery ID, stable across retries
+and replays), `webhook-timestamp` and `webhook-signature` with one
+`v1,<base64 HMAC-SHA256>` of `id.timestamp.body` per signing secret, verifiable
+by `webhook.Standard` above. `RotateSecret(ctx, endpoint)` adds a new current
+secret; previous secrets keep signing alongside it for `Config.SecretGrace` (24
+hours by default). `RotateSecretWithGrace(ctx, endpoint, grace)` takes an
+explicit overlap (at most `MaxSecretGrace`, 7 days), and zero revokes previous
+secrets at once. At most `MaxSigningSecrets` (4) sign at a time: a rotation with
+a nonzero overlap beyond that is a conflict. With an error, `CreateEndpoint`
+returns the endpoint ID and secret, and `RotateSecret` and
+`RotateSecretWithGrace` return the new secret, only when the error confirms the
+commit.
 
 **Delivery and retries.** The job sends one attempt with no client retries and
 records it. A 2xx status succeeds even when the receiver sends a large body.
@@ -447,7 +473,8 @@ under its configured policy.
 Transport failures, timeouts, 408, 429, 5xx and failures before sending
 (`store_failed`, `signing_unavailable`) are retried with the job policy's
 backoff; each attempt is logged and the delivery stays `pending`. Other
-statuses, a denied destination and an inactive endpoint fail without retry. The
+statuses, a denied destination, a request the client refuses as invalid and an
+inactive endpoint fail without retry. The
 job runtime alone decides when retries end (attempts, retry deadline, exception
 limit, timeouts): register `job.FailureSink(service)` with every worker that runs
 the job (`jobs.WithFailureSink` or `jobs.RegisterFailureSink`) so terminal
@@ -468,9 +495,9 @@ bytes; keep payloads free of secrets and prune finished rows.
 and `queue.ReplayFailed(ctx, endpoint, limit)` return deliveries to `pending`
 with the same webhook-id and enqueue them; `ReplayFailed` skips inactive
 endpoints (naming one explicitly is a conflict) and counts committed replays
-only. `service.PruneDeliveries(ctx, olderThan, limit)` deletes up to
-`MaxPruneBatch` succeeded or failed deliveries, with their payloads, last
-updated more than `olderThan` (at least one hour) ago; pending ones are never
+only. `service.PruneDeliveries(ctx, olderThan, limit)` deletes up to `limit`
+(at most `MaxPruneBatch`) succeeded or failed deliveries, with their payloads,
+last updated more than `olderThan` (at least one hour) ago; pending ones are never
 pruned. With an error, `ReplayFailed` and `PruneDeliveries` return 0 unless the
 error confirms the commit. Run it from an ordinary scheduled task. The `webhooks` command
 (`command.Declaration`) exposes `webhooks deliveries [--endpoint id] [--state

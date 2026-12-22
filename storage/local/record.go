@@ -16,6 +16,11 @@ import (
 const objectMagic = "FNDOBJ01"
 const fixedHeaderBytes = 76
 
+// maxRecordBytes is the largest payload of the record format. Config bounds its
+// MaxObjectBytes by it. Reads and copies apply the configured bound; a record
+// above it can still be listed as skipped, replaced and deleted.
+const maxRecordBytes = 1 << 50
+
 func address(key storage.ObjectKey) (directory, name string) {
 	sum := sha256.Sum256([]byte(key.String()))
 	name = hex.EncodeToString(sum[:])
@@ -57,7 +62,7 @@ func (b *Backend) readHeader(file *os.File) (storage.ObjectInfo, int64, error) {
 	keySize, typeSize := int(binary.BigEndian.Uint16(fixed[8:10])), int(binary.BigEndian.Uint16(fixed[10:12]))
 	size := binary.BigEndian.Uint64(fixed[12:20])
 	micro := int64(binary.BigEndian.Uint64(fixed[20:28]))
-	if keySize < 1 || keySize > storage.MaxKeyBytes || typeSize < 1 || typeSize > storage.MaxContentTypeBytes || size > uint64(b.config.MaxObjectBytes) {
+	if keySize < 1 || keySize > storage.MaxKeyBytes || typeSize < 1 || typeSize > storage.MaxContentTypeBytes || size > maxRecordBytes {
 		return invalid(nil)
 	}
 	offset := int64(fixedHeaderBytes + keySize + typeSize)

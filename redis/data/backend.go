@@ -53,7 +53,12 @@ type SetBackend interface {
 }
 
 // StoredField is one adapter hash field and its encoded value.
-type StoredField struct{ Field, Value string }
+type StoredField struct {
+	// Field is the hash field name as the declaration's field codec encoded it.
+	Field string
+	// Value is the stored value as canonical JSON text.
+	Value string
+}
 
 // HashReadBackend optionally reads several fields in one operation. GetMany
 // returns one entry per requested field, in order; a missing field is unset.
@@ -76,8 +81,10 @@ type HashCounterBackend interface {
 
 // StoredMember is one adapter sorted-set member with its score.
 type StoredMember struct {
+	// Member is the member as canonical JSON text.
 	Member string
-	Score  float64
+	// Score is the member's score. It is never NaN but may be infinite.
+	Score float64
 }
 
 // SortedSetBackend orders members by float64 score, then by member bytes, as

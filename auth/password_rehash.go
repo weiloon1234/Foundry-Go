@@ -15,8 +15,9 @@ import (
 // callers, yet lockout does not count it as a failed guess.
 var concurrentPasswordChange = safeerror.NewFault(fault.Conflict, "password changed during login")
 
-// rehash preserves identity and confirms eligibility again only when a write
-// returns a new model snapshot. It never retries an omitted or uncertain write.
+// rehash confirms identity and eligibility again on a model that replaces
+// subject: the one the write returns, or the one reloaded after a lost write. It
+// never retries an omitted or uncertain write.
 func (l *PasswordLogin[M, K, I]) rehash(ctx context.Context, key I, subject M, identity model.Identity, stored password.Hash, plain password.Plaintext) (M, error) {
 	needed, err := l.hasher.NeedsRehash(stored)
 	if err != nil {

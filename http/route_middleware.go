@@ -9,10 +9,11 @@ func (s Scope) WithMiddleware(middlewares ...Middleware) Scope {
 	return s
 }
 
-// WithMiddleware appends native transport middleware to this route. It runs
-// after native route matching and before path/query/body decoding. MatchedRoute
-// is available, including for short-circuited requests. Middleware must not
-// replace framework request identity or bypass the declared access contract.
+// routeWithMiddleware appends native transport middleware to this route (the
+// Use option). It runs after native route matching and before path/query/body
+// decoding. MatchedRoute is available, including for short-circuited requests.
+// Middleware must not replace framework request identity or bypass the declared
+// access contract.
 func routeWithMiddleware[P any](r Route[P], middlewares ...Middleware) Route[P] {
 	if r.err == nil {
 		r.middlewares, r.err = appendMiddlewares(r.middlewares, middlewares)

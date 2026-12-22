@@ -27,7 +27,7 @@ const (
 	LevelAdvanced Level = 2
 )
 
-// User keeps every persisted field of the original fixture, in source order.
+// User has the same persisted fields as oldmodels.User, in the same order.
 //
 //foundry:model table=users var=Users key=ID identity=false
 type User struct {

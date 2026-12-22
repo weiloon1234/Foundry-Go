@@ -2,6 +2,7 @@ package pagination
 
 import (
 	"context"
+	"errors"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
@@ -158,9 +159,9 @@ func Handle[P, F, W, Page, Response any](e pageEndpoint[P, F, W, Page, Response]
 	})
 }
 
-// withLinkRequirements declares, innermost on the route, that PublicLinks
-// generate absolute URLs. Router assembly then rejects a missing PublicURLs
-// policy instead of failing each request with a 500.
+// pageEndpointWithLinkRequirements declares, innermost on the route, that
+// PublicLinks generate absolute URLs. ApplyMiddleware then rejects a router that
+// lacks PublicURLs; without that check each request fails with a 500.
 func pageEndpointWithLinkRequirements[P, F, W, Page, Response any](e pageEndpoint[P, F, W, Page, Response]) pageEndpoint[P, F, W, Page, Response] {
 	if e.links == PublicLinks {
 		e.transport = foundryhttp.ConfigureEndpoint(e.transport, foundryhttp.Use(foundryhttp.RequirePublicURLs()))
@@ -168,7 +169,7 @@ func pageEndpointWithLinkRequirements[P, F, W, Page, Response any](e pageEndpoin
 	return e
 }
 
-// complete is the shared post-handler boundary for public and authenticated pages.
+// pageEndpointComplete is the shared post-handler boundary for public and authenticated pages.
 func pageEndpointComplete[P, F, W, Page, Response any](e pageEndpoint[P, F, W, Page, Response], ctx context.Context, request pageRequest[P, F, W], page Page, err error) (Response, error) {
 	if err != nil {
 		if e.classify != nil {
@@ -176,11 +177,16 @@ func pageEndpointComplete[P, F, W, Page, Response any](e pageEndpoint[P, F, W, P
 		}
 		return *new(Response), err
 	}
-	if err := ctx.Err(); err != nil {
+	// The handler's outcome is authoritative: an expired deadline does not
+	// discard its page, while a cancelled request publishes none.
+	if err := ctx.Err(); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return *new(Response), err
 	}
+	// Links are bounded work that must finish past that deadline. They still
+	// read the request's values.
+	links := context.WithoutCancel(ctx)
 	response, err := e.finish(request, page, func(target W) (string, error) {
-		return URL(e, ctx, request.Path, request.Filters, target)
+		return URL(e, links, request.Path, request.Filters, target)
 	})
 	if err != nil {
 		return *new(Response), foundryhttp.InternalError.WithCause(err)

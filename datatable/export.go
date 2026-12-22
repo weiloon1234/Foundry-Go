@@ -36,7 +36,9 @@ import (
 type ExportFormat string
 
 const (
-	CSV  ExportFormat = "csv"
+	// CSV selects UTF-8 comma-separated text, where formula-like cells are prefixed with an apostrophe.
+	CSV ExportFormat = "csv"
+	// XLSX selects a one-worksheet workbook with typed number, boolean and date cells where they are exact.
 	XLSX ExportFormat = "xlsx"
 )
 
@@ -46,8 +48,13 @@ const (
 //
 //foundry:dto
 type ExportOptions struct {
-	Format       ExportFormat `json:"format"`
-	Name         string       `json:"name,omitempty"`
+	// Format is required: any value but CSV or XLSX, including empty, is refused.
+	Format ExportFormat `json:"format"`
+	// Name is the download filename, the table ID when empty. It is sanitized, a .csv or .xlsx ending
+	// is replaced by the format's, and a name over 255 bytes is refused.
+	Name string `json:"name,omitempty"`
+	// Presentation selects the headings' locale and the time zone of XLSX date-time cells; its zero
+	// value uses the defaults.
 	Presentation Presentation `json:"presentation"`
 	// ByteOrderMark prefixes CSV with a UTF-8 byte-order mark so spreadsheet
 	// programs that guess legacy encodings open non-ASCII text correctly. It
@@ -203,7 +210,8 @@ func (a *Artifact) releaseSlot() {
 }
 
 // Export applies the same validated request and server scope as Query. Page and
-// Size are validated, but all matching rows are exported up to MaxExportRows.
+// Size are validated, but every matching row is exported; more than MaxExportRows
+// rows fail the export.
 // No artifact is returned until the database stream and complete CSV/ZIP finish.
 // Locale defaults to the configured default; an empty time zone means the
 // configured export zone. A cell that is not valid UTF-8, contains control

@@ -1,6 +1,6 @@
 # Bounded per-model batch writes
 
-Use `orm.CreateEach`, `orm.UpdateEach`, `orm.DeleteEach`, `orm.RestoreEach` and `orm.ForceDeleteEach` when every model needs its ordinary lifecycle. They return typed model slices and preserve hooks, observers, mutators, conventions and stored changes.
+Use `orm.CreateEach`, `orm.UpdateEach`, `orm.DeleteEach`, `orm.RestoreEach` and `orm.ForceDeleteEach` when every model needs its ordinary lifecycle. They return typed model slices and preserve hooks, observers, mutators, conventions and stored changes. `orm.InsertEach(ctx, db, table, rows)` creates through a concrete table with the same per-model lifecycle.
 
 ## Create and update models
 

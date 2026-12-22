@@ -67,7 +67,7 @@ For scalars, adapt `SelectScalar` using `Values`, then use the corresponding
 including model-owned identifiers and nullability:
 
 ```go
-ids := rows.Values(rows.SelectScalar(rows.From(Users.Query()), expr.AsSelected(expr.Value(Users.ID))))
+ids := rows.Values(rows.SelectScalar(rows.From(Users.Query()), expr.AsSelected(expr.Row(expr.Value(Users.ID)))))
 combined := rows.UnionValues(ids, ids)
 values, err := rows.ReadValues(combined.OrderBy(expr.Asc(combined.Value()))).All(ctx, db)
 inner := rows.SelectScalar(combined, expr.AsSelected(combined.Value()))
@@ -76,4 +76,4 @@ condition := rows.InQuery(expr.Value(Users.ID), inner)
 
 A scalar set also provides its complete single-column record for CTE composition.
 Ordinary record sets cannot be passed to scalar subqueries without selecting one
-value explicitly. Transaction inputs cannot enter ordinary sets. Use the [read terminals](results.md) for collection, pagination and locking.
+value explicitly. Transaction inputs cannot enter ordinary sets. Use the [read terminals](results.md) for collection and pagination. A set result cannot be row locked.

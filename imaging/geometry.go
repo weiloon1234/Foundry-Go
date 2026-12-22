@@ -14,14 +14,23 @@ import (
 type Position uint8
 
 const (
+	// Center anchors in the middle of both axes; it is the zero value.
 	Center Position = iota
+	// TopLeft anchors to the top and left edges.
 	TopLeft
+	// Top anchors to the upper edge, centered horizontally.
 	Top
+	// TopRight anchors to the top and right edges.
 	TopRight
+	// Left anchors to the left edge, centered vertically.
 	Left
+	// Right anchors to the right edge, centered vertically.
 	Right
+	// BottomLeft anchors to the bottom and left edges.
 	BottomLeft
+	// Bottom anchors to the lower edge, centered horizontally.
 	Bottom
+	// BottomRight anchors to the bottom and right edges.
 	BottomRight
 )
 
@@ -47,10 +56,15 @@ func (p Position) point(outer, inner image.Rectangle) image.Point {
 type Resampling uint8
 
 const (
+	// Lanczos is the three-lobe Lanczos filter, a sharp choice for photographs; it is the zero value.
 	Lanczos Resampling = iota
+	// Cubic is the Catmull-Rom bicubic filter, which samples a narrower area than Lanczos.
 	Cubic
+	// Linear is bilinear interpolation, smoother and softer than Cubic.
 	Linear
+	// Box averages the source pixels that fall under each output pixel.
 	Box
+	// NearestNeighbor copies the closest source pixel without smoothing, which keeps pixel art crisp.
 	NearestNeighbor
 )
 

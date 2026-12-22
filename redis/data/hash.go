@@ -13,6 +13,7 @@ import (
 // expiry and return whether a field was newly inserted. Values are canonical JSON
 // snapshots; use DTOs that explicitly select model getters for presentation data.
 type Hash[K, F, V any] struct {
+	// Handle gives the whole-key operations on one resource key, such as Exists, Expire, Count and Delete.
 	Handle[K]
 	fields  keyspace.Codec[F]
 	parse   func(string) (F, error)
@@ -108,8 +109,9 @@ func (h Hash[K, F, V]) DeleteField(ctx context.Context, key K, field F) (bool, e
 
 // GetMany reads several fields of one resource in one atomic operation. The
 // result has one entry per requested field, in input order; missing fields are
-// unset. Repeated fields repeat their value. The field count is bounded by
-// Limits.Entries and the returned payload by Limits.ReplyBytes.
+// unset. Repeated fields repeat their value. At least one field is required, the
+// field count is bounded by Limits.Entries and the returned payload by
+// Limits.ReplyBytes.
 func (h Hash[K, F, V]) GetMany(ctx context.Context, key K, fields ...F) ([]value.Optional[V], error) {
 	var result []value.Optional[V]
 	err := h.execute(ctx, key, func(ctx context.Context, k Key, l Limits) error {

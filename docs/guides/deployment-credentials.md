@@ -8,8 +8,9 @@ The CLI creates project and instance UUIDs when their files do not exist. Its
 public prompts collect the project slug, environment, canonical SSH hostname,
 port, runtime environment, public domain, and certificate contact email. Host
 inspection discovers the architecture. `deploy/topology.json` must already declare
-the application's roles. Bootstrap presents package, allocation, and site findings
-before applying the digest-bound plan.
+the application's roles. Bootstrap prints the plan's findings, such as nginx edge,
+firewall and tool-upgrade findings, and asks for confirmation before it applies
+the digest-bound plan.
 
 Secret prompts do not echo input. Automation supplies private file paths through
 these environment variables:
@@ -21,7 +22,7 @@ these environment variables:
 | `FOUNDRY_SECRET_AGE_RECIPIENTS_FILE` | Nonempty JSON array of public age recipients |
 | `FOUNDRY_SECRET_APP_STORAGE_FILE` | JSON object with `credentials` and `disks` tables |
 | `FOUNDRY_SECRET_ENCRYPTION_FILE` | Optional JSON object with `key_id` and `key` |
-| `FOUNDRY_SECRET_CONFIG_FILE` | JSON object of 1 through 16 configuration keys and string values for `ACTION=config`, or the initial application configuration at bootstrap |
+| `FOUNDRY_SECRET_CONFIG_FILE` | JSON object of configuration keys and string values. `ACTION=config` takes 1 through 16 keys. Bootstrap takes up to 16 initial application settings, plus declared service secrets, which do not count toward that limit. Release review takes only declared service secrets |
 
 The client sends these values in the JSON request on SSH stdin under `secrets`.
 Values never belong in command arguments, tracked profiles, or release archives.
@@ -34,6 +35,9 @@ is unfinished: `app_storage` and `configuration` until `configuration`,
 `certificate`. Only supplied inputs change. Encryption cannot be replaced through
 bootstrap. Once a step completes, use `ACTION=config` or the corresponding
 credential replacement command below; missing initialized secrets require recovery.
+A rerun after a failed or interrupted apply asks again for the Cloudflare token,
+application storage, backup and age inputs. Supply the same values for completed
+steps: a different value is refused with `provision_conflict`.
 
 A backup correction preserves the repository cipher passphrase and host/cluster
 identity. It is refused if any instance completed `backup`, local history records
@@ -51,12 +55,20 @@ apply. Encryption and storage keys use their own inputs. Interactive bootstrap
 asks for it once; leave it blank when the application needs none. Later changes
 use `ACTION=config`.
 
+A feature instance refuses `ACTION=config` with `no_release` until its first
+release is active. When bootstrap missed a setting that this release requires,
+deploy a first release that starts without the setting, for example with a
+default in the project's configuration file, and set it afterwards.
+
 When encryption input is absent, the server generates the key ID and 32-byte key
 together. Key material uses canonical unpadded base64url. The initial previous-key
 table is empty. Recovery identities for age remain in the operator's password
 manager or offline custody, never on the production host.
 
 ## Credential replacement
+
+A feature instance refuses all three replacement actions with
+`capability_unavailable`.
 
 All replacement actions require confirmation (`CONFIRM=yes` for reviewed
 automation). Use the private input files above; never pass a credential value in

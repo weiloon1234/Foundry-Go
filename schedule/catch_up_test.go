@@ -55,6 +55,43 @@ func TestCalendarCatchUpIgnoresPastZoneBoundary(t *testing.T) {
 	}
 }
 
+// A search over the last day of a leap year ends, also for a zone file whose
+// rule describes that year.
+func TestCalendarSearchCrossesTheEndOfALeapYear(t *testing.T) {
+	zone := bundledZone(t, "America/New_York")
+	for _, test := range []struct{ expression, after, want string }{
+		{"0 0 9 * * *", "2028-12-30T15:00:00Z", "2028-12-31T14:00:00Z"},
+		{"0 0 9 * * *", "2028-12-31T20:00:00Z", "2029-01-01T14:00:00Z"},
+		{"0 0 12 1 7 *", "2028-08-01T00:00:00Z", "2029-07-01T16:00:00Z"},
+	} {
+		spec, err := ParseCron(test.expression, zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := time.Parse(time.RFC3339, test.after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type occurrence struct {
+			at  time.Time
+			err error
+		}
+		done := make(chan occurrence, 1)
+		go func() {
+			at, err := spec.Next(after)
+			done <- occurrence{at, err}
+		}()
+		select {
+		case next := <-done:
+			if next.err != nil || next.at.Format(time.RFC3339) != test.want {
+				t.Fatal(test.expression, "after", test.after, "got", next.at, next.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal(test.expression, "after", test.after, "never ended")
+		}
+	}
+}
+
 // bundledZone prefers the toolchain's own zone file, whose bounds past its last
 // recorded transition are what the search must survive; a build without a
 // toolchain root (trimmed paths) uses the system's zone data instead.

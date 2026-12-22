@@ -12,8 +12,8 @@ import (
 // message. Provider support and retention are documented by each adapter.
 type IdempotencyKey string
 
-// Validate checks that a nonempty key contains printable ASCII and is at most 256 bytes; an empty
-// key is allowed.
+// Validate checks that a nonempty key contains only visible ASCII (no spaces) and is at most 256
+// bytes; an empty key is allowed.
 func (k IdempotencyKey) Validate() error {
 	if len(k) > 256 {
 		return emaildiag.Failure(Construction)
@@ -30,7 +30,11 @@ func (k IdempotencyKey) Validate() error {
 func (IdempotencyKey) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("email idempotency key")) }
 
 // SendOptions configures a send's idempotency key.
-type SendOptions struct{ IdempotencyKey IdempotencyKey }
+type SendOptions struct {
+	// IdempotencyKey identifies the logical submission, at most 256 visible ASCII bytes. Resend receives it as
+	// its idempotency key and MIME transports derive the Message-ID from it; Postmark and Mailgun do not use it.
+	IdempotencyKey IdempotencyKey
+}
 
 // ResolvedAttachment owns a bounded snapshot. Bytes returns a copy, never a
 // reader into a storage resource. Drivers must not retain borrowed calls.
@@ -103,7 +107,11 @@ type StructuredDriver interface {
 func (Outbound) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("outbound email")) }
 
 // Receipt means provider acceptance, never inbox delivery. SMTP may have no ID.
-type Receipt struct{ MessageID string }
+type Receipt struct {
+	// MessageID is the provider's identifier of the accepted message, at most 512 bytes. It is empty from the
+	// SMTP, log, preview and memory drivers.
+	MessageID string
+}
 
 // Validate checks the receipt's message identifier, returning an ambiguous failure for invalid
 // text.
@@ -117,7 +125,8 @@ func (r Receipt) Validate() error {
 // Format writes a fixed label without exposing receipt data.
 func (Receipt) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("email acceptance receipt")) }
 
-// Result reports acceptance and whether an observer failed after sending.
+// Result reports acceptance and whether an observer failed. A failed Prepared observer stops the
+// send; a failed Finished observer keeps the known acceptance.
 type Result struct {
 	Receipt        Receipt
 	Accepted       bool

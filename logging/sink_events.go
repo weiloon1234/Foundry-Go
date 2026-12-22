@@ -32,7 +32,8 @@ var noticeMessages = [noticeKinds]string{
 }
 
 // sinkEvents owns one sink's counters and one-time degradation notices. Its
-// methods are nil-safe so private rotation tests can omit accounting.
+// recording and snapshot methods are nil-safe: rotation tests omit accounting and
+// a sink leaf has no custom counters.
 type sinkEvents struct {
 	driver                                SinkDriver
 	notices                               io.Writer

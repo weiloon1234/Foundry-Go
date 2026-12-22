@@ -140,20 +140,24 @@ limit; notification input and prepared output each have a 768 KiB limit.
 `DefineRealtime[C]` creates an owned private room and server-only event using the
 recipient's exact guard and declared model key. Register its `Registration()`
 with the existing WebSocket registry before constructing a hub or distributed
-publisher. `RealtimeChannel` binds that declaration to a typed renderer and
-publisher; the renderer cannot choose another recipient room. `RealtimeMessage[D]`
-adds the stable notification ID, name and version to the output schema without
-repeating the DTO's fields. Whole-channel and foreign-room subscriptions fail.
+publisher. On a token guard, name the required scopes with
+`WithAccessScopes` on the declaration, or registration fails. `RealtimeChannel`
+binds that declaration to a typed renderer and publisher; the renderer cannot
+choose another recipient room. `RealtimeMessage[D]` adds the stable notification
+ID, name and version to the output schema without repeating the DTO's fields.
+Whole-channel and foreign-room subscriptions fail.
 Publication success means local admission/distributed publication attempt, not
 receipt by every user device. Reuse the existing replay/TTL policies as needed.
 A publication failure that provably happened before anything was published
-(`websocket.NotPublished`: local admission refused, a closing hub, encoding)
-leaves the channel `Prepared` so the notification job retries it; a declaration
-mismatch (`fault.Invalid`) is `Rejected`. Any other failure, such as a
-distributed publish that may have partially fanned out or written history, is
-`Uncertain` and is never retried automatically; resolve it with
-`ResolveDelivery`. Every message carries the stable notification ID, so clients
-should ignore an ID they already handled.
+(`websocket.NotPublished`: local admission refused, a closing hub, a channel
+that is not registered on the publisher) leaves the channel `Prepared` so the
+notification job retries it; a failure carrying `fault.Invalid`, such as a
+message over the hub's `Payload` limits (32 KiB by default) or the channel's
+replay byte bound, is `Rejected`. Any other failure, such as a distributed
+publish that may have partially fanned out or written history, is `Uncertain`
+and is never retried automatically; resolve it with `ResolveDelivery`. Every
+message carries the stable notification ID, so clients should ignore an ID they
+already handled.
 
 `Custom(id, OutputJSON(), renderer, transport)` accepts a focused
 `Transport[D].Deliver(ctx, DeliveryID, D)` implementation. Put custom routing data
@@ -170,10 +174,13 @@ incomplete lookup error graph leaves the channel pending without rendering or
 sending. Custom error methods must return; graph bounds cannot interrupt a method.
 Eligibility/preferences are checked again after rendering before admission.
 Renderers run only while pending and must be pure, deterministic and free of
-external side effects. Concurrent callers may render more than once before one
-snapshot wins. Once prepared, routes/content remain frozen even if the profile
-changes; current eligibility/preferences still apply. A change cannot retract a
-delivery already admitted or accepted.
+external side effects. A renderer that returns an error or panics, or whose
+output is invalid or over the size limit, makes the channel `Rejected`, which is
+not retried. If the operation context has ended, the channel stays `Pending`
+instead. Concurrent callers may render more than once before one snapshot wins.
+Once prepared, routes/content remain frozen even if the profile changes; current
+eligibility/preferences still apply. A change cannot retract a delivery already
+admitted or accepted.
 
 ## Inbox ownership
 
@@ -212,7 +219,8 @@ email address and/or an opaque address for custom channels (for example a phone
 number); channel renderers receive the route as their model (for example
 `Email` addressing `route.Email`). Capture or send with `route.Reference()`.
 Routes are stored as the notification's identity (private data) and have no
-inbox, preferences or eligibility check; database channels are rejected.
+inbox, preferences or eligibility check; database and realtime channels are
+rejected.
 Storage, retries, delivery jobs and operator resolution work as for recipients.
 
 `binding.EnqueueMany(ctx, manager, job, producer, recipients, input, batch)`
@@ -229,15 +237,16 @@ IDs, or supply the IDs yourself with
 notification is stored at most once, and its delivery job ID is derived from it.
 
 `Manager.PruneInbox(ctx, cutoff, readOnly, limit)` deletes up to `limit` (at
-most 10,000) inbox records created before `cutoff` across recipients, oldest
-first, optionally only read ones. Stop on an error; otherwise repeat until
-fewer than `limit` are deleted. With an error the count is 0 unless the error
-confirms the commit (the delete committed and a later release or callback
-failed).
+most 10,000; 0 means 1,000) inbox records created before `cutoff` across
+recipients, oldest first, optionally only read ones. Stop on an error; otherwise
+repeat until fewer than `limit` are deleted. With an error the count is 0 unless
+the error confirms the commit (the delete committed and a later release or
+callback failed).
 Notifications and delivery states are kept, so retries never recreate a pruned
 record. Migration `000002_add_inbox_prune_index` adds the supporting
 `(created_at, id)` index with `CREATE INDEX IF NOT EXISTS`, so a large inbox can
-be indexed `CONCURRENTLY` beforehand. Configured applications can run it on a
+be indexed `CONCURRENTLY` beforehand under the same name,
+`foundry_notification_inbox_created`. Configured applications can run it on a
 schedule through the [housekeeping schedule](production-operations.md#housekeeping-schedule) (read records older than 90 days by default).
 
 <a id="recipe-enqueue-notification"></a>
@@ -276,10 +285,10 @@ state records deletion/preference decisions even when no inbox row was created.
 | `Pending` | Input captured; current recipient checks/rendering can run. |
 | `Prepared` | Output frozen; a definite nonacceptance may retry it. |
 | `Running` | An external call was durably claimed. It may still be active or its process may have been lost. No automatic reclaim/resend. |
-| `Delivered` | Database transaction committed or transport reported acceptance. |
+| `Delivered` | Database transaction committed, transport reported acceptance or an operator confirmed it. |
 | `Skipped` | Current preferences disabled this channel. Terminal. |
 | `Ineligible` | Recipient was missing or ineligible at delivery. Terminal. |
-| `Rejected` | Invalid rendered output or definite permanent transport rejection. Terminal. |
+| `Rejected` | Renderer failure, invalid rendered output, definite permanent transport rejection or an operator decision. Terminal. |
 | `Uncertain` | External acceptance cannot be established. Terminal. |
 
 Database delivery creates one inbox row and records delivery in the same locked
@@ -295,7 +304,7 @@ results. Finite provider idempotency retention does not change that policy.
 state, oldest update first, as safe metadata (delivery ID, notification ID,
 channel, kind, state, attempts, update time; never payload, route or rendered
 content). Continue with the last returned ID as `after`; when that delivery was
-since resolved, pruned or otherwise left the state, the call returns
+since resolved or otherwise left the state, the call returns
 `notifications.ErrDeliveryAnchorMoved` (a `Conflict`) rather than silently
 restarting, so restart the listing from a zero `after`. `Manager.ResolveDelivery(ctx, id, expected, resolution)` records an
 operator decision for a `Running` or `Uncertain` delivery only while it is still
@@ -326,6 +335,8 @@ operation deadline. `Close` cancels admission/work; its context bounds the calle
 wait while `Done` remains open until actual completion. A callback cannot wait for
 its own manager to close. `Module` integrates this ownership with foundation;
 declare every borrowed dependency in `Requires` so shutdown drains in order.
-Default formatting omits captured payloads, routes and rendered content.
+Default formatting omits captured payloads, stored route identities and rendered
+content. A `notifications.Route` value itself is not redacted: printing or logging
+it shows `Address`, and a JSON log handler also shows the email address.
 
 Provider verification status is in [email](email.md).

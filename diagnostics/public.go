@@ -48,9 +48,9 @@ func ReadinessCache(ttl time.Duration) PublicProbeOption {
 // performs no dependency checks. Readiness reads lifecycle and maintenance state
 // live and answers dependencies from the result of one check reused for
 // ReadinessCache (DefaultReadinessCache): a single request refreshes it while
-// others receive the previous answer, so a flood of unauthenticated requests
-// cannot multiply dependency I/O. Responses are 200 or 503 without detail.
-// Public probes never use the diagnostics operation slots.
+// others receive the previous answer (or wait for the first one), so a flood of
+// unauthenticated requests cannot multiply dependency I/O. Responses are 200 or
+// 503 without detail. Public probes never use the diagnostics operation slots.
 func PublicProbe(runtime *Runtime, id foundryhttp.RouteID, path string, endpoint Endpoint, options ...PublicProbeOption) foundryhttp.RouteRegistration {
 	if runtime == nil || runtime.slots == nil {
 		return foundryhttp.InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "public probe requires an initialized runtime"))

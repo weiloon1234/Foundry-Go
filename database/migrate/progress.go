@@ -14,8 +14,14 @@ import (
 type StepState string
 
 const (
-	StepReady     StepState = "ready"
-	StepInFlight  StepState = "in_flight"
+	// StepReady means no statement is in flight: the next Up continues with the first unconfirmed statement,
+	// unless the migration's feature is disabled.
+	StepReady StepState = "ready"
+	// StepInFlight is recorded before a statement runs. If it remains, the statement is still running or its result
+	// was never recorded; Up refuses it until Reconcile.
+	StepInFlight StepState = "in_flight"
+	// StepUncertain is recorded when a statement returned an error, so its effect is unknown; Up refuses it until
+	// Reconcile. If it cannot be recorded, for example after cancellation, the checkpoint stays StepInFlight.
 	StepUncertain StepState = "uncertain"
 )
 
@@ -23,13 +29,23 @@ const (
 // with a successfully recorded result. InFlight/Uncertain never authorize retry.
 // Revision protects reconciliation against a stale inspection snapshot.
 type Progress struct {
-	Key       Key       `json:"key"`
-	Version   Version   `json:"version"`
-	Checksum  Checksum  `json:"checksum"`
-	Batch     int64     `json:"batch"`
-	Confirmed int       `json:"confirmed_statements"`
-	State     StepState `json:"state"`
-	Revision  int64     `json:"revision"`
+	// Key is the origin and ID of the unfinished migration.
+	Key Key `json:"key"`
+	// Version is the Definition.Version the migration started with; resuming requires the same value.
+	Version Version `json:"version"`
+	// Checksum is the definition checksum the migration started with; resuming requires the same value.
+	Checksum Checksum `json:"checksum"`
+	// Batch is assigned when the migration starts; a resumed run keeps it and writes it to the history row.
+	Batch int64 `json:"batch"`
+	// Confirmed counts the leading statements recorded as done, so SQL[Confirmed] is the next one to run or to
+	// reconcile. It equals len(SQL) when only the history row is left to write.
+	Confirmed int `json:"confirmed_statements"`
+	// State says whether the next statement is ready to run or needs Reconcile.
+	State StepState `json:"state"`
+	// Revision starts at 1 and grows with each checkpoint change; Reconcile refuses a Progress that differs from
+	// the stored one.
+	Revision int64 `json:"revision"`
+	// UpdatedAt is the database time, in UTC, of the last checkpoint change.
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -38,10 +54,17 @@ type Progress struct {
 type StatementOutcome string
 
 const (
-	StatementApplied    StatementOutcome = "applied"
+	// StatementApplied attests that the statement took full effect: it is counted as confirmed and the next Up
+	// that runs the migration continues after it.
+	StatementApplied StatementOutcome = "applied"
+	// StatementNotApplied attests that the statement had no effect, so the next Up that runs the migration
+	// runs it again. Repair any partial effect first.
 	StatementNotApplied StatementOutcome = "not_applied"
 )
 
+// ErrReconciliationRequired matches, with errors.Is, the Up error for a nontransactional migration interrupted
+// during that run; read Status, and Reconcile only a checkpoint that is not StepReady. A later Up that finds
+// such a checkpoint fails with fault.Conflict instead.
 var ErrReconciliationRequired = safeerror.New("nontransactional migration requires reconciliation")
 
 // InterruptedMigration retains the checkpoint and cause of an interrupted nontransactional migration.
@@ -262,7 +285,8 @@ func (p *Postgres) applyNonTransactional(ctx context.Context, session *database.
 // Reconcile records an operator-verified outcome for exactly the inspected
 // uncertain statement under the runner's advisory lock. It executes no migration
 // SQL. Inspect the catalog/data first; a wrong attestation can lose/repeat effects.
-// Up then resumes from the resulting checkpoint. Stale snapshots fail closed.
+// Up then resumes from the resulting checkpoint, unless the migration's
+// feature is disabled. Stale snapshots fail closed.
 func (p *Postgres) Reconcile(ctx context.Context, expected Progress, outcome StatementOutcome) (Progress, error) {
 	if outcome != StatementApplied && outcome != StatementNotApplied {
 		return Progress{}, safeerror.NewFault(fault.Invalid, "invalid migration reconciliation outcome")

@@ -27,7 +27,10 @@ import (
 // Events are the event types Publish fans out to this endpoint; Send can
 // target any active endpoint directly.
 type EndpointOptions struct {
-	URL    string
+	// URL is the address each delivery is sent to with POST, at most 2048 bytes.
+	URL string
+	// Events holds at most MaxEndpointEvents distinct event types; with none, the
+	// endpoint receives only what Send targets at it.
 	Events []EventType
 }
 

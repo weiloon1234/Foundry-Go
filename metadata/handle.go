@@ -14,7 +14,7 @@ import (
 )
 
 // ValueHandle retains typed slot capabilities behind shared callback state.
-// Example: slot.From(manager).Relation(Fields.Slot).
+// Example: slot.From(manager).Relation(Articles.SEO).
 type ValueHandle[M any, K comparable, V any] struct {
 	_    [0]*M
 	_    [0]*K

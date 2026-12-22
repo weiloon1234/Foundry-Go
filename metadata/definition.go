@@ -19,8 +19,15 @@ type Name string
 // Version identifies the stored JSON schema revision of a metadata key.
 type Version uint32
 
+// MaxValueBytes is the largest encoded JSON of one metadata value, 256 KiB; a larger value is not written.
 const MaxValueBytes = extensionvalue.MaxBytes
+
+// MaxBatchBytes is the most stored JSON, 4 MiB, that one Key.Load or All call retains; above it the call fails with
+// fault.Conflict and returns nothing. Slot relation loading instead retries with fewer owners.
 const MaxBatchBytes = extensionvalue.MaxBatchBytes
+
+// MaxKeysPerOwner is the most key names one model record can store. Setting a further name returns fault.Conflict;
+// replacing a stored value is still allowed.
 const MaxKeysPerOwner = 256
 
 type declarationID struct{ nonzero byte }

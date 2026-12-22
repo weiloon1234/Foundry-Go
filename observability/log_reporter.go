@@ -24,11 +24,19 @@ import (
 // filters skip reports whose diagnostic contains one of the fault codes, whose
 // HTTP status or whose outcome is listed.
 type LogReporterConfig struct {
-	Level              slog.Level
-	Window             time.Duration
-	MaxFingerprints    int
-	DontReportFaults   []fault.Code
+	// Level is the level of each logged report, slog.LevelDebug to slog.LevelError. The zero value is slog.LevelInfo;
+	// DefaultLogReporterConfig uses slog.LevelError.
+	Level slog.Level
+	// Window is how long repeats of one fingerprint are suppressed, at most 24 hours; zero logs every report.
+	Window time.Duration
+	// MaxFingerprints is the most fingerprints remembered for suppression, 1 to 4,096. Zero is refused.
+	MaxFingerprints int
+	// DontReportFaults skips a report whose diagnostic carries any of these fault codes; at most 64.
+	DontReportFaults []fault.Code
+	// DontReportStatuses skips reports with these HTTP statuses, each 100 to 599; at most 64.
 	DontReportStatuses []int
+	// DontReportOutcomes skips reports with these outcomes; at most 8 entries. Only Failed, TimedOut and Panicked
+	// operations are reported.
 	DontReportOutcomes []Outcome
 	// Clock measures suppression windows; nil uses the system clock.
 	Clock clock.Clock

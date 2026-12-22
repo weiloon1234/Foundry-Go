@@ -11,6 +11,7 @@ import (
 
 // LookupRecordTable binds the declared fields of LookupRecord.
 type LookupRecordTable struct {
+	// Table provides LookupRecord queries and writes. Example: Lookup.Query().Limit(10).
 	// See [LookupRecord.ID].
 	orm.Table[LookupRecord, int64]
 	// See [LookupRecord.ID].
@@ -35,6 +36,7 @@ var _ = foundryLookupRecordFields(LookupRecord{}) // Struct changed: run foundry
 
 // PrimaryRecordTable binds the declared fields of PrimaryRecord.
 type PrimaryRecordTable struct {
+	// Table provides PrimaryRecord queries and writes. Example: PrimaryRecords.Query().Limit(10).
 	// See [PrimaryRecord.ID].
 	orm.Table[PrimaryRecord, int64]
 	// See [PrimaryRecord.ID].
@@ -59,6 +61,7 @@ var _ = foundryPrimaryRecordFields(PrimaryRecord{}) // Struct changed: run found
 
 // NumberRecordTable binds the declared fields of NumberRecord.
 type NumberRecordTable struct {
+	// Table provides NumberRecord queries and writes. Example: NumberRecords.Query().Limit(10).
 	// See [NumberRecord.ID].
 	orm.Table[NumberRecord, int64]
 	// See [NumberRecord.ID].
@@ -83,6 +86,7 @@ var _ = foundryNumberRecordFields(NumberRecord{}) // Struct changed: run foundry
 
 // TextRecordTable binds the declared fields of TextRecord.
 type TextRecordTable struct {
+	// Table provides TextRecord queries and writes. Example: TextRecords.Query().Limit(10).
 	// See [TextRecord.ID].
 	orm.Table[TextRecord, string]
 	// See [TextRecord.ID].
@@ -107,6 +111,7 @@ var _ = foundryTextRecordFields(TextRecord{}) // Struct changed: run foundry gen
 
 // NumberPrimaryRecordTable binds the declared fields of NumberPrimaryRecord.
 type NumberPrimaryRecordTable struct {
+	// Table provides NumberPrimaryRecord queries and writes. Example: NumberPrimary.Query().Limit(10).
 	// See [NumberPrimaryRecord.ID].
 	orm.Table[NumberPrimaryRecord, int64]
 	// See [NumberPrimaryRecord.ID].
@@ -131,6 +136,7 @@ var _ = foundryNumberPrimaryRecordFields(NumberPrimaryRecord{}) // Struct change
 
 // TextPrimaryRecordTable binds the declared fields of TextPrimaryRecord.
 type TextPrimaryRecordTable struct {
+	// Table provides TextPrimaryRecord queries and writes. Example: TextPrimary.Query().Limit(10).
 	// See [TextPrimaryRecord.ID].
 	orm.Table[TextPrimaryRecord, string]
 	// See [TextPrimaryRecord.ID].
@@ -155,6 +161,7 @@ var _ = foundryTextPrimaryRecordFields(TextPrimaryRecord{}) // Struct changed: r
 
 // InputRecordTable binds the declared fields of InputRecord.
 type InputRecordTable struct {
+	// Table provides InputRecord queries and writes. Example: InputRecords.Query().Limit(10).
 	// See [InputRecord.ID].
 	orm.Table[InputRecord, int64]
 	// See [InputRecord.ID].
@@ -180,6 +187,7 @@ var _ func(InputRecord, int) (int64, error) = (InputRecord).MutateID
 
 // APIKeyTable binds the declared fields of APIKey.
 type APIKeyTable struct {
+	// Table provides APIKey queries and writes. Example: APIKeys.Query().Limit(10).
 	// See [APIKey.ID].
 	orm.Table[APIKey, int64]
 	// See [APIKey.Key].

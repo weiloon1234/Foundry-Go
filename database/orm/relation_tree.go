@@ -44,7 +44,7 @@ func rootRelationLimits(plans []*relationPlan) RelationLimits {
 	return DefaultRelationLimits()
 }
 
-// With adds batched eager loading. Example: Orders.Query().With(OrderRelations.Buyer).
+// With adds batched eager loading. Example: Orders.Query().With(OrderLinks.Buyer).
 func (q Query[M]) With(rels ...Relation[M]) Query[M] {
 	q.state = withRelations(q.state, rels)
 	return q
@@ -199,14 +199,14 @@ func loadPlansAt(ctx context.Context, ex database.Executor, base unsafe.Pointer,
 // LoadFrom loads the query's relations onto copies of existing parents using its
 // relation limits. Parent filters and windows are validated but do not re-fetch
 // or filter supplied models. Errors publish no partial result.
-// Example: loaded, err := orm.LoadFrom(ctx, db, q.With(OrderRelations.Buyer), orders).
+// Example: loaded, err := orm.LoadFrom(ctx, db, q.With(OrderLinks.Buyer), orders).
 func LoadFrom[M any](ctx context.Context, ex database.Executor, q Query[M], parents []M) ([]M, error) {
 	return loadExistingQuery(ctx, ex, q.state, parents, false)
 }
 
 // LoadMissingFrom uses the query's relation limits while preserving loaded slots,
 // including loaded-empty slots. It performs no parent statement.
-// Example: loaded, err := orm.LoadMissingFrom(ctx, db, q.With(OrderRelations.Buyer), orders).
+// Example: loaded, err := orm.LoadMissingFrom(ctx, db, q.With(OrderLinks.Buyer), orders).
 func LoadMissingFrom[M any](ctx context.Context, ex database.Executor, q Query[M], parents []M) ([]M, error) {
 	return loadExistingQuery(ctx, ex, q.state, parents, true)
 }

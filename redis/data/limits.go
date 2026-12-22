@@ -8,16 +8,32 @@ import (
 )
 
 const (
-	MaxEntries    = 4096
+	// MaxEntries is the largest Limits.Entries. It also caps Window.Offset and, in both directions, list indices.
+	MaxEntries = 4096
+	// MaxReplyBytes is the largest Limits.ReplyBytes a store accepts.
 	MaxReplyBytes = 16 << 20
-	MaxBatchKeys  = 256
+	// MaxBatchKeys is the most keys one atomic delete accepts and the largest Config.MaxBatchKeys.
+	MaxBatchKeys = 256
 )
 
 // Limits bound each collection and each encoded field/value. The cardinality
 // times value bound must fit ReplyBytes, so every framework-written set can be
 // enumerated within that reply budget. External writes must obey the same schema.
 // Server allocations while inspecting externally oversized members are not bounded.
-type Limits struct{ Entries, FieldBytes, ValueBytes, ReplyBytes int }
+type Limits struct {
+	// Entries is the most fields, members or elements one key holds, up to MaxEntries (default 1024). A write
+	// that would add beyond it fails with fault.Invalid.
+	Entries int
+	// FieldBytes is the longest encoded hash field name, up to 4096 bytes (default 1024). Other kinds do not
+	// use it.
+	FieldBytes int
+	// ValueBytes is the largest JSON text of one value, member or element, up to 1 MiB (default 4096). Entries
+	// times ValueBytes must not exceed ReplyBytes. The Redis client's MaxValueBytes applies when smaller.
+	ValueBytes int
+	// ReplyBytes is the most value or member bytes one read of several items returns, up to MaxReplyBytes
+	// (default 4 MiB).
+	ReplyBytes int
+}
 
 // DefaultLimits returns bounds for 1,024 entries, 1 KiB fields, 4 KiB values, and a 4 MiB reply.
 func DefaultLimits() Limits {

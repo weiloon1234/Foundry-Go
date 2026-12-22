@@ -36,7 +36,7 @@ import release_review
 from contracts import (BACKUP_POLICY, DeployError, PREFIX, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
                        validate_profile, validate_project)
 from release import MAX_CONFIGURATION_CHANGES, validate_manifest
-from topology import load_topology
+from topology import SERVICE_SECRET_PREFIX, load_topology
 from upgrades import READ_ACTIONS, check_upgrade_generation, protocol, protocol_metadata, tool_bundle
 
 INSTALLED = f"/usr/local/sbin/{PREFIX}-host"
@@ -143,9 +143,12 @@ def bootstrap_secrets(required, *, backup_only=False):
         except DeployError as error:
             raise LocalError("private configuration input must be valid JSON") from error
     if configuration is not None:
-        if (not isinstance(configuration, dict) or not 1 <= len(configuration) <= MAX_CONFIGURATION_CHANGES
-                or not all(isinstance(key, str) and isinstance(value, str) for key, value in configuration.items())):
-            raise LocalError("initial configuration requires 1–16 string keys and values")
+        # The change limit covers application settings; the server bounds service
+        # secrets by the topology's declarations.
+        if (not isinstance(configuration, dict) or not configuration
+                or not all(isinstance(key, str) and isinstance(value, str) for key, value in configuration.items())
+                or sum(not key.startswith(SERVICE_SECRET_PREFIX) for key in configuration) > MAX_CONFIGURATION_CHANGES):
+            raise LocalError("initial configuration requires string keys and values, with at most 16 application settings")
         result["configuration"] = configuration
     return result
 
@@ -716,7 +719,9 @@ def source_allowed(name):
         raise LocalError("source contains an unsafe path")
     excluded = {".git", ".deploy", "dist", "bin", ".aws", ".ssh", ".netrc", ".npmrc", ".codex",
                 "storage", "node_modules", "go.work", "go.work.sum"}
-    return not (any(part in excluded or part.startswith(".env") for part in path.parts)
+    # Declared platform binaries live under deploy/bin/; the rules apply below it.
+    parts = path.parts[2:] if path.parts[:2] == ("deploy", "bin") else path.parts
+    return not (any(part in excluded or part.startswith(".env") for part in parts)
                 or path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}
                 or name in {".claude/settings.local.json", "CLAUDE.local.md", "config/app.toml"}
                 or name.startswith("public/build/")
@@ -1510,6 +1515,10 @@ def main():
         parser.error("container rehearsal options require the rehearse command")
     if mode != "deploy":
         log_parameters(mode)
+    # A log follow or server shell stays open until the operator ends it and runs no
+    # local operation, so it must not block the other commands of this checkout.
+    streaming = mode == "deploy" and (os.environ["ACTION"] == "shell"
+                                      or os.environ["ACTION"] == "logs" and os.environ.get("FOLLOW") == "yes")
     with lock(ROOT / ".deploy" / "operation.lock"):
         settings = local_settings()
         project = project_config(mode)
@@ -1528,8 +1537,10 @@ def main():
                 raise LocalError("release ACTION must be build")
             archive = build(project, profile)
             display({"archive": str(archive)})
-        else:
+        elif not streaming:
             deploy(project, profile, settings)
+    if streaming:
+        deploy(project, profile, settings)
 
 
 def interrupted(_signal, _frame):

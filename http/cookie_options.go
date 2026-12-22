@@ -30,14 +30,28 @@ const maxCookieRequestPairs = 2048
 // over Expires, matching browser semantics. Durations must be whole seconds.
 // Native SameSite values are reused, not represented by framework strings.
 type CookieOptions struct {
-	Path        string
-	Domain      string
-	Secure      bool
-	HTTPOnly    bool
-	SameSite    stdhttp.SameSite
+	// Path limits the URL paths that receive the cookie. It is required, starts with "/" and is at most 1024 bytes.
+	Path string
+	// Domain also sends the cookie to subdomains of the named host; empty keeps it on the host that set it.
+	// A leading dot is removed.
+	Domain string
+	// Secure limits the cookie to HTTPS. SameSite=None, Partitioned and the __Secure- and __Host- name
+	// prefixes require it.
+	Secure bool
+	// HTTPOnly hides the cookie from page JavaScript.
+	HTTPOnly bool
+	// SameSite controls whether cross-site requests carry the cookie. Zero and SameSiteDefaultMode send no
+	// attribute, which leaves the choice to the browser.
+	SameSite stdhttp.SameSite
+	// Partitioned asks the browser to keep a separate cookie for each top-level site (CHIPS). It requires Secure.
 	Partitioned bool
-	MaxAge      time.Duration
-	Expires     time.Time
+	// MaxAge is how long the browser keeps the cookie; zero omits Max-Age, and a negative or fractional-second
+	// value is refused. SignedCookie and EncryptedCookie also enforce it as an expiry inside the value.
+	MaxAge time.Duration
+	// Expires is the time at which the browser drops the cookie; zero omits it, and MaxAge wins when both are
+	// set. The year must be 1601 to 9999. SignedCookie and EncryptedCookie enforce it inside the value only
+	// when MaxAge is zero.
+	Expires time.Time
 }
 
 // DefaultCookieOptions returns host-only, Secure, HttpOnly, SameSite=Lax scope at /.

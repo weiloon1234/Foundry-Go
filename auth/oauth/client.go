@@ -45,7 +45,8 @@ type Client struct {
 
 // NewClient validates the provider and borrows an outbound client that must
 // restrict destinations (see Provider.Destinations), so provider URLs cannot
-// be used to reach internal services. The client must have no BaseURL.
+// be used to reach internal services. The client must have no BaseURL. NewClient
+// does not check this; with one, every provider request is refused.
 func NewClient(provider Provider, outbound *httpclient.Client, source clock.Clock) (*Client, error) {
 	provider = provider.snapshot()
 	if err := provider.Validate(); err != nil {
@@ -60,7 +61,7 @@ func NewClient(provider Provider, outbound *httpclient.Client, source clock.Cloc
 	return &Client{provider: provider, http: outbound, clock: source, lifetime: DefaultPendingLifetime, keys: newKeySet()}, nil
 }
 
-// Validate checks that the OAuth client has HTTP and encryption dependencies.
+// Validate checks that the client was built by NewClient.
 func (c *Client) Validate() error {
 	if c == nil || c.http == nil || c.keys == nil {
 		return safeerror.NewFault(fault.Invalid, "OAuth client is not configured")
@@ -119,7 +120,10 @@ func (c *Client) Begin(ctx context.Context) (Authorization, error) {
 
 // Callback is the provider's redirect query.
 type Callback struct {
-	Code  secret.String
+	// Code is the authorization code to exchange; Complete refuses a callback without one.
+	Code secret.String
+	// State is the value the provider echoed back; Complete requires it to equal the pending request's
+	// state.
 	State string
 	// Error is the provider's error code, for example access_denied.
 	Error string
@@ -158,8 +162,9 @@ func ParseCallback(query url.Values) (Callback, error) {
 // and state), exchanges the code with the PKCE verifier and reads the profile.
 // OpenID Connect ID tokens are verified (signature, issuer, audience, expiry,
 // issue time and nonce). Every rejected callback returns auth.Unauthenticated;
-// provider and network failures remain operational errors. The pending request
-// is single use: discard it after this call, whatever the result.
+// provider, client configuration and network failures remain operational errors.
+// The pending request is single use: discard it after this call, whatever the
+// result.
 func (c *Client) Complete(ctx context.Context, pending Pending, callback Callback) (Profile, error) {
 	if err := c.Validate(); err != nil {
 		return Profile{}, err
@@ -206,7 +211,10 @@ type tokenResponse struct {
 }
 
 // exchange posts the authorization code with the verifier, the exact redirect
-// URI and client_secret_post credentials, and validates the token response.
+// URI and client_secret_post credentials, and validates the token response. A
+// reply that refuses the client's credentials or configuration is an operational
+// error, as are a malformed reply and a status of 300 or more other than 400
+// and 401. Any other refusal is auth.Unauthenticated.
 func (c *Client) exchange(ctx context.Context, pending Pending, code secret.String) (Token, string, error) {
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code.Reveal()}, "redirect_uri": {c.provider.Credentials.RedirectURL}, "client_id": {c.provider.Credentials.ClientID}, "code_verifier": {pending.verifier}}
 	if !c.provider.Credentials.ClientSecret.IsZero() {
@@ -225,6 +233,10 @@ func (c *Client) exchange(ctx context.Context, pending Pending, code secret.Stri
 		return Token{}, "", err
 	}
 	if decoded.Error != "" || response.Status() != 200 {
+		if refusesClient(response.Status(), decoded.Error) {
+			// Not wrapped in auth.Unauthenticated: no user can correct this.
+			return Token{}, "", safeerror.NewFault(fault.Invalid, "OAuth token endpoint rejected the client configuration")
+		}
 		// The code or verifier was rejected: an invalid or replayed callback.
 		return Token{}, "", auth.Unauthenticated.WithCause(safeerror.NewFault(fault.Invalid, "OAuth token endpoint rejected the authorization code"))
 	}
@@ -246,6 +258,21 @@ func (c *Client) exchange(ctx context.Context, pending Pending, code secret.Stri
 		return Token{}, "", safeerror.NewFault(fault.Invalid, "OpenID Connect token response has no ID token")
 	}
 	return result, decoded.IDToken, nil
+}
+
+// refusesClient reports a token reply that refuses the application itself
+// rather than the authorization code (RFC 6749 section 5.2 and GitHub's error
+// codes). An unlisted code with a status other than 401 counts against the
+// authorization code, so a provider's own code for a used or expired grant stays
+// a rejected callback.
+func refusesClient(status int, code string) bool {
+	switch code {
+	case "invalid_grant", "bad_verification_code":
+		return false
+	case "invalid_client", "unauthorized_client", "incorrect_client_credentials", "redirect_uri_mismatch", "unsupported_grant_type":
+		return true
+	}
+	return status == 401
 }
 
 // decodeDocument decodes one bounded JSON document from a provider.

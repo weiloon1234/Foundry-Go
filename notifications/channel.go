@@ -10,9 +10,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
-// DeliveryContext gives renderers stable metadata. Renderers run once before
-// durable preparation (possibly concurrently before one snapshot wins). They
-// must be pure: external side effects belong to the transport, after claiming.
+// DeliveryContext gives renderers stable metadata. Renderers run while a channel
+// is pending, so a retry or a concurrent caller may run them again before one
+// snapshot wins. They must be pure: external side effects belong to the
+// transport, after claiming.
 type DeliveryContext struct {
 	Notification NotificationID
 	Delivery     DeliveryID

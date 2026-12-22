@@ -11,6 +11,7 @@ import (
 
 // RecordTable binds the declared fields of Record.
 type RecordTable struct {
+	// Table provides Record queries and writes. Example: Records.Query().Limit(10).
 	// See [Record.ID].
 	orm.Table[Record, model.ID[Record]]
 	// See [Record.Name].
@@ -37,6 +38,7 @@ var _ func(Record, string) (string, error) = (Record).MutateName
 
 // PlainTable binds the declared fields of Plain.
 type PlainTable struct {
+	// Table provides Plain queries and writes. Example: Plains.Query().Limit(10).
 	// See [Plain.ID].
 	orm.Table[Plain, model.ID[Plain]]
 	// See [Plain.Name].
@@ -62,6 +64,7 @@ var _ = foundryPlainFields(Plain{}) // Struct changed: run foundry generate.
 
 // EffectTable binds the declared fields of Effect.
 type EffectTable struct {
+	// Table provides Effect queries and writes. Example: Effects.Query().Limit(10).
 	// See [Effect.ID].
 	orm.Table[Effect, model.ID[Effect]]
 	// See [Effect.Label].

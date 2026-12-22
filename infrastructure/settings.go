@@ -30,23 +30,39 @@ import (
 	"github.com/weiloon1234/Foundry-Go/storage/local"
 )
 
-// Settings enables each family by supplying a nonempty collection. Its Default
-// names an existing entry; omitted backend references select that default.
+// Settings enables each named family by supplying a nonempty collection. Its
+// Default names an existing entry; omitted backend references select that
+// default. Coordination is enabled by its Enabled field, and RateLimits and
+// Lockouts by their Driver.
 //
 //foundry:config
 type Settings struct {
-	Namespace    keyspace.Namespace
-	Database     DatabaseSettings
-	Redis        RedisSettings
-	Storage      StorageSettings
-	Cache        CachesSettings
-	Mail         MailSettings
-	Jobs         JobsSettings
-	HTTPClients  HTTPClientsSettings
-	PubSub       PubSubSettings
-	Realtime     RealtimeSettings
+	// Namespace is the application and environment (default app and development) from which backend namespaces are
+	// derived. Its environment also decides whether a job connection without its own namespace may use a
+	// process-local driver.
+	Namespace keyspace.Namespace
+	// Database configures the named PostgreSQL connections.
+	Database DatabaseSettings
+	// Redis configures the named Redis connections, which the redis drivers of other families borrow.
+	Redis RedisSettings
+	// Storage configures the named disks.
+	Storage StorageSettings
+	// Cache configures the named cache stores.
+	Cache CachesSettings
+	// Mail configures the named mailers.
+	Mail MailSettings
+	// Jobs configures the named job connections.
+	Jobs JobsSettings
+	// HTTPClients configures the named outbound HTTP clients.
+	HTTPClients HTTPClientsSettings
+	// PubSub configures the named pub/sub brokers.
+	PubSub PubSubSettings
+	// Realtime configures the named realtime connections.
+	Realtime RealtimeSettings
+	// Coordination configures the optional lease manager.
 	Coordination CoordinationSettings
-	Credentials  CredentialSources `config:",secret"`
+	// Credentials holds the named cloud credential sources that cloud disks and SES mailers refer to.
+	Credentials CredentialSources `config:",secret"`
 	// RateLimits configures the store behind Services.RateLimits; off by default.
 	RateLimits ProtectionSettings
 	// Lockouts configures the store behind Services.Lockouts; off by default.
@@ -413,8 +429,9 @@ func (c CacheSettings) postgresConfig(source clock.Clock, logger *slog.Logger) c
 	return cachepg.Config{Schema: c.Postgres.Schema, MaxEntries: c.Postgres.MaxEntries, MaxBytes: c.Postgres.MaxBytes, MaxValueBytes: c.Config.MaxValueBytes, Clock: expiry, PruneInterval: c.Postgres.PruneInterval, Logger: logger}
 }
 
-// Validate performs the same pure checks used by Configure, without preparing
-// adapters. Custom credential providers must instead be supplied to Configure.
+// Validate runs Configure without options and discards the plan. Settings that
+// need an option, such as a custom credential provider or mail driver, must be
+// checked with Configure instead.
 func (s Settings) Validate() error { _, err := Configure(s); return err }
 
 // Plans retain configuration privately; formatting must not reflect through

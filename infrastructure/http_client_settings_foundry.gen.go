@@ -15,6 +15,10 @@ import (
 
 // HTTPClientSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type HTTPClientSettingsConfigKeySet struct {
+	//
+	// Config configures the client. Config.Name must equal the key of the entry in HTTPClientsSettings.Clients,
+	// which DefaultHTTPClientSettings and configuration files set.
+	//
 	Config HTTPClientSettingsConfigConfigKeySet
 }
 
@@ -25,26 +29,71 @@ type HTTPClientSettingsConfigConfigKeySet struct {
 	//
 	Destination HTTPClientSettingsConfigDestinationConfigKeySet
 	// Name selects config.name. Set accepts httpclient.Name.
+	//
+	// Name identifies the client in errors, observations and captured calls. It is at most 128 bytes of a-z,
+	// 0-9, '.', '_' and '-', starting with a letter or digit.
+	//
 	Name config.Key[HTTPClientSettings, httpclient.Name]
 	// BaseURL selects config.base_url. Set accepts string.
+	//
+	// BaseURL is an http or https URL without user information, query or fragment. When set, requests take
+	// relative paths that stay beneath it; when empty, every request needs an absolute URL.
+	//
 	BaseURL config.Key[HTTPClientSettings, string]
 	// Headers selects config.headers. Set accepts http.Header.
+	//
+	// Headers are sent with every request unless Request.Header replaces them. Host, Content-Length,
+	// Transfer-Encoding, Connection, Proxy-Connection, Proxy-Authorization, Upgrade, Trailer and Te are refused.
+	//
 	Headers config.Key[HTTPClientSettings, http.Header]
 	// ConnectTimeout selects config.connect_timeout. Set accepts time.Duration.
+	//
+	// ConnectTimeout bounds connecting, and separately the TLS handshake, of the owned transport: above zero,
+	// at most one hour (default 10s). A supplied transport does not use it.
+	//
 	ConnectTimeout config.Key[HTTPClientSettings, time.Duration]
 	// AttemptTimeout selects config.attempt_timeout. Set accepts time.Duration.
+	//
+	// AttemptTimeout bounds one attempt, including reading the response and running the Stream callback or
+	// Download: above zero, at most one hour (default 30s).
+	//
 	AttemptTimeout config.Key[HTTPClientSettings, time.Duration]
 	// Timeout selects config.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one admitted call with all its attempts and retry waits: above zero, at most one hour
+	// (default 1m). When it passes, the call fails with context.DeadlineExceeded.
+	//
 	Timeout config.Key[HTTPClientSettings, time.Duration]
 	// Concurrency selects config.concurrency. Set accepts int.
+	//
+	// Concurrency is how many calls may be in flight at once, 1 to 4096 (default 64). A further call queues
+	// for up to the shorter of Timeout and 5s, then fails as Overloaded; a call made with the context of this
+	// client's own Stream callback does not queue.
+	//
 	Concurrency config.Key[HTTPClientSettings, int]
 	// RequestBytes selects config.request_bytes. Set accepts int64.
+	//
+	// RequestBytes limits one request body, 1 to MaxBodyBytes (default 4 MiB). WithBody refuses a larger known
+	// length; a stream of unknown length fails as BodyFailed when it passes the limit.
+	//
 	RequestBytes config.Key[HTTPClientSettings, int64]
 	// ResponseBytes selects config.response_bytes. Set accepts int64.
+	//
+	// ResponseBytes limits the response body Do and Stream read, after transparent decompression, 1 to
+	// MaxBodyBytes (default 4 MiB); a larger one fails as BodyFailed. Download takes its own maximum.
+	//
 	ResponseBytes config.Key[HTTPClientSettings, int64]
 	// HeaderBytes selects config.header_bytes. Set accepts int.
+	//
+	// HeaderBytes limits the name and value bytes of request headers and of response headers, 1 to 1 MiB
+	// (default 64 KiB).
+	//
 	HeaderBytes config.Key[HTTPClientSettings, int]
-	Retry       HTTPClientSettingsConfigRetryConfigKeySet
+	//
+	// Retry is the policy every request starts with; Request.WithRetry replaces it for one request. The zero
+	// value is refused: keep DefaultRetryPolicy or use NoRetries.
+	//
+	Retry HTTPClientSettingsConfigRetryConfigKeySet
 	// PropagateTrace selects config.propagate_trace. Set accepts bool.
 	//
 	// PropagateTrace opts this named destination into bounded W3C correlation.
@@ -62,44 +111,102 @@ type HTTPClientSettingsConfigConfigKeySet struct {
 // HTTPClientSettingsConfigDestinationConfigKeySet exposes compiler-checked configuration overrides.
 type HTTPClientSettingsConfigDestinationConfigKeySet struct {
 	// Mode selects config.destination.mode. Set accepts httpclient.DestinationMode.
+	//
+	// Mode turns enforcement on; the zero value is UnrestrictedDestinations.
+	//
 	Mode config.Key[HTTPClientSettings, httpclient.DestinationMode]
 	// Schemes selects config.destination.schemes. Set accepts []httpclient.Scheme.
+	//
+	// Schemes lists the allowed URL schemes; a restricted policy needs one or two entries.
+	//
 	Schemes config.Key[HTTPClientSettings, []httpclient.Scheme]
 	// Ports selects config.destination.ports. Set accepts []uint16.
+	//
+	// Ports lists the allowed ports, 1 to 256 entries when restricted; a URL without a port counts as 443 for
+	// https and 80 for http.
+	//
 	Ports config.Key[HTTPClientSettings, []uint16]
 	// Hosts selects config.destination.hosts. Set accepts []string.
+	//
+	// Hosts lists up to 256 exact DNS names or IP addresses, compared ignoring case and a trailing dot.
+	// Empty allows any host; wildcards are refused.
+	//
 	Hosts config.Key[HTTPClientSettings, []string]
 	// Networks selects config.destination.networks. Set accepts []netip.Prefix.
+	//
+	// Networks lists up to 256 masked prefixes; every resolved address must be inside one of them. Empty
+	// allows only public Internet addresses.
+	//
 	Networks config.Key[HTTPClientSettings, []netip.Prefix]
 }
 
 // HTTPClientSettingsConfigRetryConfigKeySet exposes compiler-checked configuration overrides.
 type HTTPClientSettingsConfigRetryConfigKeySet struct {
 	// Mode selects config.retry.mode. Set accepts httpclient.RetryMode.
+	//
+	// Mode says which requests may be repeated: SafeReads or IdempotentOperation. Empty is refused.
+	//
 	Mode config.Key[HTTPClientSettings, httpclient.RetryMode]
 	// Attempts selects config.retry.attempts. Set accepts int.
+	//
+	// Attempts is the total number of attempts, the first included, 1 to 10; zero is refused.
+	//
 	Attempts config.Key[HTTPClientSettings, int]
 	// InitialBackoff selects config.retry.initial_backoff. Set accepts time.Duration.
+	//
+	// InitialBackoff is the wait before the second attempt, doubled for each later one. Zero retries without
+	// waiting, unless the response sends Retry-After. It must not exceed MaxBackoff.
+	//
 	InitialBackoff config.Key[HTTPClientSettings, time.Duration]
 	// MaxBackoff selects config.retry.max_backoff. Set accepts time.Duration.
+	//
+	// MaxBackoff caps the doubled wait, at most one minute. It is also the longest Retry-After that is
+	// waited for.
+	//
 	MaxBackoff config.Key[HTTPClientSettings, time.Duration]
 	// Jitter selects config.retry.jitter. Set accepts bool.
+	//
+	// Jitter waits a random time from zero to the backoff instead of the whole backoff; a Retry-After wait
+	// is not changed.
+	//
 	Jitter config.Key[HTTPClientSettings, bool]
 	// Statuses selects config.retry.statuses. Set accepts []int.
+	//
+	// Statuses replaces the default retryable statuses when nonempty: at most 32, each 400 to 599.
+	//
 	Statuses config.Key[HTTPClientSettings, []int]
 }
 
 // HTTPClientSettingsConfigTLSConfigKeySet exposes compiler-checked configuration overrides.
 type HTTPClientSettingsConfigTLSConfigKeySet struct {
 	// CertificateAuthorities selects config.tls.certificate_authorities. Set accepts string.
+	//
+	// CertificateAuthorities is PEM text of at most 1 MiB naming the roots that may sign the server
+	// certificate. Empty keeps the system roots.
+	//
 	CertificateAuthorities config.Key[HTTPClientSettings, string]
 	// AppendSystemRoots selects config.tls.append_system_roots. Set accepts bool.
+	//
+	// AppendSystemRoots trusts the system roots as well as CertificateAuthorities; it is refused when
+	// CertificateAuthorities is empty.
+	//
 	AppendSystemRoots config.Key[HTTPClientSettings, bool]
 	// Certificate selects config.tls.certificate. Set accepts secret.String.
+	//
+	// Certificate is the PEM client certificate, with any intermediates, presented to a server that asks.
+	//
 	Certificate config.Key[HTTPClientSettings, secret.String]
 	// PrivateKey selects config.tls.private_key. Set accepts secret.String.
+	//
+	// PrivateKey is the PEM key of Certificate; a key without a certificate, or one that does not match it,
+	// is refused.
+	//
 	PrivateKey config.Key[HTTPClientSettings, secret.String]
 	// ServerName selects config.tls.server_name. Set accepts string.
+	//
+	// ServerName is sent as SNI and checked against the server certificate instead of the URL host; at most
+	// 253 bytes, empty uses the URL host.
+	//
 	ServerName config.Key[HTTPClientSettings, string]
 }
 

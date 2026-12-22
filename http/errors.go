@@ -25,27 +25,44 @@ type ErrorCode string
 
 const (
 	// BadRequest is the 400 response "Invalid request".
-	BadRequest      ErrorCode = "bad_request"
+	BadRequest ErrorCode = "bad_request"
+	// Unauthenticated is the 401 response "Authentication required": no valid credential, a failed sign-in or an
+	// invalid webhook signature.
 	Unauthenticated ErrorCode = "unauthenticated"
 	// Forbidden is the 403 response "Access denied".
-	Forbidden   ErrorCode = "forbidden"
+	Forbidden ErrorCode = "forbidden"
+	// MFARequired is the 403 response "Additional authentication required", sent for a credential that still
+	// needs its second factor.
 	MFARequired ErrorCode = "mfa_required"
 	// NotFound is the 404 response "Resource not found".
-	NotFound         ErrorCode = "not_found"
-	NotAcceptable    ErrorCode = "not_acceptable"
+	NotFound ErrorCode = "not_found"
+	// NotAcceptable is the 406 response "No acceptable response encoding": Compression cannot satisfy the
+	// request's Accept-Encoding.
+	NotAcceptable ErrorCode = "not_acceptable"
+	// MethodNotAllowed is the 405 response "Method not allowed", used when the path exists for other methods;
+	// the router lists them in Allow.
 	MethodNotAllowed ErrorCode = "method_not_allowed"
 	// Conflict is the 409 response "Request conflicts with current state".
 	Conflict ErrorCode = "conflict"
 	// PreconditionFailed is the 412 response used when a conditional request's precondition fails.
-	PreconditionFailed  ErrorCode = "precondition_failed"
+	PreconditionFailed ErrorCode = "precondition_failed"
+	// RangeNotSatisfiable is the 416 response for a file Range header that is malformed or outside the file.
 	RangeNotSatisfiable ErrorCode = "range_not_satisfiable"
 	// ValidationFailed is the 422 response "Validation failed".
-	ValidationFailed     ErrorCode = "validation_failed"
-	PayloadTooLarge      ErrorCode = "payload_too_large"
+	ValidationFailed ErrorCode = "validation_failed"
+	// PayloadTooLarge is the 413 response "Payload too large": a request body or upload exceeds its limit.
+	PayloadTooLarge ErrorCode = "payload_too_large"
+	// UnsupportedMediaType is the 415 response for a request body whose Content-Type the endpoint does not accept.
 	UnsupportedMediaType ErrorCode = "unsupported_media_type"
-	RequestTimeout       ErrorCode = "request_timeout"
-	RateLimited          ErrorCode = "rate_limited"
-	InternalError        ErrorCode = "internal_error"
+	// RequestTimeout is the 408 response "Request timed out": the request's deadline ended while its input was
+	// still being read.
+	RequestTimeout ErrorCode = "request_timeout"
+	// RateLimited is the 429 response "Rate limit exceeded", from a rate limit or a sign-in lockout; Retry-After
+	// is set when the delay is known.
+	RateLimited ErrorCode = "rate_limited"
+	// InternalError is the 500 response "Internal server error", used for any failure without another
+	// classification, including an undeclared application code; the cause is never sent.
+	InternalError ErrorCode = "internal_error"
 	// Unavailable is the 503 response "Service unavailable"; the framework uses it while draining or in maintenance and when a dependency such as a file source, authentication backend or rate-limit store fails.
 	Unavailable ErrorCode = "unavailable"
 )
@@ -53,9 +70,12 @@ const (
 // ErrorDefinition is the shared runtime/client-contract description of a code.
 // Returned definitions are value snapshots; editing one cannot change behavior.
 type ErrorDefinition struct {
-	Code    ErrorCode `json:"error_code"`
-	Status  int       `json:"status"`
-	Message string    `json:"message"`
+	// Code is the stable identifier a response carries as error_code.
+	Code ErrorCode `json:"error_code"`
+	// Status is the HTTP status sent with Code.
+	Status int `json:"status"`
+	// Message is the declared public text; an application with locales may send a translation instead.
+	Message string `json:"message"`
 	// DetailsType is empty for errors without details.
 	// Example: definition.DetailsType == schema.Root.
 	DetailsType contract.TypeID `json:"details_type,omitempty"`
@@ -158,12 +178,18 @@ func (e responseError) FoundryDiagnostic(seal errordiag.Seal) []fault.Attribute 
 // ErrorResponse is Foundry's public HTTP failure DTO. Models and internal causes
 // are never serialized into this envelope.
 type ErrorResponse struct {
-	Status          int                   `json:"status"`
-	Code            ErrorCode             `json:"error_code"`
-	Message         string                `json:"message"`
-	RequestID       attribution.RequestID `json:"request_id,omitempty"`
-	Issues          []contract.Issue      `json:"issues,omitempty"`
-	IssuesTruncated bool                  `json:"issues_truncated,omitempty"`
+	// Status repeats the response's HTTP status in the body.
+	Status int `json:"status"`
+	// Code is the stable value a client branches on, sent as error_code.
+	Code ErrorCode `json:"error_code"`
+	// Message is public text for Code, translated when the application has a translation for the request's language.
+	Message string `json:"message"`
+	// RequestID is the request's ID for matching logs; it is omitted when the request has none.
+	RequestID attribution.RequestID `json:"request_id,omitempty"`
+	// Issues lists field-level failures of rejected input or validation; other errors omit it.
+	Issues []contract.Issue `json:"issues,omitempty"`
+	// IssuesTruncated is true when validation hit its issue limit, so Issues is not the complete list.
+	IssuesTruncated bool `json:"issues_truncated,omitempty"`
 }
 
 func errorResponse(ctx context.Context, err error) (ErrorResponse, error) {

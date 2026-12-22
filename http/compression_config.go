@@ -14,7 +14,9 @@ import (
 type ContentEncoding string
 
 const (
-	GzipEncoding   ContentEncoding = "gzip"
+	// GzipEncoding is the "gzip" content coding, built with GzipCompression.
+	GzipEncoding ContentEncoding = "gzip"
+	// BrotliEncoding is the "br" content coding, built with BrotliCompression.
 	BrotliEncoding ContentEncoding = "br"
 )
 
@@ -22,8 +24,11 @@ const (
 type GzipLevel int
 
 const (
-	GzipDefault  GzipLevel = gzip.DefaultCompression
-	GzipFastest  GzipLevel = gzip.BestSpeed
+	// GzipDefault selects compress/gzip's own balance of speed and size.
+	GzipDefault GzipLevel = gzip.DefaultCompression
+	// GzipFastest is level 1, the least CPU per byte; DefaultCompressionConfig uses it.
+	GzipFastest GzipLevel = gzip.BestSpeed
+	// GzipSmallest is level 9, the smallest output for the most CPU.
 	GzipSmallest GzipLevel = gzip.BestCompression
 )
 
@@ -159,8 +164,12 @@ func (p *compressionPools) acquire(encoder CompressionEncoder, dst io.Writer) (c
 // encoder, then returns 503 with Retry-After. Requests never queue unbounded
 // encoder work. Encoder state is pooled per configured encoder and reused.
 type CompressionConfig struct {
-	Encoders      []CompressionEncoder
-	MinBytes      int
+	// Encoders lists one or two encoders in server preference order, each content coding once; an empty list is refused.
+	Encoders []CompressionEncoder
+	// MinBytes is the smallest body that is compressed, 0 to 65536; a handler that flushes below it gets an uncompressed
+	// response. Smaller bodies are compressed only for a client that refuses uncompressed content.
+	MinBytes int
+	// MaxConcurrent is how many responses one assembled middleware compresses at once, 1 to 1024; zero is refused.
 	MaxConcurrent int
 }
 

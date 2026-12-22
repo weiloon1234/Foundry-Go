@@ -153,24 +153,57 @@ type OutboundCaptureDetailValidationFieldSet struct {
 	//
 	Attempts foundryvalidation.Field[OutboundCaptureDetail, []OutboundCapture]
 	// Capture validates the declared JSON property "capture".
+	//
+	// Capture holds the same fields as this attempt's list item.
+	//
 	Capture foundryvalidation.Field[OutboundCaptureDetail, OutboundCapture]
 	// Cause validates the declared JSON property "cause".
+	//
+	// Cause names the inbound request, trace and route the call was made under.
+	//
 	Cause foundryvalidation.Field[OutboundCaptureDetail, OutboundCaptureCause]
 	// ConnectionReused validates the declared JSON property "connection_reused".
+	//
+	// ConnectionReused reports whether that connection had been used before; null when the transport
+	// reported no connection.
+	//
 	ConnectionReused foundryvalidation.Field[OutboundCaptureDetail, foundryvalue.Nullable[bool]]
 	// Omissions validates the declared JSON property "omissions".
+	//
+	// Omissions lists the URL and header data that was cut or left out; empty when all of it is stored.
+	//
 	Omissions foundryvalidation.Field[OutboundCaptureDetail, []OutboundCaptureOmission]
 	// Protocol validates the declared JSON property "protocol".
+	//
+	// Protocol is the response protocol, such as HTTP/2.0; null without a response.
+	//
 	Protocol foundryvalidation.Field[OutboundCaptureDetail, foundryvalue.Nullable[string]]
 	// Query validates the declared JSON property "query".
+	//
+	// Query lists the URL's query parameters; empty when there are none or the query was malformed.
+	//
 	Query foundryvalidation.Field[OutboundCaptureDetail, []OutboundCaptureField]
 	// RemoteIP validates the declared JSON property "remote_ip".
+	//
+	// RemoteIP is the peer address of the connection used, which is the proxy's when one is used; null when
+	// the transport reported no connection.
+	//
 	RemoteIP foundryvalidation.Field[OutboundCaptureDetail, foundryvalue.Nullable[string]]
 	// RequestBody validates the declared JSON property "request_body".
+	//
+	// RequestBody is the stored request body and how much of it was sent.
+	//
 	RequestBody foundryvalidation.Field[OutboundCaptureDetail, OutboundCaptureBody]
 	// RequestHeaders validates the declared JSON property "request_headers".
+	//
+	// RequestHeaders are the headers handed to the transport, with client defaults and propagated trace
+	// headers; those net/http adds itself, such as User-Agent, are not included. Credential names are masked.
+	//
 	RequestHeaders foundryvalidation.Field[OutboundCaptureDetail, []OutboundCaptureField]
 	// ResponseBody validates the declared JSON property "response_body".
+	//
+	// ResponseBody is the stored response body and how much of it was read.
+	//
 	ResponseBody foundryvalidation.Field[OutboundCaptureDetail, OutboundCaptureBody]
 	// ResponseHeaders validates the declared JSON property "response_headers".
 	//
@@ -179,6 +212,9 @@ type OutboundCaptureDetailValidationFieldSet struct {
 	//
 	ResponseHeaders foundryvalidation.Field[OutboundCaptureDetail, []OutboundCaptureField]
 	// Scheme validates the declared JSON property "scheme".
+	//
+	// Scheme is the URL scheme of the request, http or https.
+	//
 	Scheme foundryvalidation.Field[OutboundCaptureDetail, string]
 }
 

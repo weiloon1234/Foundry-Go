@@ -35,7 +35,7 @@ UNSUPPORTED = {
     "backup-keys-rotate": "Backup credential rotation has no reviewed feature recovery-archive transition; retain the configured credentials and use ACTION=backup-run with the current repository.",
     "backup-recipients-rotate": "Recipient rotation has no reviewed feature recovery-archive transition; retain the configured recipients and use ACTION=backup-run with them.",
     "dns-token-rotate": "DNS token rotation does not coordinate feature managed-record credentials; retain the configured token and use ACTION=status to inspect DNS evidence.",
-    "reconcile": "Only closed health-phase cleanup can be reconciled to stopped with ACTION=reconcile; inspect ACTION=status and ACTION=report for other interrupted operations.",
+    "reconcile": "ACTION=reconcile releases only a failed start (phase health); inspect ACTION=status and ACTION=report for other interrupted operations.",
     "reprovisioning a selected feature instance": "Changed reprovisioning cannot replace a selected feature deployment; use a reviewed ACTION=deploy for supported declaration changes. Unchanged ACTION=prepare is supported.",
     "helper bundle pruning": "Feature boot and runtime references require retained helper bundles; retain them and use ACTION=tools-plan to review an upgrade.",
 }
@@ -546,9 +546,10 @@ def transition_enablement(host, entry, inventory, *, restoring=False):
     if (operations.cleanup_reconciled(previous_attempt) or previous_attempt.get("outcome") == "failed"
             and dns.rejected_operation(host, entry, selection.admission.operation_id)):
         held_running = set(unit_selection_identities(inventory.profile.instance_id, previous_attempt["running_roles"]))
+    # A failed or restarting unit is meant to run; a deliberately stopped one is inactive and stays so.
     running = {name for name in desired if name not in previous.units or
                (name in held_running if held_running is not None else
-                release.service(host, previous.units[name])["ActiveState"] == "active")}
+                release.service(host, previous.units[name])["ActiveState"] in ("active", "activating", "failed"))}
     while any(inventory.prerequisites({name}) - desired for name in desired):
         desired = {name for name in desired if inventory.prerequisites({name}) <= desired}
     running &= desired
@@ -588,6 +589,7 @@ def named_selection(host, entry, inventory, selection, action, request):
         selection.admission.disposition is not AdmissionDisposition.COMMITTED, False)
         for identity, unit in inventory.units.items()}
     observed = {identity for identity in prerequisites if states[identity].enabled and states[identity].running}
+    release.settle_restarts(host, [inventory.units[identity] for identity in sorted(observed)])
     if observed and services.wait_ready_set(host, inventory, observed, deadline):
         states = {identity: replace(state, ready=identity in observed) for identity, state in states.items()}
     return set(inventory.named_operation(action, selected, states))
@@ -656,6 +658,7 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
                  unit_selection_names(enabled), tuple(sorted(unit_selection_names(holds))))
     request = transition_request(entry, inventory, attempt["operation_id"], names=names, previous=previous)
     if retained:
+        release.settle_restarts(host, [inventory.units[name] for name in sorted(retained & running)])
         store.retain_units(previous, inventory, retained, attempt["operation_id"])
     operations.bind_transition(host, entry, inventory, request)
     store.record_operation(attempt)
@@ -728,7 +731,8 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
     env = runtime_config.effective_environment_path(host, entry, inventory.resolution)
     if attempt["action"] == "deploy":
         if release.migration_status(host, entry, path, env_file=env):
-            if state["previous"]:
+            # An earlier release or selection has data to protect, also when redeploying a first release.
+            if state["previous"] or old != inventory.resolution.id:
                 release.phase(host, entry, state, "backup")
                 store.record_operation(attempt)
                 attempt["backup"] = release.backup_database(host, entry, attempt["operation_id"])
@@ -766,6 +770,10 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
                                       evidence.id, current_executor(host), tuple(inventory.specs[name].identity for name in sorted(starting)))
             store.issue_permit(permit, evidence)
             atomic_write(store.runtime / "active-permit", permit.id, mode=0o600)
+            # A unit at its systemd start limit refuses to start until it is reset.
+            # A unit systemd has not loaded makes this exit nonzero, which is harmless.
+            host.run(["systemctl", "reset-failed", *(inventory.units[name] for name in inventory.units if name in starting)],
+                     check=False, timeout=5)
         deadline = time.monotonic() + release.READINESS_SECONDS
         start_units(host, entry, inventory, starting, deadline)
         require(not running or services.wait_ready_set(host, inventory, running, deadline),
@@ -876,6 +884,9 @@ def configuration_request(host, project, profile, changes, *, outer_operation_id
     import release
     with host.lock("host"), host.lock(profile["instance_id"]):
         registry, entry = host.require_identity(project, profile)
+        require("deployment_selection" in entry, "no_release", "This feature instance has no active release to configure. "
+                "The settings of its first release come from bootstrap. For one that bootstrap did not get, deploy a first release "
+                "that starts without it, then use ACTION=config.")
         runtime_config.validate_configuration_inputs(host, entry, changes)
         compact_history(host, entry, (contract_uuid(outer_operation_id),) if outer_operation_id else ())
         release.require_idle(host.load_state(entry))
@@ -1020,8 +1031,11 @@ def execute(host, request, *, pin=None):
                     held = feature_maintenance.active_holds(host, entry, inventory)
                     enabled = tuple(name for name in services.enabled_units(host, inventory.units) if name not in held)
                     if enabled:
+                        release.settle_restarts(host, [inventory.units[name] for name in enabled])
                         require(services.wait_ready_set(host, inventory, enabled, time.monotonic() + release.READINESS_SECONDS),
                                 "readiness_failed", "Maintenance changed but the running graph did not become ready.")
+                    # No unit changed, so the instance keeps the status it had before this attempt.
+                    state["status"] = prior_status
                     release.finish(host, entry, state, "succeeded")
                     store.record_operation(state["last_attempt"])
                     return {"ok": True, "maintenance": {"down": action == "down"},
@@ -1068,7 +1082,9 @@ def execute(host, request, *, pin=None):
             store.record_operation(attempt)
             if action in ("activate", "rollback"):
                 attempt["redis_inventory"] = patterns
-                state["previous"], state["current"] = state["current"], manifest
+                if (state["current"] or {}).get("version") != manifest["version"]:
+                    state["previous"] = state["current"]
+                state["current"] = manifest
             maintenance_result = transition(host, registry, entry, inventory, state, attempt, stop_only=action == "stop", names=names,
                        configuration=request.get("configuration_intent"), launch=launch if names is not None or action in ("activate", "rollback", "config-set", "down", "up") else None, review=review,
                        maintenance_request=request if action in ("down", "up") else None)
@@ -1092,9 +1108,7 @@ def execute(host, request, *, pin=None):
             store.record_operation(state["last_attempt"])
             # Cleanup must still prove exit and closure before corrective configuration.
             raise
-        warnings = release.backup.initial_backup(host, entry) if action == "activate" else []
         return {"ok": True, "instance": entry["name"], "version": inventory.deployment.release,
-                **({"warnings": warnings} if warnings else {}),
                 **({"maintenance": {"down": action == "down"},
                     **({"bypass_path": maintenance_result["bypass_path"]}
                        if "bypass_path" in maintenance_result else {})} if action in ("down", "up") else {}),
@@ -1170,8 +1184,29 @@ def request_operation(host, action, project, profile, *, operation_id=None, oute
                                                                 inventory_incomplete=True, reason="collector_error")}
         if incomplete and "retention_incomplete" not in response.get("warnings", ()):
             response = {**response, "warnings": [*response.get("warnings", ()), "retention_incomplete"]}
+        try:
+            warnings = _after_receipt(host, project, receipt["profile_update"])
+        except Exception:
+            warnings = []  # The report shows a missing backup and a deferred certificate check.
+        if warnings:
+            response = {**response, "warnings": [*response.get("warnings", ()), *warnings]}
         return response
     return receipt
+
+
+def _after_receipt(host, project, profile):
+    """Run the steps of an activation that can take long. An operation that ends without its
+    receipt is cleaned up, which stops every service, also of a release that is already public."""
+    import certificates
+    import release
+    with host.lock("host"), host.lock(profile["instance_id"]):
+        registry, entry = host.require_identity(project, profile)
+        try:
+            # It changes the registry a review is bound to.
+            certificates.retry_deferred(host, registry, entry)
+        except (DeployError, OSError):
+            pass
+        return release.backup.initial_backup(host, entry)
 
 
 def _prepare_request(host, registry, entry, action, project, profile, operation_id, *, before_request_write=None, **arguments):
@@ -1206,9 +1241,13 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
     if action not in ("activate", "rollback", "stop"):
         require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
                         for item in dns.load(host, entry)["operations"].values()),
-                "dns_review_required", "Rejected DNS requires a newly reviewed release or rollback before admission.")
+                "dns_review_required", "Rejected or unfinished DNS admission requires a newly reviewed release or rollback before admission.")
     require(action not in ("restart", "down", "up") or not (store.durable / "configuration-hold.json").exists(),
             "configuration_held", "The published configuration is held; submit corrective config or a reviewed release transition.")
+    # Maintenance changes the shared pause first, so it refuses before that.
+    require(action not in ("down", "up") or store.maintainable(), "admission_pending",
+            "The last release or restart of this instance did not complete, so maintenance cannot change. "
+            "Run a plain ACTION=restart, a deploy or a rollback first.")
     if action in ("activate", "rollback"):
         import release
         state = host.load_state(entry)

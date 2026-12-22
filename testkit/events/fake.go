@@ -19,22 +19,27 @@ type dispatched struct {
 // Fake intercepts every dispatch on one production bus for the rest of the
 // test: listeners (sync and queued) do not run, and payload snapshots are
 // recorded for typed assertions. Dispatch still validates and captures the
-// payload exactly as in production. Cleanup restores the bus.
+// payload exactly as in production. Topic.Enqueue only writes an outbox row, so
+// its event is recorded only if a worker delivers it. Cleanup restores the bus.
 type Fake struct {
 	mu       sync.Mutex
 	recorded []dispatched
+	overflow bool
 }
 
-// NewFake installs the fake on bus; at most MaxEvents dispatches are recorded.
+// NewFake installs the fake on bus. It records at most MaxEvents dispatches; after
+// one more, Dispatched and every assertion on the fake fail the test.
 func NewFake(t testing.TB, bus *events.Bus) *Fake {
 	t.Helper()
 	fake := &Fake{}
 	restore, err := bus.Intercept(eventseam.Grant(), func(_ context.Context, name events.Name, version events.Version, payload string) bool {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
-		if len(fake.recorded) < MaxEvents {
-			fake.recorded = append(fake.recorded, dispatched{name: name, version: version, payload: payload})
+		if len(fake.recorded) >= MaxEvents {
+			fake.overflow = true
+			return true
 		}
+		fake.recorded = append(fake.recorded, dispatched{name: name, version: version, payload: payload})
 		return true
 	})
 	if err != nil {
@@ -54,6 +59,10 @@ func NewFake(t testing.TB, bus *events.Bus) *Fake {
 func Dispatched[E any](t testing.TB, fake *Fake, topic events.Topic[E]) []E {
 	t.Helper()
 	fake.mu.Lock()
+	if fake.overflow {
+		fake.mu.Unlock()
+		t.Fatalf("event fake records at most %d dispatches; later ones are missing from its assertions", MaxEvents)
+	}
 	var texts []string
 	for _, item := range fake.recorded {
 		if item.name == topic.Name() && item.version == topic.Version() {

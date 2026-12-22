@@ -13,13 +13,26 @@ import (
 type BlendMode uint8
 
 const (
+	// BlendNormal draws the layer color over the canvas; it is the zero value and the only mode that
+	// Plan.Mask accepts.
 	BlendNormal BlendMode = iota
+	// BlendMultiply multiplies canvas and layer channels: the mix darkens, and a white layer leaves the
+	// canvas unchanged.
 	BlendMultiply
+	// BlendScreen multiplies the inverted channels and inverts the result: the mix lightens, and a black
+	// layer leaves the canvas unchanged.
 	BlendScreen
+	// BlendOverlay multiplies where the canvas channel is at most half and screens where it is lighter,
+	// which raises contrast.
 	BlendOverlay
+	// BlendDarken keeps the darker of the canvas and layer in each channel.
 	BlendDarken
+	// BlendLighten keeps the lighter of the canvas and layer in each channel.
 	BlendLighten
+	// BlendDifference takes the absolute difference of each channel, so a white layer inverts the canvas
+	// and a black one leaves it unchanged.
 	BlendDifference
+	// BlendExclusion works like BlendDifference with lower contrast in the middle tones.
 	BlendExclusion
 )
 
@@ -27,10 +40,18 @@ const (
 // right/down, including at right/bottom anchors; use negative offsets for inset.
 // Omitted opacity is 1; an explicitly supplied zero is fully transparent.
 type Placement struct {
+	// Position is the canvas anchor the layer is aligned to; the zero value is Center.
 	Position Position
-	X, Y     int
-	Opacity  value.Optional[float64]
-	Blend    BlendMode
+	// X shifts the layer right from its anchor in pixels, or left when negative (-65535 to 65535).
+	X int
+	// Y shifts the layer down from its anchor in pixels, or up when negative (-65535 to 65535).
+	Y int
+	// Opacity scales the layer alpha from 0 to 1; unset means 1. With Plan.Mask it scales the mask
+	// coverage, so a lower number makes more of the image transparent.
+	Opacity value.Optional[float64]
+	// Blend is how layer and canvas colors mix; the zero value is BlendNormal. Plan.Mask refuses any
+	// other mode.
+	Blend BlendMode
 }
 
 // Validate rejects invalid anchors, blend modes, offsets and opacity with an invalid
@@ -63,7 +84,10 @@ func (p Plan) Insert(layer Result, placement Placement) Plan {
 type MaskMode uint8
 
 const (
+	// AlphaMask takes coverage from the mask alpha alone, ignoring its colors; it is the zero value.
 	AlphaMask MaskMode = iota
+	// LuminanceMask multiplies the mask alpha by its brightness: opaque white keeps the pixel and black
+	// erases it.
 	LuminanceMask
 )
 

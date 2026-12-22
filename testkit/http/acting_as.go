@@ -32,7 +32,9 @@ func ActingAsToken[M model.Identifiable, K any](t testing.TB, client *Client, to
 // ActingAsSession issues a real session through the configured session binding
 // and returns an independent client sending it in the application's declared
 // credential cookie. Cookie-authenticated unsafe requests still require the
-// application's origin/CSRF policy; the helper does not bypass it.
+// application's origin/CSRF policy; the helper does not bypass it. A browser
+// session guard refuses a Secure cookie over cleartext, so give it an HTTPS
+// client, such as one from testkit/application.RunHTTPS.
 func ActingAsSession[M model.Identifiable, K any](t testing.TB, client *Client, sessions *session.Sessions[M, K], proof auth.Proof[M, K], options session.IssueOptions, cookie foundryhttp.Cookie[secret.String]) *Client {
 	t.Helper()
 	if err := cookie.Validate(); err != nil {

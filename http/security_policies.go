@@ -13,7 +13,9 @@ import (
 type FramePolicy string
 
 const (
-	FrameDeny       FramePolicy = "DENY"
+	// FrameDeny forbids every page, of the same origin too, from showing the response in a frame.
+	FrameDeny FramePolicy = "DENY"
+	// FrameSameOrigin lets only pages of the same origin show the response in a frame.
 	FrameSameOrigin FramePolicy = "SAMEORIGIN"
 )
 
@@ -31,14 +33,23 @@ func (p FramePolicy) Validate() error {
 type ReferrerPolicy string
 
 const (
-	ReferrerNoReferrer                  ReferrerPolicy = "no-referrer"
-	ReferrerNoReferrerWhenDowngrade     ReferrerPolicy = "no-referrer-when-downgrade"
-	ReferrerSameOrigin                  ReferrerPolicy = "same-origin"
-	ReferrerOrigin                      ReferrerPolicy = "origin"
-	ReferrerStrictOrigin                ReferrerPolicy = "strict-origin"
-	ReferrerOriginWhenCrossOrigin       ReferrerPolicy = "origin-when-cross-origin"
+	// ReferrerNoReferrer sends no Referer header.
+	ReferrerNoReferrer ReferrerPolicy = "no-referrer"
+	// ReferrerNoReferrerWhenDowngrade sends the full URL, but nothing from HTTPS to HTTP.
+	ReferrerNoReferrerWhenDowngrade ReferrerPolicy = "no-referrer-when-downgrade"
+	// ReferrerSameOrigin sends the full URL to the same origin and nothing elsewhere.
+	ReferrerSameOrigin ReferrerPolicy = "same-origin"
+	// ReferrerOrigin sends only the origin, never the path or query, to every destination.
+	ReferrerOrigin ReferrerPolicy = "origin"
+	// ReferrerStrictOrigin sends only the origin, and nothing from HTTPS to HTTP.
+	ReferrerStrictOrigin ReferrerPolicy = "strict-origin"
+	// ReferrerOriginWhenCrossOrigin sends the full URL to the same origin and only the origin elsewhere.
+	ReferrerOriginWhenCrossOrigin ReferrerPolicy = "origin-when-cross-origin"
+	// ReferrerStrictOriginWhenCrossOrigin sends the full URL to the same origin, only the origin elsewhere,
+	// and nothing from HTTPS to HTTP.
 	ReferrerStrictOriginWhenCrossOrigin ReferrerPolicy = "strict-origin-when-cross-origin"
-	ReferrerUnsafeURL                   ReferrerPolicy = "unsafe-url"
+	// ReferrerUnsafeURL sends the full URL, with path and query, to every destination, even over HTTP.
+	ReferrerUnsafeURL ReferrerPolicy = "unsafe-url"
 )
 
 // Validate accepts an omitted or supported referrer policy.
@@ -55,9 +66,12 @@ func (p ReferrerPolicy) Validate() error {
 // remembered policy. IncludeSubDomains and Preload are explicit choices.
 // Preload only emits the directive; it does not enroll a domain in any list.
 type HSTSPolicy struct {
-	MaxAge            time.Duration
+	// MaxAge is sent as max-age: how long the browser reaches this host only over HTTPS.
+	MaxAge time.Duration
+	// IncludeSubDomains adds includeSubDomains, which applies the rule to every subdomain of the host.
 	IncludeSubDomains bool
-	Preload           bool
+	// Preload adds the preload directive. It requires IncludeSubDomains and a MaxAge of at least 365 days.
+	Preload bool
 }
 
 // Validate requires a nonnegative whole-second max age and enforces subdomain and

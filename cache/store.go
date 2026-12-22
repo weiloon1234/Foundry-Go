@@ -88,10 +88,10 @@ func NewStore(backend Backend, config Config, options ...StoreOption) (*Store, e
 func (s *Store) Namespace() keyspace.Namespace { return s.config.Namespace }
 
 // Close rejects new operations with fault.Closed, cancels the contexts of
-// running fills (Remember loaders whose callers have gone, Flexible background
-// refreshes and their publications) and waits for them to exit. ctx bounds only
-// the wait: a callback that ignores cancellation keeps running, and Done closes
-// when it has actually exited. Close never closes the borrowed backend; call it
+// every running fill (Remember loaders, including uncoalesced ones, Flexible
+// background refreshes and their publications) and waits for them to exit. ctx
+// bounds only the wait: a callback that ignores cancellation keeps running, and
+// Done closes when it has actually exited. Close never closes the borrowed backend; call it
 // before the backend's owner does. Repeated calls wait again.
 func (s *Store) Close(ctx context.Context) error {
 	if s == nil || s.drained == nil || ctx == nil {
@@ -139,10 +139,11 @@ type counters struct {
 }
 
 // Stats is a snapshot of one Store's typed operation totals since construction.
-// Hits and Misses count Get/Remember reads; Writes counts successful Put, Add
-// and Remember publications; WriteFailures counts Remember publications that
-// failed after a successful load (the caller still received the value).
-// Loads counts Remember loader runs; Coalesced counts callers that joined an
+// Hits and Misses count keys read by Get, GetMany, Remember and Flexible; Writes
+// counts successful Put, Add, PutMany entries and fill publications (Increment is
+// not counted); WriteFailures counts failed fill publications and Flexible
+// freshness markers (the caller still received the value).
+// Loads counts loader runs; Coalesced counts callers that joined an
 // existing fill; Uncoalesced counts loads run outside the fill registry because
 // MaxFills was exhausted. SnapshotRetries counts tagged reads that re-resolved
 // a snapshot changed by a concurrent invalidation.

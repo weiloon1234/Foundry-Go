@@ -102,8 +102,10 @@ func RealtimeKey(name websocket.ConnectionName) foundation.Key[*websocket.Backen
 	return foundation.NewKey[*websocket.BackendConnection](string(RealtimeProvider(name)))
 }
 
+// CoordinationProvider identifies the provider of the lease manager, registered only when coordination is enabled.
 const CoordinationProvider foundation.ProviderID = "foundry.infrastructure.coordination"
 
+// CoordinationKey resolves the lease manager that Services.Leases returns.
 var CoordinationKey = foundation.NewKey[*lease.Manager](string(CoordinationProvider))
 
 // Leases returns the coordination manager, or a missing fault if unconfigured.

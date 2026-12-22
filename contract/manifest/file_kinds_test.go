@@ -58,10 +58,42 @@ func TestFileKindRulesPublishBrowserExtensions(t *testing.T) {
 	}
 }
 
-// Audit 3 claim 10. Guide (docs/guides/client-forms.md:289-290): rules publish
-// nothing for the browser when they are "conditional (`When`, `Unless`)". A size
-// limit that applies only when a condition holds must not become the part's
-// unconditional maxBytes.
+// A part named like the request location that holds it gets its own rules only.
+func TestFilePartNamedBodyKeepsItsOwnLimits(t *testing.T) {
+	type form struct{ Body, Thumbnail foundryhttp.UploadedFile }
+	large := validation.DefineField("body", func(f form) foundryhttp.UploadedFile { return f.Body })
+	small := validation.DefineField("thumbnail", func(f form) foundryhttp.UploadedFile { return f.Thumbnail })
+	body := foundryhttp.MultipartDirectory(foundryhttp.DefineMultipart(
+		foundryhttp.FilePart("body", func(f *form) *foundryhttp.UploadedFile { return &f.Body }),
+		foundryhttp.FilePart("thumbnail", func(f *form) *foundryhttp.UploadedFile { return &f.Thumbnail })), t.TempDir())
+	route := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "file.upload", Method: foundryhttp.POST, Access: foundryhttp.Public}, foundryhttp.StaticPath("/file"))
+	endpoint := foundryhttp.ValidateBody(foundryhttp.DefineEndpoint(route, foundryhttp.EmptyQuery(), foundryhttp.MultipartBody(body), foundryhttp.JSONResponse(201, contract.StringJSON[string]())),
+		validation.Rules(large, validation.FileMaxSize[foundryhttp.UploadedFile](4096)),
+		validation.Rules(small, validation.FileMaxSize[foundryhttp.UploadedFile](512), validation.FileExtensions[foundryhttp.UploadedFile]("png")))
+	router, err := foundryhttp.NewRouter(endpoint.Handle(func(context.Context, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, form]) (string, error) {
+		return "", nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := source.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range doc.HTTP[0].Body.Parts {
+		if part.Name == "body" && (part.MaxBytes != 4096 || len(part.Extensions) != 0) || part.Name == "thumbnail" && (part.MaxBytes != 512 || !slices.Equal(part.Extensions, []string{"png"})) {
+			t.Error("a part published another part's limits", part)
+		}
+	}
+}
+
+// Guide docs/guides/client-forms.md: conditional rules (`When`, `Unless`)
+// publish nothing for the browser. A size limit that applies only when a
+// condition holds must not become the part's unconditional maxBytes.
 func TestConditionalFileMaxSizeIsNotPublishedAsTheControlLimit(t *testing.T) {
 	type form struct{ File foundryhttp.UploadedFile }
 	field := validation.DefineField("file", func(f form) foundryhttp.UploadedFile { return f.File })

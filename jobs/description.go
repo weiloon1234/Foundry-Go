@@ -8,10 +8,14 @@ import (
 // Description contains declaration metadata only, never queued payloads,
 // handler callbacks or backend state. Policy slices are independently owned.
 type Description struct {
-	Name    Name    `json:"name"`
+	// Name is the job name that was passed to Define.
+	Name Name `json:"name"`
+	// Version is the payload schema version that was passed to Define.
 	Version Version `json:"version"`
-	Payload string  `json:"payload"`
-	Policy  Policy  `json:"policy"`
+	// Payload is the Go type name of the payload, such as "background.Welcome".
+	Payload string `json:"payload"`
+	// Policy is the delivery policy the job was declared with, including its default queue.
+	Policy Policy `json:"policy"`
 }
 
 // Describe returns owned declaration metadata sorted by name and version without contacting a backend.

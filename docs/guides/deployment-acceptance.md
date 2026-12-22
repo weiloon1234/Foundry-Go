@@ -153,8 +153,10 @@ The operator scenario bootstraps A and builds three releases. The first two must
 be healthy with every placed unit running. The third fails readiness, followed
 by reconciliation and rollback to a healthy release. The second deploy and feature
 rollback are confirmed after all CLI SSH sessions expire. The sequence checks
-status, logs and report, then tools-plan and tools-apply when needed. The existing
-candidate fixture builder supplies the checkout's module proxy; the transport is not mocked.
+status, logs and report, then tools-plan and tools-apply when needed. The feature
+topology then reboots the guest and requires the instance to serve again with no
+management action. The existing candidate fixture builder supplies the checkout's
+module proxy; the transport is not mocked.
 
 Each recovery job runs its topology through three fresh guests. On A, it
 checks the first deploy's initial full backup, writes a unique database marker
@@ -267,6 +269,8 @@ inventories pass together through the same widen/narrow transition owner.
 upgrade commands under the owning locks. Certificate and backup provisioners
 consume the same instance-bound `bootstrap-secrets.json`. Reports project public
 state; private operation receipts stay beneath the private instance directory.
-Tool inventory requires every runtime module, range file, and service/nginx
-template, and the release source policy includes each exceptional asset by exact
-path. Removing a required component makes the bundle incomplete before install.
+Tool inventory collects `protocol.json`, the `lib/` and `server/` files and the
+shipped rehearsal files. It requires the files listed as `REQUIRED_FILES` in
+`lib/upgrades.py`, so list each required runtime component there. The release
+source policy includes each exceptional asset by exact path. Removing a listed
+component makes the bundle incomplete before install.

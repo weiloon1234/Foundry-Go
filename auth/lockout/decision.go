@@ -11,8 +11,13 @@ import (
 type Status uint8
 
 const (
+	// StatusAllowed means no lock applies: an admitted attempt may verify, or a completion found no lock.
 	StatusAllowed Status = iota + 1
+	// StatusLocked means a lock is active, including one this failure started; RetryAfter says for how
+	// long.
 	StatusLocked
+	// StatusExpired is reported on completion only: the attempt's window expired, was reset or was
+	// replaced.
 	StatusExpired
 )
 
@@ -20,9 +25,14 @@ const (
 // relative to that operation. Triggered is true only for the failure that starts
 // a lock; it can drive an in-process notification, never a durable delivery claim.
 type Decision struct {
-	Status     Status
+	// Status says whether the operation found the window allowed, locked or expired. The zero value is
+	// invalid.
+	Status Status
+	// RetryAfter is the remaining time of a lock, in whole milliseconds up to Policy.LockFor, and zero when
+	// not locked.
 	RetryAfter time.Duration
-	Triggered  bool
+	// Triggered is true only on the completion whose failure started the lock.
+	Triggered bool
 }
 
 // Validate checks status and retry metadata against policy, returning fault.Internal
@@ -46,7 +56,9 @@ func (d Decision) Validate(p Policy) error {
 
 // Admission returns a snapshot only for an allowed attempt.
 type Admission struct {
+	// Decision is StatusAllowed or StatusLocked; admission never starts a lock.
 	Decision Decision
+	// Snapshot is passed to LockoutFinish for this attempt; it is zero when the attempt is locked.
 	Snapshot Snapshot
 }
 
@@ -72,7 +84,10 @@ func (a Admission) Validate(p Policy) error {
 type Outcome uint8
 
 const (
+	// Failed records a wrong credential, which counts toward the lock threshold.
 	Failed Outcome = iota + 1
+	// Succeeded records a correct credential; it clears the window only when no other attempt completed in
+	// it since admission.
 	Succeeded
 )
 

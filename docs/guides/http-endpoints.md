@@ -316,8 +316,10 @@ shares route scope naming and path-prefix behavior.
 
 ## Bounds, failure and ownership
 
-`DefaultEndpointLimits()` supplies query, header and payload budgets; `Limits` returns
-an independent endpoint declaration. Query limits bound bytes, pairs and issues.
+`DefaultEndpointLimits()` supplies query, header and payload budgets. Pass changed
+values with the `Limits` endpoint option to `DefineEndpoint` or
+`ConfigureEndpoint`, which return an independent endpoint declaration. Query
+limits bound bytes, pairs and issues.
 Body and response JSON limits bound bytes, depth, wire nodes, traversal steps and
 issues. Request bodies default to the kernel's 2 MiB body size. Responses default
 to 32 MiB and 1,048,576 wire nodes (`DefaultResponseBytes`, `DefaultResponseNodes`),
@@ -412,7 +414,7 @@ bodies fail before reading; streamed bodies are read through bounded readers.
 
 Malformed input returns 400; unsupported media returns 415; oversized bodies
 return 413. Public field issues use JSON Pointer paths beginning with `/path`,
-`/query` or `/body`. Unknown submitted names and received values are not echoed.
+`/query`, `/headers` or `/body`. Unknown submitted names and received values are not echoed.
 Internal causes remain available for diagnostics.
 
 Custom readers, codecs and handlers finish before their owned resources are

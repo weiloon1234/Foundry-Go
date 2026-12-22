@@ -13,7 +13,10 @@ func (n ChannelName) Validate() error { return namedservice.Validate(string(n)) 
 
 // NamedChannel borrows one existing instance. Selection never creates another owner.
 type NamedChannel struct {
-	Name  ChannelName
+	// Name selects the logger. It must be a unique lowercase identifier of letters, digits, '.', '_' and '-' that
+	// starts with a letter or digit, at most 128 bytes.
+	Name ChannelName
+	// Value is the logger returned for Name. It is required and stays owned by the caller.
 	Value *slog.Logger
 }
 

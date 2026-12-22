@@ -76,8 +76,9 @@ func (r documentRules) owns(pkg, member string) bool {
 	return ok && slices.Contains(r.Owners, path.Base(pkg)+"."+owner)
 }
 
-// documentCode parses fragments without loading or type-checking an application.
-// Parse errors leave unknown receivers ambiguous, never evidence of retirement.
+// checkCode reports retired and ambiguous API uses in a documentation fragment.
+// It parses the fragment without loading or type-checking an application. Parse
+// errors leave unknown receivers ambiguous, never evidence of retirement.
 func (r documentRules) checkCode(name, code string, line int, application bool) []error {
 	if strings.HasPrefix(strings.TrimSpace(code), ".") {
 		code = "unknown" + strings.TrimSpace(code)
@@ -275,7 +276,7 @@ func (r documentRules) owner(expr ast.Expr, bindings, aliases map[string]string)
 		if method, ok := e.Fun.(*ast.SelectorExpr); ok && method.Sel.Name == "Query" && r.owner(method.X, bindings, aliases) == "orm.Table" {
 			return "orm.Query"
 		}
-		// Only the scope's known fluent operation preserves an inferred owner.
+		// Only a scope's known fluent operations preserve an inferred owner.
 		if method, ok := e.Fun.(*ast.SelectorExpr); ok && (method.Sel.Name == "WithMiddleware" || method.Sel.Name == "Within") {
 			if owner := r.owner(method.X, bindings, aliases); owner == "http.Scope" {
 				return owner
@@ -286,8 +287,8 @@ func (r documentRules) owner(expr ast.Expr, bindings, aliases map[string]string)
 		if slices.Contains(r.Owners, name) || slices.Contains(r.RetainedOwners, name) || name == "translations.Text" {
 			return name
 		}
-		// An imported or conventionally named package is a qualified owner, not
-		// an unknown instance. This permits validation.Check and rows.ForUpdate.
+		// A name qualified by an imported package is an owner of its own, not an
+		// unknown instance.
 		if root, ok := e.X.(*ast.Ident); ok {
 			if _, bound := bindings[root.Name]; !bound {
 				if _, imported := aliases[root.Name]; imported {
@@ -303,6 +304,8 @@ func (r documentRules) owner(expr ast.Expr, bindings, aliases map[string]string)
 		if alias, imported := aliases[id.Name]; imported {
 			return alias
 		}
+		// A conventionally named package is an owner without an import: this
+		// permits validation.Check and rows.ForUpdate.
 		switch id.Name {
 		case "http", "modelbinding", "pagination", "validation", "orm", "rows", "translations":
 			return id.Name

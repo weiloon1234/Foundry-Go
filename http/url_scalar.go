@@ -15,22 +15,32 @@ import (
 type URLSyntax string
 
 const (
-	TextURLSyntax      URLSyntax = "text"
-	IntegerURLSyntax   URLSyntax = "integer"
-	FloatURLSyntax     URLSyntax = "float"
-	BooleanURLSyntax   URLSyntax = "boolean"
-	ModelIDURLSyntax   URLSyntax = "model_id"
-	EnumURLSyntax      URLSyntax = "enum"
+	// TextURLSyntax is a plain string, as from StringPath.
+	TextURLSyntax URLSyntax = "text"
+	// IntegerURLSyntax is a base-10 integer without a plus sign or leading zeroes.
+	IntegerURLSyntax URLSyntax = "integer"
+	// FloatURLSyntax is a finite decimal number, scientific notation included.
+	FloatURLSyntax URLSyntax = "float"
+	// BooleanURLSyntax is exactly true or false.
+	BooleanURLSyntax URLSyntax = "boolean"
+	// ModelIDURLSyntax is a model ID written as a non-nil UUID.
+	ModelIDURLSyntax URLSyntax = "model_id"
+	// EnumURLSyntax is the text of a declared enum case.
+	EnumURLSyntax URLSyntax = "enum"
+	// FormattedURLSyntax is a string in a named format, such as a date or an exact decimal.
 	FormattedURLSyntax URLSyntax = "formatted"
-	CustomURLSyntax    URLSyntax = "custom"
+	// CustomURLSyntax is a custom codec's own syntax, described with DescribeURL.
+	CustomURLSyntax URLSyntax = "custom"
 )
 
 // URLScalarInfo describes the decoded scalar value and the URL codec used by
 // the runtime. Custom syntax retains server-owned parsing rules; its declared
 // value shape does not imply an equivalent browser implementation.
 type URLScalarInfo struct {
-	Value  contract.Type `json:"value"`
-	Syntax URLSyntax     `json:"syntax"`
+	// Value describes the decoded value: its kind, format and enum cases.
+	Value contract.Type `json:"value"`
+	// Syntax names the text form the codec reads and writes.
+	Syntax URLSyntax `json:"syntax"`
 }
 
 // DescribeURL attaches an explicit same-value scalar contract to a custom path,

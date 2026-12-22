@@ -2,6 +2,7 @@ package value_test
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/decimal"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -289,6 +291,53 @@ func TestJSONPointerWrappers(t *testing.T) {
 	}
 	if _, err := value.ParseJSON[typed](`{"child":"go"}`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type jsonChain struct {
+	Next *value.Nullable[jsonChain] `json:"next,omitempty"`
+}
+type selfPointer *selfPointer
+
+type (
+	fourPointers[T any]      = ****T
+	sixteenPointers[T any]   = fourPointers[fourPointers[fourPointers[fourPointers[T]]]]
+	sixtyFourPointers[T any] = sixteenPointers[sixteenPointers[sixteenPointers[sixteenPointers[T]]]]
+)
+
+// The limits count JSON levels and nodes. A pointer or wrapper around a value is neither.
+func TestJSONLimitsIgnorePointersAndWrappers(t *testing.T) {
+	chain := func(levels int) string {
+		return strings.Repeat(`{"next":`, levels) + "{}" + strings.Repeat("}", levels)
+	}
+	if _, err := value.ParseJSON[jsonChain](chain(value.JSONMaxDepth - 1)); err != nil {
+		t.Fatal("wrappers counted as levels", err)
+	}
+	if _, err := value.ParseJSON[jsonChain](chain(value.JSONMaxDepth + 1)); !errors.Is(err, fault.Invalid) {
+		t.Fatal("depth is not bounded", err)
+	}
+	if _, err := value.ParseJSON[selfPointer]("1"); !errors.Is(err, fault.Invalid) {
+		t.Fatal("a type without a shape was accepted", err)
+	}
+	if _, err := value.ParseJSON[sixtyFourPointers[int]]("1"); err != nil {
+		t.Fatal("the last pointer hid its value", err)
+	}
+	if _, err := value.ParseJSON[*sixtyFourPointers[int]]("1"); !errors.Is(err, fault.Invalid) {
+		t.Fatal("pointers are not bounded", err)
+	}
+	const entries = value.JSONMaxNodes - 1
+	numbers, wrapped := make([]*int64, entries), make([]value.Nullable[int64], entries)
+	for i := range numbers {
+		numbers[i], wrapped[i] = new(int64), value.Of(int64(1))
+	}
+	if _, err := value.NewJSON(numbers); err != nil {
+		t.Fatal("pointers counted as nodes", err)
+	}
+	if _, err := value.NewJSON(wrapped); err != nil {
+		t.Fatal("wrappers counted as nodes", err)
+	}
+	if _, err := value.NewJSON(append(numbers, new(int64))); !errors.Is(err, fault.Invalid) {
+		t.Fatal("nodes are not bounded", err)
 	}
 }
 

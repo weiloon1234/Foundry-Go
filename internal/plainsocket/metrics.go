@@ -46,7 +46,7 @@ func (p *Peer) Outcome() observability.Outcome {
 	return observability.Rejected
 }
 
-// Refusal counts plain endpoint decisions before domain work begins.
+// Refusal classifies a plain endpoint refusal decided before domain work begins.
 type Refusal uint8
 
 const (

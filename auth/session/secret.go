@@ -8,7 +8,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
+// SecretBytes is the number of random bytes in every session secret.
 const SecretBytes = credential.SecretBytes
+
+// EncodedSecretBytes is the length of a session secret as unpadded base64url text; HashSecret refuses any other length.
 const EncodedSecretBytes = credential.EncodedSecretBytes
 
 // Digest is a SHA-256 credential hash at the explicit adapter boundary.

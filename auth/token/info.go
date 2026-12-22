@@ -59,7 +59,8 @@ func (i Info[M, K]) Subject() model.Reference[M, K] { return i.subject }
 // Name returns the token's assigned display name.
 func (i Info[M, K]) Name() string { return i.name }
 
-// Scopes returns the token's immutable model-owned capability grants.
+// Scopes returns the token's effective model-owned capability grants: the stored
+// grant narrowed by the binding's allowed scopes.
 func (i Info[M, K]) Scopes() auth.AccessScopes[M] { return i.scopes }
 
 // Mode returns the token's personal, renewable or challenge mode.

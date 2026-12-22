@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/database/encrypted"
 	"github.com/weiloon1234/Foundry-Go/database/relation"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -310,6 +311,128 @@ func TestRelationWriteLimitClassification(t *testing.T) {
 					if strings.HasPrefix(s, "UPDATE") || strings.HasPrefix(s, "DELETE") {
 						t.Fatal("limit failure mutated pivots", statements)
 					}
+				}
+			}
+		})
+	}
+}
+
+func TestRelationWriteLimitCoversOnlyRequestedLinks(t *testing.T) {
+	// The source holds two links, one more than the write limit.
+	for _, tc := range []struct {
+		mode       string
+		requested  int // Links of the requested targets.
+		statements int
+		refused    bool
+	}{
+		{mode: "detach_many", requested: 1, statements: 5},
+		{mode: "update", requested: 1, statements: 5},
+		{mode: "keep", requested: 1, statements: 4},
+		{mode: "toggle", requested: 1, statements: 5},
+		{mode: "no_targets", statements: 2},
+		{mode: "requested_over_limit", requested: 2, statements: 4, refused: true},
+		{mode: "sync", requested: 1, statements: 3, refused: true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			_, _, p, r := writeRelationTables()
+			var statements []string
+			db := hookDB(t, testConnector{statements: &statements, respond: func(s string) ([]string, [][]driver.Value) {
+				if strings.Contains(s, `FROM "write_pivots"`) && strings.HasSuffix(s, "FOR UPDATE") {
+					if strings.Contains(s, `"write_pivots"."target_id" =`) {
+						return make([]string, 5), pivotTestRows(tc.requested)
+					}
+					return make([]string, 5), pivotTestRows(2)
+				}
+				return pivotTestReply(1)(s)
+			}})
+			r = orm.WithRelationWriteLimit(r, 1)
+			source, targets := writeParent{ID: 1}, []writeTarget{{ID: 10}}
+			update := orm.Set(p.Role, "updated")
+			var err error
+			switch tc.mode {
+			case "update":
+				_, err = orm.UpdatePivot(t.Context(), db, r, source, targets[0], update)
+			case "keep":
+				_, err = orm.SyncWithoutDetaching(t.Context(), db, r, source, targets, nil, nil)
+			case "toggle":
+				_, err = orm.Toggle(t.Context(), db, r, source, targets)
+			case "no_targets":
+				_, err = orm.DetachMany(t.Context(), db, r, source, []writeTarget{})
+			case "sync":
+				_, err = orm.Sync(t.Context(), db, r, source, targets, nil, nil)
+			default:
+				_, err = orm.DetachMany(t.Context(), db, r, source, targets)
+			}
+			if tc.refused && !errors.Is(err, fault.Invalid) || !tc.refused && err != nil {
+				t.Fatal(err, statements)
+			}
+			if len(statements) != tc.statements {
+				t.Fatal("statements", len(statements), tc.statements, statements)
+			}
+		})
+	}
+}
+
+type sealedParent struct {
+	ID    int64
+	Links relation.Through[writeTarget, sealedPivot]
+}
+type sealedPivot struct {
+	ID       int64
+	ParentID int64
+	TargetID int64
+	Secret   value.Nullable[encrypted.Text]
+}
+type sealedParentTable struct {
+	orm.Table[sealedParent, int64]
+	Links orm.Through[sealedParent, writeTarget, sealedPivot]
+}
+type sealedPivotTable struct {
+	orm.Table[sealedPivot, int64]
+	ParentID orm.Number[sealedPivot, int64]
+	TargetID orm.Number[sealedPivot, int64]
+	Secret   orm.NullableEncrypted[sealedPivot, encrypted.Text]
+}
+
+func TestPivotUpdateAssignsEncryptedFieldWithoutHooks(t *testing.T) {
+	for _, mode := range []string{"update", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			a := orm.Define("sealed_parents", func(b orm.Builder[sealedParent], m *sealedParent) sealedParentTable {
+				return sealedParentTable{orm.TableOf(b, &m.ID), orm.ThroughOf(b, &m.Links)}
+			})
+			p := orm.Define("sealed_pivots", func(b orm.Builder[sealedPivot], m *sealedPivot) sealedPivotTable {
+				return sealedPivotTable{orm.TableOf(b, &m.ID), orm.NumberOf(b, &m.ParentID), orm.NumberOf(b, &m.TargetID), orm.NullableEncryptedTextOf(b, &m.Secret)}
+			})
+			_, z, _, _ := writeRelationTables()
+			r := orm.ManyToManyOf(a.Links, orm.JoinKeys(a.Key(), p.ParentID), orm.JoinKeys(p.TargetID, z.ID))
+			var statements []string
+			var binds [][]any
+			db := testDB(t, testConnector{statements: &statements, bindings: &binds, respond: func(s string) ([]string, [][]driver.Value) {
+				if strings.Contains(s, `FROM "sealed_parents"`) {
+					return make([]string, 1), [][]driver.Value{{int64(1)}}
+				}
+				if strings.Contains(s, `FROM "write_targets"`) {
+					return make([]string, 2), [][]driver.Value{{int64(10), int64(81)}}
+				}
+				return make([]string, 4), [][]driver.Value{{int64(100), int64(1), int64(10), nil}}
+			}}, database.WithEncryption(sensitiveKeys(t)))
+			assignment := orm.Set(p.Secret, encrypted.NewText("private"))
+			source, target := sealedParent{ID: 1}, writeTarget{ID: 10}
+			var updated []sealedPivot
+			var err error
+			if mode == "sync" {
+				var changes orm.PivotChanges[sealedPivot]
+				changes, err = orm.Sync(t.Context(), db, r, source, []writeTarget{target}, nil, []orm.Assignment[sealedPivot]{assignment})
+				updated = changes.Updated
+			} else {
+				updated, err = orm.UpdatePivot(t.Context(), db, r, source, target, assignment)
+			}
+			if err != nil || len(updated) != 1 || len(statements) != 5 || !strings.HasPrefix(statements[4], "UPDATE") {
+				t.Fatal(err, len(updated), statements)
+			}
+			for _, bound := range binds[4] {
+				if strings.Contains(fmt.Sprintf("%s", bound), "private") {
+					t.Fatal("encrypted field was bound as plaintext")
 				}
 			}
 		})

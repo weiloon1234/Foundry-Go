@@ -12,7 +12,10 @@ import (
 
 // Target distinguishes a whole-channel subscription from a concrete room.
 // The same value type is retained through authorization and incoming handlers.
-type Target[R any] struct{ Room value.Optional[R] }
+type Target[R any] struct {
+	// Room is the typed room key; unset means the whole channel.
+	Room value.Optional[R]
+}
 
 // Room returns a target restricted to the supplied typed room.
 func Room[R any](room R) Target[R] { return Target[R]{Room: value.Set(room)} }

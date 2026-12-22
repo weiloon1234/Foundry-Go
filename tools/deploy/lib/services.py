@@ -2,7 +2,7 @@
 
 UnitSpec and RuntimeResolution are the handoff from artifact/package and listener
 owners. No package installation, listener allocation or lifecycle activation lives
-here. Production dispatch stays closed until the complete lifecycle is installed.
+here.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext

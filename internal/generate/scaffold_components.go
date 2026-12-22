@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/httppath"
+	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 )
 
@@ -273,10 +274,11 @@ func %sNotification() notifications.Definition[%sPayload] {
 }
 
 // createTableSQL is the reviewed starting point of a create-table migration:
-// a UUID primary key matching model.ID and managed timestamps.
+// a UUID primary key matching model.ID and managed timestamps. The table name is
+// quoted as model queries quote it, so PostgreSQL keeps its case.
 func createTableSQL(table string) string {
 	if table == "" {
 		return ""
 	}
-	return "`CREATE TABLE " + table + " (\n\tid uuid PRIMARY KEY,\n\tcreated_at timestamptz NOT NULL,\n\tupdated_at timestamptz NOT NULL\n)`"
+	return "`CREATE TABLE " + querycore.QuotedTable(table) + " (\n\tid uuid PRIMARY KEY,\n\tcreated_at timestamptz NOT NULL,\n\tupdated_at timestamptz NOT NULL\n)`"
 }

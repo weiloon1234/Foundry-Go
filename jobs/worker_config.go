@@ -14,7 +14,10 @@ import (
 // Weights provide bounded service for lower-priority queues under steady load;
 // they do not preempt running work or promise globally strict priority ordering.
 type Subscription struct {
-	Queue  Queue
+	// Queue is a queue the worker consumes; each can be listed once.
+	Queue Queue
+	// Weight is how many of each round of reservations try this queue first. It must be positive, and
+	// all weights together at most 1024.
 	Weight uint16
 }
 
@@ -35,18 +38,41 @@ type Subscription struct {
 // name/version as transient (for example during a rolling deploy): it consumes
 // attempts under the envelope's own retry policy before failing as unregistered.
 type WorkerConfig struct {
-	FailureLog        bool
+	// FailureLog writes failed attempts and backend failures to the worker's logger;
+	// DefaultWorkerConfig sets true.
+	FailureLog bool
+	// RetryUnregistered retries a job that has no handler here, using the job's own attempts and
+	// backoff; false fails it at once with reason Unregistered. DefaultWorkerConfig sets true.
 	RetryUnregistered bool
-	Namespace         keyspace.Namespace
-	Queues            []Subscription `config:",json"`
-	Concurrency       int
-	LeaseDuration     time.Duration
+	// Namespace must equal the dispatcher's namespace. In application settings zero takes the job
+	// connection's.
+	Namespace keyspace.Namespace
+	// Queues lists the 1 to 64 queues to consume. In application settings an empty list takes the
+	// connection's default queue.
+	Queues []Subscription `config:",json"`
+	// Concurrency is the most jobs handled at once, from 1 to 4096; DefaultWorkerConfig sets 4.
+	Concurrency int
+	// LeaseDuration is how long a reservation lasts without renewal, from 10ms to 24h;
+	// DefaultWorkerConfig sets 30s. A crashed worker's job is redelivered after it ends.
+	LeaseDuration time.Duration
+	// HeartbeatInterval is how often the lease of a job in progress is renewed: above zero and at most
+	// a third of LeaseDuration; DefaultWorkerConfig sets 5s.
 	HeartbeatInterval time.Duration
-	OperationTimeout  time.Duration
-	PollInterval      time.Duration
-	MaxPollInterval   time.Duration
-	DrainTimeout      time.Duration
-	FailureBackoff    time.Duration
+	// OperationTimeout bounds each backend call of the worker and each failure sink call: above zero
+	// and at most a third of LeaseDuration; DefaultWorkerConfig sets 5s.
+	OperationTimeout time.Duration
+	// PollInterval is the wait after the first empty reservation: above zero and at most 1m;
+	// DefaultWorkerConfig sets 100ms.
+	PollInterval time.Duration
+	// MaxPollInterval caps the doubling idle wait: zero keeps PollInterval, otherwise from
+	// PollInterval to 1m; DefaultWorkerConfig sets 1s.
+	MaxPollInterval time.Duration
+	// DrainTimeout is how long admitted handlers may run after a drain begins, from 0 (cancel at once)
+	// to 1h; DefaultWorkerConfig sets 5s.
+	DrainTimeout time.Duration
+	// FailureBackoff caps the growing wait after backend failures, from 0 to 10m; DefaultWorkerConfig
+	// sets 30s. Each wait lasts at least PollInterval.
+	FailureBackoff time.Duration
 }
 
 // DefaultWorkerConfig returns default worker settings with equal reservation weight for each supplied queue.

@@ -27,8 +27,15 @@ import (
 // Name identifies a CLI command.
 type Name string
 
+// MaxCommands is the most declarations one registry holds; New refuses more.
 const MaxCommands = 1024
+
+// MaxArguments is the most arguments one parse accepts, including the command name and DuringMaintenance when
+// Registry.Parse receives them; more is a usage error.
 const MaxArguments = 256
+
+// MaxArgumentBytes caps the combined length of all arguments of one parse, not of each argument; more is a
+// usage error.
 const MaxArgumentBytes = 1 << 20
 
 // DuringMaintenance is the explicit operator flag, placed before the command
@@ -45,7 +52,7 @@ type Handler[A any] func(context.Context, A, Streams) error
 
 // Streams holds the command's input, output, and error streams.
 type Streams struct {
-	// In is the command's input. Confirm reads the answer from it and refuses when it is an *os.File that is not a terminal; any other reader is accepted.
+	// In is the command's input. Confirm reads the answer from it, and refuses without reading an *os.File that is not a character device.
 	In io.Reader
 	// Out is the command's output stream. In, Out and Err must all be non-nil.
 	Out io.Writer
@@ -63,8 +70,13 @@ func (s Streams) Validate() error {
 
 // Description describes a command's name, summary, arguments, and maintenance policy.
 type Description struct {
-	Name      Name   `json:"name"`
-	Summary   string `json:"summary"`
+	// Name is what the operator types: segments of lower-case letters, digits, "_", "." and "-", each starting
+	// with a letter or digit, joined by ":", at most 128 bytes in total.
+	Name Name `json:"name"`
+	// Summary is the line that help prints beside the name: at most 4096 bytes, no control characters, may be empty.
+	Summary string `json:"summary"`
+	// Arguments is the Go type name of the decoded argument value, such as "main.Greeting". Define fills it;
+	// it is not a usage line.
 	Arguments string `json:"arguments"`
 	// Maintenance reports that the command runs while maintenance is paused.
 	Maintenance bool `json:"maintenance,omitempty"`

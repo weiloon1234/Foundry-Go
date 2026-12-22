@@ -3,6 +3,7 @@ package datatable
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
@@ -175,6 +176,11 @@ type requestBudget struct{ nodes, bytes, requestFilters int }
 func (b *requestBudget) text(text string, maximum int) error {
 	if len(text) > maximum || !utf8.ValidString(text) || len(text) > MaxRequestBytes-b.bytes {
 		return requestInvalid("datatable request exceeds its text bounds")
+	}
+	// PostgreSQL text cannot hold NUL, so the database codec would refuse it
+	// later as a server fault.
+	if strings.IndexByte(text, 0) >= 0 {
+		return requestInvalid("datatable request text contains a NUL character")
 	}
 	b.bytes += len(text)
 	return nil

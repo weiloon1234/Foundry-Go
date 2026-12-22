@@ -79,8 +79,8 @@ func TestBatchShutdownWaitsForBackgroundWork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	// All operations finish promptly, but the server must finish background
-	// work before acknowledging shutdown. This exceeded the old five-second
-	// cleanup timer despite remaining inside the caller's deadline.
+	// work before acknowledging shutdown. The cleanup allowance must cover that
+	// work while the caller's deadline still applies.
 	results, err := inspectBatch(ctx, options, 3*time.Second, os.Args[0], []string{"-test.run=^TestLanguageServerHelper$", "--", "batch-slow-shutdown"}, shutdownGrace)
 	if err != nil || len(results) != len(options) {
 		t.Fatalf("completed batch failed during responsive shutdown: %d results, %v", len(results), err)

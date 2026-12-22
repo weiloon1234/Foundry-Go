@@ -22,7 +22,9 @@ type sampleIdentity struct{ name, labels string }
 
 // incidentProgress evaluates one capture against confirmed receipt state.
 // Minute buckets are cumulative: another capture in the same minute is another
-// sustain/recovery observation, even when its histogram has not changed.
+// sustain/recovery observation, even when its histogram has not changed. They
+// restart at every boundary, so while the current minute holds fewer than
+// MinimumRequests the HTTP rules judge the captures of the last minute.
 func (s *storage) incidentProgress(b batch) ([]ruleProgress, []incidentDecision, error) {
 	policy := s.config.Alerts
 	var count, failed uint64
@@ -45,6 +47,10 @@ func (s *storage) incidentProgress(b batch) ([]ruleProgress, []incidentDecision,
 			}
 			buckets[i] += n
 		}
+	}
+	minimum := uint64(policy.Thresholds.MinimumRequests)
+	if count < minimum && b.recent.count >= minimum {
+		count, failed, buckets = b.recent.count, b.recent.failed, b.recent.buckets
 	}
 	estimate, err := observability.EstimateQuantile(buckets, count, .95)
 	if err != nil {
@@ -75,7 +81,7 @@ func (s *storage) incidentProgress(b batch) ([]ruleProgress, []incidentDecision,
 	for _, rule := range policy.Rules {
 		progress := previous[rule]
 		progress.Rule = rule
-		if (rule == RuleLatency || rule == RuleHTTPErrors) && count < uint64(policy.Thresholds.MinimumRequests) {
+		if (rule == RuleLatency || rule == RuleHTTPErrors) && count < minimum {
 			progress.Bad, progress.Healthy = 0, 0
 			next = append(next, progress)
 			continue

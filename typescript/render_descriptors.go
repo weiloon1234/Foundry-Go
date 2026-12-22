@@ -189,8 +189,9 @@ func unionOf(values []string) string {
 	return strings.Join(quoted, " | ")
 }
 
-// OperationInputs reuses request rendering: descriptors never maintain a second
-// payload type map. Raw binary bodies have no implicitly discoverable fields.
+// descriptors writes the form-facing types of an entry and its operation and
+// schema lookups. OperationInputs reuses request rendering, so there is no second
+// payload type map. A raw binary body has no discoverable fields.
 func (r *renderer) descriptors() {
 	// Typing presentation keys by what Go declared lets an application route
 	// them into its catalog-typed translator: a key without catalog text then

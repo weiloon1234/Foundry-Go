@@ -19,7 +19,11 @@ type ID string
 
 // File contains an asset path and its bytes.
 type File struct {
+	// Path is slash-separated and relative to the publication root, at most 512 bytes and 16 components, and unique
+	// ignoring case. A component uses ASCII letters, digits, "_", "." or "-", starts with a letter, digit or "_",
+	// does not end with "." and is not a Windows device name such as "con".
 	Path string
+	// Data is the file's content, at most MaxFileBytes bytes; nil publishes an empty file.
 	Data []byte
 }
 
@@ -35,8 +39,13 @@ type Report = generate.Report
 // Recovery is the generator's distribution recovery information.
 type Recovery = generate.Recovery
 
+// MaxFiles is the most files one bundle or scaffold render may hold; a larger set is refused.
 const MaxFiles = generate.MaxDistributionFiles
+
+// MaxBytes is the most bytes all files of one bundle or scaffold render may hold together, 32 MiB.
 const MaxBytes = generate.MaxDistributionBytes
+
+// MaxFileBytes is the most bytes one distributed file may hold, 8 MiB.
 const MaxFileBytes = generate.MaxDistributionFileBytes
 
 // Bundle snapshots every source file. It is safe to share across applications;

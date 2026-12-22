@@ -115,6 +115,35 @@ func TestContextFieldsRejectCanonicalExpansionPastTheByteLimit(t *testing.T) {
 	}
 }
 
+// The largest snapshot WithAttrs accepts, every field a full group, decodes again.
+func TestContextFieldsRestoreEveryFullGroup(t *testing.T) {
+	members := make([]any, logging.MaxContextGroupItems)
+	for i := range members {
+		members[i] = slog.Int(fmt.Sprintf("m%02d", i), i)
+	}
+	groups := make([]slog.Attr, logging.MaxContextFields)
+	for i := range groups {
+		groups[i] = slog.Group(fmt.Sprintf("g%02d", i), members...)
+	}
+	data, err := json.Marshal(logging.FieldsFromContext(logging.WithAttrs(t.Context(), groups...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored logging.ContextFields
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal("full snapshot was rejected", err)
+	}
+	attrs := restored.Attrs()
+	if len(attrs) != logging.MaxContextFields {
+		t.Fatal("fields lost", len(attrs))
+	}
+	for _, attr := range attrs {
+		if len(attr.Value.Group()) != logging.MaxContextGroupItems {
+			t.Fatal("group members lost", attr.Key, len(attr.Value.Group()))
+		}
+	}
+}
+
 // docs/guides/logging.md: AttrsFromContext returns "an owned copy". Editing a
 // grouped member of the returned snapshot must not change later records for the
 // original context.

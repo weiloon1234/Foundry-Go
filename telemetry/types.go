@@ -44,11 +44,25 @@ const (
 type Rule string
 
 const (
-	RuleLatency             Rule = "latency"
-	RuleHTTPErrors          Rule = "http_errors"
-	RulePoolPressure        Rule = "pool_pressure"
-	RuleLogFailures         Rule = "log_failures"
-	RuleTelemetryLoss       Rule = "telemetry_loss"
+	// RuleLatency is bad when the estimated 95th-percentile latency of the non-excluded requests in a capture's
+	// minute buckets reaches Thresholds.Latency. While those number fewer than Thresholds.MinimumRequests, the
+	// requests of the captures less than a minute old are judged instead; with too few there too, it is not judged.
+	RuleLatency Rule = "latency"
+	// RuleHTTPErrors is bad when the share of non-excluded requests in a capture's minute buckets answered with
+	// status 500 or above reaches Thresholds.ErrorRatio. It judges the same requests as RuleLatency and, like it,
+	// is not judged when they number fewer than Thresholds.MinimumRequests.
+	RuleHTTPErrors Rule = "http_errors"
+	// RulePoolPressure is bad when the share of the telemetry database's pool connections in use reaches
+	// Thresholds.PoolUsageRatio, taking the higher of the primary and read pools.
+	RulePoolPressure Rule = "pool_pressure"
+	// RuleLogFailures is bad when a foundry_log_write_failures_total sample rose since the previous stored batch.
+	// Configured assembly exports it for its log channels; direct assembly must register it on the Recorder.
+	RuleLogFailures Rule = "log_failures"
+	// RuleTelemetryLoss is bad when the collector's count of dropped observations or of storage failures rose
+	// since the previous stored batch.
+	RuleTelemetryLoss Rule = "telemetry_loss"
+	// RuleAuthenticationBurst is bad when one capture holds at least Thresholds.AuthFailures security issues coded
+	// authentication_failed (status 401) or rate_limited (status 429).
 	RuleAuthenticationBurst Rule = "authentication_burst"
 )
 
@@ -58,9 +72,15 @@ const (
 type AlertState string
 
 const (
-	AlertStateOpen         AlertState = "open"
+	// AlertStateOpen is an incident that its rule opened, or reopened as the next episode, and nobody acknowledged.
+	// Only the process run that owns it can recover it, so it stays open if that process ends first.
+	AlertStateOpen AlertState = "open"
+	// AlertStateAcknowledged is an unrecovered incident marked by Engine.AcknowledgeIn. It stays so until its
+	// rule recovers it.
 	AlertStateAcknowledged AlertState = "acknowledged"
-	AlertStateRecovered    AlertState = "recovered"
+	// AlertStateRecovered is an incident whose rule stayed healthy for AlertPolicy.RecoverCaptures captures. It
+	// cannot be acknowledged, and sustained bad captures reopen it as the next episode.
+	AlertStateRecovered AlertState = "recovered"
 )
 
 // Fingerprint is a lowercase SHA-256 issue identity. Parse external values with
@@ -101,8 +121,9 @@ type Run struct {
 }
 
 // Runtime contains bounded samples and cumulative best-effort loss counters.
-// Pending counts older retained batches at capture time. StorageFailures remains
-// separate from admission loss; collection alone performs no storage operations.
+// Pending counts older retained batches at capture time. StorageFailures counts
+// failed captures, flushes and prunes, separately from admission loss; collection
+// alone performs no storage operations.
 type Runtime struct {
 	Health                   Health
 	Samples                  []Sample

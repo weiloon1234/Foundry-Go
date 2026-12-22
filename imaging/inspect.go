@@ -16,7 +16,8 @@ import (
 
 // Info is inspected container information, not proof that compressed pixels are
 // valid. Process performs full decoding of the selected image. Images counts
-// frames, TIFF pages or ICO representations; only animation sets Animated.
+// frames, TIFF pages or ICO representations; only animation sets Animated. For
+// AVIF, Width and Height are the size before a clean-aperture crop.
 type Info struct {
 	Format                Format
 	Width, Height, Images int

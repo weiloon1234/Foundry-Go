@@ -33,7 +33,7 @@ The builder copies that version's maps into the private release tree; public
 assets contain no map or source-map URL. These assets exercise release packaging;
 the container scenarios use the app's health endpoint, not portal navigation.
 See [the deploy test instructions](../../../tools/deploy/README.md) for the
-container cells and recovery flag.
+container cells and their flags.
 
 ## Uploads and feature-copy rehearsal
 
@@ -77,7 +77,8 @@ copies ready, and successful stop/restart and upload-volume cleanup. This run us
 `deploy rehearse` directly, not `run_acceptance.sh --feature-preview`, which owns
 the separate feature acceptance scenarios.
 
-The test controller calls the installed release's CLI through `release.app`:
+The CLI also has a queue fixture command. No script in `tools/deploy/tests` calls
+it:
 
 ```sh
 artisan fixture:enqueue --queue first --id 22512288-ed02-4faa-92f1-b2c69ed383e1 --barrier --config config/deploy.toml --env-file app.env
@@ -91,13 +92,13 @@ returns JSON containing its domain `id`. The worker writes
 cancellation prevents a completion receipt; normal worker shutdown allows twenty
 seconds for admitted work before cancellation. A killed worker's lease expires
 within the normal thirty-second lease window before another worker can retry it.
-The controller owns removal of its exact markers.
+Whoever runs the command removes its marker files.
 
 `[fixture] readiness` accepts `healthy`, `fail`, or `hold`. The HTTP command creates
 `hostdrill/readiness.started` for `hold`; `/health/ready` remains unavailable until
 `hostdrill/readiness.release` exists. Configuration inspection and readiness
-checks do not create markers. The recovery harness makes immutable config variants
-and clears the flat readiness markers before each held-readiness scenario.
+checks do not create markers. The VM acceptance also builds a private copy with
+`readiness = "fail"` to test a failed deploy.
 
 The fixture mirrors Starter's typed `/health/live` (`{"status":"ok"}`) and
 `/health/ready` (`{"ready":true}`) responses with `Cache-Control: no-store`.
@@ -135,7 +136,8 @@ node --test web/build.test.mjs
 ## Large-upload acceptance
 
 An explicit `app.http.uploads.enabled` profile adds `/acceptance/uploads/large`,
-`short`, `small`, `multipart`, `usage` and `cleanup`. The existing fixture table supplies typed
+`short`, `small`, `multipart`, `usage` and `cleanup`, and
+`/acceptance/resources/{resource}/media`. The existing fixture table supplies typed
 owners; attachment migrations add the framework journal. The fixture always
 declares its extension owner and extension/attachment migrations, including when
 uploads are disabled. Normal release activation applies this same migration set.
@@ -152,4 +154,4 @@ The controller
 uses production nginx and systemd renderers under the actual service identity.
 It passes the deployment sublimits to the attachment manager and local adapter,
 with no fixture semaphores. Small publications use a managed root on the reserved
-small volume. Existing consumer fixtures are otherwise unchanged.
+small volume.

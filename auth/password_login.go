@@ -19,9 +19,9 @@ import (
 // PasswordLogin verifies one typed login key using a shared model provider and
 // hasher. Construction performs no I/O. Share it across requests. Config bounds
 // its callbacks; the hasher independently bounds expensive Argon2 operations.
-// WithLockout adds shared failed-attempt protection; request-rate limiting runs
-// before expensive verification. Credential issuance is a subsequent operation.
-// Its proof carries a
+// WithLockout adds shared failed-attempt protection. It applies no request-rate
+// limit; put one on the route so it runs before expensive verification.
+// Credential issuance is a subsequent operation. Its proof carries a
 // transaction check that locks and revalidates the current hash, eligibility and
 // MFA policy before credential insertion. Guards recheck models at use time.
 type PasswordLogin[M model.Identifiable, K, I any] struct {
@@ -155,7 +155,7 @@ func (l *PasswordLogin[M, K, I]) Validate() error {
 	return nil
 }
 
-// Authenticate returns one concrete model and its proof, with no second model
+// Authenticate returns one concrete model and its proof, with no second provider
 // lookup. Missing, disabled, unusable-password and wrong-password cases expose
 // Unauthenticated. Operational failures remain errors. Every failure returns a
 // zero result. Rehash uses compare-and-swap. Losing it to a concurrent login's
@@ -203,8 +203,9 @@ func (l *PasswordLogin[M, K, I]) report(ctx context.Context, err error, matched 
 
 // Confirm re-verifies plain against subject's stored hash for a password
 // confirmation step. Pass the current model from the request's guard. It runs
-// no lookup or lockout (the caller is authenticated; apply request-rate limits)
-// and returns Unauthenticated for a mismatch or unusable hash.
+// no lookup and never uses the login lockout; failures are counted only with
+// WithConfirmationLockout (apply request-rate limits as well). It returns
+// Unauthenticated for a mismatch or unusable hash.
 func (l *PasswordLogin[M, K, I]) Confirm(ctx context.Context, subject M, plain password.Plaintext) error {
 	if err := l.Validate(); err != nil {
 		return err

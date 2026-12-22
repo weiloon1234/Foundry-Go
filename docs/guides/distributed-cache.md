@@ -30,6 +30,10 @@ capability. Cache and manager namespaces must match. Construction performs no I/
 unsupported adapters, invalid configuration and closed managers fail explicitly.
 A tagged store additionally requires `CoordinatedTaggedBackend`.
 
+With `application.New`, set `require.distributed_fills` on a Redis cache store
+(`services.cache.stores`) instead of constructing this store. Assembly builds the
+coordinated store from that store's `leases` and `coordination` settings.
+
 Bind the same cache declarations to this store. Model-owned key types, concrete
 payloads, getters, TTLs and tag views stay unchanged. Domain code that calls
 `Remember` keeps loading a concrete model and choosing its getter.
@@ -56,8 +60,10 @@ may acquire and load again; this is not exactly-once execution.
 
 Publication checks lease identity and writes the cached value in one Redis Lua
 operation. This closes the gap between a client-side ownership check and a later
-write. A superseded owner cannot replace a newer fill; its callers still receive the
-value they loaded, and the rejected publication is counted and logged.
+write. A superseded owner cannot replace a newer fill. When publication is what
+detects the loss, its callers still receive the value they loaded, and the rejected
+publication is counted and logged. A loss that renewal detects while the loader
+runs cancels the loader context, and the call returns an error.
 Tagged publication checks the tag snapshot in that same command; invalidation
 rejects old writers and gives new generations independent fill leases.
 
@@ -76,8 +82,9 @@ limits. `cache.Config.Timeout` bounds each backend step; `cache.Config.LoadTimeo
 expensive loaders.
 
 `MaxFills` and `MaxFillWaiters` retain the local registry bounds. The shared lease
-manager also limits active acquisitions, remote waiters and owned callback scopes;
-a full manager queues briefly and then returns `fault.Overloaded`. Contention with
+manager also limits active acquisitions and owned callback scopes (a fill waiting
+for another instance holds no manager slot between attempts); a full manager queues
+briefly and then returns `fault.Overloaded`. Contention with
 zero wait and a cache miss returns `fault.Conflict`. A waiter that acquires the
 lease rechecks the cache. If the cache still misses, the loader starts only
 within the contention wait and then uses its own load timeout. Expired contention
@@ -92,9 +99,10 @@ inferred. Namespaces must distinguish independent cache authorities whose same-k
 operations should not be treated as the same logical fill.
 
 Transport failures can hide an applied write or release. The caller still
-receives its loaded value; the failure is counted (`Stats().WriteFailures` for a
-publication) and logged, no mutation is retried and no rollback is claimed. An
-unacknowledged write can be visible to subsequent readers. A cleanup failure remains available from
+receives its loaded value. A publication failure is counted
+(`Stats().WriteFailures`) and logged; a release failure is logged. No mutation is
+retried and no rollback is claimed. An unacknowledged write can be visible to
+subsequent readers. A cleanup failure remains available from
 `Manager.Close`, even if the value was published. Lease expiry bounds remote
 ownership that could not be cleaned up.
 

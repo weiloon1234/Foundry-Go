@@ -55,7 +55,7 @@ Conflict recovery requires the server-reported schema, table and constraint to m
 
 ## Ownership and concurrency
 
-Lookups retain scopes and soft-delete visibility, reject read windows/eager-load clauses, and never silently restore hidden rows. A hidden deleted row may still own a unique key. Select `WithTrashed` explicitly when that is intended.
+Lookups retain scopes and soft-delete visibility, reject ordering, `Limit`, `Offset` and eager-load clauses, and never silently restore hidden rows. A hidden deleted row may still own a unique key. Select `WithTrashed` explicitly when that is intended.
 
 Related callback work uses the supplied context and transaction. Callback errors leave the boundary as safe lifecycle failures with `errors.Is`/`errors.As` identity. Hook, codec, constraint, cancellation and postcondition failures roll back the helper's changes and queued after-commit work.
 

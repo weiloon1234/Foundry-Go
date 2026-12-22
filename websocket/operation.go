@@ -49,14 +49,11 @@ func (c *connectionState) process(request Request) {
 	}
 	var response Response
 	var code Code
-	var confirmedLeave bool
+	var removed bool
 	failed := callback.Isolated("WebSocket operation", func() error {
 		var err error
 		if request.Action == Unsubscribe {
-			confirmedLeave, err = c.unsubscribe(request)
-			if !confirmedLeave && err == nil {
-				response.Type = Unsubscribed
-			}
+			removed, err = c.unsubscribe(request)
 		} else if maintenance.FromContext(ctx).Admit() != nil {
 			code = Stopping
 			return nil
@@ -73,10 +70,8 @@ func (c *connectionState) process(request Request) {
 	if failed != nil {
 		outcome = observability.Panicked
 	}
-	if confirmedLeave {
+	if removed {
 		response = Response{Type: Unsubscribed}
-		code = ""
-		outcome = observability.Succeeded
 	} else if code == "" && response.Type == "" {
 		return
 	} else if err := ctx.Err(); err != nil {
@@ -84,11 +79,16 @@ func (c *connectionState) process(request Request) {
 		outcome = observability.OutcomeFor(err)
 	}
 	if code != "" {
-		c.hub.counters.failures.Add(1)
 		if metric != nil {
 			metric.failures.Add(1)
 		}
-		response = Response{Type: ErrorResponse, Code: code}
+		// A removed subscription stays removed whatever its leave reported, so
+		// the answer is still unsubscribed; leave counted the failure for the hub.
+		// A connection draining after an unconfirmed leave sends no answer.
+		if !removed {
+			c.hub.counters.failures.Add(1)
+			response = Response{Type: ErrorResponse, Code: code}
+		}
 	}
 	if response.Type == Acknowledged && metric != nil {
 		metric.completed.Add(1)
@@ -150,6 +150,9 @@ func operationCode(err error) Code {
 	}
 	return candidates[best].code
 }
+
+// unsubscribe reports whether it removed the subscription. An error returned
+// with a removal is a failed leave to record, not a refusal of the request.
 func (c *connectionState) unsubscribe(request Request) (bool, error) {
 	if c.hub.registry.channels[request.Channel] == nil {
 		return false, codeFailure(UnknownChannel)
@@ -164,7 +167,7 @@ func (c *connectionState) unsubscribe(request Request) (bool, error) {
 	if subscription == nil {
 		return false, codeFailure(NotSubscribed)
 	}
-	return c.leave(subscription)
+	return true, c.leave(subscription)
 }
 
 func (c *connectionState) dispatch(ctx context.Context, request Request) (Response, error) {

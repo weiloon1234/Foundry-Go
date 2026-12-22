@@ -19,10 +19,14 @@ type Version uint32
 type Kind string
 
 const (
-	HashKind      Kind = "hash"
-	SetKind       Kind = "set"
+	// HashKind addresses a Redis hash, as declared by DefineHash.
+	HashKind Kind = "hash"
+	// SetKind addresses a Redis set, as declared by DefineSet.
+	SetKind Kind = "set"
+	// SortedSetKind addresses a Redis sorted set ("zset"), as declared by DefineSortedSet.
 	SortedSetKind Kind = "zset"
-	ListKind      Kind = "list"
+	// ListKind addresses a Redis list, as declared by DefineList.
+	ListKind Kind = "list"
 )
 
 // Key is an opaque adapter address, separate from cache and other feature keys.

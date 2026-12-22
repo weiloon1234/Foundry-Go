@@ -74,7 +74,7 @@ func FirstOrCreate[M any](ctx context.Context, writer database.Transactor, q Que
 }
 
 // UpdateOrCreate patches the first locked match or creates from separate inputs.
-// Only the chosen branch prepares its assignments. Read windows and eager loads are rejected.
+// Only the chosen branch prepares its assignments. Ordering, read windows and eager loads are rejected.
 // Example: orm.UpdateOrCreate(ctx,db,Users.Query(),create,func(ctx context.Context,tx *database.Tx,u User)([]orm.Assignment[User],error){return []orm.Assignment[User]{orm.Set(Users.Name, "Ada")},nil}).
 func UpdateOrCreate[M any](ctx context.Context, writer database.Transactor, q Query[M], create []Assignment[M], update func(context.Context, *database.Tx, M) ([]Assignment[M], error)) (M, error) {
 	if update == nil {

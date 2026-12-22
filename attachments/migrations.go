@@ -6,10 +6,14 @@ const (
 	// MigrationOrigin is the migration origin of every definition Migrations returns.
 	MigrationOrigin migrate.Origin = "foundry.attachments"
 	// CreateAttachments is the ID, under MigrationOrigin, of the migration that creates the attachments table with its indexes.
-	CreateAttachments  migrate.ID      = "000001_create_attachments"
-	CreateVariants     migrate.ID      = "000002_create_variants"
-	ExpandOriginalSize migrate.ID      = "000003_expand_original_size"
-	Introduced         migrate.Version = "v0.1.0"
+	CreateAttachments migrate.ID = "000001_create_attachments"
+	// CreateVariants is the ID, under MigrationOrigin, of the migration that creates the variants table.
+	CreateVariants migrate.ID = "000002_create_variants"
+	// ExpandOriginalSize is the ID, under MigrationOrigin, of the migration that lifts the 64 MiB limit on the stored size
+	// of originals. It locks the attachments table while it replaces the check constraint.
+	ExpandOriginalSize migrate.ID = "000003_expand_original_size"
+	// Introduced is the Version of every definition Migrations returns. Migration history records it, so it never changes.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations returns fresh definitions for the attachment and variant journal schema.

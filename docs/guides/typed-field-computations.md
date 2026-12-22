@@ -25,8 +25,15 @@ handwritten result fields use `rows.At(scope, field)`. Aggregate `*At` construct
 accept an alias scope and a capable column. For a derived rows operand, use the
 `*Row` or `*NullableRow` aggregate family, such as `expr.SumNullableRow`.
 
-Capabilities come from the declaration, not only the underlying Go type. An enum
-backed by a string does not gain text pattern or ordered comparisons. A derived
+Capabilities come from the declaration, not only the underlying Go type. A
+model's enum column gets no text pattern or ordered comparisons from its handle:
+`orm.Gt`, `TextRow` and `OrderedColumn` do not compile for it, and
+`TextRowValue(expr.Value(column))` is refused. Not every form checks for an enum:
+the text functions accept a string-backed one, and `OrderRow`, `expr.Less` and
+`expr.Greater`, or their nullable forms for a nullable column, accept one and
+compare its stored value. A `rows.EnumOf` or `rows.NullableEnumOf` field over a
+string-backed enum has text capability; each value or pattern compared with it
+must be one of the cases. A derived
 field must retain the required capability and codec; invalid or foreign metadata
 fails before execution. The same checks apply to typed row helpers such as
 `TextRow`, `OrderedColumn` and `CompareColumn`.

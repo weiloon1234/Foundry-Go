@@ -58,7 +58,8 @@ func SortBy[S ~[]T, T any, K cmp.Ordered](input S, key func(T) K) S {
 	return sortBy(input, key, cmp.Compare[K])
 }
 
-// SortByDesc is SortBy with descending keys; equal keys keep input order.
+// SortByDesc is SortBy with descending keys; equal keys keep input order and
+// floating-point NaN keys sort last.
 func SortByDesc[S ~[]T, T any, K cmp.Ordered](input S, key func(T) K) S {
 	return sortBy(input, key, func(a, b K) int { return cmp.Compare(b, a) })
 }

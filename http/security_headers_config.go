@@ -19,16 +19,29 @@ import (
 // All four are opt-in and omitted when zero. Extra cannot repeat a header that a
 // typed field emits.
 type SecurityHeadersConfig struct {
-	NoSniff                bool
-	Frame                  FramePolicy
-	Referrer               ReferrerPolicy
-	HSTS                   value.Optional[HSTSPolicy]
+	// NoSniff sends X-Content-Type-Options: nosniff, so browsers do not guess another content type.
+	NoSniff bool
+	// Frame sends X-Frame-Options; empty omits it.
+	Frame FramePolicy
+	// Referrer sends Referrer-Policy; empty omits it.
+	Referrer ReferrerPolicy
+	// HSTS sends Strict-Transport-Security on requests that IsSecure accepts; unset omits it.
+	HSTS value.Optional[HSTSPolicy]
+	// DisableLegacyXSSFilter sends X-Xss-Protection: 0, which turns off the old browser XSS filter.
 	DisableLegacyXSSFilter bool
-	CrossOriginOpener      CrossOriginOpenerPolicy
-	CrossOriginEmbedder    CrossOriginEmbedderPolicy
-	CrossOriginResource    CrossOriginResourcePolicy
-	Permissions            []PermissionDirective
-	Extra                  []ResponseHeader
+	// CrossOriginOpener sends Cross-Origin-Opener-Policy; empty omits it.
+	CrossOriginOpener CrossOriginOpenerPolicy
+	// CrossOriginEmbedder sends Cross-Origin-Embedder-Policy; empty omits it.
+	CrossOriginEmbedder CrossOriginEmbedderPolicy
+	// CrossOriginResource sends Cross-Origin-Resource-Policy; empty omits it.
+	CrossOriginResource CrossOriginResourcePolicy
+	// Permissions builds the Permissions-Policy header from at most 64 directives with distinct features;
+	// empty omits it.
+	Permissions []PermissionDirective
+	// Extra adds up to 64 other response headers. It cannot repeat a header that a typed field emits, and the
+	// nosniff, frame, referrer, HSTS, XSS-filter, framing and hop-by-hop headers are always refused. All
+	// security headers together are limited to 32 KiB.
+	Extra []ResponseHeader
 }
 
 // DefaultSecurityHeadersConfig returns independent response defaults. HSTS is

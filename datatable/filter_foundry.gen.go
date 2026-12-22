@@ -40,12 +40,25 @@ var foundryFilterJSON = sync.OnceValue(func() foundrycontract.JSON[Filter] {
 // Example: FilterValidationFields()
 type FilterValidationFieldSet struct {
 	// Children validates the declared JSON property "children".
+	//
+	// Children are the filters of a group; it must be empty on a comparison.
+	//
 	Children foundryvalidation.Field[Filter, []Filter]
 	// Column validates the declared JSON property "column".
+	//
+	// Column names a filterable column or a named filter; it must be empty on a group.
+	//
 	Column foundryvalidation.Field[Filter, string]
 	// Op validates the declared JSON property "op".
+	//
+	// Op is a comparison, or the group operator All, Any or Not.
+	//
 	Op foundryvalidation.Field[Filter, Operator]
 	// Values validates the declared JSON property "values".
+	//
+	// Values are the operands as text: none for IsNull and IsNotNull, two for Between, one to
+	// MaxFilterValues for In and NotIn, otherwise one. It must be empty on a group.
+	//
 	Values foundryvalidation.Field[Filter, []string]
 }
 

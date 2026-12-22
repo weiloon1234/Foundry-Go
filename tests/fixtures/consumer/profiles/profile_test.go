@@ -208,7 +208,7 @@ func TestPublicModelExtensionConsumerAndORMLifecycle(t *testing.T) {
 	if err != nil || !ok || selected.Locale() != "en" {
 		t.Fatal("localized file batch", err)
 	}
-	// Matching goes through the same bounded extension reads as the legacy API.
+	// Matching materializes a bounded set of owner keys from the extension rows.
 	// The owner query still owns visibility and caller filters.
 	attachmentMatch, err := attachments.Matching(t.Context(), services.Attachments, profiles.Localized.ForLocale("en"))
 	if err != nil {

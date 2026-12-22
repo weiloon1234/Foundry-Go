@@ -37,7 +37,7 @@ func TableOf[M any, K comparable](b Builder[M], ptr *K, opts ...ColumnOption[K])
 
 func keyOf[M any, K comparable](b Builder[M], ptr *K, opts ...ColumnOption[K]) Key[M, K] {
 	codec, check := keyCodec[M](opts)
-	c := bindModel[M](b.state, ptr, codec, false, opts...)
+	c := bindModel[M](b.state, ptr, codec, false)
 	c.core.check = check
 	if b.state != nil && !b.state.sealed {
 		if c.core.uuid && reflect.TypeFor[K]() != reflect.TypeFor[model.ID[M]]() {
@@ -530,9 +530,12 @@ func (q LockedQuery[M]) SkipLocked() LockedQuery[M] { q.state.behavior = queryco
 // Wait restores the default waiting behavior.
 func (q LockedQuery[M]) Wait() LockedQuery[M] { q.state.behavior = querycore.LockWait; return q }
 
-// Each streams models while rows remain open when retrieval cannot run. Otherwise
-// it uses closed complete batches, dispatching Retrieved before yielding models.
-// Rows yielded before a later failed batch remain yielded.
+// Each streams models while rows remain open when retrieval cannot run and no
+// relation is eager loaded. Otherwise it uses closed complete batches of
+// DefaultChunkSize, dispatching Retrieved before yielding models.
+// Rows yielded before a later failed batch remain yielded. A panic from yield
+// is returned as an error matching fault.Panicked when Each streams directly,
+// and propagates when it uses batches.
 func Each[M any](ctx context.Context, ex database.Executor, q Query[M], yield func(M) error) error {
 	if len(q.state.relations) > 0 {
 		return EachChunked(ctx, ex, q, querycore.DefaultChunkSize, yield)
@@ -540,7 +543,8 @@ func Each[M any](ctx context.Context, ex database.Executor, q Query[M], yield fu
 	return each(ctx, ex, q.state, yield)
 }
 
-// EachLocked streams locked models in the transaction.
+// EachLocked is Each for a locked query in the transaction. It refuses
+// eager-loaded relations.
 func EachLocked[M any](ctx context.Context, tx *database.Tx, q LockedQuery[M], yield func(M) error) error {
 	if err := lockContext(ctx, tx); err != nil {
 		return err

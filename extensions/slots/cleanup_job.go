@@ -20,8 +20,10 @@ import (
 // CleanupRequest identifies one model deleted through a connection other than
 // the extension store's: its registered owner and persisted identity.
 type CleanupRequest struct {
-	Owner    extensions.OwnerName `json:"owner"`
-	Identity model.Identity       `json:"identity"`
+	// Owner is the registered name of the deleted model's owner; the job fails permanently on an unknown name.
+	Owner extensions.OwnerName `json:"owner"`
+	// Identity is the deleted model's persisted identity: its model name and key.
+	Identity model.Identity `json:"identity"`
 }
 
 // Format writes a fixed label without exposing cleanup request data.

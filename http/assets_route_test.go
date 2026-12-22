@@ -173,3 +173,37 @@ func TestDirectoryAssetsConfineSymlinksAndRegularFiles(t *testing.T) {
 		}
 	}
 }
+
+// A name below a regular file, or too long for the filesystem, is a missing
+// asset: the mount answers 404 and an SPA navigation still reaches the entry.
+func TestDirectoryAssetsTreatUnopenableNamesAsMissing(t *testing.T) {
+	directory := t.TempDir()
+	for name, content := range map[string]string{"app.js": "console.log(1)", "index.html": "<main>shell</main>"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assets := assetsForTest(t, DefaultAssetsConfig(DirectoryAssets(directory)))
+	router, err := NewRouter(assets.Mount("files", "/files").Register())
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err = router.WithSPA("spa", assets, DefaultSPAConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"app.js/x", strings.Repeat("a", 256)} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest("GET", "/files/"+name, nil))
+		if recorder.Code != 404 || decodeFailure(t, recorder).Code != NotFound {
+			t.Fatal("mount", len(name), recorder.Code, recorder.Body.String())
+		}
+		request := httptest.NewRequest("GET", "/"+name, nil)
+		request.Header.Set("Accept", "text/html")
+		recorder = httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		if recorder.Code != 200 || recorder.Body.String() != "<main>shell</main>" {
+			t.Fatal("navigation", len(name), recorder.Code, recorder.Body.String())
+		}
+	}
+}

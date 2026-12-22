@@ -78,7 +78,7 @@ idempotent. Origin records attribution, never reusable authorization credentials
 <a id="recipe-reload-event"></a>
 ## Typed reload and model fields
 
-`Payload` reloads a published event by its outbox ID:
+`Payload` reloads a stored event by its outbox ID:
 
 <!-- compiled-source: tests/fixtures/consumer/eventqueries/guide.go#reload-event -->
 ```go
@@ -118,6 +118,8 @@ Add `outbox.Migrations()` once to the definitions passed to `migrate.New`, toget
 with application and plugin definitions. Execute them through the ordinary
 migration command. Creating an outbox producer never runs migrations or synchronizes
 schema. Keep applied definitions unchanged; outbox schema changes arrive as new migration IDs.
+A configured application with `features.outbox.enabled` registers these
+definitions itself; run its migration command.
 
 The table follows the connection's selected database schema, like ordinary model
 tables. Migration execution and producers must target the same intended schema.
@@ -170,7 +172,8 @@ publishes under every kernel.
 
 `Publisher.Stats` counts rows by state. `Publisher.Failed` lists up to 100 of the
 oldest failed rows as safe metadata (ID, kind, destination, name, version,
-attempts, persisted reason; never payload, origin or error text).
+attempts, persisted reason; never payload, origin or error text). Set its
+`Selection.Limit` from 1 to 100; zero means 100.
 `Publisher.Requeue(ctx, publisher.Selection{...})` makes failed rows pending
 again with a fresh attempt budget and immediate eligibility: select every failed
 row (zero selection), one `ID`, or one producer `Kind` such as `job` or `event`.
@@ -211,8 +214,10 @@ sample, then rounds up to the next representable microsecond if needed. This
 never makes a retry eligible before its intended deadline; rounding can add less
 than one microsecond. Polling cadence can add further latency.
 
-The generic clock and temporal values still retain nanoseconds. Explicit caller
-values still pass through strict SQL codecs, which reject sub-microsecond data.
+`clock.System` and the `temporal` types already carry microsecond precision. A
+custom `clock.Clock` may return finer instants; the publisher rounds them as
+above. A raw `time.Time` with sub-microsecond data that a caller binds is still
+rejected by the strict SQL codecs.
 
 The publisher treats a wrapped `fault.Invalid` error as a permanent failure.
 `fault.Missing` (for example a job or event name/version not yet registered in
@@ -220,12 +225,21 @@ this process) stays transient: during a rolling deploy another replica may
 already declare it, so the row retries with backoff. A job queue policy
 mismatch (`jobs.ErrQueuePolicy`, for example a replica configured with a
 different `QueueConfig` during a rollout) also stays transient, so a
-misconfigured replica cannot permanently fail rows. Other failures retry under
-the configured attempt budget.
+misconfigured replica cannot permanently fail rows. A refusal by the Redis
+queue itself, such as for its stored state (a corrupt record that maintenance
+cannot isolate, an unsupported layout or a key of the wrong type), also stays
+transient, although a direct dispatch receives `fault.Invalid`: rows are retried
+until the queue accepts them or their attempt budget ends. Other failures retry
+under the configured attempt budget.
 Inspection is bounded and isolates custom error methods: cyclic, excessively
 large/deep graphs or methods that panic or call `runtime.Goexit` remain retryable.
 Custom `Is` and `Unwrap` methods must return; `Is` must make a shallow comparison.
 The original failure stays in the in-process result without storing its text.
+
+`Options.Unique` is checked when a row is published, not at `Enqueue`. A row
+that uniqueness refuses is never dropped: it stays pending, is retried and is
+accepted after the window ends, unless its attempt budget ends first. See
+[uniqueness](jobs.md#middleware-rate-limits-and-uniqueness).
 
 The publisher waits for each post-commit observer to exit before it continues.
 Observer errors, panics and `runtime.Goexit` are logged with a bounded diagnostic.

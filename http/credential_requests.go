@@ -2,6 +2,8 @@ package http
 
 import stdhttp "net/http"
 
+// CredentialRequestsMiddlewareID identifies the CredentialRequests middleware in route inspection.
+// ApplyMiddleware refuses a chain that runs it before TrustedProxy.
 const CredentialRequestsMiddlewareID MiddlewareID = "foundry.credential-requests"
 
 // CredentialRequests protects credential submissions even when the response is

@@ -110,7 +110,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"http.enumURLCodec":            "Format Parse",
 	"http.etagConditionWriter":     "WriteHeader",
 	"http.etagResponse":            "FlushError Header ReadFrom Unwrap Write WriteHeader",
-	"http.fileRangeErrorWriter":    "WriteHeader",
+	"http.fileRangeErrorWriter":    "Unwrap WriteHeader",
 	"http.fileReader":              "Close Read Seek",
 	"http.fileResponseWriter":      "Header ReadFrom Write WriteHeader",
 	"http.floatPathCodec":          "Format FoundryAdapter Parse",
@@ -138,6 +138,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"http/pagination.cursorCodec": "Format Parse",
 	// Existing bounded io.Writer and image protocol adapters.
 	"imaging.boundedOutput": "Write",
+	"imaging.eightBitImage": "ColorModel",
 	"imaging.rgbaPNGFrame":  "Opaque",
 	"imaging.webpOutput":    "Write",
 	// Existing error classification adapters.
@@ -155,8 +156,9 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"logging.syslogConnection":   "Close",
 	// Existing typed metadata slot implementation.
 	"metadata.valueSlot": "Format",
-	// Existing handler error adapter.
+	// Handler and key codec error adapters.
 	"pubsub.handlerFailure": "Error Unwrap",
+	"pubsub.keyFailure":     "Error Unwrap",
 	// Existing stream interface implementation.
 	"pubsub/memory.stream": "Close Done Err FoundryAdapter Next",
 	// Existing container/heap implementation.

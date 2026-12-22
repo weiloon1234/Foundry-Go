@@ -13,12 +13,23 @@ import (
 // assembly. Disabled preserves existing descriptors and development temp paths.
 // Request is the large capture pool; SmallDirectory has independent capacity.
 type UploadSettings struct {
-	Enabled        bool
+	// Enabled turns on validation of these settings and lets application assembly apply
+	// AttachmentMaxActive, Staging and StorageTimeout; false ignores them all.
+	Enabled bool
+	// SmallDirectory is the capture directory for small uploads, passed to MultipartDirectory by the
+	// application. It must be absolute and differ from Request.Directory.
 	SmallDirectory string
-	Request        UploadPoolConfig
-	BodyBytes      int64
-	FileBytes      int64
-	Timeout        time.Duration
+	// Request configures the pool for large uploads; the application passes it to NewUploadPool.
+	Request UploadPoolConfig
+	// BodyBytes is the encoded body ceiling of a large upload route, for BodyLimit and Multipart.Bytes,
+	// which the application sets. It must exceed FileBytes and fit Request.MaxBytes.
+	BodyBytes int64
+	// FileBytes is the largest file of a large upload route, for Multipart.FileBytes, which the
+	// application sets. It must be positive.
+	FileBytes int64
+	// Timeout is the total deadline of a large upload route, for the Timeout option, which the
+	// application sets. It must be positive and at most MaxRouteTimeout.
+	Timeout time.Duration
 	// AttachmentMaxActive is the large-policy sublimit for the attachment owner.
 	// Reserve additional capacity there for small publications.
 	AttachmentMaxActive int
@@ -29,8 +40,9 @@ type UploadSettings struct {
 	Staging UploadPoolConfig
 }
 
-// Validate checks declaration relationships without filesystem I/O. Creating
-// the pool separately verifies exclusive writable storage before serving.
+// Validate checks declaration relationships without filesystem I/O. NewUploadPool
+// separately checks the private directory, and claiming the pool at server start
+// takes exclusive ownership before serving.
 func (s UploadSettings) Validate() error {
 	if !s.Enabled {
 		return nil

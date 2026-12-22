@@ -302,7 +302,8 @@ func (d *Decimal) UnmarshalText(data []byte) error {
 	return nil
 }
 
-// UnmarshalJSON decodes a JSON decimal, replacing the receiver only on success.
+// UnmarshalJSON decodes a JSON string holding a decimal and rejects a JSON
+// number, replacing the receiver only on success.
 func (d *Decimal) UnmarshalJSON(data []byte) error {
 	parsed, err := textvalue.Decode(data, Parse)
 	if err != nil {

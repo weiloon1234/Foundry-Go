@@ -1,5 +1,6 @@
-// Package events records explicitly selected production event listeners. It
-// never replaces global dispatch or changes transaction/after-commit timing.
+// Package events records production events for tests: a Recorder is a listener
+// beside the real ones, and a Fake suppresses the listeners of one bus. Neither
+// is global or changes transaction/after-commit timing.
 package events
 
 import (
@@ -16,7 +17,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// MaxEvents is the largest capacity New accepts. It is also the most dispatches a Fake records; later
+// ones are still suppressed, and Dispatched and every assertion on that Fake then fail the test.
 const MaxEvents = 10000
+
+// MaxRecordedBytes bounds the total JSON size of the payloads one Recorder holds. A payload that would
+// exceed it is not stored, and the recorder's listener returns a fault.Invalid error.
 const MaxRecordedBytes = 16 << 20
 
 // Recorder stores immutable typed payload snapshots in arrival order. The

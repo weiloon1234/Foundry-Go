@@ -12,8 +12,14 @@ import (
 type Verdict uint8
 
 const (
+	// Abstain is the zero value and gives no opinion: the remaining hooks of the phase decide, then the
+	// policy callback after Before hooks, or the existing allow stands after After hooks.
 	Abstain Verdict = iota
+	// Allow from a Before hook grants without running the policy callback, though an After hook can still
+	// veto. From an After hook it has the same effect as Abstain.
 	Allow
+	// Deny from a Before hook refuses without running the policy callback; from an After hook it turns an
+	// allow into a refusal. Return a NewDenial error instead to give the caller a reason.
 	Deny
 )
 
@@ -107,7 +113,7 @@ func (a After[M]) Name() PolicyName {
 	return a.definition.name
 }
 
-// hooks evaluates registered hooks for M. Before returns a decisive verdict or
+// runHooks evaluates registered hooks for M. Before returns a decisive verdict or
 // Abstain; after returns Deny or Abstain. Each hook uses the registry's bounded,
 // isolated callback execution and the same recursion protection as policies.
 func runHooks[M any](ctx context.Context, scope *Scope, phase hookPhase, subject M, policy PolicyName) (Verdict, error) {

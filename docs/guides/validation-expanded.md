@@ -12,19 +12,20 @@ base execution contract.
 | --- | --- |
 | Consent | `Accepted[bool]`, `Declined[bool]`; named booleans work too |
 | Text case and characters | `ASCII`, `Alpha`, `AlphaNumeric`, `AlphaDash`, `Lowercase`, `Uppercase` |
-| Length and numeric codes | `MinLength`, `MaxLength`, `Length`, `LengthBetween`, `Digits`, `MinDigits`, `MaxDigits`, `DigitsBetween` |
+| Length and numeric codes | `MinLength`, `MaxLength`, `Length`, `LengthBetween`, `MaxBytes`, `Digits`, `MinDigits`, `MaxDigits`, `DigitsBetween` |
 | Text membership | `Contains`, `DoesntContain`, `StartsWith`, `EndsWith`, `DoesntStartWith`, `DoesntEndWith`, `Matches`, `NotMatches` |
-| Formats | Existing email, URL, IP, UUID, JSON and temporal rules; `HexColor`, `MACAddress`, `ULID`, Go-layout `DateFormat` |
-| Numbers | `Min`, `Max`, `Between`, integer `MultipleOf`, exact `DecimalMin`, `DecimalMax`, `DecimalBetween`, `DecimalMaxPlaces`, `DecimalMultipleOf` |
+| Formats | Existing email, URL, IP, UUID, JSON and temporal rules; `HexColor`, `MACAddress`, `ULID`, `Timezone`, Go-layout `DateFormat` |
+| Allowed values | `OneOf`, `NotOneOf`, `Enum` |
+| Numbers | `Min`, `Max`, `Between`, integer `MultipleOf`, `Positive`, exact `DecimalMin`, `DecimalMax`, `DecimalBetween`, `DecimalPositive`, `DecimalMaxPlaces`, `DecimalMultipleOf` |
 | Related values | `Compare` with `GreaterThan`, `GreaterOrEqual`, `LessThan`, `LessOrEqual` or their `Decimal…` equivalents; `Confirmed` with two typed fields; existing `Same`, `Different` and temporal field comparisons |
 | Current time | `AfterNow`, `BeforeNow`, `BeforeOrEqualNow`, `AfterToday`, `AfterOrEqualToday`, `BeforeToday` and `BeforeOrEqualToday`, reading an injected `temporal.Service` at check time |
 | Collections | `Items`, `ItemsBetween`, `MinItems`, `MaxItems`, `ContainsItems`, `ExcludesItems`, `Distinct`, `DistinctIgnoringCase`, `DistinctBy`, `validation.Each` |
-| Maps | `EachKey`, `EachValue` in ascending key order with entry paths |
+| Maps | `EachKey`, `EachValue` in ascending key order with entry paths; `Locales` for locale-keyed maps |
 | Password strength | `Password[string]` or `PasswordValue[password.Plaintext]`, using `PasswordOptions` |
-| Presence and conditions | `Required`, `RequiredNullable`, `Present`, `Absent`, `Prohibited`, `Optional`, `Nullable`, `NonEmpty`; compose `When`/`Unless` instead of string field names |
+| Presence and conditions | `Required`, `RequiredNullable`, `Present`, `Absent`, `Prohibited`, `ProhibitedNullable`, `Optional`, `Nullable`, `NotNull`, `Pointer`, `NotNil`, `Empty`, `NonEmpty`, `NonBlank`; compose `When`/`Unless` instead of string field names |
 | Model observations | `databasevalidation.Exists`, `Unique`, batched `ExistsAll`/`UniqueAll`, per-element `ExistsEach`/`UniqueEach`, `UniqueIgnoring` and check-time `Scoped` lookups |
 | Remote/application checks | Context-aware `Custom[T]`, `Dynamic[T]` messages, `Hook[T]` reports, `Lookup[T]`, `BatchLookup[T]`, `AnyLookup[T]`, slots and bounded `Parallel` |
-| Files | Existing `FilePresent`, size, content type and extension rules; `imagingvalidation.Dimensions` inspects image size through [imaging](imaging.md) |
+| Files | Existing `FilePresent`, size, content type and extension rules, `FileKinds`; `imagingvalidation.Dimensions` and `imagingvalidation.Kinds` inspect images through [imaging](imaging.md) |
 
 Go DTO types already enforce boolean/integer/string/list shape. `Optional` retains
 wire presence; zero and false are values. `When(condition, validation.Rules(field, Required...))`
@@ -116,10 +117,11 @@ See the [compiled example at its owner](validation.md#advisory-database-rules).
 existence predicates per statement using the shared AST/compiler. This retains
 SQL equality for every input, including codec representations and database
 collation; it never compares a count of Go keys with SQL distinct counts. A list
-of 130 valid values takes three statements, not 130. Batches stop at the first
-missing value. Empty lists succeed without I/O; combine with `MinItems` when
-selection is required. Duplicate inputs are allowed; use `Distinct` separately.
-The validation adapter charges every item against its work limit before I/O.
+of 130 valid values takes three statements, not 130. Execution stops at the
+first batch with a missing value. Empty lists succeed without I/O; combine with
+`MinItems` when selection is required. Duplicate inputs are allowed; use
+`Distinct` separately. The validation adapter charges every item against its work
+limit before I/O.
 
 Each missing value is reported at its own index path, such as `/user_ids/3`,
 with the collection's label. Valid lists cost only the batched observation
@@ -151,9 +153,10 @@ including `databasevalidation.Lookup` and `Scoped`.
 
 Filters, named executor/transaction ownership and soft-delete scopes are retained.
 Updates exclude the trusted current model ID with `UniqueIgnoring` and a
-[check-time slot](validation.md#check-time-parameters), or with the typed `Where`
-predicate shown in the base guide. Never derive that exclusion from an
-untrusted field alone. Validation observations do not reserve values or replace
+[check-time slot](validation.md#check-time-parameters), or with a typed
+`Where(orm.Ne(key, id))` predicate on the source when the ID is fixed at
+declaration. Never derive that exclusion from an untrusted field alone.
+Validation observations do not reserve values or replace
 write authorization, unique constraints or foreign keys. Separate batches can
 observe changes unless the supplied transaction provides the desired snapshot.
 

@@ -18,7 +18,7 @@ Source insert/update/delete, pivot lifecycle, nullable and natural keys, and loo
 concurrency use ORM/rows. `runORMLinks` registers only ORM observers. Source operations preserve set-write
 semantics and `ForceDeleteUsing` receives `Memberships.Soft` explicitly.
 
-The bounded per-model batch suite now uses ORM `RestoreEach` and
+The bounded per-model batch suite uses ORM `RestoreEach` and
 `ForceDeleteEach` with the declaration's `.Soft` token, including natural keys.
 Lookup branch, scope, failure and concurrency assertions use sealed assignments.
 

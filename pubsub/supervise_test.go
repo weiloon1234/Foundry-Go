@@ -228,6 +228,17 @@ func TestSuperviseEndsOnHandlerFailureInvalidKeysAndShutdown(t *testing.T) {
 	if err := invalid.Supervise(t.Context(), 1, policy, func(context.Context, payload) error { return nil }, ignore); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
+	// An ordinary key codec error is as permanent as an invalid key.
+	unknownKey := errors.New("unknown region")
+	unknown, err := pubsub.Define[memberID, payload]("unknown-keys", 1, keyspace.NewCodec(func(memberID) (string, error) { return "", unknownKey })).Bind(broker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounded, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := unknown.Supervise(bounded, 1, policy, func(context.Context, payload) error { return nil }, ignore); !errors.Is(err, unknownKey) {
+		t.Fatal("a key codec error was retried", err)
+	}
 	if err := topic.Supervise(t.Context(), 1, pubsub.SupervisePolicy{}, func(context.Context, payload) error { return nil }, ignore); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
@@ -316,6 +327,39 @@ func TestSuperviseRetriesDisconnectsAndStopsOnlyOnShutdownSentinel(t *testing.T)
 	if !errors.Is(err, fault.Invalid) || flaky.calls != 1 {
 		t.Fatal("invalid input was retried", err, flaky.calls)
 	}
+}
+
+func TestSuperviseBackoffEndsWhenTheBrokerCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		flaky := &failingSubscriptions{failures: []error{pubsub.ErrDisconnected}}
+		broker, err := pubsub.NewBroker(flaky, pubsub.DefaultConfig(keyspace.Namespace{Application: "test", Environment: "typed-pubsub"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		topic, err := changed.Bind(broker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := make(chan error, 1)
+		go func() {
+			policy := pubsub.SupervisePolicy{InitialBackoff: time.Minute, MaxBackoff: time.Minute}
+			result <- topic.Supervise(t.Context(), 1, policy, func(context.Context, payload) error { return nil }, func(context.Context, pubsub.Gap) error { return nil })
+		}()
+		synctest.Wait()
+		if err := broker.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if !errors.Is(err, pubsub.ErrClosed) {
+				t.Fatal(err)
+			}
+		default:
+			<-result
+			t.Fatal("the backoff wait outlived broker shutdown")
+		}
+	})
 }
 
 // endingSubscriptions establishes streams that end at once with a disconnect.

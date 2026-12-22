@@ -19,9 +19,10 @@ type declarationUnit struct {
 	alias       bool
 }
 
-// declarationFiles type-checks enum, path, query and DTO declarations and the symbols
-// needed to understand them. Everything else is checked in the complete overlay;
-// unrelated DTO aliases, functions and constants may reference generated types.
+// declarationFiles returns the source files reduced to the //foundry: declarations
+// and the symbols needed to understand them, for the declaration type check.
+// Everything else is checked in the complete overlay; unrelated aliases, functions
+// and constants may reference generated types.
 func (p *packageInput) declarationFiles() ([]*ast.File, error) {
 	modelNames := make(map[string]bool)
 	for _, spec := range modelTypeSpecs(p.files) {
@@ -30,6 +31,9 @@ func (p *packageInput) declarationFiles() ([]*ast.File, error) {
 	var units []declarationUnit
 	var unionStubs []ast.Decl
 	var modelStubs []string
+	// stringStubs are the string types that unions and keys= messages generate.
+	var stringStubs []string
+	stubbed := make(map[string]bool)
 	index := make(map[string]int)
 	enumNames := make(map[string]bool)
 	declarationMethods := make(map[string][]int)
@@ -104,6 +108,11 @@ func (p *packageInput) declarationFiles() ([]*ast.File, error) {
 								return nil, p.diagnostic(spec.Pos(), "union name must be an exported Go identifier")
 							}
 							unionStubs = append(unionStubs, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(name), Type: &ast.StructType{Fields: &ast.FieldList{}}}}})
+							stubbed[name] = true
+							stringStubs = append(stringStubs, name+"Kind")
+						}
+						if _, family := args["keys"]; family && kind == "message" {
+							stringStubs = append(stringStubs, spec.Name.Name+"Key")
 						}
 						unit.annotation = kind
 						unit.names = []string{spec.Name.Name}
@@ -229,10 +238,19 @@ func (p *packageInput) declarationFiles() ([]*ast.File, error) {
 			files[unit.file].Decls = append(files[unit.file].Decls, unit.decl)
 		}
 	}
-	for _, name := range modelStubs {
-		if _, exists := p.definedAt[name]; !exists {
-			unionStubs = append(unionStubs, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(name), Type: &ast.StructType{Fields: &ast.FieldList{}}}}})
+	// A handwritten or already stubbed name keeps one declaration, so that
+	// discovery reports the collision instead of the type checker.
+	stub := func(name string, typ ast.Expr) {
+		if _, exists := p.definedAt[name]; !exists && !stubbed[name] {
+			stubbed[name] = true
+			unionStubs = append(unionStubs, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(name), Type: typ}}})
 		}
+	}
+	for _, name := range modelStubs {
+		stub(name, &ast.StructType{Fields: &ast.FieldList{}})
+	}
+	for _, name := range stringStubs {
+		stub(name, ast.NewIdent("string"))
 	}
 	if len(unionStubs) != 0 {
 		files = append(files, &ast.File{Name: ast.NewIdent(p.name), Decls: unionStubs})

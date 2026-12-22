@@ -11,10 +11,18 @@ import (
 // Applied records a completed migration. Nontransactional statements finish
 // before their history entry; their effects are not atomic with history.
 type Applied struct {
-	Key       Key       `json:"key"`
-	Version   Version   `json:"version"`
-	Checksum  Checksum  `json:"checksum"`
-	Batch     int64     `json:"batch"`
+	// Key is the origin and ID that the history row is stored under; two rows cannot share one.
+	Key Key `json:"key"`
+	// Version is the Definition.Version recorded when the migration ran; a different registered value is reported
+	// as Changed.
+	Version Version `json:"version"`
+	// Checksum is the definition checksum recorded when the migration ran; a registered definition that hashes
+	// differently is reported as Changed.
+	Checksum Checksum `json:"checksum"`
+	// Batch groups migrations by the Up run that started them, counting from 1. Rollback takes higher batches first.
+	Batch int64 `json:"batch"`
+	// AppliedAt is the database's timestamp, in UTC, of the transaction that wrote the history row. For a
+	// transactional migration that is when it began, not when it finished.
 	AppliedAt time.Time `json:"applied_at"`
 }
 
@@ -22,13 +30,20 @@ type Applied struct {
 type State string
 
 const (
+	// Pending is an available migration with no history row and no checkpoint; Up runs it.
 	Pending State = "pending"
 	// PendingDisabled is the state of an unapplied FeatureDisabled definition, which status lists apart from the other migrations.
 	PendingDisabled State = "pending_feature_disabled"
-	Incomplete      State = "incomplete"
-	Complete        State = "applied"
-	Changed         State = "changed"
-	Missing         State = "missing_definition"
+	// Incomplete is a nontransactional migration with a matching checkpoint and no history row. A Postgres runner
+	// reports it; Registry.Inspect, which sees history only, does not.
+	Incomplete State = "incomplete"
+	// Complete is a migration whose history row matches the registered version and checksum; its value is "applied".
+	Complete State = "applied"
+	// Changed is a migration whose history row or checkpoint does not fit the registered definition; Up refuses
+	// while one exists.
+	Changed State = "changed"
+	// Missing is a history row or checkpoint whose key has no registered definition; Up refuses while one exists.
+	Missing State = "missing_definition"
 )
 
 // Status contains current metadata and, when present, its recorded history.
@@ -44,12 +59,22 @@ type Status struct {
 type ProblemCode string
 
 const (
+	// ReconciliationRequired reports a checkpoint in StepInFlight or StepUncertain: inspect the database, then call
+	// Postgres.Reconcile. Status takes no lock, so a statement that another process is still running is reported too.
 	ReconciliationRequired ProblemCode = "reconciliation_required"
-	ProgressMismatch       ProblemCode = "progress_mismatch"
-	DefinitionChanged      ProblemCode = "definition_changed"
-	DefinitionMissing      ProblemCode = "definition_missing"
-	DependencyNotApplied   ProblemCode = "dependency_not_applied"
-	DependencyDisabled     ProblemCode = "dependency_feature_disabled"
+	// ProgressMismatch reports a checkpoint that does not fit: the registered version, checksum or mode differs from
+	// the one that started it, or the migration also has a history row.
+	ProgressMismatch ProblemCode = "progress_mismatch"
+	// DefinitionChanged reports an applied migration whose registered version or checksum differs from its history row.
+	DefinitionChanged ProblemCode = "definition_changed"
+	// DefinitionMissing reports a history row or checkpoint for a migration that is not registered.
+	DefinitionMissing ProblemCode = "definition_missing"
+	// DependencyNotApplied reports an applied or partly applied migration whose prerequisite, in Problem.Dependency,
+	// has no history row.
+	DependencyNotApplied ProblemCode = "dependency_not_applied"
+	// DependencyDisabled reports a pending migration that requires an unapplied migration of a disabled feature, in
+	// Problem.Dependency. Enable that feature to proceed.
+	DependencyDisabled ProblemCode = "dependency_feature_disabled"
 )
 
 // Problem identifies history drift without including migration SQL or values.

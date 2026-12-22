@@ -5,6 +5,8 @@ package websocket
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	stdhttp "net/http"
 	"sync"
 
@@ -62,7 +64,12 @@ func (c *Client) Close() error {
 	if c == nil || c.socket == nil {
 		return nil
 	}
-	return c.socket.CloseNow()
+	// The transport reports net.ErrClosed once an earlier Close or a received
+	// close frame has ended the connection.
+	if err := c.socket.CloseNow(); !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 // Send JSON-encodes and sends a protocol request.

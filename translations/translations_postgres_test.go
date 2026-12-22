@@ -277,6 +277,35 @@ func TestPostgresTranslationConcurrentUpsertsAndOrphanPages(t *testing.T) {
 	}
 }
 
+// A later declaration may lower a field's MaxBytes: the limit bounds writes,
+// and text stored before it stays readable.
+func TestPostgresTranslationStoredUnderALargerLimitStaysReadable(t *testing.T) {
+	fixture := extensiontest.Open(t, Migrations())
+	owner := extensiontest.Members
+	reference := extensionidentity.ORMIdentity(owner).Reference(1)
+	wide := Define(owner, "name", Options{})
+	writer, err := New(fixture.Store, testLocales(t), wide.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 500)
+	if err := wide.Set(t.Context(), writer, reference, "en", long); err != nil {
+		t.Fatal(err)
+	}
+	narrow := Define(owner, "name", Options{MaxBytes: 100})
+	reader, err := New(fixture.Store, testLocales(t), narrow.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := narrow.Get(t.Context(), reader, reference, "en")
+	if got, _ := result.Get(); err != nil || got != long {
+		t.Fatal("a lowered limit made stored text unreadable", err)
+	}
+	if err := narrow.Set(t.Context(), reader, reference, "en", long); !errors.Is(err, fault.Invalid) {
+		t.Fatal("a write ignored the lowered limit", err)
+	}
+}
+
 // shiftingCatalog supports only "en" on its first snapshot and "en", "ms" on
 // every later one, like a catalog that changes while an operation runs.
 type shiftingCatalog struct {
@@ -291,10 +320,10 @@ func (c *shiftingCatalog) Snapshot(ctx context.Context) (i18n.LocaleSet, error) 
 	return c.later.Snapshot(ctx)
 }
 
-// Audit 3 claim 5. Guide (docs/guides/model-extensions.md:237): "The injected
-// `LocaleCatalog` supplies one immutable supported/default snapshot per
-// operation." Sync must validate, upsert and delete against one snapshot, so a
-// locale outside the first snapshot is never written.
+// Guide (docs/guides/model-extensions.md): "The injected `LocaleCatalog`
+// supplies one immutable supported/default snapshot per operation." Sync must
+// validate, upsert and delete against one snapshot, so a locale outside the
+// first snapshot is never written.
 func TestSlotSyncUsesOneLocaleSnapshotPerOperation(t *testing.T) {
 	fixture := extensiontest.Open(t, Migrations())
 	owner := extensiontest.Members
@@ -335,10 +364,10 @@ func TestSlotSyncUsesOneLocaleSnapshotPerOperation(t *testing.T) {
 	}
 }
 
-// Audit 4 claim 6. Guide (docs/guides/model-extensions.md:234): "The injected
-// `LocaleCatalog` supplies one immutable supported/default snapshot per
-// operation." A slot fetch that exceeds the 4 MiB batch bound and splits into
-// two loads must still use the one snapshot it started with.
+// Guide (docs/guides/model-extensions.md): "The injected `LocaleCatalog`
+// supplies one immutable supported/default snapshot per operation." A slot fetch
+// that exceeds the 4 MiB batch bound and splits into two loads must still use the
+// one snapshot it started with.
 func TestSlotFetchUsesOneLocaleSnapshotWhenItSplitsABatch(t *testing.T) {
 	fixture := extensiontest.Open(t, Migrations())
 	owner := extensiontest.Members

@@ -62,7 +62,7 @@ Insert-select does not synthesize one Go UUID for every selected row. Supply a p
 
 `Exec` returns an affected count without collecting models. `Returning(ctx, writer, limit)` collects at most 1,000 complete models, within the explicit positive bound. Excess rows roll back the insertion; they never truncate success or alter the source's window. The bound limits retained models, not database work or individual field size. Return order does not map to source order.
 
-With `rows.DistinctSource`, the insert projection includes mapped, fixed, and managed values. PostgreSQL applies `DISTINCT` to those selected values before the source's `ORDER BY`, `LIMIT`, and `OFFSET`. For example, when two source models provide the same name and name is the only mapped value, identical fixed and managed values produce one distinct insert row.
+With `rows.DistinctSource`, the insert projection includes mapped, fixed, and managed values. PostgreSQL applies `DISTINCT` to those selected values before the source's `ORDER BY`, `LIMIT`, and `OFFSET`. For example, when two source models provide the same name and name is the only mapped value, identical fixed and managed values produce one distinct insert row. Under `DISTINCT`, each fixed input is cast to the SQL type of its codec's parameter type, so a codec without a parameter type is refused with `fault.Invalid`, and PostgreSQL rejects the cast value in a native enum column.
 
 ## Transactions and lifecycle
 

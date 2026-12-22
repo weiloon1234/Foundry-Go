@@ -37,6 +37,10 @@ func TestWebhookMiddlewareFailureClassificationAndRecovery(t *testing.T) {
 		{"healthy", webhookClock{}, func(*stdhttp.Request) {}, 204},
 		{"invalid", webhookClock{}, func(r *stdhttp.Request) { r.Header.Set("Webhook-Signature", "v1,invalid") }, 401},
 		{"oversized", webhookClock{}, func(r *stdhttp.Request) { r.ContentLength = 100 }, 413},
+		{"oversized without declared length", webhookClock{}, func(r *stdhttp.Request) {
+			r.ContentLength = -1
+			r.Body = stdhttp.MaxBytesReader(nil, r.Body, 1)
+		}, 413},
 		{"unreadable", webhookClock{}, func(r *stdhttp.Request) { r.Body = unreadableWebhook{} }, 400},
 		{"canceled", webhookClock{}, func(r *stdhttp.Request) {
 			ctx, cancel := context.WithCancel(r.Context())

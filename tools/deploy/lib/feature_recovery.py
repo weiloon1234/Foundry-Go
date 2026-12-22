@@ -342,6 +342,7 @@ def _ready(host, entry, journal):
             require(authorized == inventory.resolution, 'recovery_readiness', 'Recovered process admission changed.')
         if recovery_rehearsal.active(entry) and isinstance(inventory.roles[name.role], ExecutableRole):
             network_confinement.isolation(host, inventory, name)
+    release.settle_restarts(host, [inventory.units[name] for name in sorted(running)])
     require(not running or services.wait_ready_set(host, inventory, running, time.monotonic() + release.READINESS_SECONDS),
             'readiness_failed', 'Recovered services no longer pass private readiness.')
     if recovery_rehearsal.active(entry):

@@ -74,7 +74,9 @@ promise equivalent browser parsing of arbitrary Go business logic.
 An existing custom codec without metadata remains usable at the explicit codec
 boundary and reports `Scalar == nil`. Exporters must identify that missing
 contract instead of silently treating it as a string. `TextPath`/`TextQuery`
-do not infer an arbitrary custom struct's format from its internal fields.
+do not infer an arbitrary custom struct's format from its internal fields. A
+type whose `JSONContract` declares one non-nullable string schema supplies that
+metadata automatically.
 For handwritten enum bindings, use the enum constructors with the value's own
 `EnumDescriptor()`; generated bindings select them automatically.
 

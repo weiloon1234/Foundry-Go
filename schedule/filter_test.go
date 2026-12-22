@@ -235,7 +235,49 @@ func TestRunNowOverlapProtectionHoldsAfterCallerCancellation(t *testing.T) {
 		if overlapped || record.State != schedule.Skipped || record.Reason != schedule.OverlapBusy {
 			t.Fatalf("second manual run overlapped the active handler: state=%s reason=%s", record.State, record.Reason)
 		}
-		<-first
+		// A manual run holds no leadership, so its caller stopped it.
+		if cancelled := <-first; cancelled.State != schedule.Cancelled || cancelled.Reason != schedule.Stopped {
+			t.Fatalf("cancelled manual run: state=%s reason=%s", cancelled.State, cancelled.Reason)
+		}
+	})
+}
+
+// lostRenewal reports every renewal as no longer owned.
+type lostRenewal struct{ *memory.Backend }
+
+func (lostRenewal) LeaseRenew(context.Context, lease.Key, lease.Owner, time.Duration) (bool, error) {
+	return false, nil
+}
+
+func TestRunNowReportsLostOverlapLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store, err := memory.New(8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Close() })
+		manager, err := lease.NewManager(lostRenewal{store}, lease.DefaultConfig(keyspace.Namespace{Application: "schedule", Environment: "test"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = manager.Close(context.Background()) })
+		options := schedule.DefaultOptions()
+		options.WithoutOverlap = true
+		registry, err := schedule.NewRegistry(every(t, "manual.lost", func(ctx context.Context, _ schedule.Invocation) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, options))
+		if err != nil {
+			t.Fatal(err)
+		}
+		scheduler, err := schedule.New(manager, registry, schedule.DefaultConfig("default"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := scheduler.RunNow(t.Context(), "manual.lost")
+		if err != nil || record.State != schedule.Failed || record.Reason != schedule.OverlapLost {
+			t.Fatalf("lost overlap lease: state=%s reason=%s err=%v", record.State, record.Reason, err)
+		}
 	})
 }
 

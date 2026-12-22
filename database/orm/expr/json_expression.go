@@ -23,7 +23,7 @@ func nullableJSONBoolColumn() ormcore.Column[value.Nullable[bool]] {
 	return columnCodec(codec.Nullable(codec.Bool[bool]()))
 }
 
-// JSONType evaluates JSON shape or safe array length in the row phase.
+// JSONType evaluates the JSON shape of a value in the row phase.
 //
 // Example: expr.JSONType(input)
 func JSONType[S, P any](input RowValue[S, value.JSON[P]]) RowExpression[S, database.JSONKind] {
@@ -37,7 +37,7 @@ func JSONTypeValue[S, P any](input Selected[S, value.JSON[P]]) Selected[S, datab
 	return operationValue[S](querycore.JsonKindOperation, jsonKindColumn(), operationArg(input))
 }
 
-// JSONTypeNullable evaluates JSON shape or safe array length in the row phase; SQL NULL propagates.
+// JSONTypeNullable evaluates the JSON shape of a value in the row phase; SQL NULL propagates.
 //
 // Example: expr.JSONTypeNullable(input)
 func JSONTypeNullable[S, P any](input RowValue[S, value.Nullable[value.JSON[P]]]) RowExpression[S, value.Nullable[database.JSONKind]] {
@@ -107,7 +107,7 @@ func JSONContainedByNullableValue[S, P any](left, right Selected[S, value.Nullab
 	return operationValue[S](querycore.JsonContainedByOperation, nullableJSONBoolColumn(), operationArg(left), operationArg(right))
 }
 
-// JSONLength evaluates JSON shape or safe array length in the row phase.
+// JSONLength evaluates an array length in the row phase. A value that is not an array gives SQL NULL.
 //
 // Example: expr.JSONLength(input)
 func JSONLength[S, P any](input RowValue[S, value.JSON[P]]) NullableOrderedRowExpression[S, int64] {
@@ -121,7 +121,7 @@ func JSONLengthValue[S, P any](input Selected[S, value.JSON[P]]) Selected[S, val
 	return operationValue[S](querycore.JsonArrayLengthOperation, jsonLengthColumn(), operationArg(input))
 }
 
-// JSONLengthNullable evaluates JSON shape or safe array length in the row phase; SQL NULL propagates.
+// JSONLengthNullable evaluates an array length in the row phase. SQL NULL and non-arrays give SQL NULL.
 //
 // Example: expr.JSONLengthNullable(input)
 func JSONLengthNullable[S, P any](input RowValue[S, value.Nullable[value.JSON[P]]]) NullableOrderedRowExpression[S, int64] {

@@ -39,8 +39,11 @@ owns the file opened for each request. Relative paths use `fs.ValidPath` and
 `os.Root` confines resolution, including symlinks. Display names never select
 paths. Local sources accept regular files, check the opened descriptor and use
 nonblocking opens on Unix to avoid blocking on a replaced FIFO. A missing local
-file returns the shared `NotFound` error; other unexpected I/O failures remain
-internal errors.
+file returns the shared `NotFound` error, as does a path that continues below a
+regular file or has a name too long for the filesystem; other unexpected I/O
+failures remain internal errors. A local file reports
+`application/octet-stream`, so set `WithMediaType` unless the route declares that
+type.
 
 ## Typed domain lookups
 
@@ -95,10 +98,11 @@ Every native size seek is checked, including a file that grows after preparation
 Successful transfers use fixed copy buffers and explicit media with `nosniff`.
 No complete file buffer is required. Callback isolation adds allocation per
 chunk for custom sources; benchmark results must distinguish total allocation
-from peak live memory. A `LocalDownload` (and a directory asset) is a
-framework-opened regular file: a single-range or full transfer is handed to the
-native writer's `io.ReaderFrom`, which reaches the kernel's `sendfile` path on a
-plain TCP connection, while holding the source so cleanup still waits for it.
+from peak live memory. A `LocalDownload`, a directory asset and a source whose
+body is itself an `*os.File` are local files: a single-range or full transfer is
+handed to the native writer's `io.ReaderFrom`, which reaches the kernel's
+`sendfile` path on a plain TCP connection, while holding the source so cleanup
+still waits for it.
 The kernel's request observer forwards that transfer and still counts its bytes.
 Transforming middleware (compression) and multi-range responses use the ordinary
 copy path. The transferred length is still verified against Content-Length.

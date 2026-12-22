@@ -11,14 +11,24 @@ import (
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 )
 
+// MaxLifetime is the longest link lifetime (seven days) a flow accepts; New refuses a longer one.
 const MaxLifetime = 7 * 24 * time.Hour
+
+// MaxPrune is the largest limit one Prune call accepts; a limit below one or above it is refused.
 const MaxPrune = 128
 
 // Config declares the challenge namespace and operation admission bounds.
 type Config struct {
-	Namespace     keyspace.Namespace
+	// Namespace separates this application's and environment's challenges in shared storage. It is
+	// required.
+	Namespace keyspace.Namespace
+	// MaxConcurrent is how many operations run at once across every flow of the store, from 1 to 65536
+	// (DefaultConfig: 128). Excess calls queue for at most min(Timeout, 5s), then fail with
+	// fault.Overloaded.
 	MaxConcurrent int
-	Timeout       time.Duration
+	// Timeout bounds each admitted operation, including its model callbacks (DefaultConfig: 15s). Zero or
+	// negative is refused.
+	Timeout time.Duration
 }
 
 // DefaultConfig returns default challenge concurrency and timeout bounds for namespace.
@@ -62,8 +72,11 @@ type EmailVerification struct{}
 type Kind string
 
 const (
+	// ResetPassword is the purpose of password-reset links, the Kind of a flow typed with PasswordReset.
 	ResetPassword Kind = "password-reset"
-	VerifyEmail   Kind = "email-verification"
+	// VerifyEmail is the purpose of email-verification links, the Kind of a flow typed with
+	// EmailVerification.
+	VerifyEmail Kind = "email-verification"
 )
 
 func purpose[P Purpose]() Kind {

@@ -21,8 +21,6 @@ import (
 //
 //foundry:model table=foundry_outbox var=Messages key=ID identity=false
 type Message struct {
-	// Table provides Message queries and writes. Example: Messages.Query().Limit(10).
-	//
 	// ID binds the persisted Message.ID column.
 	// Example: orm.Eq(Messages.ID, id).
 	ID model.ID[Message] `foundry:"member=ID"`

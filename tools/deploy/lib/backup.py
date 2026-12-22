@@ -749,7 +749,7 @@ def _recovery_limits(host, cluster):
         value = json.loads(_admin(host, cluster, query).stdout)
         require(set(value) == set(names) and all(str(value[name]).isdigit() and int(value[name]) <= 100000 for name in names),
                 "backup_drill_limits", "Cannot determine the cluster's recovery resource limits.")
-        return "".join(name + " = " + str(value[name]) + "\n" for name in names)
+        return "".join(f"{name} = {postgres.recovery_limit(name, int(value[name]))}\n" for name in names)
     except (ValueError, TypeError):
         raise DeployError("backup_drill_limits", "Cannot determine the cluster's recovery resource limits.") from None
 
@@ -793,7 +793,8 @@ def restore_drill(host: Host, entry: dict, backup_id: str, *, target_time: str |
                   target_inclusive: bool = True, retain: bool = False) -> dict:
     """Replay into a new Unix-socket-only cluster; never expose live credentials.
 
-    Optional time targets and retained resources support the lead's PITR fixture.
+    Optional time targets select a PITR point; `retain` keeps the drill cluster
+    for inspection, as the PITR acceptance test does.
     Default recovery uses the pre-migration named point, or the backup's first
     consistent point. This proves database recovery, not domain invariants or
     age decryption (the server deliberately has no recovery identities).

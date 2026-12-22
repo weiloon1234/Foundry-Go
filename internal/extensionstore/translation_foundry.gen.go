@@ -13,16 +13,13 @@ import (
 
 // TranslationTable binds the declared fields of Translation.
 type TranslationTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Translations.Query()).
+	// Table provides Translation queries and writes. Example: Translations.Query().Limit(10).
 	//
 	// KeyColumn binds Translation.Key.
 	// Example: orm.Set(Translations.KeyColumn, key).
 	//
 	// See [Translation.Key].
 	orm.Table[Translation, string]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Translations.Query()).
 	//
 	// KeyColumn binds Translation.Key.
 	// Example: orm.Set(Translations.KeyColumn, key).

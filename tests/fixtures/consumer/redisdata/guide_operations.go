@@ -187,7 +187,7 @@ func rankedMembers(ctx context.Context, member Member, store *data.Store, groupI
 	return err
 }
 
-func recentActivity(ctx context.Context, member Member, store *data.Store, groupID models.GroupCode, newest Activity) error {
+func recentActivity(ctx context.Context, member Member, store *data.Store, groupID models.GroupCode, backfill Activity) error {
 	// doc-example:begin redis-data-7
 	recent, err := Recent.Bind(store)
 	if err != nil {
@@ -203,7 +203,7 @@ func recentActivity(ctx context.Context, member Member, store *data.Store, group
 	}
 	// doc-example:end redis-data-7
 	// doc-example:begin redis-data-7-prepend
-	length, err = recent.PushFront(ctx, groupID, newest)
+	length, err = recent.PushFront(ctx, groupID, backfill)
 	if err != nil {
 		return err
 	}

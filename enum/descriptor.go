@@ -23,8 +23,14 @@ type Scalar interface {
 
 // Case retains a declared constant's Go name and concrete enum value.
 type Case[E Scalar] struct {
-	Name     string
-	Value    E
+	// Name is the constant's Go name, for example "StatusDraft". Validate requires a Go identifier that is
+	// unique in the enum.
+	Name string
+	// Value is the constant itself. Validate requires it to be unique and to survive a JSON round trip as a
+	// string for string enums, or as an exact integer for integer enums.
+	Value E
+	// LabelKey is the message key of the case's display label. Empty means no label, so Descriptor.LabelKey and
+	// Label report fault.Missing for the value. Several cases may share a key.
 	LabelKey i18n.MessageKey
 }
 
@@ -73,7 +79,8 @@ func (d Descriptor[E]) Contains(value E) bool {
 
 // Validate checks descriptor names, values and their actual JSON representation.
 // It does not infer public API exposure from a persistence model. The result is
-// computed once per Describe call; custom enum marshalers run only that once.
+// computed once per Describe call, so validation runs custom enum marshalers
+// only that once. Definition marshals the case values again on every call.
 func (d Descriptor[E]) Validate() error {
 	if d.checked == nil {
 		return d.validate()
@@ -136,15 +143,22 @@ func (d Descriptor[E]) validate() error {
 // Definition is the normalized serialized enum boundary for contract emitters.
 // Values retain exact JSON numbers instead of passing through float64.
 type Definition struct {
-	PackagePath string     `json:"package"`
-	Name        string     `json:"name"`
-	Cases       []WireCase `json:"cases"`
+	// PackagePath is the import path of the package that declares the enum. With Name it identifies the type in a
+	// client manifest, as "<PackagePath>.<Name>".
+	PackagePath string `json:"package"`
+	// Name is the enum's exported Go type name, without the package.
+	Name string `json:"name"`
+	// Cases lists the enum's cases in declaration order; a valid definition has at least one.
+	Cases []WireCase `json:"cases"`
 }
 
 // WireCase describes an enum case's name, JSON value, and optional label key.
 type WireCase struct {
-	Name     string          `json:"name"`
-	Value    json.RawMessage `json:"value"`
+	// Name is the constant's Go name, also when its label key drops the type prefix.
+	Name string `json:"name"`
+	// Value is the case's JSON value as sent on the wire: a quoted string, or an exact integer.
+	Value json.RawMessage `json:"value"`
+	// LabelKey is the message key of the case's display label; empty, and left out of the JSON, without one.
 	LabelKey i18n.MessageKey `json:"label_key,omitempty"`
 }
 

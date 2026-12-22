@@ -19,6 +19,7 @@ type ImageFormat interface {
 // An empty ContentType skips MIME sniff matching for formats the upload detector
 // cannot identify, such as AVIF; the inspected format is still required.
 type ImageKind[Format ImageFormat] struct {
+	// FileKind is the extension and detected content type the upload's metadata must match.
 	FileKind
 	// Format is the container encoding required from the inspector.
 	Format Format `json:"format"`

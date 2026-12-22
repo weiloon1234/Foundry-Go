@@ -3,10 +3,17 @@ package audit
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
 const (
-	MigrationOrigin migrate.Origin  = "foundry.audit"
-	CreateEntries   migrate.ID      = "000001_create_entries"
-	AddHistoryKeys  migrate.ID      = "000002_add_history_keys"
-	Introduced      migrate.Version = "v0.1.0"
+	// MigrationOrigin is the owner of the audit migrations in the migration history.
+	MigrationOrigin migrate.Origin = "foundry.audit"
+	// CreateEntries is the migration that creates the foundry_audit table.
+	CreateEntries migrate.ID = "000001_create_entries"
+	// AddHistoryKeys is the migration that rewrites foundry_audit once to add the
+	// insertion sequence, correlation, route and history lookup keys. It requires
+	// a UTF8 or SQL_ASCII database.
+	AddHistoryKeys migrate.ID = "000002_add_history_keys"
+	// Introduced is the release recorded as the version of the audit migrations. It
+	// is part of their identity, not the installed framework version.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // identityKeySQL mirrors identityKey: md5 of "m:<model>:<kind>:<text>" over the

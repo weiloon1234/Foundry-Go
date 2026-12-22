@@ -78,7 +78,7 @@ func Resolve[P, M any](r Resolver[P, M], ctx context.Context, path P) (M, error)
 	return resolverResolve(r, ctx, path)
 }
 
-// resolve performs the lookup of an already validated declaration. Registered
+// resolverResolve performs the lookup of an already validated declaration. Registered
 // endpoints and nested parents use it so request paths never revalidate.
 func resolverResolve[P, M any](r Resolver[P, M], ctx context.Context, path P) (M, error) {
 	if err := ctx.Err(); err != nil {

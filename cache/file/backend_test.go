@@ -126,6 +126,44 @@ func TestExpiryReopenCapacityAndOwnedRoot(t *testing.T) {
 		t.Fatal("unrelated root changed")
 	}
 }
+
+// A crash during the first start can leave the beginning of the ownership marker.
+func TestInterruptedFirstStartIsRepaired(t *testing.T) {
+	marker := func(root string) string { return filepath.Join(root, ".foundry-cache") }
+	owned := t.TempDir()
+	open(t, file.DefaultConfig(owned))
+	complete, err := os.ReadFile(marker(owned))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, written := range [][]byte{nil, complete[:5]} {
+		root := t.TempDir()
+		if err := os.WriteFile(marker(root), written, 0600); err != nil {
+			t.Fatal(err)
+		}
+		b := open(t, file.DefaultConfig(root))
+		if err := b.Put(t.Context(), key(t, "value"), []byte("stored"), cache.Forever()); err != nil {
+			t.Fatal(err)
+		}
+		if repaired, err := os.ReadFile(marker(root)); err != nil || !bytes.Equal(repaired, complete) {
+			t.Fatal("marker was not completed", string(repaired), err)
+		}
+	}
+	for name, content := range map[string][]byte{"other": []byte("other marker"), "beside": complete[:5]} {
+		root := t.TempDir()
+		if err := os.WriteFile(marker(root), content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "beside" {
+			if err := os.WriteFile(filepath.Join(root, "owned-by-user"), []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := file.Open(t.Context(), file.DefaultConfig(root)); !errors.Is(err, fault.Invalid) {
+			t.Fatal(name, "marker accepted", err)
+		}
+	}
+}
 func TestProcessAtomicCounters(t *testing.T) {
 	if root := os.Getenv("FOUNDRY_FILE_CACHE_CHILD_ROOT"); root != "" {
 		b := open(t, file.DefaultConfig(root))
@@ -576,5 +614,59 @@ func TestSweepCountsChecksumCorruptionAfterRemovalLimit(t *testing.T) {
 	result, err := b.Sweep(t.Context(), 1)
 	if err != nil || !result.Complete || result.Removed != 1 || result.Corrupt != 1 || !slices.Equal(records(t, root), paths[1:]) {
 		t.Fatal("the removal limit hid corruption in a later shard", result, err)
+	}
+}
+
+// A lowered MaxEntries leaves more files than one prune pass inspects; a flush
+// must still remove every record of the namespace.
+func TestFlushNamespaceReachesEveryRecordOfAnOverFullRoot(t *testing.T) {
+	const written = 300
+	config := file.DefaultConfig(t.TempDir())
+	config.PruneInterval, config.Sync, config.MaxEntries = 0, false, 1000
+	first := open(t, config)
+	for i := range written {
+		if err := first.Put(t.Context(), key(t, fmt.Sprintf("flush-%d", i)), []byte("payload"), cache.Forever()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := first.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	config.MaxEntries = 1
+	second := open(t, config)
+	removed, err := second.FlushNamespace(t.Context(), keyspace.Namespace{Application: "file-contract", Environment: "test"})
+	if err != nil || removed != written {
+		t.Fatal("flush was partial", removed, err)
+	}
+	if left := records(t, config.Root); len(left) != 0 {
+		t.Fatal("records survived the flush", len(left))
+	}
+}
+
+// Processes sharing a root may start it for the first time together. The
+// interleaving cannot be forced, so many rounds make it likely.
+func TestConcurrentFirstStartsOfAnEmptyRootSucceed(t *testing.T) {
+	for range 200 {
+		config := file.DefaultConfig(t.TempDir())
+		config.PruneInterval = 0
+		failures := make(chan error, 8)
+		var wg sync.WaitGroup
+		for range cap(failures) {
+			wg.Go(func() {
+				backend, err := file.Open(t.Context(), config)
+				if err == nil {
+					err = backend.Close(context.Background())
+				}
+				if err != nil {
+					failures <- err
+				}
+			})
+		}
+		wg.Wait()
+		select {
+		case err := <-failures:
+			t.Fatal("concurrent first start failed", err)
+		default:
+		}
 	}
 }

@@ -21,7 +21,15 @@ func (q QueryCore) CompileInsertSelect(c Compiler, node SelectNode, mapped map[s
 			if err != nil {
 				return Statement{}, err
 			}
-			expression = ParameterNode{Kind: kind(column.Name), Value: RetainLiteral(bound)}
+			// A CAST to the codec's generic type is refused by a column of a
+			// custom SQL type, such as a native enum (a non-collatable text
+			// codec), and a codec without a parameter type names none. Their
+			// parameter stays bare. DISTINCT resolves a bare parameter to text
+			// before the insert, so it keeps the CAST, and a codec without a
+			// parameter type is refused there.
+			parameter := kind(column.Name)
+			untyped := node.Distinct.Kind != DistinctRows && (parameter == 0 || parameter == codec.TypeText && column.NonCollatable)
+			expression = ParameterNode{Kind: parameter, Value: RetainLiteral(bound), untyped: untyped}
 		} else {
 			continue
 		}

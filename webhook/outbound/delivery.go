@@ -35,9 +35,17 @@ import (
 type DeliveryState string
 
 const (
-	Pending   DeliveryState = "pending"
+	// Pending is a delivery that has not finished: queued, waiting for a retry, or
+	// left behind when its job ended without the failure sink.
+	Pending DeliveryState = "pending"
+	// Succeeded is a delivery whose receiver answered with a 2xx status; only
+	// Replay sends it again.
 	Succeeded DeliveryState = "succeeded"
-	Failed    DeliveryState = "failed"
+	// Failed is a delivery that is not retried: rejected by the receiver, the
+	// destination policy or an inactive endpoint, refused by the client as an
+	// invalid request, or given up by the job runtime. Replay or ReplayFailed
+	// returns it to Pending.
+	Failed DeliveryState = "failed"
 )
 
 // DeliveryInfo is one delivery log entry. It never contains the payload,
@@ -65,12 +73,18 @@ func deliveryKey(id DeliveryID) model.ID[store.Delivery] {
 // maxResponseDrain bounds how much of a receiver's response body is read.
 const maxResponseDrain = 16 << 10
 
+// attemptRecordTimeout bounds recording an attempt after the delivery context
+// is detached, so a stalled store cannot hold the delivery and shutdown.
+const attemptRecordTimeout = 10 * time.Second
+
 // WebhookID is the stable Standard Webhooks message ID of a delivery. It is
 // identical across retries and replays, so receivers deduplicate by it.
 func WebhookID(id DeliveryID) string { return "msg_" + id.String() }
 
 // DeliveryRequest is the typed job payload: only the durable delivery ID.
 type DeliveryRequest struct {
+	// Delivery is the logged delivery to send; its payload and endpoint are read
+	// from the delivery log when the job runs.
 	Delivery DeliveryID `json:"delivery"`
 }
 
@@ -80,7 +94,8 @@ func (DeliveryRequest) Format(s fmt.State, _ rune) {
 }
 
 // DeliveryJob sends one logged delivery. Retries follow the job policy's
-// attempts and backoff; the final attempt records the delivery as failed.
+// attempts and backoff; when the job runtime gives up, the FailureSink records
+// the delivery as failed.
 type DeliveryJob struct {
 	definition jobs.Definition[DeliveryRequest]
 }
@@ -342,7 +357,8 @@ func sign(keys [][]byte, id, timestamp, body string) string {
 // before sending (storage, signing secrets), are retryable: the attempt is
 // logged with its category and the delivery stays pending until the job
 // runtime finalizes it (see DeliveryJob.FailureSink). Any other status, a
-// denied destination or an inactive endpoint records the delivery as failed.
+// denied destination, a request the client refuses as invalid or an inactive
+// endpoint records the delivery as failed.
 // Succeeded or failed deliveries are not resent; use Replay. The job handler
 // calls it; it is exported for tools and tests.
 func (s *Service) Deliver(ctx context.Context, id DeliveryID) error {
@@ -388,7 +404,9 @@ func (s *Service) Deliver(ctx context.Context, id DeliveryID) error {
 				return jobs.Permanent(err)
 			}
 			// A pre-send failure is an attempt too; record it while possible.
-			recorded := s.recordAttempt(context.WithoutCancel(ctx), deliveryKey(id), 0, category, Pending)
+			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attemptRecordTimeout)
+			defer cancel()
+			recorded := s.recordAttempt(recordCtx, deliveryKey(id), 0, category, Pending)
 			return safeerror.Join("operation failed", deliveryFailure(category, err), recorded)
 		}
 		if delivery.State != string(Pending) {
@@ -421,7 +439,7 @@ func (s *Service) Deliver(ctx context.Context, id DeliveryID) error {
 		case !retryable:
 			state = Failed
 		}
-		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attemptRecordTimeout)
 		defer cancel()
 		if err := s.recordAttempt(recordCtx, delivery.ID, code, category, state); err != nil {
 			return err
@@ -621,10 +639,16 @@ func (q Queue) reset(ctx context.Context, tx *database.Tx, row store.Delivery) e
 
 // DeliveryQuery selects delivery log entries in ID order.
 type DeliveryQuery struct {
+	// Endpoint restricts the result to one endpoint; unset matches every endpoint.
 	Endpoint value.Optional[EndpointID]
-	State    value.Optional[DeliveryState]
-	After    DeliveryID
-	Limit    int
+	// State restricts the result to one state; unset matches all, and an unknown
+	// state is refused.
+	State value.Optional[DeliveryState]
+	// After returns only deliveries with a greater ID; pass the last ID of one read
+	// to continue. Zero starts at the lowest ID.
+	After DeliveryID
+	// Limit is the most entries returned, from 1 to 1000; zero is refused.
+	Limit int
 }
 
 // Deliveries inspects the delivery log without payloads.

@@ -5,11 +5,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -269,5 +272,33 @@ func TestRouteExitDoesNotHideLaterTransportCancellation(t *testing.T) {
 				t.Fatalf("late disconnect recorded as success: %+v", snapshot.Recent)
 			}
 		})
+	}
+}
+
+// A client that leaves during a copy ends the request like one that leaves
+// during a write; a broken source connection is still a failure.
+func TestResponseWriteOutcomeSeparatesClientFromSource(t *testing.T) {
+	sendfile := func(cause error) error {
+		return &net.OpError{Op: "readfrom", Net: "tcp", Err: os.NewSyscallError("sendfile", cause)}
+	}
+	source := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
+	for _, test := range []struct {
+		name string
+		err  error
+		want observability.Outcome
+	}{
+		{"broken pipe", sendfile(syscall.EPIPE), observability.Cancelled},
+		{"connection reset", sendfile(syscall.ECONNRESET), observability.Cancelled},
+		{"generic copy", &net.OpError{Op: "readfrom", Net: "tcp", Err: &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}}, observability.Cancelled},
+		{"source reset", &net.OpError{Op: "readfrom", Net: "tcp", Err: source}, observability.Failed},
+		{"source read alone", source, observability.Failed},
+		{"disk full", sendfile(syscall.ENOSPC), observability.Failed},
+		{"no connection", syscall.EPIPE, observability.Failed},
+		{"write deadline", sendfile(os.ErrDeadlineExceeded), observability.OutcomeFor(sendfile(os.ErrDeadlineExceeded))},
+	} {
+		observation := &requestObservation{returned: true}
+		if got := observation.result(&observedResponse{status: stdhttp.StatusOK, err: test.err}).Outcome; got != test.want {
+			t.Errorf("%s: outcome %s, want %s", test.name, got, test.want)
+		}
 	}
 }

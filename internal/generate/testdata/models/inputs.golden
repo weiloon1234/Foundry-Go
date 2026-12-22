@@ -14,6 +14,7 @@ import (
 
 // InputFamilyTable binds the declared fields of InputFamily.
 type InputFamilyTable struct {
+	// Table provides InputFamily queries and writes. Example: InputFamilies.Query().Limit(10).
 	// See [InputFamily.ID].
 	orm.Table[InputFamily, int64]
 	// See [InputFamily.Hash].

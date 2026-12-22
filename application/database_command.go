@@ -20,7 +20,9 @@ import (
 // DatabaseCommandResources supplies the application registries used by the
 // seed and prune commands. Both are optional; migration commands use neither.
 type DatabaseCommandResources struct {
-	Seeders   *seed.Registry
+	// Seeders is the registry for seed list and seed run; those commands fail when it is nil.
+	Seeders *seed.Registry
+	// Prunables is the registry for prune list and prune run; those commands fail when it is nil.
 	Prunables *prune.Registry
 }
 
@@ -30,7 +32,7 @@ type DatabaseCommandResources struct {
 // a prepared app as a one-shot CLI command. Migration and seeding commands prepare and close only the
 // selected primary pool without booting providers. Migrate show, seed list and
 // prune list read their registries without connecting.
-// Both pools use the application's encryption key ring, if configured.
+// Both pools use the application clock and, if configured, its encryption key ring.
 // Migration commands use one runner per App.MigrationHistory() group on that
 // database. Each runner keeps history in <schema>.schema_migrations and uses
 // that schema as its search path. Use --schema to select one group. Status
@@ -66,9 +68,9 @@ func (a *App) RunDatabaseCommand(ctx context.Context, invocation dbcommand.Comma
 	if err != nil {
 		return err
 	}
-	// The pool shares the application key ring so seeders can write and hydrate
-	// encrypted model fields as they do in the running app.
-	var options []database.Option
+	// The pool shares the application clock and key ring so seeders stamp rows
+	// and write and hydrate encrypted model fields as they do in the running app.
+	options := []database.Option{database.WithClock(a.resources.clock)}
 	if a.queryObserver != nil {
 		options = append(options, database.WithQueryObserver(a.queryObserver))
 	}

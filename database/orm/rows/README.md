@@ -69,7 +69,7 @@ Locked queries require `LockedRecord` and the explicit
 outer := rows.From(Users.Query())
 inner := rows.SelectScalar(
     rows.From(Orders.Query().OrderBy(orm.Desc(Orders.TotalCents)).Limit(1)),
-    expr.AsSelected(expr.Value(Orders.TotalCents)),
+    expr.AsSelected(expr.Row(expr.Value(Orders.TotalCents))),
 )
 amount := expr.AsSelected(rows.ScalarRowQuery(outer, inner))
 // Map amount with rows.MapSelected to a value.Nullable[int64] row field.
@@ -78,7 +78,7 @@ amount := expr.AsSelected(rows.ScalarRowQuery(outer, inner))
 `SelectScalar` accepts one selected expression, including an aggregate. Its
 `Scalar[S,V]` descriptor is not executable and cannot be made from a general
 projected record. `WhereScalar` adds row predicates with the descriptor's source
-scope. Existing `SelectValue` remains unchanged for direct scalar reads.
+scope. Direct scalar reads use `SelectValue`.
 
 `ScalarRowQuery` widens an independent scalar's result to `value.Nullable[V]`.
 No rows becomes SQL NULL; multiple rows produce PostgreSQL cardinality error
@@ -243,8 +243,8 @@ Derived result fields can be aggregated without losing their declaration ownersh
 `expr.SumRow(rows.At(scope, Totals.Amount))` and `expr.SumNullableRow` return nullable
 exact decimals. The float, interval, min/max and count families keep their existing
 result rules. Only declared ordered fields grant ordered aggregate input; enums,
-computed parameters and foreign declarations fail validation. The original
-`expr.SumAt(scope, modelColumn)` API remains unchanged.
+computed parameters and foreign declarations fail validation. For model columns
+use `expr.SumAt(scope, modelColumn)`.
 
 `DistinctOnRecord(record, keys...).OrderBy(...)` keeps keys and ordering in the
 original input scope, including joined fields outside the selected complete record.

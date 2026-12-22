@@ -17,11 +17,14 @@ import (
 
 // Dependencies are borrowed; the Store never closes them.
 type Dependencies struct {
+	// DB holds the capture table; captures are written to and read from its primary. It is required.
 	DB *database.DB
 	// Schema holds foundry_outbound_captures; it must be a valid identifier.
 	Schema string
 	// Clock supplies retention cutoffs. Attempt times come from the client.
-	Clock  clock.Clock
+	Clock clock.Clock
+	// Logger receives table availability, lost-capture counts and retention failures, never captured data.
+	// It is required.
 	Logger *slog.Logger
 }
 
@@ -82,10 +85,11 @@ func (s *Store) Done() <-chan struct{} { return s.log.Done() }
 
 // Module registers the store factory and, at boot, its cleanup before any
 // work starts. Every process writes, because every process constructs its
-// clients; the table is checked on the first capture, so a process that makes
-// no call never queries it. Retention runs beside every kernel except CLI, or
-// after Start without a selected kernel. Requires must name only the borrowed
-// database provider, so the store boots before and closes after every client.
+// clients. Retention runs beside every kernel except CLI, and after Start
+// without a selected kernel. The table is checked on the first capture or
+// retention pass, so a CLI process that makes no call never queries it.
+// Requires must name only the borrowed database provider, so the store boots
+// before and closes after every client.
 //
 // Example: capture.Module("app.outbound-captures", key, requires, construct)
 func Module(name foundation.ProviderID, key foundation.Key[*Store], requires []foundation.ProviderID, construct func(foundation.Resolver) (*Store, error)) foundation.Module {

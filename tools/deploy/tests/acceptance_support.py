@@ -94,7 +94,7 @@ def service(unit):
 
 def fixture():
     # Schema-2 helpers expose acceptance_host.fixtures(), Host.require_identity(),
-    # paths.instance_config() and load_state(); registry entries use DESIGN §4.
+    # paths.instance_config() and load_state() on a schema-2 registry.
     from acceptance_host import Host, fixtures
     host = Host()
     project, profile = fixtures()[0]

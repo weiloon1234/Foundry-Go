@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lead-only three-host recovery acceptance; run_acceptance.sh owns the hosts.
+"""Three-host recovery acceptance; run_acceptance.sh owns the hosts.
 
 The source keeps the age identity. Only its decrypted recovery archive and release
 are transferred to the empty targets. No production provider is contacted.

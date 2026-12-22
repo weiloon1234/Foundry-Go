@@ -4,7 +4,6 @@ package noraw
 import (
 	"context"
 	"fmt"
-	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"go/ast"
 	"go/types"
 	"sort"
@@ -23,15 +22,7 @@ func Check(ctx context.Context, dir string, patterns []string) ([]diagnostic.Dia
 	if err != nil {
 		return nil, err
 	}
-	var contextType types.Type
-	if _, ok := graph.exports["context"]; ok {
-		p, err := graph.importer.Import("context")
-		if err != nil {
-			return nil, safeerror.New(fmt.Sprintf("no-raw: cannot load context type information"))
-		}
-		contextType = p.Scope().Lookup("Context").Type()
-	}
-	signatures, executorType, err := graph.rawSignatures()
+	shared, err := graph.resolver()
 	if err != nil {
 		return nil, err
 	}
@@ -45,11 +36,18 @@ func Check(ctx context.Context, dir string, patterns []string) ([]diagnostic.Dia
 		if path == frameworkinfo.ModulePath || strings.HasPrefix(path, frameworkinfo.ModulePath+"/") {
 			continue
 		}
-		files, info, err := graph.check(pkg)
+		checker, resolver := graph, shared
+		if len(pkg.ImportMap) > 0 {
+			checker = graph.remapped(pkg.ImportMap)
+			if resolver, err = checker.resolver(); err != nil {
+				return nil, err
+			}
+		}
+		files, info, err := checker.check(pkg)
 		if err != nil {
 			return nil, err
 		}
-		resolver := callResolver{info: info, contextType: contextType, executorType: executorType, signatures: signatures}
+		resolver.info = info
 		for _, file := range files {
 			ast.Inspect(file, func(node ast.Node) bool {
 				call, ok := node.(*ast.CallExpr)

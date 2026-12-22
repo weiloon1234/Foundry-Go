@@ -17,7 +17,9 @@ const MaxChunkSize = querycore.MaxChunkSize
 
 // Chunk reads stable, bounded batches, closing rows before each callback.
 // It preserves the query window and advances by keyset when ordering permits;
-// explicit NULL placement falls back to offsets. It does not create a snapshot.
+// computed ordering, explicit NULL placement or more than MaxCursorFields ordered
+// fields, the primary-key tie-breaker included, fall back to offsets. It does not
+// create a snapshot.
 func Chunk[M any](ctx context.Context, ex database.Executor, q Query[M], size int, yield func([]M) error) error {
 	return chunks(ctx, ex, q.state, size, yield)
 }

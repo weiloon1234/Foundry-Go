@@ -1,4 +1,4 @@
-"""The optional copy operations scenario must require the disposable-host guard."""
+"""The copy operations scenario must require the disposable-host guard."""
 import unittest
 from unittest.mock import Mock, patch
 

@@ -67,8 +67,8 @@ func New[S any](root string, app Application[S], commands ...Command[S]) (*Conso
 func Main[S any](app Application[S], commands ...Command[S]) cli.ExitCode {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	// why: this process owns stdin; cancellation must interrupt a pending password read
-	// without abandoning a blocked reader goroutine.
+	// why: this process owns stdin; closing it ends a pending read where the
+	// descriptor allows that. ReadPassword stops waiting in every case.
 	stopInput := context.AfterFunc(ctx, func() { _ = os.Stdin.Close() })
 	defer stopInput()
 	root, err := os.Getwd()
@@ -161,6 +161,12 @@ func (c *Console[S]) Run(ctx context.Context, args []string, streams cli.Streams
 	}
 	var output bytes.Buffer
 	var runtimeConfig configArgs
+	// why: the maintenance flag precedes the command name, and the commands below
+	// read their configuration flags from after that name.
+	var bypass []string
+	if len(args) > 1 && args[0] == cli.DuringMaintenance {
+		bypass, args = args[:1], args[1:]
+	}
 	switch args[0] {
 	case "jobs":
 		args, runtimeConfig, err = jobConfiguration(args, &output)
@@ -169,7 +175,7 @@ func (c *Console[S]) Run(ctx context.Context, args []string, streams cli.Streams
 	}
 	var invocation cli.Invocation
 	if err == nil {
-		invocation, err = s.catalog.registry.Parse(args, &output)
+		invocation, err = s.catalog.registry.Parse(slices.Concat(bypass, args), &output)
 	}
 	if err != nil {
 		destination := streams.Err

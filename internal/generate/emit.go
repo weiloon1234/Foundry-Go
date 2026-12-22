@@ -97,8 +97,9 @@ func (e *emitter) finish(source string) ([]byte, error) {
 	return formatted, nil
 }
 
-// emit renders each declaration's owned file and records the declaration
-// position that produced it for collision diagnostics.
+// emit renders each declaration's owned file (the models of one source file
+// share one) and records the declaration position that produced it for
+// collision diagnostics.
 func emit(p *packageInput, metadata metadata) (map[string][]byte, map[string]token.Position, error) {
 	outputs := make(map[string][]byte)
 	origins := make(map[string]token.Position)

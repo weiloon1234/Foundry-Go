@@ -15,16 +15,13 @@ import (
 
 // EnvelopeTable binds the declared fields of Envelope.
 type EnvelopeTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Envelopes.Query()).
+	// Table provides Envelope queries and writes. Example: Envelopes.Query().Limit(10).
 	//
 	// ID binds Envelope.ID.
 	// Example: orm.Set(Envelopes.ID, id).
 	//
 	// See [Envelope.ID].
 	orm.Table[Envelope, model.ID[Envelope]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Envelopes.Query()).
 	//
 	// ID binds Envelope.ID.
 	// Example: orm.Set(Envelopes.ID, id).
@@ -141,16 +138,13 @@ var _ = foundryEnvelopeFields(Envelope{}) // Struct changed: run foundry generat
 
 // DeliveryTable binds the declared fields of Delivery.
 type DeliveryTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Deliveries.Query()).
+	// Table provides Delivery queries and writes. Example: Deliveries.Query().Limit(10).
 	//
 	// KeyColumn binds Delivery.Key.
 	// Example: orm.Set(Deliveries.KeyColumn, key).
 	//
 	// See [Delivery.Key].
 	orm.Table[Delivery, string]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Deliveries.Query()).
 	//
 	// KeyColumn binds Delivery.Key.
 	// Example: orm.Set(Deliveries.KeyColumn, key).
@@ -249,16 +243,13 @@ var _ = foundryDeliveryFields(Delivery{}) // Struct changed: run foundry generat
 
 // InboxTable binds the declared fields of Inbox.
 type InboxTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Inboxes.Query()).
+	// Table provides Inbox queries and writes. Example: Inboxes.Query().Limit(10).
 	//
 	// ID binds Inbox.ID.
 	// Example: orm.Set(Inboxes.ID, id).
 	//
 	// See [Inbox.ID].
 	orm.Table[Inbox, model.ID[Inbox]]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Inboxes.Query()).
 	//
 	// ID binds Inbox.ID.
 	// Example: orm.Set(Inboxes.ID, id).

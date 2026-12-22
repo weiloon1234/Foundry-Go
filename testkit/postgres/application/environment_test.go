@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testScope() (pg.Config, infrastructure.DatabaseSettings) {
@@ -58,6 +59,41 @@ func TestScopeBindingCopiesNamedDefaultsAndReadSelection(t *testing.T) {
 	original.MaxConnections = 1
 	if _, err := Bind(original, selection(scope, "main", "audit")); !errors.Is(err, fault.Invalid) {
 		t.Fatal("connection ceiling ignored")
+	}
+}
+func TestScopeBindingKeepsConfiguredConnectionPolicy(t *testing.T) {
+	scope, original := testScope()
+	main := original.Connections["main"]
+	main.SlowQueryThreshold, main.StickyReadWindow = time.Second, 5*time.Second
+	main.Primary.LockTimeout, main.Primary.StatementTimeout = 2*time.Second, 5*time.Second
+	main.Read.StatementTimeout = 3 * time.Second
+	audit := original.Connections["audit"]
+	audit.ReadEnabled = false
+	audit.Primary.StatementTimeout = 4 * time.Second
+	original.Connections["main"], original.Connections["audit"] = main, audit
+	env, err := Bind(original, selection(scope, "main", "audit").WithReads())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := env.Settings().Connections
+	got := bound["main"]
+	if got.SlowQueryThreshold != time.Second || got.StickyReadWindow != 5*time.Second ||
+		got.Primary.LockTimeout != 2*time.Second || got.Primary.StatementTimeout != 5*time.Second || got.Read.StatementTimeout != 3*time.Second {
+		t.Fatal("configured connection policy was dropped")
+	}
+	if got.Primary.Host != scope.Host || got.Read.Host != scope.Host || got.Primary.Schema != scope.Schema || got.Read.Schema != scope.Schema {
+		t.Fatal("configured policy kept a deployment endpoint")
+	}
+	if bound["audit"].Read.StatementTimeout != 4*time.Second {
+		t.Fatal("test-only read pool did not take the primary policy")
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	original.Connections["main"] = infrastructure.ConnectionSettings{}
+	env, err = Bind(original, selection(scope, "main", "audit"))
+	if err != nil || env.Settings().Connections["main"].Validate() != nil {
+		t.Fatal("unconfigured connection settings did not take the scope", err)
 	}
 }
 func nilScopeSelection() Selection { var s *pgtest.Scope; return On(s, "main", "audit") }

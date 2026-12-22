@@ -16,7 +16,8 @@ func (o ScaffoldOptions) hasSlots() bool {
 }
 
 // modelSlotImports validates the slot field names and disk of a model scaffold
-// and returns the packages its file imports.
+// and returns the model, ORM, slot-kind and storage packages its file imports.
+// developerScaffoldImports adds the slot binding packages.
 func modelSlotImports(options ScaffoldOptions) ([]string, error) {
 	imports := []string{framework + "/model", ormPackage}
 	seen := map[string]bool{"ID": true}

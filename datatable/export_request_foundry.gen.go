@@ -69,8 +69,15 @@ var foundryExportRequestJSON = sync.OnceValue(func() foundrycontract.JSON[Export
 // Example: ExportRequestValidationFields()
 type ExportRequestValidationFieldSet struct {
 	// Format validates the declared JSON property "format".
+	//
+	// Format is the kind of file to produce, csv or xlsx.
+	//
 	Format foundryvalidation.Field[ExportRequest, ExportFormat]
 	// Request validates the declared JSON property "request".
+	//
+	// Request carries the filters, search and sort of the export. Its page and size are checked
+	// against the manager's bounds and then ignored.
+	//
 	Request foundryvalidation.Field[ExportRequest, Request]
 }
 

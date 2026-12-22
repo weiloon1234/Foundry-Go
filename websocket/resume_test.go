@@ -429,6 +429,42 @@ func TestSubscribeRacingAPublishNeitherLosesNorDuplicates(t *testing.T) {
 	}
 }
 
+func TestFreshSubscribeNeverDeliversAnOlderEventAfterTheReplay(t *testing.T) {
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	channel := historyChannel("orders", ws.ReplayConfig{Messages: 1, Bytes: 8192, TTL: time.Minute}).WithHooks(ws.Hooks[int64, ws.Anonymous]{Joined: func(context.Context, ws.MessageContext[int64, ws.Anonymous]) error {
+		once.Do(func() {
+			entered <- struct{}{}
+			<-release
+		})
+		return nil
+	}})
+	out := ws.DefineOutgoing(channel, "updated", echoContract())
+	f := serve(t, registry(t, ws.Register(channel, out.Registration())), nil, ws.DefaultConfig())
+	publish := func(text string) ws.MessageID {
+		id, err := ws.Publish(t.Context(), f.hub, channel, 1, out, Echo{text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	peer := f.dial(t, nil)
+	send(t, peer, ws.Request{Action: ws.Subscribe, ID: "race", Channel: "orders", Room: room("1")})
+	<-entered
+	// Both are buffered for the pending subscription; the history keeps one.
+	publish("one")
+	newest := publish("two")
+	close(release)
+	answer := receive(t, peer, ws.Subscribed)
+	if answer.Status != ws.SubscriptionFresh || answer.Head != newest {
+		t.Fatalf("expected fresh with head %s, got %s head %s", newest, answer.Status, answer.Head)
+	}
+	events := barrier(t, peer, "leave", "orders", room("1"))
+	if !same(ids(events), []ws.MessageID{newest}) || !events[0].Replayed {
+		t.Fatalf("an event older than the replayed one was delivered after it: %v", ids(events))
+	}
+}
+
 func TestConcurrentPublishersAndResumeKeepOrderWithoutGaps(t *testing.T) {
 	replay := ws.ReplayConfig{Messages: 200, Bytes: 64 << 10, TTL: time.Minute}
 	config := ws.DefaultConfig()

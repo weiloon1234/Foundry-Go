@@ -11,7 +11,10 @@ const maxPushedPages = 1000
 
 // Pushed decodes the payloads of definition's jobs retained in queue, in every
 // state, using the same strict JSON facility as workers. An empty queue selects
-// the definition's policy queue. It pages through the bounded list API.
+// the definition's policy queue. A dispatch through a connection binding
+// (Definition.On) that names no queue goes to the connection's default queue
+// instead, so pass that queue for such jobs. It pages through the bounded list
+// API.
 func Pushed[P any](t testing.TB, dispatcher *jobs.Dispatcher, definition jobs.Definition[P], queue jobs.Queue) []P {
 	t.Helper()
 	if queue == "" {

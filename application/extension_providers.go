@@ -20,9 +20,10 @@ func registerExtensions(builder *foundation.Builder, s FeatureSettings, source c
 	if len(models) > 0 {
 		// A model can be deleted through any configured pool. On the extension
 		// store's pool, cleanup joins the deletion transaction; on another it
-		// runs after commit. Each configured connection is one pool, so every
-		// pool receives each observer once. Observer registration must happen
-		// here, before the pools bind their frozen observer sets.
+		// runs after commit or, with features.extension_cleanup.jobs, is queued
+		// in the deletion transaction. Each configured connection is one pool, so
+		// every pool receives each observer once. Observer registration must
+		// happen here, before the pools bind their frozen observer sets.
 		requires := make([]foundation.ProviderID, 0, len(pools))
 		for _, name := range pools {
 			requires = append(requires, infrastructure.DatabaseProvider(name))

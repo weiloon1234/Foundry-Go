@@ -24,7 +24,8 @@ const (
 )
 
 // Registration is the erased assembly boundary, never a dynamic subject lookup.
-// Obtain registrations from typed guards and policies; zero is invalid.
+// Obtain registrations from typed guards, policies, permissions and hooks; zero
+// is invalid.
 type Registration struct {
 	owner        foundation.ProviderID
 	kind         registrationKind
@@ -42,8 +43,13 @@ type Registration struct {
 // unsatisfied wait reports fault.Overloaded. A callback that ignores
 // cancellation still owns its slot until actual exit.
 type Config struct {
+	// MaxConcurrent is how many outermost guard, policy and hook callbacks may run at once; nested ones
+	// reuse their parent's slot. NewPasswordLogin applies it separately to its own operations. It must be
+	// 1 to 65536: zero is refused, and DefaultConfig uses 128.
 	MaxConcurrent int
-	Timeout       time.Duration
+	// Timeout is the context deadline of each guard resolution, policy or hook callback, and of each
+	// PasswordLogin operation. It must be positive: zero is refused, and DefaultConfig uses 5s.
+	Timeout time.Duration
 }
 
 // DefaultConfig returns default authentication callback concurrency and timeout bounds.
@@ -57,10 +63,12 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// MaxRegistrations is the most guards, policies, permissions and hooks one Registry holds, including those
+// inherited through With. NewRegistry and With refuse more with fault.Invalid.
 const MaxRegistrations = 256
 
-// Registry owns immutable explicit guard/policy declarations and operation
-// capacity. It stores no process-global or cross-request authenticated model.
+// Registry owns immutable explicit guard, policy and hook declarations and
+// operation capacity. It stores no process-global or cross-request authenticated model.
 type Registry struct {
 	config    Config
 	guards    map[*declarationID]bool

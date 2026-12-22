@@ -15,8 +15,13 @@ import (
 // ServerConfig declares the HTTP listener, upgrade path and middleware for a WebSocket
 // server.
 type ServerConfig struct {
-	HTTP       foundryhttp.ServerConfig
-	Path       string
+	// HTTP holds the address, timeouts and limits of the dedicated listener. The default address is
+	// 127.0.0.1:8080.
+	HTTP foundryhttp.ServerConfig
+	// Path is the exact static path that accepts upgrades; default /ws.
+	Path string
+	// Middleware wraps the listener's handler, the first item outermost, so it runs before the
+	// upgrade's origin check. Nil is allowed.
 	Middleware []foundryhttp.Middleware
 }
 

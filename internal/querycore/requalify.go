@@ -1,6 +1,6 @@
 package querycore
 
-// requalify is used only after the original model scope has been validated.
+// Requalify is used only after the original model scope has been validated.
 // It copies expression containers; the caller's predicates remain unchanged.
 func Requalify(e Expression, alias string) Expression {
 	switch e := e.(type) {

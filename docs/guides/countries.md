@@ -55,12 +55,15 @@ migration adds a partial unique index on `is_default`. It refuses to run when
 existing data already marks several defaults, rather than choosing one; clear the
 extra `is_default` flags and run the migration again. `countries.Default` returns
 the default, if any, and `countries.SetDefault(ctx, store, code)` moves the flag
-in one transaction, clearing the previous default first. A missing code returns
-`database.NotFound` and leaves the current default unchanged.
+in one transaction, clearing the previous default first. Concurrent calls run one
+after another. A missing code returns `database.NotFound` and leaves the current
+default unchanged.
 
 `Find`, `Exists`, `All` and `Enabled` borrow the store. `All` and `Enabled` sort by
 name and code and fail with `fault.Conflict` above `MaxCountries` (1000) rows. The generated `countries.Countries`
 table provides typed queries and administrative updates, for example
-`orm.Update(ctx, tx, countries.Countries.Query(), countries.Countries.Key(), code, orm.Set(countries.Countries.Status, countries.EnabledStatus))`. Currency and timezone collections use typed immutable JSON snapshots;
+`orm.Update(ctx, tx, countries.Countries.Query(), countries.Countries.Key(), code, orm.Set(countries.Countries.Status, countries.EnabledStatus))`.
+The table name carries no schema: take `tx` from `store.Write`, which selects the
+store's schema. Currency and timezone collections use typed immutable JSON snapshots;
 decode them explicitly to obtain fresh slices. Activation status is a generated
 enum, and optional fields retain the distinction between null and zero.

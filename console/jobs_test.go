@@ -71,3 +71,29 @@ driver = "memory"
 		t.Fatalf("jobs stats = %q: %v", strings.TrimSpace(out), err)
 	}
 }
+
+func TestConfigurationFlagsApplyBehindTheMaintenanceFlag(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"profile.toml": `
+[services.jobs.connections.default]
+driver = "memory"
+`})
+	c := newTestConsole(t, root, testApplication())
+	out, _, err := execute(t, c, cli.DuringMaintenance, "jobs", "--config", "profile.toml", "stats", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats jobs.QueueStats
+	if err := json.Unmarshal([]byte(out), &stats); err != nil {
+		t.Fatalf("jobs stats = %q: %v", strings.TrimSpace(out), err)
+	}
+	for _, name := range []string{"down", "up", "maintenance:status"} {
+		out, _, err := execute(t, c, cli.DuringMaintenance, name, "--config", "profile.toml", "--help")
+		if cli.Status(err) != cli.Success || out == "" {
+			t.Fatal("maintenance command lost its configuration flags", name, err)
+		}
+	}
+	if _, _, err := execute(t, c, cli.DuringMaintenance); cli.Status(err) != cli.InvalidUsage {
+		t.Fatal("a bare maintenance flag is not a usage error", err)
+	}
+}

@@ -60,8 +60,9 @@ func (e *emitter) genericArguments(typ types.Type, graph dtoGraph) (string, map[
 	return strings.Join(declarations, ","), names
 }
 
-// genericSourceExpression emits a Go type expression from actual type nodes.
-// Parameter substitutions cannot accidentally rewrite field names or tag text.
+// genericSourceExpression emits a Go string expression that names typ, built
+// from actual type nodes. Parameter substitutions cannot accidentally rewrite
+// field names or tag text.
 func (e *emitter) genericSourceExpression(typ types.Type, parameters map[*types.TypeParam]string) string {
 	typ = types.Unalias(typ)
 	quote := strconv.Quote

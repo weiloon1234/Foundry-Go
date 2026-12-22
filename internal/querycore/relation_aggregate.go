@@ -9,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// RelationAggregateSelect builds one grouped batch for both relation APIs.
+// RelationAggregateSelect builds one grouped batch for relation aggregate loading.
 func RelationAggregateSelect(node SelectNode, inputTable, inputAlias string, group FieldRef, measure AggregateNode, singular bool, unique FieldRef, keys []driver.Value, limit int) (SelectNode, error) {
 	field := func(f FieldRef) error { return f.Validate(inputTable) }
 	if err := measure.Validate(field); err != nil {
@@ -45,7 +45,7 @@ func RelationAggregateSelect(node SelectNode, inputTable, inputAlias string, gro
 }
 
 // RelatedValueSelect lowers an ad-hoc relation aggregate to one correlated row.
-// Both public APIs share alias allocation, filters and correlation keys here.
+// Alias allocation, filters and correlation keys are set here.
 func RelatedValueSelect(node SelectNode, inputTable, inputAlias string, group, local FieldRef, measure AggregateNode) (SelectNode, error) {
 	field := func(f FieldRef) error { return f.Validate(inputTable) }
 	if err := measure.Validate(field); err != nil {

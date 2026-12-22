@@ -14,10 +14,22 @@ import (
 
 // Config sets the namespace, operation admission, declaration capacity, and collection bounds.
 type Config struct {
-	Namespace                                                 keyspace.Namespace
-	MaxDeclarations, MaxKeyBytes, MaxConcurrent, MaxBatchKeys int
-	Timeout                                                   time.Duration
-	Limits                                                    Limits
+	// Namespace is the required application and environment written into every data key address.
+	Namespace keyspace.Namespace
+	// MaxDeclarations is the most name and version pairs that can be bound (default 256). Bind fails beyond it.
+	MaxDeclarations int
+	// MaxKeyBytes is the longest encoded resource key, up to 4096 bytes (default 1024).
+	MaxKeyBytes int
+	// MaxConcurrent is the most operations running at once (default 128). A further call queues for at most five
+	// seconds, within Timeout, then fails with fault.Overloaded.
+	MaxConcurrent int
+	// MaxBatchKeys is the most keys one DeleteMany call accepts, counted before duplicates are removed, up to the
+	// constant MaxBatchKeys (default 64).
+	MaxBatchKeys int
+	// Timeout is the deadline of one operation, including its wait for a free slot (default 5s).
+	Timeout time.Duration
+	// Limits bounds the collections of every handle bound to the store (default DefaultLimits).
+	Limits Limits
 }
 
 // DefaultConfig returns bounded store defaults for the supplied namespace.

@@ -22,26 +22,44 @@ import (
 // schema/table must be simple PostgreSQL identifiers of at most 63 ASCII bytes.
 // All cooperating runners must use the same history schema and table.
 //
-// LockTimeout bounds acquisition of the runner's advisory lock. Up also sets
-// PostgreSQL's lock_timeout to StatementLockTimeout for its session, so DDL that
-// cannot obtain a table lock fails instead of queueing behind long transactions
-// and blocking application traffic; a transactional migration then rolls back
-// and can be retried. StatementTimeout sets statement_timeout for the session;
-// zero disables it, so long migrations are not canceled by an application pool
-// limit. SearchPath, when set, makes that one schema (then pg_temp) the session
-// search_path, so unqualified migration SQL creates and alters objects in it;
-// empty keeps the connection's own path. All settings are restored before the connection returns
-// to the pool. History and progress tables are always schema-qualified.
+// LockTimeout bounds acquisition of the runner's advisory lock. Up, Rollback and
+// Reconcile also set PostgreSQL's lock_timeout to StatementLockTimeout for their
+// session, so DDL that cannot obtain a table lock fails instead of queueing
+// behind long transactions and blocking application traffic; a transactional
+// migration then rolls back and can be retried. StatementTimeout sets
+// statement_timeout for the session; zero disables it, so long migrations are not
+// canceled by an application pool limit. SearchPath, when set, makes that one
+// schema (then pg_temp) the session search_path, so unqualified migration SQL
+// creates and alters objects in it; empty keeps the connection's own path. All
+// settings are restored before the connection returns to the pool. History and
+// progress tables are always schema-qualified.
 type PostgresConfig struct {
-	Schema               string
-	Table                string
-	LockTimeout          time.Duration
-	LockPollInterval     time.Duration
-	CleanupTimeout       time.Duration
-	MaxHistory           int
+	// Schema holds the history and progress tables; an Up with pending work creates it when missing.
+	// DefaultPostgresConfig uses foundry_ops.
+	Schema string
+	// Table is the history table name, schema_migrations by default. With Schema it also derives the progress table
+	// name and the advisory lock.
+	Table string
+	// LockTimeout is how long Up, Rollback and Reconcile wait for the runner's advisory lock before failing with
+	// fault.Timeout. It must be positive; the default is 30 seconds.
+	LockTimeout time.Duration
+	// LockPollInterval is the pause between attempts to take the advisory lock; positive, 50 milliseconds by default.
+	LockPollInterval time.Duration
+	// CleanupTimeout bounds each cleanup step: marking a failed statement uncertain, resetting session settings and
+	// releasing the lock. After ctx is canceled these fail and the connection is discarded. Positive; default 5s.
+	CleanupTimeout time.Duration
+	// MaxHistory is the most history rows, and progress rows, a runner reads; more fails with fault.Invalid, as does
+	// an Up that would pass it. It must be positive; the default is 10000.
+	MaxHistory int
+	// StatementLockTimeout is the session's lock_timeout during Up, Rollback and Reconcile, in whole milliseconds.
+	// Zero disables it; DefaultPostgresConfig sets 10 seconds.
 	StatementLockTimeout time.Duration
-	StatementTimeout     time.Duration
-	SearchPath           string
+	// StatementTimeout is the session's statement_timeout during Up, Rollback and Reconcile, in whole milliseconds.
+	// Zero, the default, disables it.
+	StatementTimeout time.Duration
+	// SearchPath is a schema made the session search_path (then pg_temp) for unqualified migration SQL; empty keeps
+	// the connection's own path.
+	SearchPath string
 }
 
 // DefaultPostgresConfig returns the foundry_ops.schema_migrations namespace and default runner limits.
@@ -64,8 +82,8 @@ func sessionLimit(limit time.Duration) bool {
 }
 
 // Postgres is an explicit PostgreSQL migration runner over Foundry's DB. Creating
-// it performs no I/O. Status never creates a history table; Up is the only schema
-// mutation entry point. There is no reset, wipe, or automatic synchronization.
+// it performs no I/O. Status never creates a history table; only Up and Rollback
+// run migration SQL. There is no reset, wipe, or automatic synchronization.
 type Postgres struct {
 	db            *database.DB
 	registry      *Registry

@@ -30,7 +30,7 @@ const Purpose encryption.Purpose = "foundry.model.field.v1"
 
 // Value is implemented by encrypted field types. Seal encrypts an assigned
 // plaintext for one record; Open decrypts a stored envelope for one record;
-// Equal compares plaintexts for change detection. Generated code calls these;
+// Equal compares plaintexts for change detection. The ORM calls these;
 // applications assign and read plaintext through each type's own methods.
 type Value[V any] interface {
 	// Seal encrypts assigned plaintext for the supplied record binding.
@@ -181,9 +181,10 @@ func (Text) MarshalText() ([]byte, error) { return []byte(secret.Redacted), nil 
 // GoString returns the redaction marker.
 func (t Text) GoString() string { return secret.Redacted }
 
-// TextCodec stores the envelope as text. Binding requires a sealed value, so
-// only the framework's write path can store it; hydration yields a sealed value
-// that the generated decoder opens. Values are sensitive and compare by plaintext.
+// TextCodec stores the envelope as text. Binding requires a sealed value:
+// assigned plaintext is refused until the write path (or Seal) encrypts it.
+// Decoding yields a sealed value that the ORM opens during hydration. Values are
+// sensitive and compare by plaintext.
 func TextCodec() codec.Codec[Text] {
 	return codec.New(func(t Text) (driver.Value, error) { return t.state.bind() }, func(source any) (Text, error) {
 		decoded, err := decodeState(source)

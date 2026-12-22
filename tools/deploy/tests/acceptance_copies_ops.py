@@ -1,4 +1,4 @@
-"""Optional real-systemd operations assertions for the merged numbered-copy lane."""
+"""Real-systemd operations assertions for numbered copies, called by the feature scenario."""
 import json
 from pathlib import Path
 import sys

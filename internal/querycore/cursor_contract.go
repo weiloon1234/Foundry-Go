@@ -63,9 +63,16 @@ type CursorRequest[M any] struct {
 // CursorPage keeps canonical query order even for backward traversal. Next and
 // Previous are navigation hints, not guarantees against concurrent data changes.
 type CursorPage[M any] struct {
-	Items          []M
-	Size           int
-	Next, Previous value.Optional[Cursor[M]]
+	// Items are the rows of this page in the query's declared order, also after a Before request.
+	Items []M
+	// Size is the requested page size, not the number of items.
+	Size int
+	// Next is the value for CursorRequest.After. An empty page has none; a forward read sets it when another row
+	// follows, and a Before read sets it on any non-empty page.
+	Next value.Optional[Cursor[M]]
+	// Previous is the value for CursorRequest.Before. An empty page and the first page have none; a Before read
+	// sets it when another row precedes, and an After read sets it on any non-empty page.
+	Previous value.Optional[Cursor[M]]
 }
 
 // Validate checks the token's bounded structure without database I/O. Query

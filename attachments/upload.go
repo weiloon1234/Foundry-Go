@@ -30,10 +30,13 @@ import (
 type Upload struct {
 	// Source supplies the file bytes. It is required, read only up to the policy's size limit, and never closed by the framework.
 	Source io.Reader
-	// OriginalName is the recorded filename. Invisible characters are removed first; it is refused when longer than 1024 bytes, not valid UTF-8, or containing a slash, backslash or control character.
+	// OriginalName is the recorded filename. Invisible characters are removed first; it is refused when longer than 1024 bytes, not valid UTF-8, or containing a slash, backslash or ASCII control character.
 	OriginalName string
-	ContentType  storage.MediaType
-	Properties   value.JSON[json.RawMessage]
+	// ContentType is an optional client hint. Empty is allowed and a malformed media type is refused.
+	ContentType storage.MediaType
+	// Properties is application metadata kept with the file: a JSON object of at most MaxPropertiesBytes, stored as {}
+	// when unset.
+	Properties value.JSON[json.RawMessage]
 }
 type prepared struct {
 	body       preparedBody

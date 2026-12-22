@@ -18,16 +18,27 @@ import (
 type Kind string
 
 const (
-	HTTP          Kind = "http"
-	OutboundHTTP  Kind = "outbound_http"
-	Job           Kind = "job"
-	Schedule      Kind = "schedule"
-	Socket        Kind = "socket"
+	// HTTP is a request served by the HTTP server, named "request". It is the one kind whose Result can carry a Status.
+	HTTP Kind = "http"
+	// OutboundHTTP is one call of a named HTTP client, including its retries.
+	OutboundHTTP Kind = "outbound_http"
+	// Job is one execution of a reserved job, named after the job.
+	Job Kind = "job"
+	// Schedule is the execution of one scheduled occurrence, named by its schedule ID.
+	Schedule Kind = "schedule"
+	// Socket is one WebSocket connection, named "connection", for its whole lifetime. An upgrade that a hub refuses at a
+	// connection limit or during the handshake is recorded too, as Rejected.
+	Socket Kind = "socket"
+	// SocketMessage is one decoded client operation on a socket, named by its channel ID or "unknown".
 	SocketMessage Kind = "socket_message"
-	CLI           Kind = "cli"
-	Provider      Kind = "provider"
-	Kernel        Kind = "kernel"
-	Resource      Kind = "resource"
+	// CLI is one command invocation, named by the command with ':' replaced by '.'.
+	CLI Kind = "cli"
+	// Provider is the boot of one service provider, named by its ID.
+	Provider Kind = "provider"
+	// Kernel is the construction or the run of a kernel; construction is named with a ".construct" suffix.
+	Kernel Kind = "kernel"
+	// Resource is a managed task or the cleanup of an owned resource.
+	Resource Kind = "resource"
 )
 
 // Name identifies a declared observed operation.
@@ -35,7 +46,10 @@ type Name string
 
 // Operation pairs an observed operation kind with its declared name.
 type Operation struct {
+	// Kind must be one of the declared Kind constants.
 	Kind Kind `json:"kind"`
+	// Name is a fixed lowercase identifier of letters, digits, '.', '_' and '-' that starts with a letter or digit, at
+	// most 128 bytes. It is a metric label, so never put URLs, IDs or payload values in it.
 	Name Name `json:"name"`
 }
 
@@ -56,20 +70,30 @@ func (o Operation) Validate() error {
 type Outcome string
 
 const (
+	// Succeeded means the work returned no error; for an HTTP request, a status below 400.
 	Succeeded Outcome = "succeeded"
-	Failed    Outcome = "failed"
-	Rejected  Outcome = "rejected"
+	// Failed means an error of no more specific outcome, or an HTTP status of 500 or above. It is sent to reporters.
+	Failed Outcome = "failed"
+	// Rejected means the work was refused, for example with an HTTP 4xx status or a maintenance or draining error. It
+	// is not a failure.
+	Rejected Outcome = "rejected"
+	// Cancelled means the work ended with context.Canceled. It is not a failure.
 	Cancelled Outcome = "cancelled"
-	TimedOut  Outcome = "timed_out"
-	Panicked  Outcome = "panicked"
+	// TimedOut means the work ended with context.DeadlineExceeded. It counts as a failure and is sent to reporters.
+	TimedOut Outcome = "timed_out"
+	// Panicked means a contained panic or Goexit. It counts as a failure and is sent to reporters.
+	Panicked Outcome = "panicked"
 )
 
 // Result contains operational metadata only. Status is an optional HTTP status;
 // zero Outcome derives success/rejection/failure from it. Never put error text,
 // URLs, payloads or user identifiers into an operation's declared metric name.
 type Result struct {
+	// Outcome may be left empty to derive it from Status: Failed from 500, Rejected from 400, otherwise Succeeded.
 	Outcome Outcome `json:"outcome"`
-	Status  int     `json:"status,omitempty"`
+	// Status is the HTTP status, 100 to 599, or zero. A nonzero Status on another kind makes the result invalid, and
+	// the span is then counted as dropped instead of recorded.
+	Status int `json:"status,omitempty"`
 }
 
 // Normalized validates a result and derives an omitted outcome from status.
@@ -101,22 +125,34 @@ func (r Result) normalize(kind Kind) (Result, error) {
 // deliberately absent; raw request paths, IPs, identities and error chains are
 // not retained by the recorder.
 type Entry struct {
-	Operation Operation             `json:"operation"`
-	Result    Result                `json:"result"`
-	Started   time.Time             `json:"started"`
-	Duration  time.Duration         `json:"duration_ns"`
-	TraceID   tracing.TraceID       `json:"trace_id"`
-	SpanID    tracing.SpanID        `json:"span_id"`
-	ParentID  tracing.SpanID        `json:"parent_id"`
+	// Operation is the kind and declared name of the observed work.
+	Operation Operation `json:"operation"`
+	// Result is how the work ended, with Outcome always filled in.
+	Result Result `json:"result"`
+	// Started is the UTC time the span started.
+	Started time.Time `json:"started"`
+	// Duration is the elapsed time from the start to the end of the span; JSON carries it in nanoseconds.
+	Duration time.Duration `json:"duration_ns"`
+	// TraceID identifies the trace that this span belongs to; spans of one operation chain share it.
+	TraceID tracing.TraceID `json:"trace_id"`
+	// SpanID identifies this span within its trace.
+	SpanID tracing.SpanID `json:"span_id"`
+	// ParentID is the span ID of the trace context the span started under; it is zero for a root span.
+	ParentID tracing.SpanID `json:"parent_id"`
+	// RequestID is the request attribution of the starting context; it is empty when the context carries none.
 	RequestID attribution.RequestID `json:"request_id,omitempty"`
-	Route     attribution.Route     `json:"route,omitzero"`
+	// Route is the declared route of a matched HTTP request; it is zero for other operations and unmatched requests.
+	Route attribution.Route `json:"route,omitzero"`
 }
 
 // ErrorReport describes one failed operation. Diagnostic is a redacted summary
 // (type names, framework fault notes and attributes, contained-panic frames);
 // it never contains error text, payloads or credentials.
 type ErrorReport struct {
-	Entry      Entry            `json:"entry"`
+	// Entry is the record of the operation, whose outcome is Failed, TimedOut or Panicked.
+	Entry Entry `json:"entry"`
+	// Diagnostic is the summary given to Span.EndWithDiagnostic or EndWithRoute; it is zero when the span ended without
+	// one.
 	Diagnostic fault.Diagnostic `json:"diagnostic,omitzero"`
 }
 
@@ -141,25 +177,43 @@ const DefaultTraceBatchSize = 64
 
 // Config configures recorder budgets, sampling, exporters, and the maintenance gate.
 type Config struct {
-	MaxSeries           int
-	MaxRecent           int
-	MaxActive           int
-	ErrorQueue          int
+	// MaxSeries is the most metric series (operation, outcome and status), 1 to 4,096. Observations of further series
+	// still count in the totals and raise DroppedSeries.
+	MaxSeries int
+	// MaxRecent is the most completed entries kept for Snapshot.Recent, 0 to 4,096; zero keeps none.
+	MaxRecent int
+	// MaxActive is the most unfinished spans, 1 to 1,048,576. While that many are open, Start fails with
+	// fault.Conflict.
+	MaxActive int
+	// ErrorQueue is the most error reports waiting for a worker, 1 to 4,096. A full queue drops the report.
+	ErrorQueue int
+	// ReporterConcurrency is the number of report workers, 1 to 16. Above 1, reporters must be safe for concurrent use.
 	ReporterConcurrency int
-	ReporterTimeout     time.Duration
+	// ReporterTimeout is the context deadline of each reporter call: above zero, at most one minute.
+	ReporterTimeout time.Duration
 	// SampleTraces enables local trace sampling. TraceSampleRatio then selects
 	// the sampled fraction of traces, deterministically by trace ID; zero
 	// selects 1 (every trace). Disable sampling with SampleTraces=false.
-	SampleTraces        bool
-	TraceSampleRatio    float64
-	TraceExporters      []TraceExporter
+	SampleTraces bool
+	// TraceSampleRatio is the sampled fraction of traces, from 0 to 1; 0 means every trace. A value outside that range
+	// is refused, and SampleTraces=false overrides it.
+	TraceSampleRatio float64
+	// TraceExporters each receive every sampled span, one per call. Nil entries are refused, and both exporter slices
+	// together hold at most 16.
+	TraceExporters []TraceExporter
+	// TraceBatchExporters each receive every sampled span, in batches of at most TraceBatchSize. Nil entries are
+	// refused.
 	TraceBatchExporters []TraceBatchExporter
 	// TraceBatchSize bounds one batch exporter call; zero selects 64.
-	TraceBatchSize   int
-	TraceQueue       int
+	TraceBatchSize int
+	// TraceQueue is the most sampled spans waiting for export, 1 to 4,096. A full queue drops the span.
+	TraceQueue int
+	// TraceConcurrency is the number of export workers, 1 to 16. Above 1, exporters must be safe for concurrent use.
 	TraceConcurrency int
-	TraceTimeout     time.Duration
-	Maintenance      *maintenance.Gate
+	// TraceTimeout is the context deadline of each exporter call: above zero, at most one minute.
+	TraceTimeout time.Duration
+	// Maintenance is the admission gate the recorder reports and drains when it closes; nil gives it a gate of its own.
+	Maintenance *maintenance.Gate
 }
 
 // DefaultConfig returns default metric, error reporting, and trace collection budgets.

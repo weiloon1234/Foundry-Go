@@ -16,24 +16,33 @@ import (
 // Name identifies a translated field.
 type Name string
 
-// MaxBatchRows is the keyset page size of batch loads, not a result cap: a
-// batch holds at most owners × supported locales rows. MaxBatchBytes bounds
-// the text retained by one Load or All result.
 const (
 	// MaxValueBytes is the largest text one locale of a translated field may hold, and the value Options.MaxBytes takes when zero.
-	MaxValueBytes     = 64 << 10
+	MaxValueBytes = 64 << 10
+	// MaxFieldsPerOwner is the most translated fields New accepts for one owner;
+	// more are refused with fault.Invalid.
 	MaxFieldsPerOwner = 64
-	MaxRowsPerOwner   = MaxFieldsPerOwner * i18n.MaxLocales
-	MaxAssignments    = 256
-	MaxBatchRows      = 4096
-	MaxBatchBytes     = 4 << 20
+	// MaxRowsPerOwner is the most stored translations, one per field and locale,
+	// of one owner. A write that would pass it, or All reading more, fails with
+	// fault.Conflict.
+	MaxRowsPerOwner = MaxFieldsPerOwner * i18n.MaxLocales
+	// MaxAssignments is the most assignments one Set or SetIn call takes; none,
+	// or more, is refused with fault.Invalid.
+	MaxAssignments = 256
+	// MaxBatchRows is the number of translation rows a batch load reads per
+	// keyset page. It does not cap the result: the load reads further pages.
+	MaxBatchRows = 4096
+	// MaxBatchBytes is the most translation text, 4 MiB, that one Field.Load or
+	// All result retains; above it the call fails with fault.Conflict. Slot
+	// loading instead splits the owners into smaller batches.
+	MaxBatchBytes = 4 << 20
 )
 
-// Options bound one translated field. MaxBytes limits each locale's text; zero
-// selects MaxValueBytes. Require selects the locales that slot input rules and
-// exact synchronization demand; lower-level writes do not enforce it.
+// Options bound one translated field. MaxBytes limits each locale's written
+// text; zero selects MaxValueBytes. Require selects the locales that slot input
+// rules and exact synchronization demand; lower-level writes do not enforce it.
 type Options struct {
-	// MaxBytes is the largest text each locale of the field may hold, MaxValueBytes when zero; Validate refuses anything outside 1 to MaxValueBytes.
+	// MaxBytes is the largest text a write may store in each locale of the field, MaxValueBytes when zero; Validate refuses anything outside 1 to MaxValueBytes. Text stored under a larger limit stays readable, but Matching refuses a search text above MaxBytes.
 	MaxBytes int
 	// Require selects the locales that complete slot input (SyncIn, Rule) must give nonblank text for: none by default, the default locale, or all supported locales. Partial SaveIn input and lower-level writes do not enforce it.
 	Require i18n.LocaleRequirement
@@ -106,7 +115,8 @@ func (f Field[M, K]) Registration() Registration {
 }
 
 // Manager borrows both Store and catalog. Store owns actual operation lifetimes;
-// every operation captures one supported/default locale snapshot.
+// each operation that depends on locales (loading, writing, Forget and matching)
+// captures one supported/default locale snapshot.
 type Manager struct {
 	store   *extensions.Store
 	catalog i18n.LocaleCatalog

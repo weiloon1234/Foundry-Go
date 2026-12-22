@@ -43,6 +43,9 @@ var foundryOutboundCaptureCauseJSON = sync.OnceValue(func() foundrycontract.JSON
 // Example: OutboundCaptureCauseValidationFields()
 type OutboundCaptureCauseValidationFieldSet struct {
 	// RequestID validates the declared JSON property "request_id".
+	//
+	// RequestID is the ID of the inbound request in the call's context; null when it carried none.
+	//
 	RequestID foundryvalidation.Field[OutboundCaptureCause, foundryvalue.Nullable[attribution.RequestID]]
 	// Route validates the declared JSON property "route".
 	//

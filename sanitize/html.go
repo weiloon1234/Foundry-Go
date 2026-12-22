@@ -16,7 +16,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// MaxInputBytes is the largest Config.InputBytes that New accepts (1 MiB); DefaultConfig and StripTags use it.
 const MaxInputBytes = 1 << 20
+
+// MaxOutputBytes is the largest Config.OutputBytes that New accepts (4 MiB); DefaultConfig and StripTags use it.
 const MaxOutputBytes = 4 << 20
 
 // URLScheme is an additional URL scheme supported by a sanitization policy.
@@ -27,8 +30,13 @@ const URLSchemeTel URLScheme = "tel"
 
 // Config configures allowed HTML tags, URLs and byte budgets.
 type Config struct {
+	// AllowedTags names the elements to keep, from a fixed passive set of text, heading, list, table, link and
+	// image tags; an empty list keeps none. New refuses any other name, duplicates and more than 64 entries.
 	AllowedTags []string
-	InputBytes  int
+	// InputBytes is the longest input Policy.HTML accepts, in bytes. New requires 1 to MaxInputBytes; zero is no default.
+	InputBytes int
+	// OutputBytes is the longest result in bytes; a larger one fails Policy.HTML without partial output.
+	// New requires 1 to MaxOutputBytes; zero is no default.
 	OutputBytes int
 
 	// AdditionalURLSchemes accepts only URLSchemeTel. Unknown values and

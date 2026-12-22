@@ -22,8 +22,12 @@ const (
 )
 
 type SetNode struct {
-	Left, Right SelectNode
-	Operator    SetOperator
+	// Left is the first input; its selections take the output column names.
+	Left SelectNode
+	// Right is the second input, with as many selections as Left.
+	Right SelectNode
+	// Operator selects how the inputs combine; zero is UnionSet.
+	Operator SetOperator
 }
 
 func (c *Compiler) SetSQL(s SetNode, columns []Column) (string, error) {

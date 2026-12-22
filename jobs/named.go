@@ -12,7 +12,10 @@ func (n ConnectionName) Validate() error { return namedservice.Validate(string(n
 
 // NamedConnection borrows one existing instance. Selection never creates another owner.
 type NamedConnection struct {
-	Name  ConnectionName
+	// Name is what Connections selects this entry by; it must be a valid name and unique among the
+	// entries.
+	Name ConnectionName
+	// Value is the borrowed connection; nil is refused.
 	Value *Connection
 }
 

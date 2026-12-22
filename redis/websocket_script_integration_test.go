@@ -532,6 +532,46 @@ func TestRedisWebSocketLayout2RefusesLayout1MetadataWithoutWriting(t *testing.T)
 	}
 }
 
+func TestRedisWebSocketLayout1NamesLayout2MetadataWithoutWriting(t *testing.T) {
+	f := newHistoryFixture(t, true)
+	ctx := t.Context()
+	f.publish(room1, historyPolicy3, `{"n":1}`)
+	key, err := ws.NewClusterKey(f.key.Namespace(), f.key.Policy(), f.key.Limits(), false)
+	websocketOK(t, err)
+	before := f.snapshot()
+	err = f.backend.WebSocketCheck(ctx, key)
+	if !errors.Is(err, ws.PolicyConflict) || !strings.Contains(err.Error(), "another layout") {
+		t.Fatalf("layout-2 metadata is a policy conflict that names the layout: %v", err)
+	}
+	if fmt.Sprint(f.snapshot()) != fmt.Sprint(before) {
+		t.Fatal("a layout refusal wrote")
+	}
+}
+
+func TestRedisWebSocketLowerConnectionLimitIsAPolicyConflict(t *testing.T) {
+	f := newHistoryFixture(t, true)
+	ctx := t.Context()
+	f.publish(room1, historyPolicy3, `{"n":1}`)
+	f.track(f.name("connections"))
+	stored := make([]driver.Z, historyLimits.Connections+1)
+	for i := range stored {
+		stored[i] = driver.Z{Score: float64(time.Now().Add(time.Minute).UnixMilli()), Member: unknownID(t).String()}
+	}
+	websocketOK(t, f.client.raw.ZAdd(ctx, f.name("connections"), stored[:2]...).Err())
+	lower := f.key.Limits()
+	lower.Connections, lower.ConnectionsPerSubject = 1, 1
+	key, err := ws.NewClusterKey(f.key.Namespace(), f.key.Policy(), lower, true)
+	websocketOK(t, err)
+	if err = f.backend.WebSocketCheck(ctx, key); !errors.Is(err, ws.PolicyConflict) {
+		t.Fatalf("connections stored under a higher limit are a policy conflict: %v", err)
+	}
+	websocketOK(t, f.backend.WebSocketCheck(ctx, f.key))
+	websocketOK(t, f.client.raw.ZAdd(ctx, f.name("connections"), stored...).Err())
+	if err = f.backend.WebSocketCheck(ctx, f.key); err == nil || errors.Is(err, ws.PolicyConflict) {
+		t.Fatalf("more connections than the stored limit is corrupt state: %v", err)
+	}
+}
+
 func TestRedisWebSocketScopeCapEvictsWholeScopes(t *testing.T) {
 	f := newHistoryFixture(t, true)
 	ctx := t.Context()

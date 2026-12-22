@@ -30,6 +30,8 @@ type Plugin = foundation.Plugin
 // Registrar is the foundation declaration registrar.
 type Registrar = foundation.Registrar
 
+// FrameworkVersion is the plugin API version that every installed plugin's Manifest.Framework range must accept.
+// It is not the framework release tag.
 const FrameworkVersion = manifest.FrameworkVersion
 
 // Module adapts optional callbacks to a plugin. Configuration belongs to the

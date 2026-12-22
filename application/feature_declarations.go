@@ -22,14 +22,21 @@ import (
 // FeatureDeclarations retains the framework's typed registration envelopes.
 // This is an assembly boundary, never a dynamic runtime model/service container.
 type FeatureDeclarations struct {
+	// Owners declares model extension owners; those of Builder.Models are added for you. Enabling extensions
+	// is required.
 	Owners []extensions.Declaration
 	// Settings registers application settings with the settings manager. Enabling extensions is required.
-	Settings     []settings.Registration
-	Metadata     []metadata.Registration
+	Settings []settings.Registration
+	// Metadata registers typed model metadata keys with the metadata manager. Enabling extensions is
+	// required.
+	Metadata []metadata.Registration
+	// Translations registers translated model fields. Enabling both extensions and locales is required.
 	Translations []translations.Registration
 	// Attachments registers attachment declarations with the attachment manager. Enabling attachments is
 	// required.
-	Attachments   []attachments.Registration
+	Attachments []attachments.Registration
+	// Notifications registers notification bindings with the notification manager. Enabling notifications is
+	// required.
 	Notifications []notifications.Registration
 	// Reports registers datatable reports with the report manager. Enabling reports is required.
 	Reports []datatable.Registration
@@ -37,8 +44,12 @@ type FeatureDeclarations struct {
 	Messages []i18n.MessageDefinition
 	// Catalog supplies locale message templates by locale and message key. Declaring the same key for the
 	// same locale in two Features constructors is refused when the declarations are merged. Enabling locales is required.
-	Catalog   map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template
-	Outbox    []publisher.Route
+	Catalog map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template
+	// Outbox adds the application's own publisher routes beside the job and event ones. Enabling the outbox
+	// is required.
+	Outbox []publisher.Route
+	// Readiness adds dependency probes to the readiness registry, within features.health.config.max_probes.
+	// Enabling health is required.
 	Readiness []health.Probe
 	// Pruning joins application stores to the maintenance schedule
 	// (features.maintenance); it is ignored while that schedule is disabled.
@@ -79,6 +90,8 @@ func (b *Builder) Features(construct Features) *Builder {
 	return b
 }
 
+// FeatureDeclarationsProvider names the module that merges the declarations of every Builder.Features
+// constructor and of Builder.Models. It is always registered.
 const FeatureDeclarationsProvider foundation.ProviderID = "foundry.application.feature-declarations"
 
 var featureDeclarationsKey = foundation.NewKey[FeatureDeclarations](string(FeatureDeclarationsProvider))

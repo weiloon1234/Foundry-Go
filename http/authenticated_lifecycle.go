@@ -21,7 +21,8 @@ func PrepareOptional[P, Q, B, M, R any](e OptionalAuthenticationEndpoint[P, Q, B
 
 // AuthorizeActor receives the selected guard's concrete actor and the
 // prepared request before validation and domain/resource work, so a denied
-// actor never reaches database-backed rules. Configure this before Signed or binding.
+// actor never reaches database-backed rules (RequestAuthorization names the one
+// exception). Configure this before Signed or binding.
 func AuthorizeActor[P, Q, B, M, R any](e AuthenticatedEndpoint[P, Q, B, M, R], authorize func(context.Context, M, Input[P, Q, B]) error) AuthenticatedEndpoint[P, Q, B, M, R] {
 	e.authorization = &authorize
 	return e

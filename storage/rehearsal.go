@@ -13,6 +13,8 @@ import (
 // runtime restriction. The zero value preserves normal capability validation.
 type ConditionalWriteMode string
 
+// RehearsalRuntime moves the conditional write size limit from a startup check to each write during
+// a deployment rehearsal. NewDisk accepts it only with a grant applied by WithRehearsal.
 const RehearsalRuntime ConditionalWriteMode = "rehearsal_runtime"
 
 // Rehearsal is a sealed, immutable grant issued by deployment.LoadBindings.
@@ -52,8 +54,12 @@ func (c Capabilities) ValidatePutPolicy(options PutOptions) error {
 
 // WritePolicyMaximum is a declared policy, never an object key or upload name.
 type WritePolicyMaximum struct {
-	Name     string `json:"name"`
-	MaxBytes int64  `json:"max_bytes"`
+	// Name identifies the declared write policy in the rehearsal log, such as an attachment
+	// collection.
+	Name string `json:"name"`
+	// MaxBytes is the largest object the policy may write; LogRehearsal lists the policies whose
+	// MaxBytes exceeds the runtime cap.
+	MaxBytes int64 `json:"max_bytes"`
 }
 
 // RehearsalRefusals returns this disk instance's runtime cap refusal count.

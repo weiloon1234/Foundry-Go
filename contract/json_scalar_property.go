@@ -5,9 +5,12 @@ package contract
 // representation of a scalar from its typed value. Value.Nullable includes
 // nullable aliases; the full wire graph remains available through Description.
 type ScalarProperty struct {
+	// Property is the declared object property: its JSON name, type ID, requiredness and presentation.
 	Property Property `json:"property"`
-	Value    Type     `json:"value"`
-	Quoted   bool     `json:"quoted"`
+	// Value is the scalar type behind the property, found by following aliases and quoted wrappers.
+	Value Type `json:"value"`
+	// Quoted reports that JSON carries the scalar inside a string, as with the `,string` tag.
+	Quoted bool `json:"quoted"`
 }
 
 // DescribeScalarProperty resolves the existing compiled graph, without

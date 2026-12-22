@@ -9,7 +9,10 @@ import (
 
 type SoftDeleteScope uint8
 
-type SoftDeleteColumn struct{ Name string }
+type SoftDeleteColumn struct {
+	// Name is the nullable time column; a row with a value in it is trashed.
+	Name string
+}
 
 const (
 	ActiveRecords SoftDeleteScope = iota
@@ -30,10 +33,12 @@ func (q QueryCore) ValidateSoftDeleteScope() error {
 // explicit filters separate so replacing the implicit scope never removes one.
 // Model global scopes join here too, so every read, write, relation and
 // subquery path that honors soft deletion honors them identically.
+// Appending to the result never writes into q.Predicates: q may be a
+// declaration that concurrent requests share.
 func (q QueryCore) EffectivePredicates() []Expression {
 	scopes := q.ScopePredicates()
 	if (!q.HasSoftDeletes() || q.SoftDeleteScope == AllRecords) && len(scopes) == 0 {
-		return q.Predicates
+		return slices.Clip(q.Predicates)
 	}
 	result := append(slices.Clone(q.Predicates), scopes...)
 	if !q.HasSoftDeletes() || q.SoftDeleteScope == AllRecords {

@@ -9,8 +9,12 @@ import (
 
 // Memo bounds: a full memo stops recording; reads then use the Store as usual.
 const (
+	// MaxMemoEntries is the most read results one WithMemo context records; further keys are read from the
+	// Store every time.
 	MaxMemoEntries = 256
-	MaxMemoBytes   = 1 << 20
+	// MaxMemoBytes is the most payload bytes one WithMemo context holds; a result that does not fit is not
+	// recorded.
+	MaxMemoBytes = 1 << 20
 )
 
 type memoContextKey struct{}
@@ -39,7 +43,10 @@ type memoEntry struct {
 // typically one request. Within it, the first Get, GetMany, Exists or Remember
 // of a key reads the Store; later reads of that key through the same context
 // (and its children) return the memoized result without I/O, even if another
-// request or process has since changed the entry. Writes (Put, PutMany, Add,
+// request or process has since changed the entry. Remember still reads the Store
+// after a memoized miss. An Exists that finds the key records nothing; only its
+// misses are memoized. Pull always reads the Store and drops the key's memoized
+// results. Writes (Put, PutMany, Add,
 // Forget, ForgetMany, Increment, Expire) through the context forget the key's
 // memoized results, and Store.Invalidate/InvalidateTags forget the whole
 // store's. At most MaxMemoEntries results and MaxMemoBytes of payload are
@@ -127,7 +134,8 @@ func (v memoView) save(base EntryKey, data []byte, found bool) {
 	v.memo.bytes += len(entry.data)
 }
 
-// forgetMemo drops every memoized view of base in ctx's memo for store.
+// forgetMemo drops every memoized view of the bases in ctx's memo for store, or
+// all of the store's entries when no base is given.
 func forgetMemo(ctx context.Context, store *Store, bases ...EntryKey) {
 	m := currentMemo(ctx)
 	if m == nil {

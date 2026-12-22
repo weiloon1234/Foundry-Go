@@ -1,3 +1,3 @@
 # realtime consumer
 
-Subject room ownership and disconnect use the shared ORM model identity. Guard checks and concrete subject, room and payload types remain unchanged. No retained transport or DTO contract is rewritten.
+Subject room ownership (`websocket.OwnedRooms`) and disconnect (`websocket.DisconnectSubject`) use the model's ORM identity reference. Guards check access, and subject, room and payload types are concrete.

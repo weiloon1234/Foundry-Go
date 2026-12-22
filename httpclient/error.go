@@ -12,12 +12,25 @@ import (
 type ErrorKind string
 
 const (
-	InvalidRequest  ErrorKind = "invalid_request"
+	// InvalidRequest reports a request refused before it was sent: an invalid method, URL, header, body or
+	// retry policy, a payload that does not encode, or a denied destination URL. It matches fault.Invalid.
+	InvalidRequest ErrorKind = "invalid_request"
+	// TransportFailed reports an attempt without a usable response: a connection, TLS or protocol failure, an
+	// attempt timeout, a denied address or oversized headers. The upstream may or may not have acted. It
+	// matches fault.Internal.
 	TransportFailed ErrorKind = "transport_failed"
-	BodyFailed      ErrorKind = "body_failed"
-	StatusFailed    ErrorKind = "status_failed"
-	DecodeFailed    ErrorKind = "decode_failed"
-	CallbackFailed  ErrorKind = "callback_failed"
+	// BodyFailed reports a request or response body that failed or passed its limit, and any error returned
+	// by a Stream callback or Download destination, with that error as the cause. It matches fault.Internal.
+	BodyFailed ErrorKind = "body_failed"
+	// StatusFailed reports a status outside 2xx, from EnsureSuccess or Download. It matches no fault code;
+	// read Error.Status to decide what to do.
+	StatusFailed ErrorKind = "status_failed"
+	// DecodeFailed reports a response body that DecodeJSON or Response.Text could not decode. It matches
+	// fault.Invalid.
+	DecodeFailed ErrorKind = "decode_failed"
+	// CallbackFailed reports a panic or runtime.Goexit in the transport or the response consumer. It matches
+	// fault.Internal.
+	CallbackFailed ErrorKind = "callback_failed"
 	// Overloaded reports that the client's queued operation admission was
 	// exhausted; no request was sent. It matches fault.Overloaded.
 	Overloaded ErrorKind = "overloaded"

@@ -3,6 +3,7 @@ package attachments
 import "time"
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/email"
@@ -38,6 +39,30 @@ func TestReadyFilesAndSlotsExposePinnedEmailReferences(t *testing.T) {
 	for _, source := range []email.StoredAttachment{file, File[mailOwner]{}, One[mailOwner]{}, One[mailOwner]{loaded: true}} {
 		if _, err := source.EmailAttachment(); err == nil {
 			t.Fatal("missing, unloaded or unpinned attachment accepted")
+		}
+	}
+}
+
+func TestStoredNamesThatEmailRefusesAreAdapted(t *testing.T) {
+	id, err := model.NewIDAt[FileOf[mailOwner]](time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := storage.ParseKey("mail/document.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ stored, want string }{
+		{strings.Repeat("字", 70) + ".txt", strings.Repeat("字", 65) + ".txt"},
+		{"", "attachment"},
+		{".", "attachment"},
+		{"a\u0085.txt", "a.txt"},
+		{".." + strings.Repeat(" ", 200) + "x", "attachment"},
+	} {
+		file := File[mailOwner]{id: id, disk: "uploads", key: key, etag: `"etag-1"`, info: UploadInfo{OriginalName: test.stored, MediaType: "text/plain", Size: 10}}
+		reference, err := file.EmailAttachment()
+		if err != nil || reference.Filename != test.want || reference.Validate() != nil {
+			t.Errorf("stored name %q became %q: %v", test.stored, reference.Filename, err)
 		}
 	}
 }

@@ -5,8 +5,8 @@ NetworkPreviewAcceptance prepares UFW and peer networking in a fresh systemd
 container and exercises real nginx stream. UFWObservationAcceptance is read-only.
 NETWORK_HANDOFF.md contains the image/run commands and what each scenario does not prove.
 
-For the older NetworkAcceptance M6 scenarios, the harness provides
-/run/foundry-network-acceptance/{owned,case.json}, active
+The NetworkAcceptance scenarios need a prepared container, which no script in this
+repository builds: /run/foundry-network-acceptance/{owned,case.json}, active
 dual-family UFW (iptables-nft or iptables-legacy), the stream module, an owned SAN certificate and
 the feature HTTP gate. case.json maps test method names to frozen
 topology/profile/old/candidate documents, entry, permitted_namespace and
@@ -15,7 +15,8 @@ have independent IPv4/IPv6 routes to the explicit profile addresses. No provider
 access or DNS writes occur in any scenario. Package installation belongs to the
 container image. Only the preview scenario performs container firewall setup.
 
-FOUNDRY_DISPOSABLE_HOST=1 FOUNDRY_NETWORK_ACCEPTANCE=1 python3 acceptance_network.py
+FOUNDRY_DISPOSABLE_HOST=1 FOUNDRY_NETWORK_ACCEPTANCE=1 FOUNDRY_ACCEPTANCE_SYNTHETIC_CERT=1 \\
+    python3 acceptance_network.py
 """
 import hashlib
 import json
@@ -140,7 +141,7 @@ class UFWObservationAcceptance(unittest.TestCase):
     """Read-only observation of the enabled UFW layout in a disposable container.
 
     The command in NETWORK_HANDOFF.md prepares packages, UFW and fixture addresses.
-    This scenario requires neither systemd nor the M6 case.json/HTTP/TLS setup.
+    This scenario requires neither systemd nor the case.json/HTTP/TLS setup.
     """
     def test_enabled_ubuntu_ufw_is_closed_before_adoption(self):
         self.assertEqual(os.environ.get("FOUNDRY_DISPOSABLE_HOST"), "1")
@@ -382,7 +383,7 @@ def preview_resolution(topology, profile, endpoints):
 
 
 def prepare_peer(host, add_cleanup):
-    """Create the disposable dual-family peer used by both preview scenarios."""
+    """Create the disposable dual-family peer used by the preview scenarios."""
     host.run(["ip", "netns", "add", PEER])
     add_cleanup(host.run, ["ip", "netns", "delete", PEER])
     host.run(["ip", "link", "add", "fdy-host", "type", "veth", "peer", "name", "fdy-peer"])

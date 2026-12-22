@@ -5,13 +5,21 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 )
 
-// Limits bounds one Check. Checks counts rule and field visits; Issues caps
-// retained diagnostics. Depth bounds composition and ValueBytes bounds native
-// text before scanning it. Callbacks own their internal work and allocations.
+// Limits bounds one Check. Checks counts rule and field visits, collection items
+// and batch lookup observations; Issues caps retained diagnostics. Depth bounds
+// composition and ValueBytes bounds native text before scanning it. Callbacks own
+// their internal work and allocations.
 type Limits struct {
-	Checks     int
-	Issues     int
-	Depth      int
+	// Checks is the work budget of one Check; it must be positive. Exceeding it fails with *LimitError.
+	Checks int
+	// Issues is the most issues one Check collects; it must be positive. Once it is reached, the remaining
+	// checks are skipped, and Errors.Truncated reports true if any check or issue was left out.
+	Issues int
+	// Depth is the deepest rule nesting allowed, with the outermost rule at 0; it must be from 0 to 64.
+	// Reaching a deeper rule fails with *LimitError.
+	Depth int
+	// ValueBytes is the longest text, in bytes, a built-in text rule inspects; it must be positive. A longer
+	// value fails Check with *LimitError instead of rejecting the input.
 	ValueBytes int
 }
 

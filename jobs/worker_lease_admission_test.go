@@ -248,8 +248,8 @@ func (b renewErrorBackend) JobRenew(ctx context.Context, key jobs.Key, proof job
 	}
 }
 
-// Worker guide (docs/guides/jobs-operations.md:49): "A renewal error keeps retrying until
-// the lease would really have expired; a lost lease cancels only its own handler". A
+// Worker guide (docs/guides/jobs-operations.md): a renewal error is retried within
+// the last confirmed lease window, and a lost lease cancels only its own handler. A
 // logger held in the first renewal-error record must not keep the handler's context
 // live beyond the reservation's expiry, because the queue may redeliver the job then.
 func TestRenewalErrorLoggerCannotKeepHandlerAliveAfterLeaseExpiry(t *testing.T) {

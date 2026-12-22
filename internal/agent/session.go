@@ -69,7 +69,7 @@ func start(ctx context.Context, executable string, args []string, workspace stri
 	return s, nil
 }
 
-// request is sequential: each inspection scenario owns one server session. Incoming
+// request is sequential: a session has one request in flight at a time. Incoming
 // server requests are answered while waiting; read-only clients never apply edits.
 func (s *session) request(method string, params any) (json.RawMessage, error) {
 	if err := s.ctx.Err(); err != nil {

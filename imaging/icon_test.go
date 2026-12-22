@@ -4,8 +4,67 @@ import (
 	"bytes"
 	"encoding/binary"
 	"hash/crc32"
+	"image/color"
+	"image/png"
 	"testing"
 )
+
+// iconDIB is a 2x2 bitmap entry of one color with an empty AND mask. Paletted
+// depths use palette index zero for every pixel.
+func iconDIB(bits int, c color.NRGBA) []byte {
+	colors, stride := 0, ((2*bits+31)/32)*4
+	if bits <= 8 {
+		colors = 1 << bits
+	}
+	pixels := 40 + colors*4
+	d := make([]byte, pixels+stride*2+4*2)
+	binary.LittleEndian.PutUint32(d, 40)
+	binary.LittleEndian.PutUint32(d[4:], 2)
+	binary.LittleEndian.PutUint32(d[8:], 4)
+	binary.LittleEndian.PutUint16(d[12:], 1)
+	binary.LittleEndian.PutUint16(d[14:], uint16(bits))
+	if bits <= 8 {
+		copy(d[40:], []byte{c.B, c.G, c.R, 0})
+		return d
+	}
+	for y := range 2 {
+		for x := range 2 {
+			copy(d[pixels+y*stride+x*4:], []byte{c.B, c.G, c.R, c.A})
+		}
+	}
+	return d
+}
+
+// iconFile joins 2x2 entries into one directory in the given order.
+func iconFile(entries ...[]byte) []byte {
+	out := make([]byte, 6+16*len(entries))
+	binary.LittleEndian.PutUint16(out[2:], 1)
+	binary.LittleEndian.PutUint16(out[4:], uint16(len(entries)))
+	for i, entry := range entries {
+		e := out[6+16*i:]
+		e[0], e[1] = 2, 2
+		binary.LittleEndian.PutUint32(e[8:], uint32(len(entry)))
+		binary.LittleEndian.PutUint32(e[12:], uint32(len(out)))
+		out = append(out, entry...)
+	}
+	return out
+}
+
+func TestIconPrefersTheDeepestOfTheLargestEntries(t *testing.T) {
+	red, blue := color.NRGBA{R: 255, A: 255}, color.NRGBA{B: 255, A: 255}
+	var embedded bytes.Buffer
+	if err := png.Encode(&embedded, solidImage(2, 2, blue)); err != nil {
+		t.Fatal(err)
+	}
+	e := testEngine(t, DefaultConfig())
+	for name, deeper := range map[string][]byte{"bitmap": iconDIB(32, blue), "png": embedded.Bytes()} {
+		result, err := e.ProcessBytes(t.Context(), iconFile(iconDIB(4, red), deeper), NewPlan().Format(PNG))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		assertPixel(t, resultImage(t, result), 0, 0, blue)
+	}
+}
 
 func insertPNGChunk(input []byte, kind string, body []byte) []byte {
 	chunk := make([]byte, 12+len(body))

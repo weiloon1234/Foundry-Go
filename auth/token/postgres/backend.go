@@ -24,8 +24,11 @@ import (
 // Config selects the same schema used by explicit migrations. Instances sharing
 // a store need synchronized clocks; tests may inject a shared testkit.Clock.
 type Config struct {
+	// Schema is the PostgreSQL schema holding the token tables; apply Migrations in the same one. It must be a
+	// valid SQL name, and DefaultConfig sets "public".
 	Schema string
-	Clock  clock.Clock
+	// Clock is the time source for issuance and expiry. A nil clock is refused; DefaultConfig sets clock.System.
+	Clock clock.Clock
 }
 
 // DefaultConfig returns the public schema and system clock.
@@ -39,10 +42,11 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// Backend borrows a pool. Mutations own a read-committed transaction; request
-// verification and listing are single statements without one. Explicit In
-// methods join verified caller transactions. It never retries writes or
-// connects at construction.
+// Backend borrows a pool. Issuance, refresh, revocation and ticket issuance own
+// a read-committed transaction; request verification, activity recording,
+// listing, ticket redemption and pruning are single statements without an
+// explicit one. RevokeAllIn and ConsumePendingIn join verified caller
+// transactions. It never retries writes or connects at construction.
 type Backend struct {
 	db     *database.DB
 	config Config

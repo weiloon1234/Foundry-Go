@@ -53,7 +53,7 @@ handler or let the configured housekeeping schedule run them.
 | API | Batch limit | Eligible state |
 |---|---|---|
 | `Sessions.Prune` | `session.MaxPageSize` (1024) | Expired sessions within this guard/address, one set-based statement |
-| `Tokens.Prune` | `token.MaxPruneFamilies` (1024) | Expired families with their generations and consumed refresh digests, one set-based statement |
+| `Tokens.Prune` | `token.MaxPruneFamilies` (1024) | Expired families with their generations and consumed refresh digests, one set-based statement; while tickets are enabled, a second one removes expired handshake tickets within the same limit |
 | Reset/verification `Prune` | `challenge.MaxPrune` (128) | Expired links for this provider/purpose |
 | `Factors.Prune` | `mfa.MaxPrune` (128) | Expired **unconfirmed** enrollments only |
 
@@ -62,7 +62,7 @@ another transaction still relies on it can split serialization and allow a stale
 credential mutation. There is no live automatic subject-row garbage collector.
 Reclaiming them is a coordinated operational procedure after all writers for that
 namespace have stopped and retained credentials/challenges have been accounted for.
-Do not delete confirmed factors merely because a lookup currently returns no model.
+Do not delete confirmed factors merely because a lookup returns no model.
 
 ## Account retirement and key reuse
 

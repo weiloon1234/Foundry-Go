@@ -2,13 +2,17 @@ package http
 
 import (
 	"context"
+	"net"
 	stdhttp "net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/observability"
 	"github.com/weiloon1234/Foundry-Go/tracing"
 )
@@ -79,10 +83,39 @@ func (o *requestObservation) result(response *observedResponse) observability.Re
 		// WebSocket connection as a failed ordinary response.
 		case o.contextErr != nil && !response.hijacked:
 			o.outcome = observability.OutcomeFor(o.contextErr)
+		// net/http cancels the request context for a failed write, but not for a
+		// failed native copy such as sendfile.
+		case clientLeft(response.err):
+			o.outcome = observability.Cancelled
 		case response.err != nil:
 			o.outcome = observability.OutcomeFor(response.err)
 		}
 	}
 	result, _ := (observability.Result{Outcome: o.outcome, Status: status}).Normalized(observability.HTTP)
 	return result
+}
+
+// clientLeft reports whether a response failed because the client closed its
+// connection. A copy also reports a failed read of its source, which can be
+// another broken connection and is not the client's.
+func clientLeft(err error) bool {
+	if err == nil {
+		return false
+	}
+	left, source, complete := false, false, false
+	inspected := callback.Isolated("classify response write", func() error {
+		transport := false
+		complete = errorgraph.Walk(err, func(current error) bool {
+			if operation, ok := current.(*net.OpError); ok {
+				transport = true
+				source = source || operation.Op == "read"
+			}
+			if transport && (errorgraph.Matches(current, syscall.EPIPE) || errorgraph.Matches(current, syscall.ECONNRESET)) {
+				left = true
+			}
+			return !source
+		})
+		return nil
+	})
+	return inspected == nil && complete && left && !source
 }

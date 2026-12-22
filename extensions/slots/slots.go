@@ -41,7 +41,7 @@ type Runtime struct {
 	Attachments *attachments.Manager
 	// Metadata is the manager that metadata slots use; when nil those slots are unbound and using one reports fault.Missing.
 	Metadata *metadata.Manager
-	// Store is the extension store of the managers. With it, deletion cleanup also handles owners deleted through another pool; Declaration.Register requires it for such pools.
+	// Store is the extension store of the managers. With it, deletion cleanup also handles owners deleted through another pool; without it such a deletion fails.
 	Store *extensions.Store
 	// CleanupQueue makes deletion cleanup durable by enqueueing CleanupJob in the deletion's transaction; it requires Store. When nil the cleanup is process-local work after commit.
 	CleanupQueue *CleanupQueue
@@ -74,7 +74,9 @@ func (p Parts) clone() Parts {
 
 // Description is an owned inspection snapshot of one model's declaration.
 type Description struct {
-	Owner extensions.OwnerDescription  `json:"owner"`
+	// Owner is the persisted identity of the declaring model.
+	Owner extensions.OwnerDescription `json:"owner"`
+	// Slots holds the declaration's Parts.Slots descriptions in their declared order.
 	Slots []extensions.SlotDescription `json:"slots"`
 }
 
@@ -120,8 +122,9 @@ func (d Declaration) Validate() error {
 
 // Register installs the deletion-cleanup observer on a pool that writes the
 // owning model. On the extension store's pool, cleanup joins the owner's
-// deletion transaction; on another pool it runs after that transaction
-// commits, which requires Runtime.Store.
+// deletion transaction; on another pool it runs after that transaction commits
+// or, with Runtime.CleanupQueue, is enqueued in it as a job. Another pool
+// requires Runtime.Store.
 func (d Declaration) Register(r *foundation.Registrar, pool foundation.Key[*database.DB], resolve ResolveRuntime) error {
 	if err := d.Validate(); err != nil {
 		return err
@@ -158,8 +161,8 @@ func ObserverName[M any]() (string, error) {
 // the deletion and survives a crash. Without it, cleanup runs after the
 // deletion commits, in a store transaction that skips an owner that exists
 // again; a failure there is the committed deletion's after-commit error, and
-// the orphan inspection and pruning commands are the backstop, including for a
-// crash before it ran.
+// the orphan inspection commands and the PruneOrphans functions are the
+// backstop, including for a crash before it ran.
 type Cleanup[M any] struct {
 	run func(context.Context, *database.Tx, M, lifecycle.Operation) error
 }

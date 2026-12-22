@@ -111,8 +111,8 @@ func OrderWithinUser(db database.Executor) modelbinding.Resolver[OrderPath, mode
 ```
 
 If domain logic needs a loaded parent before constructing the child's query,
-call its typed resolver's `Resolve(ctx, path)` in the custom callback, then use
-that concrete parent in the child scope. Return failures immediately. There is
+call `modelbinding.Resolve(parent, ctx, path)` with its typed resolver in the
+custom callback, then use that concrete parent in the child scope. Return failures immediately. There is
 no guessed relationship name, string field lookup or raw SQL involved. Permission
 checks remain explicit domain/auth policies; matching a route key alone does not
 authorize access.

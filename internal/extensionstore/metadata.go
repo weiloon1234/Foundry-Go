@@ -13,8 +13,6 @@ import (
 
 //foundry:model table=foundry_model_metadata var=Metadata key=Key identity=false
 type Meta struct {
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Metadata.Query()).
-	//
 	// KeyColumn binds Meta.Key.
 	// Example: orm.Set(Metadata.KeyColumn, key).
 	Key string `foundry:"member=KeyColumn"`

@@ -40,8 +40,9 @@ func (r Record) Version() Version { return r.version }
 // Presentation returns the record's presentation metadata.
 func (r Record) Presentation() Presentation { return r.presentation }
 
-// Configured reports whether Configure took ownership of the presentation, so
-// declaration changes no longer replace it.
+// Configured reports whether declaration changes leave the stored presentation
+// alone: Configure took ownership of it, or the row was written before the
+// migration that added presentation ownership. ResetPresentation hands it back.
 func (r Record) Configured() bool { return r.configured }
 
 // CreatedAt returns the record creation timestamp.
@@ -50,7 +51,8 @@ func (r Record) CreatedAt() temporal.DateTime { return r.created }
 // UpdatedAt returns the record update timestamp.
 func (r Record) UpdatedAt() temporal.DateTime { return r.updated }
 
-// DynamicValue decodes the stored value as raw JSON.
+// DynamicValue returns the record's value as raw JSON. For a row stored by an
+// earlier version it is the upgraded value.
 func (r Record) DynamicValue() (json.RawMessage, error) { return r.data.Decode() }
 
 // Format writes a fixed label without exposing the record.
@@ -145,8 +147,11 @@ func (k Key[V]) Find(ctx context.Context, m *Manager) (value.Optional[Record], e
 
 // Filter selects settings by group, name prefix, and public visibility.
 type Filter struct {
-	Group      Group
-	Prefix     string
+	// Group keeps only settings whose stored group equals it; empty keeps every group. A malformed name is refused.
+	Group Group
+	// Prefix keeps names starting with this literal text, at most 128 bytes; empty keeps every name.
+	Prefix string
+	// PublicOnly leaves out settings whose stored presentation is not Public. False includes private ones.
 	PublicOnly bool
 }
 
@@ -154,9 +159,13 @@ type Filter struct {
 // and name of the last record already returned. The zero Cursor starts at the
 // beginning. It is a position, not a capability or a consistent snapshot.
 type Cursor struct {
+	// Group is the stored group of the last record returned. It is required unless the whole Cursor is zero.
 	Group Group
+	// Order is the sort order of the last record returned.
 	Order int32
-	Name  Name
+	// Name is the setting name of the last record returned, which separates equal sort orders. It is required
+	// unless the whole Cursor is zero.
+	Name Name
 }
 
 // IsZero reports whether the cursor is empty.
@@ -174,8 +183,10 @@ type Page struct {
 }
 
 const (
+	// DefaultPageSize is the record limit ListPage uses when the limit argument is zero.
 	DefaultPageSize = 100
-	// MaxLoadBytes bounds the stored JSON retained by one List, Load or LoadGroup.
+	// MaxLoadBytes bounds the JSON (values, after upgrades, and presentation parameters)
+	// retained by one List, Load or LoadGroup.
 	// ListPage never fails on aggregate size: it ends a page early instead.
 	MaxLoadBytes = 64 << 20
 )
@@ -286,7 +297,8 @@ func pageFull(page *Page, err error) error {
 // and name by reading consecutive ListPage pages; pages are separate snapshots.
 // Prefix is a literal string, not SQL LIKE syntax. PublicOnly is explicit;
 // callers still own endpoint authorization. The complete result retains at most
-// MaxLoadBytes of JSON; use ListPage for larger administrative listings.
+// MaxLoadBytes of JSON and fails with fault.Conflict beyond it; use ListPage for
+// larger administrative listings.
 func List(ctx context.Context, m *Manager, filter Filter) ([]Record, error) {
 	result := make([]Record, 0)
 	retained := 0

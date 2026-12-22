@@ -17,22 +17,37 @@ import (
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
+// Provider identifies the provider that assembles Services. It depends on every other provider of the plan, so a
+// module that requires it boots after them.
 const Provider foundation.ProviderID = "foundry.infrastructure"
 
+// ServicesKey resolves the *Services of a registered plan, for example foundation.Resolve(app.Services(),
+// infrastructure.ServicesKey).
 var ServicesKey = foundation.NewKey[*Services](string(Provider))
 
 // Services supplies typed constructor dependencies. Disabled families have no
 // registry. Default access is automatic and errors if that family is disabled.
 type Services struct {
-	Databases    *database.Connections
-	Redis        *redis.Connections
-	Storage      *storage.Registry
-	Caches       *cache.Stores
-	Mailers      *email.Mailers
-	Jobs         *jobs.Connections
-	HTTPClients  *httpclient.Clients
-	Brokers      *pubsub.Brokers
-	Realtime     *websocket.Connections
+	// Databases holds the named PostgreSQL connections; nil when none is configured.
+	Databases *database.Connections
+	// Redis holds the named Redis connections; nil when none is configured.
+	Redis *redis.Connections
+	// Storage holds the named disks; nil when none is configured.
+	Storage *storage.Registry
+	// Caches holds the named cache stores; nil when none is configured.
+	Caches *cache.Stores
+	// Mailers holds the named mailers; nil when none is configured.
+	Mailers *email.Mailers
+	// Jobs holds the named job connections; nil when none is configured.
+	Jobs *jobs.Connections
+	// HTTPClients holds the named outbound HTTP clients; nil when none is configured.
+	HTTPClients *httpclient.Clients
+	// Brokers holds the named pub/sub brokers; nil when none is configured.
+	Brokers *pubsub.Brokers
+	// Realtime holds the named realtime connections; nil when none is configured.
+	Realtime *websocket.Connections
+	// Coordination is the lease manager; nil unless coordination is enabled. Leases returns a fault instead of
+	// nil.
 	Coordination *lease.Manager
 	rateLimits   *ratelimit.Store
 	lockouts     *lockout.Store

@@ -21,15 +21,16 @@ type Config struct {
 	// BodyBytes bounds the request body read before the handler (1 KiB to
 	// 8 MiB). A larger body is omitted; the handler still receives every byte.
 	BodyBytes int
-	// ValueBytes bounds a redacted JSON string or form, query or multipart
-	// field value (64 bytes to 1 MiB); longer values read "[omitted N bytes]".
+	// ValueBytes bounds a query value in both modes and, in redacted mode, a
+	// JSON string or a form or multipart field value (64 bytes to 1 MiB);
+	// longer values read "[omitted N bytes]".
 	ValueBytes int
 	// ForceRedacted stores every prefix redacted, including prefixes declared
 	// with http.FullCaptureBody.
 	ForceRedacted bool
-	// MaskNames adds credential names for headers, query values and body
-	// fields, matched exactly and case-insensitively (at most 64, each 1 to
-	// 128 bytes).
+	// MaskNames adds credential names for request headers, query values and,
+	// in redacted mode, body fields, matched exactly and case-insensitively (at
+	// most 64, each 1 to 128 bytes).
 	MaskNames []string `config:",json"`
 	// Rate admits at most this many captures per second per process (1 to
 	// 10,000). Refused requests are served normally and counted as lost.
@@ -44,7 +45,8 @@ type Config struct {
 	// Retention deletes captures older than this (1 hour to 365 days).
 	Retention time.Duration
 	// MaxRows keeps about this many newest captures in the table (1,000 to
-	// 10,000,000). Pruning catches up every minute while over the cap.
+	// 10,000,000). Pruning runs every 10 minutes, and every minute while a
+	// pass stops at its batch bound.
 	MaxRows int
 }
 

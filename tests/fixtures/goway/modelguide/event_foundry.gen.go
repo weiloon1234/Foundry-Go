@@ -12,6 +12,7 @@ import (
 
 // EventTable binds the declared fields of Event.
 type EventTable struct {
+	// Table provides Event queries and writes. Example: Events.Query().Limit(10).
 	// See [Event.ID].
 	orm.Table[Event, int64]
 	// See [Event.CreatedAt].

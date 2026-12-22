@@ -206,7 +206,7 @@ func pinnedDelete(version, etag string) storage.DeleteOptions {
 	return storage.DeleteOptions{IfMatch: storage.ETag(etag)}
 }
 
-// settleCutoff is the newest update time an unresolved write may have before
+// settleCutoff is the latest update time an unresolved write may have before
 // automatic settlement inspects it: the longest registered disk operation
 // Timeout (after which the writer's request context ended) plus SettleAfter
 // (the provider's bound on completing a request it already received).

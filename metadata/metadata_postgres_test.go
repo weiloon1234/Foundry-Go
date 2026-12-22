@@ -10,10 +10,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
+	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/extensions"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/extensiontest"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
 func TestPostgresTypedValuesBatchVisibilityAndOwners(t *testing.T) {
@@ -238,5 +240,59 @@ func TestPostgresConcurrentSetAndOrphanPages(t *testing.T) {
 	}
 	if _, err := InspectOrphans(t.Context(), m, extensions.OwnerName("unregistered"), Cursor{}, 2); err == nil {
 		t.Fatal("unknown owner table guessed")
+	}
+}
+
+// Global scopes limit what queries show, not which owner rows exist.
+func TestPostgresOrphanMaintenanceKeepsOwnersThatGlobalScopesHide(t *testing.T) {
+	f := extensiontest.Open(t, Migrations())
+	theme := Define(extensiontest.Members, "theme", 1, contract.StringJSON[string]())
+	m, err := New(f.Store, theme.Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []int64{1, 2} {
+		if err := theme.Set(t.Context(), m, extensions.ORMIdentity(extensiontest.Members).Reference(key), "dark"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type members struct {
+		orm.Table[extensiontest.Member, int64]
+		DeletedAt orm.SoftDelete[extensiontest.Member, temporal.DateTime]
+	}
+	table := orm.Define("extension_members", func(b orm.Builder[extensiontest.Member], row *extensiontest.Member) members {
+		return members{orm.TableOf(b, &row.ID), orm.SoftDeleteOf(b, &row.DeletedAt)}
+	}, orm.WithGlobalScopes(func(s members) []orm.GlobalScope[extensiontest.Member] {
+		return []orm.GlobalScope[extensiontest.Member]{
+			orm.Scope(s.Table, "first", func(context.Context) (orm.Predicate[extensiontest.Member], error) {
+				return orm.Eq(s.Key(), int64(1)), nil
+			}),
+			orm.Scope(s.Table, "tenant", func(context.Context) (orm.Predicate[extensiontest.Member], error) {
+				return orm.Predicate[extensiontest.Member]{}, errors.New("no tenant in context")
+			}),
+		}
+	}))
+	owner := extensions.DefineORMOwner("members", orm.IdentityOf(table.Table, table.Key()), extensions.OwnerOptions{})
+	scoped, err := New(renamedStore(t, f, owner), Define(owner, "theme", 1, contract.StringJSON[string]()).Registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := InspectOrphans(t.Context(), scoped, owner.Name(), Cursor{}, 10)
+	if err != nil || page.Scanned != 2 || len(page.Orphans) != 0 {
+		t.Fatal("an owner hidden by a global scope was treated as deleted", page, err)
+	}
+	// Only the data of a physically removed row is an orphan.
+	if err := f.Store.Write(t.Context(), func(ctx context.Context, tx *database.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM extension_members WHERE id = 2`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = InspectOrphans(t.Context(), scoped, owner.Name(), Cursor{}, 10)
+	if err != nil || len(page.Orphans) != 1 {
+		t.Fatal("removed owner", page, err)
+	}
+	if n, err := PruneOrphans(t.Context(), scoped, owner.Name(), []string{page.Orphans[0].Key}); err != nil || n != 1 {
+		t.Fatal("prune", n, err)
 	}
 }

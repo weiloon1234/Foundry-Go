@@ -86,7 +86,7 @@ func (b *Backend) RevokeAll(ctx context.Context, address token.Address, identity
 
 // RevokeAllIn returns a provisional count: only the caller's outer transaction
 // can commit. It rejects a transaction from another pool and scopes schema changes
-// inside a savepoint. The original standalone method reuses the same row logic.
+// inside a savepoint. RevokeAll reuses the same row logic.
 func (b *Backend) RevokeAllIn(ctx context.Context, tx *database.Tx, address token.Address, identity model.Identity) (uint64, error) {
 	if b == nil {
 		return 0, safeerror.NewFault(fault.Invalid, "credential backend is missing")

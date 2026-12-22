@@ -22,8 +22,9 @@ Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `i18n
 In the examples, `localization` is the application's own package of message and
 validation declarations.
 
-Enable `settings.Features.Locales.Enabled` and configure its `Default`, `Locales`
-and optional `Fallback`. The HTTP kernel automatically applies `http.Locale` and
+Enable `settings.Features.Locales.Enabled` and configure its `Default` and
+`Locales`; the configured catalog falls back to the default locale. The HTTP
+kernel automatically applies `http.Locale` and
 registers `application.MessageDefinitions()`: the validation, HTTP and pagination
 messages. An application that builds its own catalog declares the same set by
 calling it, so a message the framework adds later is not missed.
@@ -55,8 +56,8 @@ Every rule accepts a text `attribute`. Length/item bounds add numeric `min` or
 `max`; file size adds numeric `bytes`; `validation.decimal_places` adds numeric
 `places`. These select plural forms. Numeric bounds and divisors preserve their
 exact declared text. Comparison/date bounds use text `other`, and
-`validation.date_format` uses text `format`. Relative time rules have
-parameter-free keys (`validation.after_now`, `before_now`,
+`validation.date_format` uses text `format`. Relative time rules take only
+`attribute` (`validation.after_now`, `before_now`,
 `before_or_equal_now`, `after_today`, `after_or_equal_today`, `before_today`,
 `before_or_equal_today`), as do `validation.image_dimensions` and
 `validation.unique_all`. Inspect `validation.MessageDefinitions()` for the
@@ -84,8 +85,10 @@ every declared message has a translation, use
 [catalog completeness](localization.md#recipe-catalog-completeness).
 
 Explicit request locale wins, followed by `Accept-Language` and the configured
-default. Catalog lookup tries that locale, then configured fallback, then the
-rule's English text, even when English is not enabled. Error responses include
+default. Catalog lookup tries that locale, its supported parents, then the
+default locale (a standalone catalog may set `CatalogOptions.Fallback`), then
+the rule's English text, even when English is not enabled. Error responses
+include
 `Content-Language` for the selected audience and `Vary: Accept-Language`, alongside
 `Cache-Control: no-store`. Individual missing messages can still contain English.
 Successful responses retain their own language/cache policy.

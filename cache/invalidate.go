@@ -20,7 +20,8 @@ import (
 // retains ownership until it exits, then fails publication if its snapshot changed
 // (its callers still receive the loaded value; the failure is reported).
 // New calls use independent fill identities. No loader or mutation is retried.
-// A physical flush is not a fence: a fill that started earlier may publish after it.
+// A physical flush is not a fence: a fill that started earlier may publish after it,
+// and a Remember called after the flush can join that fill.
 //
 // This is not physical erasure for tagged stores: stale payloads expire or are
 // reclaimed on access, replacement or adapter eviction, using stable addresses

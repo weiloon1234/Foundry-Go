@@ -349,11 +349,6 @@ func TestNonEmptyEnforcedBeforeCodecAcrossAllFourPaths(t *testing.T) {
 
 type frameworkErrorShapeOwner struct{}
 
-// TestFrameworkNonEmptyErrorShapeMatchesCodecRejection verifies that framework
-// types produce the exact same HTTP status (400), error_code ("bad_request"),
-// and field issue code (contract.ValueIssue / "value") on empty wire input as
-// on a codec-rejected non-empty invalid value across JSON, query, path, and
-// multipart text boundaries.
 type FrameworkJSONShapeBody struct {
 	ID       model.ID[frameworkErrorShapeOwner] `json:"id"`
 	Amount   decimal.Decimal                    `json:"amount"`
@@ -361,6 +356,11 @@ type FrameworkJSONShapeBody struct {
 	Code     mfa.TOTPCode                       `json:"code"`
 }
 
+// TestFrameworkNonEmptyErrorShapeMatchesCodecRejection verifies that framework
+// types produce the exact same HTTP status (400), error_code ("bad_request"),
+// and field issue code (contract.ValueIssue / "value") on empty wire input as
+// on a codec-rejected non-empty invalid value across JSON, query, path, and
+// multipart text boundaries.
 func TestFrameworkNonEmptyErrorShapeMatchesCodecRejection(t *testing.T) {
 	checkURLShape := func(t *testing.T, name string, codec foundryhttp.PathCodec[any], badValue string) {
 		t.Helper()

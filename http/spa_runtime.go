@@ -24,9 +24,17 @@ import (
 // HTMLBytes bounds source HTML; JSON.Bytes bounds both encoded and HTML-escaped
 // JSON. MaxConcurrent is shared by all uses of one constructed descriptor.
 type SPARuntimeConfig struct {
-	ElementID     string
-	HTMLBytes     int
-	JSON          contract.JSONLimits
+	// ElementID is the id of the injected JSON script element: 1 to 256 bytes
+	// without whitespace. A document that already uses the id answers 503.
+	ElementID string
+	// HTMLBytes is the largest source document accepted, from 1 byte to 32 MiB; a
+	// larger one answers 503.
+	HTMLBytes int
+	// JSON bounds the encoding of the loaded value. Its Bytes is at most 1 MiB;
+	// data over a limit answers 503.
+	JSON contract.JSONLimits
+	// MaxConcurrent is how many documents may be processed at once, from 1 to
+	// 1024. A request over the limit is not queued and answers 503.
 	MaxConcurrent int
 	// StyleNonceCarrier emits an empty style element when CSPNonceFromContext
 	// supplies a nonce, for client libraries that discover style nonces in the DOM.

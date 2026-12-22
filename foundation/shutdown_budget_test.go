@@ -539,3 +539,193 @@ func TestLifecycleLogHandlerCannotDefeatCallerDeadlines(t *testing.T) {
 		}
 	})
 }
+
+// occurrences counts how often this exact failure value appears in a result.
+func occurrences(t *testing.T, err, failure error) int {
+	t.Helper()
+	count := 0
+	if !errorgraph.Walk(err, func(current error) bool {
+		if current == failure {
+			count++
+		}
+		return true
+	}) {
+		t.Fatal("error graph exceeds its inspection bounds")
+	}
+	return count
+}
+
+// A provider that returns only the cancellation caused by a failed task did not
+// see an interrupt: startup reports, logs and exits with the task's failure.
+func TestTaskFailureThatCancelsBootIsTheStartupFailure(t *testing.T) {
+	failure := errors.New("task exploded")
+	for name, test := range map[string]struct {
+		run    func(context.Context) error
+		target error
+		status cli.ExitCode
+	}{
+		"error": {func(context.Context) error { return failure }, failure, cli.Failure},
+		"own deadline": {func(ctx context.Context) error {
+			own, cancel := context.WithTimeout(ctx, 0)
+			defer cancel()
+			<-own.Done()
+			return own.Err()
+		}, context.DeadlineExceeded, cli.TimedOut},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assembled := func(output *lockedBuffer) *foundation.App {
+				booting := make(chan struct{})
+				app, err := foundation.NewBuilder(foundation.WithLogger(slog.New(slog.NewJSONHandler(output, nil))), foundation.WithShutdownTimeout(time.Second)).Register(
+					kernelModule(foundation.HTTP, func(context.Context) error { return nil }),
+					foundation.Module{Name: "a", OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+						return r.Go("x", func(ctx context.Context) error { <-booting; return test.run(ctx) })
+					}},
+					foundation.Module{Name: "b", Requires: []foundation.ProviderID{"a"}, OnBoot: func(ctx context.Context, _ *foundation.Runtime) error {
+						close(booting)
+						<-ctx.Done()
+						return ctx.Err()
+					}},
+				).Build(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return app
+			}
+			var output lockedBuffer
+			app := assembled(&output)
+			startErr := app.Start(t.Context())
+			if !errors.Is(startErr, test.target) || errors.Is(startErr, context.Canceled) || cli.Status(startErr) != test.status {
+				t.Errorf("Start lost the task failure: %v (exit %d)", startErr, cli.Status(startErr))
+			}
+			if !strings.Contains(output.String(), "application startup failed") {
+				t.Error("task failure during boot was not logged as a startup failure")
+			}
+			if err := stop(t, app); !errors.Is(err, test.target) || errors.Is(err, context.Canceled) {
+				t.Errorf("Shutdown lost the task failure: %v", err)
+			}
+			err := assembled(new(lockedBuffer)).Run(t.Context(), foundation.HTTP)
+			if !errors.Is(err, test.target) || cli.Status(err) != test.status {
+				t.Errorf("Run lost the task failure: %v (exit %d)", err, cli.Status(err))
+			}
+		})
+	}
+}
+
+// A provider that gives up on its own deadline failed startup, although nothing
+// interrupted it, so the failure is logged and names the provider.
+func TestProviderOwnDeadlineIsAStartupFailure(t *testing.T) {
+	var output lockedBuffer
+	app, err := foundation.NewBuilder(foundation.WithLogger(slog.New(slog.NewJSONHandler(&output, nil))), foundation.WithShutdownTimeout(time.Second)).Register(
+		foundation.Module{Name: "search", OnBoot: func(ctx context.Context, _ *foundation.Runtime) error {
+			own, cancel := context.WithTimeout(ctx, 0)
+			defer cancel()
+			<-own.Done()
+			return own.Err()
+		}},
+	).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = app.Start(t.Context())
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, fault.Timeout) || !strings.Contains(err.Error(), "search") {
+		t.Fatal("startup failure does not name its provider", err)
+	}
+	if !strings.Contains(output.String(), "application startup failed") {
+		t.Fatal("a provider's own deadline was not logged as a startup failure")
+	}
+	if err := stop(t, app); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("Shutdown lost the startup failure", err)
+	}
+}
+
+// A task that fails after the last provider returned, before startup completes,
+// is still the startup failure.
+func TestTaskFailureDuringReadyRecordIsTheStartupFailure(t *testing.T) {
+	failure := errors.New("task exploded")
+	fail := make(chan struct{})
+	handler := holdReadyHandler{Handler: slog.NewJSONHandler(&lockedBuffer{}, nil), entered: make(chan struct{}), release: make(chan struct{})}
+	app, err := foundation.NewBuilder(foundation.WithLogger(slog.New(handler)), foundation.WithShutdownTimeout(time.Second)).Register(foundation.Module{Name: "a", OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+		return r.Go("x", func(context.Context) error { <-fail; return failure })
+	}}).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan error, 1)
+	go func() { started <- app.Start(t.Context()) }()
+	await(t, handler.entered)
+	close(fail)
+	for deadline := time.Now().Add(2 * time.Second); app.State() != foundation.Stopping; {
+		if time.Now().After(deadline) {
+			close(handler.release)
+			t.Fatal("task failure never stopped the application")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(handler.release)
+	startErr := await(t, started)
+	if !errors.Is(startErr, failure) || errors.Is(startErr, context.Canceled) {
+		t.Errorf("Start lost the task failure: %v", startErr)
+	}
+	if n := occurrences(t, stop(t, app), startErr); n != 1 {
+		t.Errorf("Shutdown reported the task failure %d times", n)
+	}
+}
+
+// foundation.md: "Each failure is reported exactly once."
+func TestTaskFailureDuringBootIsReportedOnce(t *testing.T) {
+	for name, result := range map[string]func(context.Context) error{
+		"provider returns nil":   func(context.Context) error { return nil },
+		"provider returns cause": context.Cause,
+	} {
+		t.Run(name, func(t *testing.T) {
+			failure := errors.New("task exploded")
+			assembled := func() *foundation.App {
+				return build(t, kernelModule(foundation.HTTP, func(context.Context) error { return nil }), foundation.Module{Name: "a", OnBoot: func(ctx context.Context, r *foundation.Runtime) error {
+					if err := r.Go("x", func(context.Context) error { return failure }); err != nil {
+						return err
+					}
+					<-ctx.Done()
+					return result(ctx)
+				}})
+			}
+			if err := assembled().Run(t.Context(), foundation.HTTP); occurrences(t, err, failure) != 1 {
+				t.Errorf("Run reported the task failure %d times: %v", occurrences(t, err, failure), err)
+			}
+			app := assembled()
+			if err := app.Start(t.Context()); occurrences(t, err, failure) != 1 {
+				t.Errorf("Start reported the task failure %d times: %v", occurrences(t, err, failure), err)
+			}
+			if err := stop(t, app); occurrences(t, err, failure) != 1 {
+				t.Errorf("Shutdown reported the task failure %d times: %v", occurrences(t, err, failure), err)
+			}
+		})
+	}
+}
+
+// A caller that stops waiting for startup never receives the boot result, so
+// Run still reports the task failure that the boot result holds.
+func TestInterruptedRunStillReportsTheBootTaskFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		failure := errors.New("task exploded")
+		release := make(chan struct{})
+		app := build(t, kernelModule(foundation.HTTP, func(context.Context) error { return nil }), foundation.Module{Name: "a", OnBoot: func(ctx context.Context, r *foundation.Runtime) error {
+			if err := r.Go("x", func(context.Context) error { return failure }); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			<-release
+			return nil
+		}})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- app.Run(ctx, foundation.HTTP) }()
+		synctest.Wait() // Boot is held after its task failed.
+		cancel()
+		synctest.Wait() // Run has stopped waiting for startup.
+		close(release)
+		if err := <-result; !errors.Is(err, context.Canceled) || occurrences(t, err, failure) != 1 {
+			t.Errorf("interrupted Run lost the task failure: %v", err)
+		}
+	})
+}

@@ -17,7 +17,11 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// DefaultBatch is the number of factors examined per batch when --batch is omitted.
 const DefaultBatch = 128
+
+// DefaultMaxBatches is the batch limit when --max-batches is omitted. A run that stops at the limit reports
+// complete=false and still succeeds when nothing failed; run it again.
 const DefaultMaxBatches = 10000
 
 // Command is a validated immutable re-encryption run.

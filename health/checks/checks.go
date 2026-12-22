@@ -15,9 +15,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/storage"
 )
 
-// DiskKey is the object key Disk probes by default. It need not exist: a
-// missing object proves the backend answered, while network, missing-bucket or
-// root failures report Down.
+// DiskKey is the conventional object key to pass to Disk. It need not exist: a
+// missing object or a forbidden answer counts as reachable, while network and
+// other failures report Down. A HEAD of a missing S3 bucket returns the same
+// plain 404 as a missing key, so a wrong bucket name is not detected.
 const DiskKey = "foundry-readiness-probe"
 
 // DiskProbeKey returns DiskKey as a validated object key.
@@ -33,7 +34,7 @@ func DiskProbeKey() storage.ObjectKey {
 // missing key when the credentials lack s3:ListBucket, which an application
 // that only reads and writes known keys need not grant. A HEAD response has no
 // error body, so the probe cannot tell that apart from rejected credentials;
-// it proves the endpoint and bucket answer, while credential failures surface
+// it proves only that the endpoint answers, while credential failures surface
 // through ordinary operations. Grant s3:GetObject on the probe key plus
 // s3:ListBucket (it may be limited to the probe key's prefix) to get 404s.
 func Disk(id health.ProbeID, disk *storage.Disk, key storage.ObjectKey) (health.Probe, error) {

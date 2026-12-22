@@ -47,7 +47,7 @@ func openXLSX(ctx context.Context, source Source, limits Limits) (reader *xlsxRe
 	}
 	archive, err := zip.NewReader(source.at, source.size)
 	if err != nil {
-		return nil, invalid("import XLSX is not a valid workbook")
+		return nil, invalidWithCause("import XLSX is not a valid workbook", err)
 	}
 	r := &xlsxReader{ctx: ctx, files: make(map[string]*zip.File, len(archive.File)), budget: &xmlBudget{remaining: limits.MaxXMLBytes, maxRun: int64(limits.MaxCellBytes)*8 + 4096}, limits: limits}
 	for _, file := range archive.File {
@@ -173,7 +173,7 @@ func (r *xlsxReader) open(name string) (io.ReadCloser, error) {
 	}
 	body, err := file.Open()
 	if err != nil {
-		return nil, invalid("import XLSX part is invalid")
+		return nil, invalidWithCause("import XLSX part is invalid", err)
 	}
 	return &budgetReader{ctx: r.ctx, body: body, budget: r.budget}, nil
 }
@@ -215,7 +215,7 @@ func (b *budgetReader) Read(p []byte) (int, error) {
 		}
 	}
 	if err != nil && !callback.ErrorIs(err, io.EOF) {
-		return n, invalid("import XLSX part is invalid")
+		return n, invalidWithCause("import XLSX part is invalid", err)
 	}
 	return n, err
 }
@@ -343,7 +343,7 @@ func (r *xlsxReader) readMetadata(name string, target any) error {
 	}
 	defer body.Close()
 	if err := newDecoder(io.LimitReader(body, maxMetadataBytes)).Decode(target); err != nil {
-		if callback.ErrorIs(err, fault.Invalid) {
+		if keepsDecodeFailure(err) {
 			return err
 		}
 		return invalid("import XLSX metadata is malformed")
@@ -522,10 +522,16 @@ func (text *boundedCellText) decoded() rawCell {
 }
 
 func xmlError(err error) error {
-	if callback.ErrorIs(err, fault.Invalid) || callback.ErrorIs(err, context.Canceled) || callback.ErrorIs(err, context.DeadlineExceeded) {
+	if keepsDecodeFailure(err) {
 		return err
 	}
 	return invalid("import XLSX worksheet is malformed")
+}
+
+// keepsDecodeFailure reports a decoding error that is already classified, from
+// the part reader or the context, and so does not describe malformed XML.
+func keepsDecodeFailure(err error) bool {
+	return callback.ErrorIs(err, fault.Invalid) || callback.ErrorIs(err, context.Canceled) || callback.ErrorIs(err, context.DeadlineExceeded)
 }
 
 // next returns the next <row> of the worksheet. Missing rows are simply

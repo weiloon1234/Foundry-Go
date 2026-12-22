@@ -10,7 +10,8 @@ import (
 )
 
 func parameter(name string, input any) Parameter {
-	// Built-in constructors supply only native scalars, never application codecs.
+	// Built-in constructors supply only framework-owned values, never application
+	// codecs.
 	data, err := json.Marshal(input)
 	if err != nil {
 		return Parameter{Name: name}

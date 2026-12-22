@@ -16,9 +16,14 @@ import (
 // required.
 // Example: settings.HTTP.StatementDetector.Enabled = true.
 type StatementDetectorSettings struct {
-	Enabled             bool
+	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	Enabled bool
+	// AllowNonDevelopment permits detection when the namespace environment is not "development", "testing"
+	// included.
 	AllowNonDevelopment bool
-	Limits              database.StatementDetectorConfig
+	// Limits sets how often one statement shape may run in a scope (default 10) and how many shapes it counts
+	// (default 128).
+	Limits database.StatementDetectorConfig
 }
 
 // kernelDetectors are nil where detection is disabled.

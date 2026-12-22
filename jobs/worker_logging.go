@@ -13,9 +13,9 @@ import (
 // WorkerOption configures a worker during NewWorker construction.
 type WorkerOption func(*Worker) error
 
-// WithWorkerLogger borrows a logger until the worker's Done closes. Module and
-// WorkerModule automatically use the application's configured logger. Standalone
-// NewWorker callers can opt in without changing any process-global logger.
+// WithWorkerLogger borrows a logger until the worker's Done closes. WorkerModule
+// automatically uses the application's configured logger. Standalone NewWorker
+// callers can opt in without changing any process-global logger.
 func WithWorkerLogger(logger *slog.Logger) WorkerOption {
 	return func(worker *Worker) error {
 		if logger == nil {

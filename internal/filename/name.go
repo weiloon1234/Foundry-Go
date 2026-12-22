@@ -10,6 +10,9 @@ import (
 
 const MaxBytes = 255
 
+// EmailMaxBytes is the longest filename an email attachment accepts.
+const EmailMaxBytes = 200
+
 // Normalize removes path components, controls, invisible format/bidi marks
 // and surrounding quotes. Long names retain a short safe extension and remain
 // bounded valid UTF-8. Results own their bytes instead of retaining a larger
@@ -26,20 +29,26 @@ func Normalize(name, fallback string) string {
 		}
 		return r
 	}, name)
-	name = trimDisplayName(name)
+	name = Shorten(trimDisplayName(name), MaxBytes)
 	if name == "" || name == "." || name == ".." {
-		name = fallback
+		name = Shorten(fallback, MaxBytes)
 	}
-	if len(name) <= MaxBytes {
+	return name
+}
+
+// Shorten bounds a normalized display name to limit bytes without splitting a
+// rune and retains its short safe extension. The result owns its bytes.
+func Shorten(name string, limit int) string {
+	if len(name) <= limit {
 		return strings.Clone(name)
 	}
 	extension := Extension(name)
 	if extension == "" {
-		return strings.Clone(trimDisplayName(Truncate(name, MaxBytes)))
+		return strings.Clone(trimDisplayName(Truncate(name, limit)))
 	}
 	// Preserve the complete basename, including earlier dots.
 	base := name[:strings.LastIndexByte(name, '.')]
-	return Truncate(base, MaxBytes-len(extension)-1) + "." + extension
+	return Truncate(base, limit-len(extension)-1) + "." + extension
 }
 
 // StripInvisible removes zero-width and bidirectional formatting characters

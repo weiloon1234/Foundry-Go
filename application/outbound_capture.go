@@ -35,11 +35,18 @@ var OutboundCaptureKey = foundation.NewKey[*outboundcapture.Store](string(Outbou
 // Database selects the default connection; empty Schema selects its primary
 // schema, or public for an unscoped connection.
 type OutboundCaptureSettings struct {
-	Enabled  bool
+	// Enabled is true by default; it has no effect in an application without a database.
+	Enabled bool
+	// Database is the connection that holds captured calls; empty selects the default connection, and an
+	// unknown name fails Build.
 	Database database.ConnectionName
-	Schema   string
-	Config   outboundcapture.Config
-	present  bool `config:"-"`
+	// Schema is the PostgreSQL schema of the capture table; empty follows the connection's primary schema,
+	// else public.
+	Schema string
+	// Config sets body and queue limits, masking, exclusions and retention. Start from
+	// outboundcapture.DefaultConfig: zero limits are refused.
+	Config  outboundcapture.Config
+	present bool `config:"-"`
 }
 
 // DefaultOutboundCaptureSettings enables capture with
@@ -50,8 +57,9 @@ func DefaultOutboundCaptureSettings() OutboundCaptureSettings {
 
 // FullOutboundCapture stores the complete request and response bodies of
 // these clients exactly, within config.body_bytes. Credential headers and
-// query values stay masked, and config.force_redacted turns it off. Build
-// fails when a name matches no client the application constructs.
+// query values stay masked, and config.force_redacted turns it off. While
+// capture is enabled, Build fails when a name matches no client the application
+// constructs.
 //
 // Example: builder.FullOutboundCapture("smartpay")
 func (b *Builder) FullOutboundCapture(clients ...httpclient.Name) *Builder {

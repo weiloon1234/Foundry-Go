@@ -108,7 +108,8 @@ func (b *Backend) TemporaryURL(ctx context.Context, key storage.ObjectKey, optio
 
 // TemporaryUploadURL presigns one PutObject with its exact length, media type,
 // optional checksum metadata and optional absence condition. Every signed
-// header except Host is returned for the client to send unchanged.
+// header except Host and Content-Length, which the client transport sets, is
+// returned for the client to send unchanged.
 func (b *Backend) TemporaryUploadURL(ctx context.Context, key storage.ObjectKey, options storage.UploadLinkOptions) (storage.UploadLink, error) {
 	if err := b.ready(ctx, storage.SignOperation); err != nil {
 		return storage.UploadLink{}, err

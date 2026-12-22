@@ -112,6 +112,8 @@ func (l Limiter[K]) Remaining(ctx context.Context, key K) (uint32, error) {
 
 // AvailableIn reports how long until cost could be admitted: zero when it fits
 // now, otherwise the time until the current window resets. It consumes nothing.
+// After a change of window, a live bucket of the old policy can end later than
+// the reported time.
 func (l Limiter[K]) AvailableIn(ctx context.Context, key K, cost uint32) (time.Duration, error) {
 	decision, err := l.Peek(ctx, key, cost)
 	if err != nil {
@@ -156,9 +158,9 @@ func (l Limiter[K]) inspect(ctx context.Context, key K, fn func(context.Context,
 	})
 }
 
-// run owns one bounded operation: deadline, queued admission, key resolution,
-// encoding and the adapter call all execute inside one isolated callback that
-// retains its slot until it actually exits.
+// run owns one bounded operation under one deadline: it queues for a slot, then
+// runs key resolution, encoding and the adapter call inside one isolated callback,
+// and holds the slot until that callback actually exits.
 func (l Limiter[K]) run(ctx context.Context, resolve func(context.Context) (K, error), fn func(context.Context, Key) error) error {
 	if err := l.Validate(); err != nil {
 		return err

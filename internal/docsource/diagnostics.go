@@ -12,10 +12,10 @@ import (
 
 var filesystemFailure = regexp.MustCompile(`^(?:open|read|stat|lstat|mkdir|write|readdir) ([^:]+): (.*)$`)
 
-// Diagnostics prints one failure per line. Findings already carry their location,
+// Diagnostics formats one failure per line. Findings already carry their location,
 // rule and teaching reference; a bare filesystem failure becomes a doc-file finding.
 // Stages that read the same document report its refusal each time, so an identical
-// line is printed once.
+// line is kept once.
 func Diagnostics(err error) string {
 	if err == nil {
 		return ""

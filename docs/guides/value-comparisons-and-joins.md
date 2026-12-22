@@ -3,8 +3,11 @@
 Column predicates such as `orm.Gte(Users.Age, 18)` compare a typed literal. For two SQL
 operands use `expr.Equal`, `NotEqual`, `Less`, `LessOrEqual`, `Greater` or
 `GreaterOrEqual`. Both operands must retain the same scope and exact value type.
-Ordered/text capability comes from the actual declaration, not just a Go underlying
-type. Enums do not gain numeric or text operators.
+Text pattern capability and a column handle's ordered operators come from the
+actual declaration, not just a Go underlying type: for a model's enum column
+`orm.Gt` does not compile and `expr.Like` is refused. `expr.Less`, `expr.Greater`
+and the arithmetic functions check only the Go type and SQL representation, so
+they accept an enum that fits and use its stored value.
 
 ## Row and selected comparisons
 

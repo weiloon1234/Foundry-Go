@@ -51,7 +51,7 @@ func (b *Backend) Copy(ctx context.Context, source, target storage.ObjectKey, op
 	if err := b.validateMetadata(write.Metadata); err != nil {
 		return storage.ObjectInfo{}, err
 	}
-	info, err := b.Stat(ctx, source, options.Source)
+	info, err := b.head(ctx, source, options.Source)
 	if err != nil {
 		return storage.ObjectInfo{}, unchanged(err)
 	}

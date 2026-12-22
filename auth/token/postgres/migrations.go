@@ -7,13 +7,16 @@ import "github.com/weiloon1234/Foundry-Go/database/migrate"
 const (
 	// MigrationOrigin is the migration origin of every definition Migrations returns.
 	MigrationOrigin migrate.Origin = "foundry.tokens"
-	CreateTokens    migrate.ID     = "000001_create_tokens"
-	AddTokenState   migrate.ID     = "000002_token_device_refresh_history"
+	// CreateTokens creates the subject, token family and token generation tables.
+	CreateTokens migrate.ID = "000001_create_tokens"
+	// AddTokenState adds the device columns and the table of consumed refresh digests.
+	AddTokenState migrate.ID = "000002_token_device_refresh_history"
 	// ValidateTokenState validates 000002's NOT VALID checks in a separate transaction.
 	ValidateTokenState migrate.ID = "000003_validate_token_state"
 	// CreateTickets stores hashed single-use handshake tickets per family.
-	CreateTickets migrate.ID      = "000004_create_tickets"
-	Introduced    migrate.Version = "v0.1.0"
+	CreateTickets migrate.ID = "000004_create_tickets"
+	// Introduced is the release recorded as the Version of each definition, not the installed version.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations returns immutable definitions for the schema selected by Config.

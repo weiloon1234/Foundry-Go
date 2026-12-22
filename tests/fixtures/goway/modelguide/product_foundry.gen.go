@@ -15,6 +15,7 @@ import (
 
 // ProductTable binds the declared fields of Product.
 type ProductTable struct {
+	// Table provides Product queries and writes. Example: Products.Query().Limit(10).
 	// See [Product.ID].
 	orm.Table[Product, model.ID[Product]]
 	// See [Product.OwnerID].

@@ -21,7 +21,9 @@ var TelemetryKey = foundation.NewKey[*telemetry.Engine](string(TelemetryProvider
 
 // TelemetryReadiness borrows an explicitly registered diagnostics runtime. Its
 // actual provider becomes a boot dependency; omission records readiness as
-// unavailable. The declaration creates no diagnostics service of its own.
+// unavailable and no lifecycle state, so such runs are never reclaimed as empty
+// runs at Retention.MaxRuns. The declaration creates no diagnostics service of
+// its own.
 func (b *Builder) TelemetryReadiness(key foundation.Key[*diagnostics.Runtime]) *Builder {
 	b.mutate(func() {
 		if key.Name() == "" {

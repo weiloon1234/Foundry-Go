@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log/slog"
 	stdhttp "net/http"
 	"path/filepath"
 	"reflect"
@@ -371,5 +372,55 @@ func TestManagedPublisherShutdownWaitsForItsOperations(t *testing.T) {
 	case <-publisher.Done():
 	default:
 		t.Fatal("shutdown finished before the publisher exited")
+	}
+}
+
+// A publisher has no snapshot, so what its publications do to retained history
+// is visible only through the application logger.
+func TestManagedPublisherLogsThroughTheApplicationLogger(t *testing.T) {
+	s := settings()
+	s.HTTP.Enabled = false
+	s.Realtime.Publisher = true
+	s.Services.Redis.Connections = infrastructure.RedisConnections{"default": infrastructure.RedisSettingsFromConfig(redistest.Config(t))}
+	connection := infrastructure.DefaultRealtimeConnectionSettings()
+	connection.Driver, connection.Redis = infrastructure.RedisRealtime, "default"
+	connection.Cluster.Namespace = keyspace.Namespace{Application: "publisher-" + rand.Text()[:8], Environment: "test"}
+	// The second room's publication evicts the first room's history.
+	connection.Cluster.MaxHistoryScopes = 1
+	s.Services.Realtime.Connections = infrastructure.RealtimeConnections{"default": connection}
+	channel := websocket.Public[struct{}]("publisher", websocket.DefineRooms(http.StringPath[string]())).WithReplay(websocket.ReplayConfig{Messages: 4, Bytes: 8 << 10, TTL: time.Minute})
+	updated := websocket.DefineOutgoing(channel, "updated", sharedNoteJSON())
+	var output strings.Builder
+	logger := application.WithLogger(slog.New(slog.NewTextHandler(&output, nil)))
+	builder := application.New(s, logger).Realtime(func(application.Services) (application.RealtimeDeclarations, error) {
+		return application.RealtimeDeclarations{Channels: []websocket.Registration{websocket.Register(channel, updated.Registration())}}, nil
+	})
+	inventory, err := builder.RedisKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	redistest.Cleanup(t, inventory)
+	app, err := builder.Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Start(t.Context()); err != nil {
+		stop(t, app)
+		t.Fatal(err)
+	}
+	publisher, err := app.Resources().RealtimePublisher()
+	if err != nil {
+		stop(t, app)
+		t.Fatal(err)
+	}
+	for _, room := range []string{"a", "b"} {
+		if _, err := websocket.Publish(t.Context(), publisher, channel, room, updated, SharedNote{room}); err != nil {
+			stop(t, app)
+			t.Fatal(err)
+		}
+	}
+	stop(t, app)
+	if !strings.Contains(output.String(), "WebSocket history scope evicted by the scope cap") {
+		t.Fatal("the publisher logged nothing about the eviction", output.String())
 	}
 }

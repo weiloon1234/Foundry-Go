@@ -55,8 +55,12 @@ func (g Generation) Format(s fmt.State, verb rune) { safeformat.Label(s, verb, g
 // permission to skip the final state check. Revision changes on completed failure
 // and successful clearing, so a late success cannot erase newer failures.
 type Snapshot struct {
+	// Generation identifies the window the attempt was admitted to; completing against another window
+	// reports StatusExpired.
 	Generation Generation
-	Revision   uint32
+	// Revision counts the window's completed changes at admission; a success clears the window only while
+	// it is unchanged.
+	Revision uint32
 }
 
 // Validate checks the snapshot's generation token.

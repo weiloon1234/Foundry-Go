@@ -47,7 +47,8 @@ do not put credentials, SQL, request bodies or user data in probe IDs.
 
 Use the application's [maintenance admission owner](readiness-and-maintenance.md#recipe-maintenance-admission)
 to pause and resume work. `features.observability.maintenance = true` starts an
-instance paused.
+instance paused; a state saved in `maintenance.store` replaces it at the first
+successful read.
 
 For a fleet, name a configured cache store (Redis, or PostgreSQL with its explicit
 cache migration) in `maintenance.store`. Each instance applies the shared record at
@@ -75,11 +76,14 @@ carries no JSON fields, and caller-supplied secrets are never echoed.
 while up or before a record exists. `since` is UTC in RFC3339 format and is omitted
 when zero. Default text is `Application is down since <time>` or
 `Application is up`. Both states exit successfully. All three commands require a
-configured shared store.
+configured shared store and refuse a `memory` cache store, which only one process
+can read.
 
-For server-side bare `./artisan` commands in a deployed release, opt the console
-entry point into [`deployment`](../../deployment/runtime.go). When neither
-`--config` nor `--env-file` is supplied, call `deployment.Detect()`. If it returns
+The framework's [application console](application-console.md#recipe-console-application)
+already handles server-side bare `./artisan` commands in a deployed release. A
+console entry point written by hand must opt into
+[`deployment`](../../deployment/runtime.go). When neither `--config` nor
+`--env-file` is supplied, call `deployment.Detect()`. If it returns
 an error, stop the invocation. If it returns `ok=true`, call
 `runtime.Enter(os.Args[1:])`, then load `runtime.ConfigFile` and `runtime.EnvFile`.
 Explicit flags take precedence and skip this detection entirely.
@@ -87,7 +91,9 @@ Explicit flags take precedence and skip this detection entirely.
 The deploy tool supplies `config/deploy-runtime.json` beside the release profile.
 Detection resolves executable symlinks and accepts a regular descriptor of at most
 4 KiB, with schema 1, absolute environment and work paths, and matching instance
-and user names. Names follow `^[a-z][a-z0-9-]{0,30}$`.
+and user names. Names follow `^[a-z][a-z0-9-]{0,30}$`. When
+`FOUNDRY_DEPLOY_RUNTIME_FILE` is set, detection reads the root-owned role
+descriptor it names instead.
 On Linux, root entry replaces the process with `runuser` as the application user.
 The restarted console detects the release again, changes to its work directory,
 and sets `WEB__PUBLIC_DIR` to the release's public directory when unset.
@@ -96,9 +102,11 @@ non-Linux systems fails because `runuser` is Linux-only.
 
 `down` publishes the record. Requests refused during a pause receive 503 with the configured
 `Retry-After`. With shared error presentation, the response includes the
-operator `message`. GET and HEAD requests to extensionless paths whose
-bounded `Accept` explicitly lists `text/html` with `q>0` receive a built-in,
-brand-less HTML maintenance page. An empty message uses the page's default
+operator `message`. A route with its own
+[error policy](http-application-errors.md#recipe-strict-error-policy) sends that
+policy's 503 body instead, with neither the message nor the page below. GET and
+HEAD requests to extensionless paths whose bounded `Accept` explicitly lists
+`text/html` with `q>0` receive a built-in, brand-less HTML maintenance page. An empty message uses the page's default
 maintenance notice. API clients keep the standard JSON error envelope, including
 requests with no `Accept`, only `*/*`, or `text/html;q=0`. Both representations
 send `Vary: Accept`; HTML adds a Content Security Policy allowing only the built-in
@@ -169,13 +177,15 @@ panics or calls Goexit.
 ## Housekeeping schedule
 
 Bounded stores grow until something prunes them. `features.maintenance.enabled`
-(off by default) registers leader-only housekeeping schedules in each process that
-runs the scheduler kernel; other processes only validate the settings. Every task
+(off by default) registers leader-only housekeeping schedules in each process with
+`scheduler.enabled`, and the scheduler kernel runs them when due; other processes
+only validate the settings. Every task
 is one `foundry.maintenance.<task>` schedule with `WithoutOverlap` and a stable
 name-derived offset within its interval (so tasks do not all start at the top of
 the hour), runs on the scheduler leader (so on one server), pauses with the
 maintenance gate, and removes at most `batch` rows per statement and
-`max_batches` batches per run; a backlog continues at the next run. Runs that remove rows log `maintenance task pruned
+`max_batches` batches per run (`models.<connection>` applies that limit to each
+declaration); a backlog continues at the next run. Runs that remove rows log `maintenance task pruned
 records` with the task, count and whether work remained; failures are logged and
 observed by the scheduler like any schedule.
 
@@ -199,9 +209,13 @@ provider, not configuration, identifies its credentials. Defaults run each task
 hourly with 500-row batches, 20 batches and a 5-minute timeout. Override them for
 all tasks under `features.maintenance.defaults` or per task under
 `features.maintenance.<outbox|idempotency|audit|job_archive|notifications|sessions|tokens|models|custom>`
-(`interval`, `batch`, `max_batches`, `timeout`, `retention`, `disabled`). Build
-rejects intervals under one second, timeouts over a day and batches above the
-store's own bound. Audit applies its batch size but not `max_batches`; one run
+(`interval`, `batch`, `max_batches`, `timeout`, `retention`; `disabled` per task
+only). `outbox`, `job_archive` and `notifications` have their own default
+`retention`, which `defaults.retention` does not replace. With maintenance
+enabled, Build rejects `defaults.disabled`, intervals under one second, timeouts
+over a day and batches above the store's own bound (a `PruneWith` or
+`PruneService` bound only where `scheduler.enabled` registers the task). Audit
+applies its batch size but not `max_batches`; one run
 removes every expired batch within its timeout. Cache backends and datatable
 export artifacts own their cleanup and are not scheduled. Outbound webhooks
 (`webhook/outbound`) are constructed by the application rather than configured
@@ -250,8 +264,9 @@ func ConfigureWebhookPruning(builder *application.Builder, requires []foundation
 For an enabled task, `PruneService` resolves the service during schedule
 construction at Build and retains it for scheduled runs. A missing service or
 dependency cycle fails Build before any pruning runs, but only in a process that
-schedules the task: an HTTP-only process, or one with the task or maintenance
-disabled, builds without resolving it, so check the scheduler role when deploying.
+schedules the task: a process with `scheduler.enabled` false, or with the task or
+maintenance disabled, builds without resolving it, so check the scheduler role
+when deploying.
 Both constructors use the
 `features.maintenance.custom` settings and reject a configured batch above
 `maxBatch`.
@@ -293,7 +308,8 @@ captures from `httpclient.Module` calls that pass the configured exclusions in
 writes its own captures; retention runs beside every kernel except CLI and
 deletes rows older than `features.outbound_capture.config.retention`, then
 keeps the newest `config.max_rows` per client. A missing table logs `outbound
-capture table is unavailable` once, on the first capture, and calls continue.
+capture table is unavailable` once, at the first retention pass or capture, and
+calls continue.
 Captures that could not be stored are logged as `outbound captures were not
 stored` with counts by reason, at most once a minute. Register
 `application.OutboundCaptureCommand()` to run `outbound-captures prune`, and
@@ -309,7 +325,7 @@ add a deny-list rule for chatty clients before raising `config.max_rows`. See
 | HTTP maintenance read paths | At most 16 configured paths | Exact unescaped GET/HEAD matches only. |
 | Readiness callbacks | 8 across a registry, at most 64 probes by default | Probes in one check run concurrently; requests wait within their deadlines; an unfinished callback retains capacity. |
 | Readiness time budgets | 3 seconds total, 1 second per probe | Each probe has its own deadline. Dependency failure/cancellation changes readiness, not liveness. |
-| Maintenance rules | 64 exemptions and 64 networks each for configuration and shared state | Message at most 512 bytes; Retry-After at most one day; poll 100ms-10m. |
+| Maintenance rules | 64 exemptions and 64 networks each for configuration and shared state; configured exemptions include the GET and HEAD rules added for public probes | Message at most 512 bytes; Retry-After at most one day; poll 100ms-10m. |
 | Diagnostics HTTP operations | 8 | Capacity exhaustion returns 503 before probes start. |
 | Active observation spans | 65536 | New observations are dropped and counted; domain work is not rejected solely for missing telemetry. |
 | Metric series / recent entries | 512 / 128 | New excess series are counted as dropped; recent entries overwrite the oldest ring entry. |

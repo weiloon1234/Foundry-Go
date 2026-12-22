@@ -36,7 +36,8 @@ func JobCommands() (cli.Declaration, error) {
 }
 
 // QuarantinedWork returns one safe metadata page for the application's operations UI.
-// Pass the returned Next identity to a later call even when Records is empty.
+// Pass a nonzero Next to a later call, even when Records is empty; a zero Next
+// ends the listing.
 func QuarantinedWork(ctx context.Context, dispatcher *jobs.Dispatcher, after jobs.ExecutionID) (jobs.QuarantinePage, error) {
 	return dispatcher.Quarantined(ctx, "communications", jobs.QuarantineOptions{After: after, Limit: 20})
 }

@@ -18,18 +18,31 @@ import (
 //
 //foundry:config
 type Settings struct {
-	TimeZone    temporal.ZoneName
-	Services    infrastructure.Settings
-	HTTP        HTTPSettings
-	Worker      WorkerSettings
-	Scheduler   SchedulerSettings
-	Realtime    RealtimeServerSettings
-	Features    FeatureSettings
-	Image       ImageSettings
-	Log         LogSettings
+	// TimeZone is the application time zone behind Services.Time, Services.Calendar and log timestamps; empty
+	// means UTC.
+	TimeZone temporal.ZoneName
+	// Services declares the namespace and the infrastructure connections: databases, Redis, storage, caches,
+	// mail, jobs and more.
+	Services infrastructure.Settings
+	// HTTP configures the HTTP kernel, enabled by default.
+	HTTP HTTPSettings
+	// Worker configures the job worker and the failed-job archive.
+	Worker WorkerSettings
+	// Scheduler configures the scheduler kernel.
+	Scheduler SchedulerSettings
+	// Realtime configures the WebSocket hub or the standalone publisher.
+	Realtime RealtimeServerSettings
+	// Features switches on authentication, events, the outbox, audit and the other framework features.
+	Features FeatureSettings
+	// Image configures the engine behind Services.Image.
+	Image ImageSettings
+	// Log declares the logging channels and statement logging.
+	Log LogSettings
+	// Maintenance configures the shared pause state and what stays reachable while paused.
 	Maintenance MaintenanceSettings
 	// Encryption is the application key ring (active key plus retained
-	// previous keys) used for MFA factors and encrypted cookies.
+	// previous keys) used for MFA factors, encrypted model fields and encrypted
+	// cookies, including maintenance bypass cookies.
 	Encryption EncryptionSettings
 	// ShutdownTimeout is the whole shutdown budget: StopDelay, kernel drain
 	// (such as the HTTP shutdown grace) and every cleanup share it.
@@ -45,23 +58,35 @@ type Settings struct {
 // HTTPSettings configures the HTTP server, security headers, probes, statement
 // detector and local failure text.
 type HTTPSettings struct {
-	Uploads           http.UploadSettings
+	// Uploads holds large upload values. When enabled, Build applies its attachment sublimit and local
+	// staging limits; the application's routes take the rest.
+	Uploads http.UploadSettings
+	// StatementDetector warns about repeated statements within one request; off by default.
 	StatementDetector StatementDetectorSettings
 	// FailureText adds error text to local request failure logs; off by default.
-	FailureText     FailureTextSettings
-	Enabled         bool
-	Server          http.ServerConfig
+	FailureText FailureTextSettings
+	// Enabled builds the router and server (default true). When false, routes, fallbacks, SPAs, middleware,
+	// observers and webhook captures fail Build.
+	Enabled bool
+	// Server configures the listener, timeouts and limits; it defaults to 127.0.0.1:8080 with the access log
+	// on.
+	Server http.ServerConfig
+	// SecurityHeaders applies http.DefaultSecurityHeadersConfig outside the application's middleware (default
+	// true).
 	SecurityHeaders bool
 	// CSPAllowlist supplies opt-in hosts for http.ApplyCSPAllowlist. It does not
 	// install a policy; applications retain their explicit CSP middleware.
 	CSPAllowlist http.CSPAllowlist
-	Probes       ProbeSettings
+	// Probes mounts public liveness and readiness routes; both are off by default.
+	Probes ProbeSettings
 }
 
 // ImageSettings configures the image processing engine.
 type ImageSettings struct {
+	// Enabled builds the engine; without it Services.Image fails with fault.Missing.
 	Enabled bool
-	Config  imaging.Config
+	// Config sets the codec backend, input limits, concurrency and timeout of the engine.
+	Config imaging.Config
 }
 
 // DefaultSettings returns the default application configuration.

@@ -86,6 +86,38 @@ func TestPullReadsAndRemoves(t *testing.T) {
 	}
 }
 
+// A memoized result must not hand out a value that another request consumed, nor
+// hide one written since.
+func TestPullReadsTheStoreThroughAMemoizingContext(t *testing.T) {
+	c := boundProfiles(t, nil)
+	if err := c.Put(t.Context(), "notice", profile{Name: "once"}, cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	request := cache.WithMemo(t.Context())
+	if _, found, err := c.Get(request, "notice"); err != nil || !found {
+		t.Fatal(found, err)
+	}
+	if _, found, err := c.Pull(t.Context(), "notice"); err != nil || !found {
+		t.Fatal(found, err)
+	}
+	if value, found, err := c.Pull(request, "notice"); err != nil || found {
+		t.Fatal("memoized value was consumed twice", value, found, err)
+	}
+	if _, found, err := c.Get(request, "notice"); err != nil || found {
+		t.Fatal("memo kept the consumed value", found, err)
+	}
+	// The miss is memoized now; Pull still reads the Store.
+	if err := c.Put(t.Context(), "notice", profile{Name: "again"}, cache.Forever()); err != nil {
+		t.Fatal(err)
+	}
+	if value, found, err := c.Pull(request, "notice"); err != nil || !found || value.Name != "again" {
+		t.Fatal("memoized miss hid a stored value", value, found, err)
+	}
+	if _, found, err := c.Get(request, "notice"); err != nil || found {
+		t.Fatal("memo kept the pulled key", found, err)
+	}
+}
+
 func TestPutManyEncodesFirstAndWritesInOrder(t *testing.T) {
 	s, _, clock := store(t, func(c *cache.Config) { c.MaxBatchEntries = 3 })
 	c, err := profiles.Bind(s)

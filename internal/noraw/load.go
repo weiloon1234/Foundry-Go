@@ -12,6 +12,7 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,7 +91,9 @@ func load(ctx context.Context, dir string, patterns []string) (*packageGraph, er
 		if p.Export != "" {
 			g.exports[p.ImportPath] = p.Export
 		}
-		if !p.DepOnly && !rawMetadataOnly(p, patterns) {
+		// A directory that holds only test files is also listed as a package
+		// without source. Its tests are the test variants listed beside it.
+		if !p.DepOnly && len(p.GoFiles)+len(p.CompiledGoFiles) > 0 && !rawMetadataOnly(p, patterns) {
 			generated, err := generatedTestMain(p)
 			if err != nil {
 				return nil, err
@@ -103,26 +106,30 @@ func load(ctx context.Context, dir string, patterns []string) (*packageGraph, er
 	if len(g.selected) == 0 {
 		return nil, safeerror.New(fmt.Sprintf("no-raw: no Go packages matched"))
 	}
-	g.importer = importer.ForCompiler(g.fset, "gc", func(path string) (io.ReadCloser, error) {
-		file, ok := g.exports[path]
+	g.importer = exportImporter(g.fset, g.exports)
+	return g, nil
+}
+
+func exportImporter(fset *token.FileSet, exports map[string]string) types.Importer {
+	return importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		file, ok := exports[path]
 		if !ok {
 			return nil, safeerror.New(fmt.Sprintf("missing package export"))
 		}
 		return os.Open(file)
 	})
-	return g, nil
 }
 
-type mappedImporter struct {
-	base  types.Importer
-	paths map[string]string
-}
-
-func (i mappedImporter) Import(path string) (*types.Package, error) {
-	if mapped := i.paths[path]; mapped != "" {
-		path = mapped
+// remapped returns the graph that checks a package with an ImportMap. go list
+// names a package compiled again for a test as a variant, while the export data
+// of its dependents names it by the plain import path. Both must be one
+// types.Package, so the variant's export is read under the plain path.
+func (g *packageGraph) remapped(imports map[string]string) *packageGraph {
+	exports := maps.Clone(g.exports)
+	for original, variant := range imports {
+		exports[original] = g.exports[variant]
 	}
-	return i.base.Import(path)
+	return &packageGraph{fset: g.fset, exports: exports, importer: exportImporter(g.fset, exports)}
 }
 func (g *packageGraph) check(p listedPackage) ([]*ast.File, *types.Info, error) {
 	files := make([]*ast.File, 0, len(p.CompiledGoFiles))
@@ -140,7 +147,7 @@ func (g *packageGraph) check(p listedPackage) ([]*ast.File, *types.Info, error) 
 		return nil, nil, safeerror.New(fmt.Sprintf("no-raw: package has no compiled Go source"))
 	}
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}, Instances: map[*ast.Ident]types.Instance{}}
-	config := types.Config{Importer: mappedImporter{g.importer, p.ImportMap}}
+	config := types.Config{Importer: g.importer}
 	if _, err := config.Check(p.ImportPath, g.fset, files, info); err != nil {
 		return nil, nil, safeerror.New(fmt.Sprintf("no-raw: cannot type-check selected Go source"))
 	}

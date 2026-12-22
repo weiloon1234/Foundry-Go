@@ -22,23 +22,48 @@ import (
 // Name identifies a configured outbound HTTP client.
 type Name string
 
+// MaxBodyBytes (64 MiB) is the highest Config.RequestBytes and Config.ResponseBytes, and the largest
+// length Bytes, StreamBody and ReplayableBody accept.
 const MaxBodyBytes int64 = 64 << 20
 
 // Config declares one named client's transport, resource bounds and request defaults.
 type Config struct {
 	// Destination optionally enforces direct, address-checked outbound networking.
-	Destination    DestinationPolicy
-	Name           Name
-	BaseURL        string
-	Headers        http.Header `config:",json,secret"`
+	Destination DestinationPolicy
+	// Name identifies the client in errors, observations and captured calls. It is at most 128 bytes of a-z,
+	// 0-9, '.', '_' and '-', starting with a letter or digit.
+	Name Name
+	// BaseURL is an http or https URL without user information, query or fragment. When set, requests take
+	// relative paths that stay beneath it; when empty, every request needs an absolute URL.
+	BaseURL string
+	// Headers are sent with every request unless Request.Header replaces them. Host, Content-Length,
+	// Transfer-Encoding, Connection, Proxy-Connection, Proxy-Authorization, Upgrade, Trailer and Te are refused.
+	Headers http.Header `config:",json,secret"`
+	// ConnectTimeout bounds connecting, and separately the TLS handshake, of the owned transport: above zero,
+	// at most one hour (default 10s). A supplied transport does not use it.
 	ConnectTimeout time.Duration
+	// AttemptTimeout bounds one attempt, including reading the response and running the Stream callback or
+	// Download: above zero, at most one hour (default 30s).
 	AttemptTimeout time.Duration
-	Timeout        time.Duration
-	Concurrency    int
-	RequestBytes   int64
-	ResponseBytes  int64
-	HeaderBytes    int
-	Retry          RetryPolicy
+	// Timeout bounds one admitted call with all its attempts and retry waits: above zero, at most one hour
+	// (default 1m). When it passes, the call fails with context.DeadlineExceeded.
+	Timeout time.Duration
+	// Concurrency is how many calls may be in flight at once, 1 to 4096 (default 64). A further call queues
+	// for up to the shorter of Timeout and 5s, then fails as Overloaded; a call made with the context of this
+	// client's own Stream callback does not queue.
+	Concurrency int
+	// RequestBytes limits one request body, 1 to MaxBodyBytes (default 4 MiB). WithBody refuses a larger known
+	// length; a stream of unknown length fails as BodyFailed when it passes the limit.
+	RequestBytes int64
+	// ResponseBytes limits the response body Do and Stream read, after transparent decompression, 1 to
+	// MaxBodyBytes (default 4 MiB); a larger one fails as BodyFailed. Download takes its own maximum.
+	ResponseBytes int64
+	// HeaderBytes limits the name and value bytes of request headers and of response headers, 1 to 1 MiB
+	// (default 64 KiB).
+	HeaderBytes int
+	// Retry is the policy every request starts with; Request.WithRetry replaces it for one request. The zero
+	// value is refused: keep DefaultRetryPolicy or use NoRetries.
+	Retry RetryPolicy
 	// PropagateTrace opts this named destination into bounded W3C correlation.
 	// When enabled, framework context replaces manual trace headers on the
 	// owned request copy. Disabled clients do not add propagation headers.
@@ -89,7 +114,10 @@ func (Config) MarshalJSON() ([]byte, error) { return []byte(`"HTTP client config
 type RetryMode string
 
 const (
-	SafeReads           RetryMode = "safe_reads"
+	// SafeReads retries only GET, HEAD and OPTIONS requests whose body is replayable.
+	SafeReads RetryMode = "safe_reads"
+	// IdempotentOperation retries any method with a replayable body; choosing it asserts that the upstream
+	// safely accepts the same request more than once.
 	IdempotentOperation RetryMode = "idempotent_operation"
 )
 
@@ -101,11 +129,21 @@ const (
 // Retry-After response header on a retryable status sets the wait; a value
 // beyond MaxBackoff ends retrying and returns that response.
 type RetryPolicy struct {
-	Mode                       RetryMode
-	Attempts                   int
-	InitialBackoff, MaxBackoff time.Duration
-	Jitter                     bool
-	Statuses                   []int `config:",json"`
+	// Mode says which requests may be repeated: SafeReads or IdempotentOperation. Empty is refused.
+	Mode RetryMode
+	// Attempts is the total number of attempts, the first included, 1 to 10; zero is refused.
+	Attempts int
+	// InitialBackoff is the wait before the second attempt, doubled for each later one. Zero retries without
+	// waiting, unless the response sends Retry-After. It must not exceed MaxBackoff.
+	InitialBackoff time.Duration
+	// MaxBackoff caps the doubled wait, at most one minute. It is also the longest Retry-After that is
+	// waited for.
+	MaxBackoff time.Duration
+	// Jitter waits a random time from zero to the backoff instead of the whole backoff; a Retry-After wait
+	// is not changed.
+	Jitter bool
+	// Statuses replaces the default retryable statuses when nonempty: at most 32, each 400 to 599.
+	Statuses []int `config:",json"`
 }
 
 // DefaultRetryPolicy allows up to three safe-read attempts with jittered exponential
@@ -191,11 +229,20 @@ func retryAfter(headers http.Header, now time.Time) (time.Duration, bool) {
 // Certificate and PrivateKey (PEM) present a client certificate and must be
 // set together. ServerName overrides verification of the URL host name.
 type TLSConfig struct {
+	// CertificateAuthorities is PEM text of at most 1 MiB naming the roots that may sign the server
+	// certificate. Empty keeps the system roots.
 	CertificateAuthorities string
-	AppendSystemRoots      bool
-	Certificate            secret.String
-	PrivateKey             secret.String
-	ServerName             string
+	// AppendSystemRoots trusts the system roots as well as CertificateAuthorities; it is refused when
+	// CertificateAuthorities is empty.
+	AppendSystemRoots bool
+	// Certificate is the PEM client certificate, with any intermediates, presented to a server that asks.
+	Certificate secret.String
+	// PrivateKey is the PEM key of Certificate; a key without a certificate, or one that does not match it,
+	// is refused.
+	PrivateKey secret.String
+	// ServerName is sent as SNI and checked against the server certificate instead of the URL host; at most
+	// 253 bytes, empty uses the URL host.
+	ServerName string
 }
 
 // IsZero reports whether no custom TLS settings are supplied.

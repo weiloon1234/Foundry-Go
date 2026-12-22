@@ -23,11 +23,18 @@ import (
 type State string
 
 const (
+	// Prepared is the state after Build and before Start: services are constructed and no provider has booted.
 	Prepared State = "prepared"
+	// Starting is the state while providers boot.
 	Starting State = "starting"
-	Running  State = "running"
+	// Running is the state after every provider booted; this is when kernels serve.
+	Running State = "running"
+	// Stopping is the state from the beginning of shutdown until it finishes. During a configured stop delay
+	// (WithStopDelay) kernels still serve while the state is Stopping.
 	Stopping State = "stopping"
-	Stopped  State = "stopped"
+	// Stopped is the final state: shutdown finished, or the application was shut down before it started. A stopped
+	// application cannot be started again.
+	Stopped State = "stopped"
 )
 
 // stopReason distinguishes an owner's request, which honors the configured
@@ -54,6 +61,7 @@ type App struct {
 	startDone           chan struct{}
 	startErr            error
 	bootErr             error
+	bootTaskFailure     error
 	startupDeadline     time.Time
 	startupTimeoutErr   error
 	done                chan struct{}
@@ -110,7 +118,8 @@ func (a *App) selectedKernels() []KernelKind {
 // not observability is configured and is carried by every runtime context.
 func (a *App) Maintenance() *maintenance.Gate { return a.settings.maintenance }
 
-// PendingTasks reports currently active, provider-qualified task names.
+// PendingTasks reports the sorted names of the active tasks: managed tasks as
+// provider[ID]:name and running kernels as kernel:kind.
 func (a *App) PendingTasks() []string {
 	a.mu.Lock()
 	runtime := a.runtime
@@ -198,6 +207,10 @@ func (a *App) bootProviders() error {
 				return invoke("boot provider "+string(entry.id), func() error { return booter.Boot(ctx, &Runtime{a.runtime, entry.id}) })
 			})
 			if err != nil {
+				if a.runtime.ctx.Err() == nil && lifecycle.CancellationOnly(err) {
+					// Nothing stopped startup: the provider's own deadline or cancel failed it.
+					err = safeerror.WrapFault(fault.Timeout, "provider "+string(entry.id)+" stopped waiting during startup", err)
+				}
 				return err
 			}
 		}
@@ -211,6 +224,13 @@ func (a *App) completeBoot(err error) {
 	expired := a.startupDeadlineErrorLocked()
 	a.mu.Unlock()
 	canceled := err != nil && lifecycle.CancellationOnly(err)
+	// A provider that returns only the runtime's cancellation failed startup
+	// with whatever canceled the runtime.
+	if canceled {
+		if failure := a.runtimeFailure(); failure != nil {
+			err, canceled = failure, false
+		}
+	}
 	logFailure := func(err error) {
 		a.settings.logger.LogAttrs(context.Background(), slog.LevelError, "application startup failed", slog.Duration("duration", time.Since(a.started)), slog.Any("diagnostic", errordiag.Describe(err)))
 	}
@@ -234,7 +254,14 @@ func (a *App) completeBoot(err error) {
 		a.mu.Lock()
 	}
 	if err == nil && a.state == Stopping {
-		err = context.Canceled
+		if failure := a.runtimeFailure(); failure != nil {
+			a.mu.Unlock()
+			err = failure
+			logFailure(err)
+			a.mu.Lock()
+		} else {
+			err = context.Canceled
+		}
 	}
 	a.startErr = err
 	a.bootErr = err
@@ -247,6 +274,16 @@ func (a *App) completeBoot(err error) {
 		a.runtime.cancel(err)
 		a.beginShutdown(stopFailed)
 	}
+}
+
+// runtimeFailure returns the managed task, observation reporter or startup
+// deadline failure that canceled the runtime. A requested stop cancels it with
+// context.Canceled itself, which is not a failure.
+func (a *App) runtimeFailure() error {
+	if cause := context.Cause(a.runtime.ctx); cause != context.Canceled {
+		return cause
+	}
+	return nil
 }
 
 func (a *App) startupDeadlineErrorLocked() error {
@@ -262,27 +299,35 @@ func startupResult(expired, err error, canceled bool) error {
 	}
 	// Retain wrappers and sibling failures when the provider returned this
 	// exact deadline cause. Other timeout faults can describe separate failures.
+	if carries(err, expired) {
+		return err
+	}
+	return safeerror.Join("operation failed", expired, err)
+}
+
+// carries reports whether err holds this exact failure value. Inspection is
+// bounded and isolated because it runs application Unwrap methods; an incomplete
+// walk without a match answers false.
+func carries(err, failure error) bool {
 	found := false
 	if err != nil {
-		_ = callback.Isolated("inspect startup deadline cause", func() error {
+		_ = callback.Isolated("inspect startup failure cause", func() error {
 			errorgraph.Walk(err, func(current error) bool {
-				found = current == expired
+				found = current == failure
 				return !found
 			})
 			return nil
 		})
 	}
-	if found {
-		return err
-	}
-	return safeerror.Join("operation failed", expired, err)
+	return found
 }
 
 // Run starts providers and executes one registered runtime kernel. Completion,
 // cancellation or a critical task failure initiates shutdown automatically.
 // Cancelling ctx is a graceful stop: a service kernel (HTTP, worker, scheduler,
 // WebSocket) that drains cooperatively and whose shutdown completes cleanly
-// returns nil. A CLI kernel is one-shot, so its interruption stays an error.
+// returns nil. A cancellation during provider boot returns the cancellation
+// error. A CLI kernel is one-shot, so its interruption stays an error.
 // Each failure is reported once. Run waits for shutdown up to the application
 // shutdown budget, which covers the stop delay, kernel drain and every cleanup.
 func (a *App) Run(ctx context.Context, kind KernelKind) error {
@@ -350,7 +395,16 @@ func (a *App) RunCLI(ctx context.Context, command KernelFunc) error {
 func (a *App) runKernels(ctx context.Context, kinds []KernelKind, definitions []kernelDefinition) error {
 	if err := a.Start(ctx); err != nil {
 		// Start reported the boot failure; shutdown reports only cleanup.
-		return safeerror.Join("operation failed", err, a.awaitStop(stopRequested))
+		cleanupErr := a.awaitStop(stopRequested)
+		a.mu.Lock()
+		failure := a.bootTaskFailure
+		a.mu.Unlock()
+		// Cleanup leaves out a task failure that the boot result holds. A caller
+		// that stopped waiting for startup has not received that result.
+		if failure != nil && !carries(err, failure) {
+			cleanupErr = safeerror.Join("operation failed", failure, cleanupErr)
+		}
+		return safeerror.Join("operation failed", err, cleanupErr)
 	}
 	a.mu.Lock()
 	runtime := a.runtime
@@ -474,9 +528,10 @@ func (c cliKernelContext) Value(key any) any {
 	return c.Context.Value(key)
 }
 
-// awaitStop begins shutdown and waits until the whole application budget has
-// elapsed. It returns task and cleanup failures only; startup failures belong
-// to the Start result.
+// awaitStop begins shutdown and waits for it to complete, at most until the
+// shutdown budget and stopMargin have elapsed; then it reports a pending
+// shutdown. It returns shutdown failures only (tasks, listener, cleanups);
+// startup failures belong to the Start result.
 func (a *App) awaitStop(reason stopReason) error {
 	a.beginShutdown(reason)
 	a.mu.Lock()
@@ -651,14 +706,24 @@ func (a *App) stop(delay time.Duration, reason stopReason) {
 	} else {
 		a.settings.logger.LogAttrs(context.Background(), slog.LevelInfo, "application stopped", slog.Duration("duration", elapsed))
 	}
+	// A task failure that the boot result holds is reported there, not a second
+	// time by the cleanup result.
+	var bootTaskFailure error
+	if cause := context.Cause(runtime.ctx); carries(bootErr, cause) {
+		if others, recorded := runtime.tasks.without(cause); recorded {
+			bootTaskFailure, failures[0] = cause, others
+			result = safeerror.Join("operation failed", failures...)
+		}
+	}
 	result = shutdownBudgetResult(deadline, result)
 	// Shutdown also reports a boot failure; Run reported it through Start.
 	// Inspect callback errors outside the application mutex.
 	shutdownErr := result
-	if bootErr != nil && !lifecycle.CancellationOnly(bootErr) {
+	if bootErr != nil && (bootTaskFailure != nil || !lifecycle.CancellationOnly(bootErr)) {
 		shutdownErr = safeerror.Join("operation failed", bootErr, result)
 	}
 	a.mu.Lock()
+	a.bootTaskFailure = bootTaskFailure
 	a.cleanupErr = result
 	a.shutdownErr = shutdownErr
 	a.state = Stopped

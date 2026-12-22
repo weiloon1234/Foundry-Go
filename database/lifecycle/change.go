@@ -1,5 +1,5 @@
-// Package lifecycle defines typed model lifecycle data shared by generated
-// hooks, observers and audit integrations.
+// Package lifecycle defines typed model lifecycle data shared by model hooks,
+// observers and audit integrations.
 package lifecycle
 
 import (
@@ -63,17 +63,19 @@ func (c FieldChange[V]) GoString() string { return c.String() }
 // Format writes the field change label without exposing snapshot values.
 func (c FieldChange[V]) Format(state fmt.State, verb rune) { safeformat.Label(state, verb, c.String()) }
 
-// CompareField constructs change data from stored snapshots, using the field's
-// codec for validation and canonical comparison. It never runs write mutators,
-// read accessors or database operations. Generated lifecycle adapters supply the
-// locked original and fully hydrated write result, with the effective assignment
-// flag. Creation/deletion changes existence even for a NULL field; an assignment
-// whose canonical value is unchanged still reports Assigned.
+// CompareField constructs change data from stored snapshots. It compares with the
+// codec's WithEquality function when it has one, and otherwise by bound values,
+// which also validates them. It never runs write mutators, read accessors or
+// database operations. The ORM's change capture supplies the locked original and
+// fully hydrated write result, with the effective assignment flag.
+// Creation/deletion changes existence even for a NULL field; an assignment whose
+// canonical value is unchanged still reports Assigned.
 //
-// At least one snapshot is required. A deletion cannot assign a value. Codecs
-// must bind canonical finite driver scalars, byte buffers or timestamps. Interval
-// codecs preserve calendar components; SQL relation-key equality is deliberately
-// a separate contract. A failure returns no partial change data.
+// At least one snapshot is required. A deletion cannot assign a value. A codec
+// without WithEquality must bind canonical finite driver scalars, byte buffers or
+// timestamps. Interval codecs preserve calendar components; SQL relation-key
+// equality is deliberately a separate contract. A failure returns no partial
+// change data.
 func CompareField[V any](c codec.Codec[V], before, after value.Optional[V], assigned bool) (FieldChange[V], error) {
 	return CompareFieldPolicy(FieldPolicyOf(c), before, after, assigned)
 }

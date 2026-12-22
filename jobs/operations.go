@@ -16,12 +16,21 @@ import (
 // quarantined work, and Blocked is an upper bound that also includes quarantined
 // live charges. Quarantined reports marker count, not an accounting classification.
 type QueueStats struct {
-	Waiting     int64 `json:"waiting"`
-	Delayed     int64 `json:"delayed"`
-	Blocked     int64 `json:"blocked"`
-	Leased      int64 `json:"leased"`
-	Failed      int64 `json:"failed"`
-	Retained    int64 `json:"retained"`
+	// Waiting counts queued jobs that a worker can reserve at the time of the read.
+	Waiting int64 `json:"waiting"`
+	// Delayed counts queued jobs whose available time is still ahead: scheduled dispatches, retries
+	// and releases.
+	Delayed int64 `json:"delayed"`
+	// Blocked counts workflow members that other members still hold back. With Redis it is an upper
+	// bound that also includes quarantined unfinished jobs.
+	Blocked int64 `json:"blocked"`
+	// Leased counts jobs in the Reserved or Running state.
+	Leased int64 `json:"leased"`
+	// Failed counts retained records in the Failed state; they are part of Retained too.
+	Failed int64 `json:"failed"`
+	// Retained counts the terminal records that the queue still keeps.
+	Retained int64 `json:"retained"`
+	// Quarantined counts records set aside as damaged; the memory backend always reports zero.
 	Quarantined int64 `json:"quarantined"`
 }
 

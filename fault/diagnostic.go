@@ -9,9 +9,12 @@ import (
 // Frame is one source location of a contained panic. It never carries argument
 // values, locals or the recovered panic value.
 type Frame struct {
+	// Function is the package-qualified function name reported by the Go runtime.
 	Function string `json:"function"`
-	File     string `json:"file"`
-	Line     int    `json:"line"`
+	// File is the source path recorded in the binary; a -trimpath build records no machine-specific directory.
+	File string `json:"file"`
+	// Line is the line number within File.
+	Line int `json:"line"`
 }
 
 // String returns the function name and file location.
@@ -20,14 +23,18 @@ func (f Frame) String() string { return f.Function + " " + f.File + ":" + strcon
 // Note is one framework fault found in a failure's error graph. Messages come
 // from framework-owned fault constructors, which never format causes.
 type Note struct {
-	Code    Code   `json:"code"`
+	// Code is the classification of this fault, the value errors.Is matches.
+	Code Code `json:"code"`
+	// Message is the fault's safe text; for a bare Code in the graph it repeats the code.
 	Message string `json:"message"`
 }
 
 // Attribute is a framework-owned, redaction-safe classification such as a
-// PostgreSQL SQLSTATE or transport error code.
+// database error code or an HTTP error code.
 type Attribute struct {
-	Key   string `json:"key"`
+	// Key names the classification, such as "http_code", "database_code", "database_operation" or "database_outcome".
+	Key string `json:"key"`
+	// Value is the framework's identifier for Key, never application error text.
 	Value string `json:"value"`
 }
 
@@ -36,10 +43,14 @@ type Attribute struct {
 // notes, framework attributes and contained-panic frames. It never contains
 // arbitrary Error() text, payloads, credentials or recovered panic values.
 type Diagnostic struct {
-	Types      []string    `json:"types,omitempty"`
-	Faults     []Note      `json:"faults,omitempty"`
+	// Types holds the Go type names of the errors found in the failure's graph, at most 16.
+	Types []string `json:"types,omitempty"`
+	// Faults holds the framework faults found in the graph, at most 8.
+	Faults []Note `json:"faults,omitempty"`
+	// Attributes holds the classifications that framework errors in the graph contributed, at most 16.
 	Attributes []Attribute `json:"attributes,omitempty"`
-	Frames     []Frame     `json:"frames,omitempty"`
+	// Frames locates the first contained panic found, innermost call first; it is empty when there was none.
+	Frames []Frame `json:"frames,omitempty"`
 	// Truncated reports that bounds or a failing error method ended inspection.
 	Truncated bool `json:"truncated,omitempty"`
 }

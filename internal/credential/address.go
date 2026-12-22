@@ -41,7 +41,7 @@ func SubjectKey(scope, table string, identity model.Identity) (string, error) {
 	return key([]string{scope, encoded}), nil
 }
 func key(parts []string) string {
-	// JSON components are length-delimited: separators inside values cannot collide.
+	// JSON quotes and escapes each component: separators inside values cannot collide.
 	return Fingerprint(parts...).Hex()
 }
 

@@ -45,13 +45,22 @@ const (
 type DateUnit uint8
 
 const (
-	DateDay        DateUnit = DateUnit(unitDay)
-	DateWeek       DateUnit = DateUnit(unitWeek)
-	DateMonth      DateUnit = DateUnit(unitMonth)
-	DateQuarter    DateUnit = DateUnit(unitQuarter)
-	DateYear       DateUnit = DateUnit(unitYear)
-	DateDecade     DateUnit = DateUnit(unitDecade)
-	DateCentury    DateUnit = DateUnit(unitCentury)
+	// DateDay truncates a date to its own day, so TruncateDate returns the same date.
+	DateDay DateUnit = DateUnit(unitDay)
+	// DateWeek truncates to the Monday that starts the ISO 8601 week, which can fall in the month or year before the date.
+	DateWeek DateUnit = DateUnit(unitWeek)
+	// DateMonth truncates to the first day of the month.
+	DateMonth DateUnit = DateUnit(unitMonth)
+	// DateQuarter truncates to the first day of the calendar quarter: 1 January, April, July or October.
+	DateQuarter DateUnit = DateUnit(unitQuarter)
+	// DateYear truncates to 1 January of the year.
+	DateYear DateUnit = DateUnit(unitYear)
+	// DateDecade truncates to 1 January of the year ending in 0 that starts the decade: 2024 gives 2020-01-01.
+	DateDecade DateUnit = DateUnit(unitDecade)
+	// DateCentury truncates to 1 January of a year ending in 01: 2024 gives 2001-01-01 and 2000 gives 1901-01-01.
+	DateCentury DateUnit = DateUnit(unitCentury)
+	// DateMillennium truncates to 1 January of the millennium's first year: 2024 gives 2001-01-01 and 2000 gives
+	// 1001-01-01.
 	DateMillennium DateUnit = DateUnit(unitMillennium)
 )
 
@@ -61,19 +70,32 @@ const (
 type TimestampUnit uint8
 
 const (
+	// TimestampMicrosecond truncates to the microsecond, the finest precision stored, so it leaves a value unchanged.
 	TimestampMicrosecond TimestampUnit = TimestampUnit(unitMicrosecond)
+	// TimestampMillisecond keeps the milliseconds and zeroes the remaining microseconds.
 	TimestampMillisecond TimestampUnit = TimestampUnit(unitMillisecond)
-	TimestampSecond      TimestampUnit = TimestampUnit(unitSecond)
-	TimestampMinute      TimestampUnit = TimestampUnit(unitMinute)
-	TimestampHour        TimestampUnit = TimestampUnit(unitHour)
-	TimestampDay         TimestampUnit = TimestampUnit(unitDay)
-	TimestampWeek        TimestampUnit = TimestampUnit(unitWeek)
-	TimestampMonth       TimestampUnit = TimestampUnit(unitMonth)
-	TimestampQuarter     TimestampUnit = TimestampUnit(unitQuarter)
-	TimestampYear        TimestampUnit = TimestampUnit(unitYear)
-	TimestampDecade      TimestampUnit = TimestampUnit(unitDecade)
-	TimestampCentury     TimestampUnit = TimestampUnit(unitCentury)
-	TimestampMillennium  TimestampUnit = TimestampUnit(unitMillennium)
+	// TimestampSecond zeroes the fraction of a second.
+	TimestampSecond TimestampUnit = TimestampUnit(unitSecond)
+	// TimestampMinute zeroes the seconds and their fraction.
+	TimestampMinute TimestampUnit = TimestampUnit(unitMinute)
+	// TimestampHour zeroes the minutes, seconds and fraction of a second.
+	TimestampHour TimestampUnit = TimestampUnit(unitHour)
+	// TimestampDay truncates to midnight that starts the day; TruncateInstant uses midnight in the zone passed to it.
+	TimestampDay TimestampUnit = TimestampUnit(unitDay)
+	// TimestampWeek truncates to midnight on the Monday that starts the ISO 8601 week.
+	TimestampWeek TimestampUnit = TimestampUnit(unitWeek)
+	// TimestampMonth truncates to midnight on the first day of the month.
+	TimestampMonth TimestampUnit = TimestampUnit(unitMonth)
+	// TimestampQuarter truncates to midnight on the first day of the quarter: 1 January, April, July or October.
+	TimestampQuarter TimestampUnit = TimestampUnit(unitQuarter)
+	// TimestampYear truncates to midnight on 1 January of the year.
+	TimestampYear TimestampUnit = TimestampUnit(unitYear)
+	// TimestampDecade truncates to the start of the year ending in 0 that starts the decade: 2024 gives 2020.
+	TimestampDecade TimestampUnit = TimestampUnit(unitDecade)
+	// TimestampCentury truncates to the start of a year ending in 01: 2024 gives 2001 and 2000 gives 1901.
+	TimestampCentury TimestampUnit = TimestampUnit(unitCentury)
+	// TimestampMillennium truncates to the start of the millennium's first year: 2024 gives 2001 and 2000 gives 1001.
+	TimestampMillennium TimestampUnit = TimestampUnit(unitMillennium)
 )
 
 // TimeZone names an explicitly selected IANA timezone; its zero value is invalid.
@@ -102,6 +124,8 @@ func (z TimeZone) String() string { return z.name }
 // Example: expr.PostgresStandardTime
 type LocalResolution uint8
 
+// PostgresStandardTime applies PostgreSQL's own rule, and is the only supported policy; the zero value is refused
+// before SQL runs. On an ordinary daylight-saving change, a skipped or repeated wall time is read as standard time.
 const PostgresStandardTime LocalResolution = LocalResolution(querycore.PostgresStandardTime)
 
 func textOperationArgument(text string, err error) ormcore.OperationArgument {

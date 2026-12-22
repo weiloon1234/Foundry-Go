@@ -3,14 +3,21 @@ package postgres
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
 const (
+	// MigrationOrigin is the migration origin of every definition Migrations returns.
 	MigrationOrigin migrate.Origin = "foundry.sessions"
-	CreateSessions  migrate.ID     = "000001_create_sessions"
-	AddSessionState migrate.ID     = "000002_session_device_confirmation"
-	AddImpersonator migrate.ID     = "000003_session_impersonation"
-	ValidateState   migrate.ID     = "000004_validate_session_state"
+	// CreateSessions creates the foundry_session_subjects and foundry_sessions tables.
+	CreateSessions migrate.ID = "000001_create_sessions"
+	// AddSessionState adds the device and password-confirmation columns.
+	AddSessionState migrate.ID = "000002_session_device_confirmation"
+	// AddImpersonator adds the columns that mark an impersonation session with its actor.
+	AddImpersonator migrate.ID = "000003_session_impersonation"
+	// ValidateState validates the NOT VALID checks of the two column migrations before it, in its own
+	// transaction.
+	ValidateState migrate.ID = "000004_validate_session_state"
 	// BindImpersonator stores the actor credential digest for new impersonations.
-	BindImpersonator migrate.ID      = "000005_bind_session_impersonator"
-	Introduced       migrate.Version = "v0.1.0"
+	BindImpersonator migrate.ID = "000005_bind_session_impersonator"
+	// Introduced is the release recorded as the Version of each definition, not the installed version.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations returns owned historical definitions. Run them explicitly in the

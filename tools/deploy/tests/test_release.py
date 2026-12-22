@@ -92,6 +92,7 @@ class ProcessHost(Host):
         self.storage_probe_output = json.dumps({"schema": 1, "disks": []})
         self.storage_probe_status = 0
         self.role_states = {}
+        self.restarts = {}
         self.enabled_roles = set()
 
     def run(self, args, **kwargs):
@@ -106,7 +107,10 @@ class ProcessHost(Host):
             enabled = args[2] in self.enabled_roles
             return subprocess.CompletedProcess(args, 0 if enabled else 1, "enabled\n" if enabled else "disabled\n", "")
         if args[:2] == ["systemctl", "show"]:
-            output = "ActiveState=" + self.role_states.get(args[2], "inactive") + "\n"
+            output = "ActiveState=" + self.role_states.get(args[2], "inactive") + "\nNRestarts=" + self.restarts.get(args[2], "0") + "\n"
+        if args[:2] == ["systemctl", "reset-failed"]:
+            for unit in args[2:]:
+                self.restarts.pop(unit, None)
         if args[:2] == ["systemctl", "enable"]:
             self.enabled_roles.update(args[2:])
         if args[:2] == ["systemctl", "disable"]:
@@ -463,6 +467,27 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse(self.host.role_states)
 
 
+    def test_recovered_release_is_a_rollback_target_after_the_next_deploy(self):
+        first, one = self.bundle(1)
+        second, two = self.bundle(2)
+        release.activate_recovered(self.host, self.registry, self.entry, first, digest(first))
+        self.deploy(second)
+        release.rollback(self.host, self.project, self.profile,
+                         one["version"], two["version"], str(uuid.uuid4()))
+        self.assertEqual(one["version"], release.current_version(self.host, self.entry))
+        self.assertEqual(one, self.state()["current"])
+
+    def test_retained_archive_deploys_again_after_a_standard_profile_change(self):
+        archive, manifest = self.bundle()
+        self.deploy(archive)
+        self.profile["retention"]["server_releases"] = 2
+        registry = self.host.read_registry()
+        registry["instances"][self.profile["instance_id"]]["profile"] = copy.deepcopy(self.profile)
+        self.host.write_registry(registry)
+        self.assertTrue(self.deploy(archive)["unchanged"])
+        recorded = release.target_declaration(self.host, self.entry, manifest)
+        self.assertEqual(2, recorded["profile"]["retention"]["server_releases"])
+
     def test_recovery_refuses_pending_and_unknown_applied_migrations_with_commit_guidance(self):
         archive, _ = self.bundle()
         cases = [("pending", []), ("missing_definition", [{"code": "definition_missing"}]),
@@ -755,7 +780,7 @@ class ReleaseTests(unittest.TestCase):
         commands = len(self.host.commands)
         state_bytes = (self.host.paths.instance_state(self.entry["name"]) / "state.json").read_bytes()
         self.assertTrue(self.deploy(archive)["unchanged"])
-        self.assertTrue(all(args[:2] == ["systemctl", "is-enabled"] or args[3:4] == ["prune"]
+        self.assertTrue(all(args[:2] in (["systemctl", "is-enabled"], ["systemctl", "show"]) or args[3:4] == ["prune"]
                             for args, _ in self.host.commands[commands:]))
         self.assertEqual(state_bytes, (self.host.paths.instance_state(self.entry["name"]) / "state.json").read_bytes())
         self.assertEqual(manifest, self.state()["current"])
@@ -767,6 +792,18 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(self.host.paths.data(self.entry["name"]), kwargs["cwd"])
             self.assertNotIn(args[0], ("go", "gcc", "make", "apt-get", "npm"))
         self.assertNotIn(self.secret, json.dumps(self.state()))
+
+    def test_an_earlier_automatic_restart_does_not_refuse_the_selected_release(self):
+        archive, manifest = self.bundle()
+        self.deploy(archive)
+        http = instance_units(self.entry)[self.http_identity]
+        self.host.role_states[http] = "active"
+        self.health.side_effect = lambda host, entry, *args, **kwargs: release.service(host, http)["NRestarts"] == "0"
+        self.host.restarts[http] = "1"
+        self.assertTrue(self.deploy(archive)["unchanged"])
+        self.host.restarts[http] = "2"
+        release.rollback(self.host, self.project, self.profile, manifest["version"], manifest["version"], str(uuid.uuid4()))
+        self.assertEqual("succeeded", self.state()["last_attempt"]["outcome"])
 
     def test_background_starts_after_http_readiness_and_failed_http_keeps_it_stopped(self):
         self.select_fixture_release()
@@ -1414,21 +1451,74 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual("failed", state["last_attempt"]["outcome"])
         self.assertEqual(b["version"], state["last_attempt"]["release"])
 
-    def test_failed_success_record_restores_captured_prior_release(self):
-        first, original = self.bundle(1)
-        second, _ = self.bundle(2)
-        self.deploy(first)
+    @contextmanager
+    def failing_success_record(self):
         finish = release.finish
         def fail_success_record(host, entry, state, outcome, error=None):
             if outcome == "succeeded":
                 raise OSError("simulated journal write failure")
             return finish(host, entry, state, outcome, error)
         with patch.object(release, "finish", side_effect=fail_success_record):
+            yield
+
+    def test_failed_success_record_restores_captured_prior_release(self):
+        first, original = self.bundle(1)
+        second, _ = self.bundle(2)
+        self.deploy(first)
+        with self.failing_success_record():
             with self.assertRaises(DeployError):
                 self.deploy(second)
         self.assertEqual(original["version"], release.current_version(self.host, self.entry))
         self.assertEqual(original, self.state()["current"])
         self.assertEqual("rolled_back", self.state()["status"])
+
+    def report_redis_prefix(self, family):
+        """Make the next candidate's inventory report one key prefix of this instance."""
+        namespace = self.entry["allocations"]["namespace"]
+        prefix = f"foundry:{family}:v1:{namespace['application']}:{namespace['environment']}:"
+        self.host.redis_keys_output = json.dumps([{"connection": "main", "keys": [{"prefix": prefix}],
+                                                  "channels": []}])
+        return prefix
+
+    def granted_redis_keys(self):
+        _, entry = self.host.require_identity(self.project, self.profile)
+        return set(entry["redis_grants"]["keys"])
+
+    def test_failed_deploy_record_does_not_narrow_redis_grants_to_the_abandoned_release(self):
+        first, _ = self.bundle(1)
+        second, _ = self.bundle(2)
+        kept = self.report_redis_prefix("cache")
+        self.deploy(first)
+        added = self.report_redis_prefix("queue")
+        with self.failing_success_record(), self.assertRaises(DeployError):
+            self.deploy(second)
+        release.reconcile(self.host, self.project, self.profile)
+        self.assertEqual({kept, added}, self.granted_redis_keys())
+
+    def test_failed_rollback_record_does_not_narrow_redis_grants_to_the_abandoned_target(self):
+        first, one = self.bundle(1)
+        second, two = self.bundle(2)
+        self.deploy(first)
+        kept = self.report_redis_prefix("cache")
+        self.deploy(second)
+        added = self.report_redis_prefix("queue")
+        with self.failing_success_record(), self.assertRaises(DeployError):
+            release.rollback(self.host, self.project, self.profile,
+                             one["version"], two["version"], str(uuid.uuid4()))
+        release.reconcile(self.host, self.project, self.profile)
+        self.assertEqual({kept, added}, self.granted_redis_keys())
+
+    def test_failed_redis_widening_stays_pending_for_the_next_transition(self):
+        first, _ = self.bundle(1)
+        second, _ = self.bundle(2)
+        self.report_redis_prefix("cache")
+        self.deploy(first)
+        self.report_redis_prefix("queue")
+        self.grants.side_effect = DeployError("redis_acl", "Synthetic widening interruption")
+        with self.assertRaises(DeployError):
+            self.deploy(second)
+        self.assertEqual("redis", self.state()["last_attempt"]["phase"])
+        self.assertTrue(self.state()["last_attempt"]["redis_pending"])
 
     def test_failure_after_switch_replace_restores_previous_code(self):
         first, original = self.bundle(1)
@@ -1608,6 +1698,49 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(any(args[0] == "systemctl" and args[1] != "is-enabled" for args, _ in self.host.commands))
         inspected = next(args for args, _ in self.host.commands if "config:inspect" in args)
         self.assertEqual(str(self.env_file.with_name("app.env.next")), inspected[inspected.index("--env-file") + 1])
+
+    def test_a_setting_that_only_a_newer_upload_declares_can_be_stored_before_its_deploy(self):
+        first, _ = self.bundle()
+        self.deploy(first)
+        second, manifest = self.bundle(2)
+        self.host.fail = "config:check"  # The new release requires a setting that the server does not have.
+        with self.assertRaises(DeployError):
+            self.deploy(second)
+        self.host.fail = None
+        self.assertEqual("failed", self.state()["last_attempt"]["outcome"])
+        upload = str(release.release_path(self.host, self.entry, manifest["version"]) / "artisan")
+        declared = [{"Name": name, "Source": "defaults", "Secret": True} for name in ("project.name", "devices.receipt_key", "devices.other")]
+        run, rejects = self.host.run, True
+        def inspect(args, **kwargs):
+            result = run(args, **kwargs)
+            if "config:inspect" in args and args[4] == upload:
+                if rejects:
+                    raise DeployError("command_failed", "Synthetic rejection")
+                result.stdout = json.dumps(declared)
+            return result
+        before = (self.env_file.read_bytes(), self.host.paths.registry.read_bytes())
+        with patch.object(self.host, "run", inspect):
+            for rejects, changes, code in ((True, {"DEVICES__RECEIPT_KEY": self.secret}, "configuration_rejected"),
+                                           (False, {"DEVICES__RECEIPT_KEY": self.secret, "DEVICES__RECIEPT": "typo"}, "unknown_configuration")):
+                with self.subTest(code=code), self.assertRaises(DeployError) as result:
+                    release.config_set(self.host, self.project, self.profile, changes)
+                self.assertEqual(code, result.exception.code)
+                self.assertNotIn(self.secret, str(result.exception))
+                self.assertEqual(before, (self.env_file.read_bytes(), self.host.paths.registry.read_bytes()))
+            result = release.config_set(self.host, self.project, self.profile, {"DEVICES__RECEIPT_KEY": self.secret})
+        self.assertEqual(2, result["configuration_revision"])
+        self.assertEqual(self.secret, parse_env(self.env_file.read_text())["DEVICES__RECEIPT_KEY"])
+        self.assertNotEqual(manifest["version"], release.current_version(self.host, self.entry))
+        self.deploy(second)
+        self.assertEqual(manifest["version"], release.current_version(self.host, self.entry))
+
+    def test_a_leftover_release_directory_declares_no_setting(self):
+        archive, _ = self.bundle()
+        self.deploy(archive)
+        release.release_path(self.host, self.entry, "20261014T000000Z-0123456789abcdef").mkdir()
+        with self.assertRaises(DeployError) as result:
+            release.config_set(self.host, self.project, self.profile, {"DEVICES__RECIEPT": "typo"})
+        self.assertEqual("unknown_configuration", result.exception.code)
 
     def test_configuration_metadata_failures_are_private_and_do_not_commit(self):
         archive, _ = self.bundle()
@@ -1853,6 +1986,22 @@ class ReleaseTests(unittest.TestCase):
         linked.symlink_to(maps, target_is_directory=True)
         with self.assertRaises(DeployError):
             release.copy_runtime_maps(destination / "private-source-maps", linked)
+
+    def test_interrupted_runtime_map_copy_is_completed_by_a_retry(self):
+        archive, manifest = self.bundle()
+        destination = self.root / "extract"
+        release.unpack_archive(self.host, archive, destination, self.entry, digest(archive))
+        maps = self.root / "runtime-maps"
+
+        def partial_copy(source, target, **kwargs):
+            Path(target).mkdir(parents=True)
+            raise OSError("simulated full disk")
+
+        with patch.object(release.shutil, "copytree", side_effect=partial_copy), self.assertRaises(OSError):
+            release.copy_runtime_maps(destination / "private-source-maps", maps)
+        release.copy_runtime_maps(destination / "private-source-maps", maps)
+        self.assertTrue((maps / manifest["version"] / "admin.js.map").is_file())
+        self.assertEqual([manifest["version"]], [path.name for path in maps.iterdir()])
 
     def test_runtime_connection_drift_refused_before_activation(self):
         archive, _ = self.bundle()

@@ -156,10 +156,10 @@ func TestArchiveRecordsTerminalFailuresAndRedispatchesThem(t *testing.T) {
 	}
 }
 
-// Guide (docs/guides/jobs-operations.md:314): the archive keeps "one entry per
-// execution and cycle". Queue backends accept one explicit ID in two queues as two
+// Guide (docs/guides/jobs-operations.md): the archive is unique per queue,
+// execution and cycle. Queue backends accept one explicit ID in two queues as two
 // separate jobs, so two distinct failed executions must both stay archived (and
-// replayable) rather than the second being dropped by the (execution, retries) key.
+// replayable) rather than the second being dropped by a key without the queue.
 func TestArchiveKeepsDistinctExecutionsThatReuseAnIDAcrossQueues(t *testing.T) {
 	store := openArchive(t)
 	definition := jobs.Define[Export]("reports.shared", 1, jobs.DefaultPolicy("reports"))

@@ -2,6 +2,7 @@ package validation_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -34,5 +35,30 @@ func TestSerializedValidationPreservesCompositionAndOwnsParameters(t *testing.T)
 		if _, err := invalid.Normalize(); err == nil {
 			t.Fatal("malformed rule metadata accepted")
 		}
+	}
+}
+
+func TestSerializedValidationBoundIgnoresIndentation(t *testing.T) {
+	// The compact values stay under the declaration bound; the indented values
+	// of an encoded document exceed it.
+	names := make([]string, 600)
+	for i := range names {
+		names[i] = fmt.Sprintf("Region/City%03d", i)
+	}
+	info, err := validation.DescribeRule(validation.OneOf(names...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.MarshalIndent(info, "                    ", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored validation.Description
+	if err := json.Unmarshal(wire, &restored); err != nil {
+		t.Fatal(err)
+	}
+	normalized, err := restored.Normalize()
+	if err != nil || !reflect.DeepEqual(normalized, info) {
+		t.Fatal("description changed", err)
 	}
 }

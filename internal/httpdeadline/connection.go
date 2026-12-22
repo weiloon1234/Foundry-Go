@@ -1,6 +1,8 @@
 package httpdeadline
 
 import (
+	"errors"
+	"io"
 	"net"
 	"os"
 	"sync"
@@ -23,8 +25,11 @@ func (r *ReadTimeout) Observe(err error) {
 
 // Conn retains timeout evidence before HTTP framing can replace
 // the native read error. Each installed upload deadline gets its own record.
+// It frees its Listener slot on the first Close and keeps the ReadFrom and
+// CloseWrite of the underlying connection.
 type Conn struct {
 	net.Conn
+	release    func()
 	mu         sync.Mutex
 	upload     atomic.Pointer[ReadTimeout]
 	generation atomic.Uint64
@@ -109,14 +114,32 @@ func (c *Conn) SetDeadline(deadline time.Time) error {
 	return err
 }
 
-type Listener struct{ net.Listener }
-
-func (l Listener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
+// Close closes the connection and frees its listener slot.
+func (c *Conn) Close() error {
+	err := c.Conn.Close()
+	if c.release != nil {
+		c.release()
 	}
-	return &Conn{Conn: conn}, nil
+	return err
+}
+
+// ReadFrom uses the underlying connection's copy, which gives net/http the
+// kernel's sendfile path. A connection without one receives the bytes through
+// Write.
+func (c *Conn) ReadFrom(source io.Reader) (int64, error) {
+	if native, ok := c.Conn.(io.ReaderFrom); ok {
+		return native.ReadFrom(source)
+	}
+	return io.Copy(struct{ io.Writer }{c.Conn}, source)
+}
+
+// CloseWrite half closes the underlying connection, which net/http does before
+// it drops a connection that still has unread request bytes.
+func (c *Conn) CloseWrite() error {
+	if native, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return native.CloseWrite()
+	}
+	return errors.ErrUnsupported
 }
 
 func NewReadTimeout(deadline time.Time) *ReadTimeout {

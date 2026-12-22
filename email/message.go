@@ -11,24 +11,42 @@ import (
 	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/i18n"
+	"github.com/weiloon1234/Foundry-Go/internal/filename"
 	"github.com/weiloon1234/Foundry-Go/storage"
 )
 
+// MaxRecipients is the most To, CC and BCC addresses one message may have in total; reply addresses are
+// limited to the same number on their own.
 const MaxRecipients = 50
+
+// MaxAttachments is the most attachments one message may carry, stored and in-memory ones together.
 const MaxAttachments = 32
+
+// MaxHeaders is the most custom headers, added with Message.Header, one message may carry.
 const MaxHeaders = 32
 
 // Attachment references shared storage. Pin Version or IfMatch when queued so
 // redelivery cannot silently send replacement content. Readers and OS paths
 // never enter serialized email data.
 type Attachment struct {
-	Disk        storage.DiskID    `json:"disk"`
-	Key         storage.ObjectKey `json:"key"`
-	Filename    string            `json:"filename"`
+	// Disk names the disk in the mailer's storage registry that holds the object.
+	Disk storage.DiskID `json:"disk"`
+	// Key is the object's key on that disk; the bytes are read when the message is sent.
+	Key storage.ObjectKey `json:"key"`
+	// Filename is the name the recipient sees: 1 to 200 bytes, without slashes or control characters, and not
+	// "." or "..".
+	Filename string `json:"filename"`
+	// ContentType is the media type written into the message. It is required and is not taken from the stored
+	// object.
 	ContentType storage.MediaType `json:"content_type"`
-	ContentID   string            `json:"content_id,omitempty"`
-	Version     storage.VersionID `json:"version,omitempty"`
-	IfMatch     storage.ETag      `json:"if_match,omitempty"`
+	// ContentID makes the attachment inline when set, referenced as cid:ID from the HTML body. It must be
+	// unique in the message, at most 128 ASCII letters, digits or "._-@", and needs an HTML body.
+	ContentID string `json:"content_id,omitempty"`
+	// Version reads that exact object version. Queued, snapshotted and AttachStored mail needs Version or
+	// IfMatch.
+	Version storage.VersionID `json:"version,omitempty"`
+	// IfMatch requires the stored object to still have this ETag; a changed object fails the send.
+	IfMatch storage.ETag `json:"if_match,omitempty"`
 }
 
 // Validate checks storage identifiers, conditions, and attachment metadata.
@@ -46,7 +64,7 @@ func (a Attachment) validateMetadata() error {
 	if a.ContentType.Validate() != nil {
 		return emaildiag.Failure(Construction)
 	}
-	if a.Filename == "" || len(a.Filename) > 200 || !headerText(a.Filename) || strings.ContainsAny(a.Filename, "/\\") || a.Filename == "." || a.Filename == ".." {
+	if a.Filename == "" || len(a.Filename) > filename.EmailMaxBytes || !headerText(a.Filename) || strings.ContainsAny(a.Filename, "/\\") || a.Filename == "." || a.Filename == ".." {
 		return emaildiag.Failure(Construction)
 	}
 	if len(a.ContentID) > 128 {

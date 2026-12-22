@@ -15,18 +15,30 @@ var englishTag = language.English
 // MessageArgument is a serialized declaration argument, never an input capture.
 // Numbers retain decimal text instead of passing through float64.
 type MessageArgument struct {
-	Name  string        `json:"name"`
-	Kind  ParameterKind `json:"kind"`
-	Value string        `json:"value"`
+	// Name is the declared parameter that this value fills.
+	Name string `json:"name"`
+	// Kind must equal the parameter's declared kind and says how Value is read.
+	Kind ParameterKind `json:"kind"`
+	// Value is the text itself, decimal text for a number, or "true" or "false"
+	// for a boolean.
+	Value string `json:"value"`
 }
 
 // MessageRecipe is the owned metadata for a prepared message. Fallback uses
 // English plural forms, including Other; nonplural messages have only Other.
 type MessageRecipe struct {
-	Definition      MessageDefinition     `json:"definition"`
-	Arguments       []MessageArgument     `json:"arguments,omitempty"`
-	Fallback        map[PluralForm]string `json:"fallback"`
-	LiteralFallback bool                  `json:"literal_fallback,omitempty"`
+	// Definition is what the arguments and fallback are checked against. A catalog
+	// that registers its key with another signature makes Format fail.
+	Definition MessageDefinition `json:"definition"`
+	// Arguments holds one value for each parameter of Definition; it is empty for
+	// a message without parameters.
+	Arguments []MessageArgument `json:"arguments,omitempty"`
+	// Fallback is the built-in English text, rendered when the catalog is nil or
+	// has no translation for the message.
+	Fallback map[PluralForm]string `json:"fallback"`
+	// LiteralFallback marks Fallback[Other] as text written out unchanged, with no
+	// placeholder substitution, as PrepareLiteralMessage makes it.
+	LiteralFallback bool `json:"literal_fallback,omitempty"`
 }
 
 // PreparedMessage owns validated arguments and an already compiled English

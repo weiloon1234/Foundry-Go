@@ -17,6 +17,7 @@ import (
 
 // AuthorTable binds the declared fields of Author.
 type AuthorTable struct {
+	// Table provides Author queries and writes. Example: Authors.Query().Limit(10).
 	//
 	// Table owns the concrete author key. Example: orm.Eq(Authors.Key(), id).
 	//
@@ -28,7 +29,7 @@ type AuthorTable struct {
 	// See [Author.Name].
 	Name orm.Text[Author, string]
 	//
-	// Articles binds the eager collection. Example: AuthorArticles.Using(Articles.Query()).
+	// Articles binds the eager collection. Example: Authors.Query().With(AuthorArticles).
 	//
 	// See [Author.Articles].
 	Articles orm.Many[Author, Article]
@@ -56,6 +57,7 @@ var _ = foundryAuthorFields(Author{}) // Struct changed: run foundry generate.
 
 // ArticleTable binds the declared fields of Article.
 type ArticleTable struct {
+	// Table provides Article queries and writes. Example: Articles.Query().Limit(10).
 	//
 	// Table owns the concrete article key. Example: orm.Eq(Articles.Key(), id).
 	//
@@ -74,9 +76,9 @@ type ArticleTable struct {
 	//
 	// Managed soft-delete timestamp: Delete sets this stored field and Restore clears it. Ordinary queries exclude deleted models; WithTrashed and OnlyTrashed select visibility explicitly. Assigning this field directly through typed assignments uses ordinary create/update hooks rather than deletion/restoration events.
 	//
-	// DeletedAt stores soft deletion; Restore clears it. Example: Articles.DeletedAt.IsNull().
+	// DeletedAt stores soft deletion; Restore clears it. Example: orm.IsNull(Articles.DeletedAt).
 	//
-	// Soft authorizes physical deletion. Example: Articles.ForceDelete(ctx,tx,Articles.Soft,id).
+	// Soft authorizes physical deletion. Example: orm.ForceDelete(ctx, tx, Articles.Query().WithTrashed(), Articles.Soft, Articles.Key(), id).
 	//
 	// See [Article.DeletedAt].
 	DeletedAt orm.SoftDelete[Article, temporal.DateTime]
@@ -84,49 +86,49 @@ type ArticleTable struct {
 	// Extension slot, not a column: translated text stored in foundry_model_translations as field "title", one row per locale; policy: ArticleSlots.Title. Descriptor: ArticleSlots.Title; bind the namespace once with ArticleSlots.From(runtime), then pass bound.Title.Relation(Articles.Title) to With or Load to fill this field. The zero value is not loaded and reads never perform I/O. Write with SaveIn (merge) or SyncIn (exact, enforcing Require) in the model's transaction, and validate request input with Rule() or MergeRule(). Hard deletion removes the data; soft deletion keeps it. Keep the explicit stored name "title" in ArticleSlots when renaming this Go field.
 	// Title is the localized article heading shown to readers.
 	//
-	// Title binds localized text. Example: ArticleSlots.Title.Relation(Articles.Title).
+	// Title binds localized text. Example: bound.Title.Relation(Articles.Title).
 	//
 	// See [Article.Title].
 	Title orm.Slot[Article, translations.Text]
 	//
 	// Extension slot, not a column: translated text stored in foundry_model_translations as field "summary", one row per locale; policy: ArticleSlots.Summary. Descriptor: ArticleSlots.Summary; bind the namespace once with ArticleSlots.From(runtime), then pass bound.Summary.Relation(Articles.Summary) to With or Load to fill this field. The zero value is not loaded and reads never perform I/O. Write with SaveIn (merge) or SyncIn (exact, enforcing Require) in the model's transaction, and validate request input with Rule() or MergeRule(). Hard deletion removes the data; soft deletion keeps it. Keep the explicit stored name "summary" in ArticleSlots when renaming this Go field.
 	//
-	// Summary binds localized summary text. Example: ArticleSlots.Summary.Relation(Articles.Summary).
+	// Summary binds localized summary text. Example: bound.Summary.Relation(Articles.Summary).
 	//
 	// See [Article.Summary].
 	Summary orm.Slot[Article, translations.Text]
 	//
 	// Extension slot, not a column: the single file of attachment collection "logo", recorded in foundry_attachments with its bytes on the policy's disk; policy: ArticleSlots.Logo. Descriptor: ArticleSlots.Logo; bind the namespace once with ArticleSlots.From(runtime), then pass bound.Logo.Relation(Articles.Logo) to With or Load to fill this field. The zero value is not loaded and reads never perform I/O. Publish with ReplaceFile after the model commits, and check uploads with Accepts. Hard deletion removes the data; soft deletion keeps it. Keep the explicit stored name "logo" in ArticleSlots when renaming this Go field.
 	//
-	// Logo binds a single file. Example: ArticleSlots.Logo.Relation(Articles.Logo).
+	// Logo binds a single file. Example: bound.Logo.Relation(Articles.Logo).
 	//
 	// See [Article.Logo].
 	Logo orm.Slot[Article, attachments.One[Article]]
 	//
 	// Extension slot, not a column: the ordered files of attachment collection "galleries", recorded in foundry_attachments with their bytes on the policy's disk; policy: ArticleSlots.Galleries. Descriptor: ArticleSlots.Galleries; bind the namespace once with ArticleSlots.From(runtime), then pass bound.Galleries.Relation(Articles.Galleries) to With or Load to fill this field. The zero value is not loaded and reads never perform I/O. Publish with AddFile or attachments.AddFilesTo after the model commits, and check uploads with Accepts. Hard deletion removes the data; soft deletion keeps it. Keep the explicit stored name "galleries" in ArticleSlots when renaming this Go field.
 	//
-	// Galleries binds ordered files. Example: ArticleSlots.Galleries.Relation(Articles.Galleries).
+	// Galleries binds ordered files. Example: bound.Galleries.Relation(Articles.Galleries).
 	//
 	// See [Article.Galleries].
 	Galleries orm.Slot[Article, attachments.Many[Article]]
 	//
 	// Extension slot, not a column: the typed metadata value "seo" stored in foundry_model_metadata, with no model column; policy: ArticleSlots.SEO. Descriptor: ArticleSlots.SEO; bind the namespace once with ArticleSlots.From(runtime), then pass bound.SEO.Relation(Articles.SEO) to With or Load to fill this field. The zero value is not loaded and reads never perform I/O. Write with SaveIn in the model's transaction. Hard deletion removes the data; soft deletion keeps it. Keep the explicit stored name "seo" in ArticleSlots when renaming this Go field.
 	//
-	// SEO binds the concrete metadata value. Example: ArticleSlots.SEO.Relation(Articles.SEO).
+	// SEO binds the concrete metadata value. Example: bound.SEO.Relation(Articles.SEO).
 	//
 	// See [Article.SEO].
 	SEO orm.Slot[Article, metadata.Value[SEO]]
 	//
-	// Author binds the eager parent. Example: ArticleAuthor.Using(Authors.Query()).
+	// Author binds the eager parent. Example: Articles.Query().With(ArticleAuthor).
 	//
 	// See [Article.Author].
 	Author orm.One[Article, Author]
 	//
 	// Managed soft-delete timestamp: Delete sets this stored field and Restore clears it. Ordinary queries exclude deleted models; WithTrashed and OnlyTrashed select visibility explicitly. Assigning this field directly through typed assignments uses ordinary create/update hooks rather than deletion/restoration events.
 	//
-	// DeletedAt stores soft deletion; Restore clears it. Example: Articles.DeletedAt.IsNull().
+	// DeletedAt stores soft deletion; Restore clears it. Example: orm.IsNull(Articles.DeletedAt).
 	//
-	// Soft authorizes physical deletion. Example: Articles.ForceDelete(ctx,tx,Articles.Soft,id).
+	// Soft authorizes physical deletion. Example: orm.ForceDelete(ctx, tx, Articles.Query().WithTrashed(), Articles.Soft, Articles.Key(), id).
 	//
 	// See [Article.DeletedAt].
 	Soft orm.SoftDeletable[Article]

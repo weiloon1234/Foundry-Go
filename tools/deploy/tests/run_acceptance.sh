@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI/lead integration runner. Nothing here is run by Python/shell syntax checks.
+# Integration runner for CI and manual runs. Nothing here is run by Python/shell syntax checks.
 set -euo pipefail
 umask 077
 

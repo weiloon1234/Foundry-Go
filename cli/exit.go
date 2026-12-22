@@ -18,10 +18,16 @@ const (
 	Success ExitCode = 0
 	// Failure is the exit code of any error that no other code classifies, including an error whose
 	// inspection is incomplete.
-	Failure      ExitCode = 1
+	Failure ExitCode = 1
+	// InvalidUsage is the exit code of an error that carries a *UsageError, as Usage and InvalidArguments create,
+	// and matches neither context.DeadlineExceeded nor context.Canceled.
 	InvalidUsage ExitCode = 2
-	TimedOut     ExitCode = 124
-	Interrupted  ExitCode = 130
+	// TimedOut is the exit code of an error that matches context.DeadlineExceeded, even when it also matches
+	// context.Canceled or carries a usage error.
+	TimedOut ExitCode = 124
+	// Interrupted is the exit code of an error that matches context.Canceled, such as after SIGINT or SIGTERM
+	// cancels the context, and does not match context.DeadlineExceeded.
+	Interrupted ExitCode = 130
 )
 
 // Status treats only a clean help result as success. A joined help/write error

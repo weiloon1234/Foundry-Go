@@ -140,8 +140,9 @@ including history and deduplication budgets.
 retains a bounded recent history **per scope**. Each room and the whole channel
 have their own message, byte and TTL limits. The channel's scope cap can evict a
 room's entire history. Zero configuration disables history. Subscribe's optional
-`replay` integer requests at most the configured count; zero requests none, and
-omission uses the channel count. A reconnecting client can instead send
+`replay` integer asks for up to that many events, and a value above the configured
+count is refused as `malformed`; zero requests none, and omission uses the channel
+count. A reconnecting client can instead send
 `resume` with the id of the last event it processed; the
 [channel guide](websocket.md#resumable-subscriptions) owns the frames, the
 `resumed` and `resync` answers and their reasons. After `subscribed`, retained
@@ -149,9 +150,13 @@ frames arrive oldest first with `replayed: true`. TTL/count/byte bounds all appl
 
 Both local and distributed delivery reuse stable `message_id` values. Each connection
 has a bounded ID suppression ring. Live events arriving during admission/history
-loading are buffered and merged after replay, avoiding duplicate overlap. Channel
-broadcast reaches every membership once per connection; room publications reach only
-that exact room. Whole-channel membership does not grant access to individual rooms.
+loading are buffered and merged after replay, avoiding duplicate overlap. A `resync`
+answer delivers none of them; the client's reload covers them. A buffered event that
+the replay leaves out is also dropped if, on a local hub, it is older than the newest
+replayed event or, on a distributed hub, the history read already covers it, even
+with `replay: 0`. Channel broadcast reaches every membership once per connection;
+room publications reach only that exact room. Whole-channel membership does not grant
+access to individual rooms.
 
 `Incoming.AcknowledgeAccepted()` emits `accepted` after decoding and authorization,
 before the handler runs. Handler success emits `ack`; failure emits a stable error.
@@ -280,13 +285,21 @@ fingerprint. Check Redis 7, the `PUBLISH` grant and the
 When changing the layout, channel declarations or a channel's `ReplayConfig`,
 deploy under a new realtime namespace and switch publishers together with hubs.
 To reuse the namespace, stop every hub and publisher using the stored policy
-and wait for its metadata to expire before starting the updated processes.
-The metadata TTL is the larger of twice the connection TTL (60 seconds at the
-default) and the longest replay TTL. Operations can refresh it while the old
-processes are running. A hub meeting incompatible metadata fails startup.
-In a history namespace, the adapter reports a layout or policy mismatch as
-`websocket.PolicyConflict`. A publisher checks the namespace when it publishes
-to a channel with history.
+before starting the updated processes. Its metadata expires after the larger of
+twice the connection TTL (60 seconds at the default) and the longest replay TTL.
+Operations can refresh it while the old processes are running.
+
+A starting hub that meets the metadata of another policy or layout logs a warning
+and checks again for up to twice its connection TTL. A release that replaces the
+only server therefore starts by itself. During the wait a realtime server with its
+own listener accepts no upgrades, while HTTP requests are served. With
+`Realtime.Shared` the HTTP server starts after the wait, which then counts toward
+`startup_timeout` and the 90 seconds in which a deploy waits for readiness. `Start`
+fails with `websocket.PolicyConflict` when the metadata outlasts the wait: an old
+process keeps refreshing it, a channel of the old release keeps history longer, or
+the new release has a shorter connection TTL. A new namespace avoids the wait. A
+publisher does not wait: it checks the namespace when it publishes to a channel
+with history.
 Changing only `MaxHistoryScopes` or `MaxHistoryBytes` leaves the fingerprint intact.
 
 ## History settings and counters
@@ -321,13 +334,17 @@ Only the two limits are free to change with a deploy. A channel's `ReplayConfig`
 part of the namespace policy fingerprint, so lowering it (the way out of the
 construction error that changes the channel) is a policy change that needs the
 cutover of [rolling deploys](#rolling-deploys-and-cutover) or an expired
-namespace; until then a new hub fails to start with `PolicyConflict`.
+namespace; a new hub that does not see it expire in time fails to start with
+`PolicyConflict`.
 
 `Hub.Snapshot()` and `ChannelSnapshot` report `Resumed`, `ResumeReplayed`, the
 `Resyncs` counters by reason, `HistoryEvictions` and `ScopeRepairs`. The process that
 publishes counts an eviction (a scope removed whole by the cap) and a repair (an
-invalid scope deleted and recreated) from the publication's reply and logs the
-first of each kind as a warning with the channel id and no room. A burst of `NotRetained` and
+invalid scope deleted and recreated) from the publication's reply. A hub with a
+logger (the modules set the application logger) logs the first of each kind as a
+warning with the channel id and no room. A standalone `Publisher` has no snapshot
+and logs only when built with `websocket.WithLogger`; a configured application
+builds its publisher with the application logger. A burst of `NotRetained` and
 `LiveGap` counts accompanies a rotation.
 
 ## Failure handling
@@ -376,9 +393,10 @@ stream is recorded as lost and supervision continues on a new goroutine. `Snapsh
 `Streaming`, `Gaps` and `Resubscriptions`; `Hub.Probe` fails while the stream is
 down.
 
-A policy conflict (`websocket.PolicyConflict`) or a failure establishing the
-initial cluster subscription in `Start` stops the hub, and its kernel reports
-the error. Stream cleanup can also report a terminal failure when the receive
+A policy conflict (`websocket.PolicyConflict`) on a running hub, one that outlasts
+the [wait of a starting hub](#rolling-deploys-and-cutover), or another failure
+establishing the initial cluster subscription in `Start` stops the hub, and its
+kernel reports the error. Stream cleanup can also report a terminal failure when the receive
 loop exits. Invalid or foreign-policy envelopes, including envelopes with members this
 release does not know, are dropped alone and counted (`DroppedEnvelopes`, the first
 one logged) instead of stopping the hub.

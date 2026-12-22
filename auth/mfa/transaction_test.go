@@ -14,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/encryption"
+	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -208,5 +209,45 @@ func TestMFATransactionRejectsOmittedRepeatedOrSuppressedCallbacks(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+// A change the backend reports as successful is committed, so a context that
+// ends afterwards does not turn it into a failure.
+func TestMFAMutationSucceedsWhenContextEndsAfterCommit(t *testing.T) {
+	subject := factorSubject{ID: 7}
+	provider := auth.DefineProvider("factor.subjects", subject.reference(), func(context.Context, int64) (value.Optional[factorSubject], error) {
+		panic("unexpected provider lookup")
+	}, func(context.Context, factorSubject) (bool, error) { return true, nil })
+	identity, err := subject.FoundryIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := temporal.NewDateTime(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	factors := &Factors[factorSubject, int64]{store: &Store{gate: credential.NewGate(1, time.Minute)}, provider: provider}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	within := func(op context.Context, _ Address, _ model.Identity, prepare func(context.Context, *database.Tx) error, change func(context.Context, *database.Tx, value.Optional[Record], temporal.DateTime) (Change, error)) (value.Optional[Record], error) {
+		tx := &database.Tx{}
+		if err := prepare(op, tx); err != nil {
+			return value.Optional[Record]{}, err
+		}
+		if _, err := change(op, tx, value.Optional[Record]{}, now); err != nil {
+			return value.Optional[Record]{}, err
+		}
+		// The context ends only after the commit succeeded.
+		cancel()
+		return value.Optional[Record]{}, nil
+	}
+	err = factors.mutate(ctx, identity, within, func(context.Context, *database.Tx) (factorSubject, error) {
+		return subject, nil
+	}, func(context.Context, *database.Tx, factorSubject, value.Optional[Record], temporal.DateTime) (Change, error) {
+		return Remove(), nil
+	})
+	if err != nil {
+		t.Fatal("committed change reported as failed", err)
 	}
 }

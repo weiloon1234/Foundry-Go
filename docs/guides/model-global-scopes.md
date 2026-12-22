@@ -36,6 +36,8 @@ Inserts are unfiltered. Lookup creation derives supported equality defaults from
 
 Raw SQL bypasses automatic scopes, including complete-model `orm.Raw`. Retrieval callbacks on raw models do not restore tenant filtering. Applications own authorization for bypass and raw paths.
 
+`ModelIdentity.RetainedKeys`, and the model extension orphan inspection, pruning, re-scoping and cleanup that use it, ignore global scopes and soft deletion: a row that a scope hides still exists.
+
 ## Query-local bypass
 
 `bypass` removes the tenant scope for one query:

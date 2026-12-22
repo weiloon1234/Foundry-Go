@@ -7,7 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// The immutable pointer keeps aggregateNode comparable for zero-declaration
+// The immutable pointer keeps AggregateNode comparable for zero-declaration
 // checks while storing ordinary predicates in the shared expression AST.
 type AggregateFilter struct{ Predicates []Expression }
 

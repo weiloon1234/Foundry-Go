@@ -121,7 +121,7 @@ func xlsxPart(archive *zip.Writer, name string) (io.Writer, error) {
 	return archive.CreateHeader(header)
 }
 
-// Row encodes the complete row into one reused buffer, then writes it once.
+// writeXLSXRow encodes the complete row into one reused buffer, then writes it once.
 func writeXLSXRow(w *xlsxReport, cells []exportCell) error {
 	if w.closed {
 		return invalid("XLSX writer is closed")

@@ -92,9 +92,9 @@ func (b *Backend) create(ctx context.Context, address token.Address, creation to
 
 // enforceCapacity runs under the subject lock. Expired families are removed
 // first in one statement, so they never count. Personal/renewable families and
-// pending-MFA challenges have separate caps: a new challenge replaces the
-// oldest challenges; a full family evicts the oldest full families or fails
-// with auth.CredentialLimit under RejectNew.
+// pending-MFA challenges have separate caps. A new challenge at its cap
+// replaces the oldest challenges; a new full family at its cap evicts the oldest
+// full families or fails with auth.CredentialLimit under RejectNew.
 func (b *Backend) enforceCapacity(ctx context.Context, tx *database.Tx, subject tokenstore.Subject, creation token.Creation, now time.Time) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM `+b.familyTable()+` f USING `+b.generationTable()+` g WHERE f.scope = $1 AND f.subject_key = $2 AND g.family_id = f.id AND g.scope = f.scope AND g.generation = f.generation AND `+dead("$3"), subject.Scope, subject.Key, now); err != nil {
 		return err

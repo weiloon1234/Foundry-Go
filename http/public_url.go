@@ -23,12 +23,21 @@ import (
 // probes that arrive with Host: <pod-ip>, served without host admission. No
 // public origin is bound for them, so they cannot generate public/signed URLs.
 type PublicURLConfig struct {
-	AllowedOrigins  []Origin
+	// AllowedOrigins lists exact origins whose requests are admitted, at most 256. This list or AllowedPatterns
+	// must have an entry.
+	AllowedOrigins []Origin
+	// AllowedPatterns admits subdomain wildcards such as https://*.example.com, which do not match the bare
+	// domain. At most 256.
 	AllowedPatterns []OriginPattern
-	Canonical       value.Optional[Origin]
-	ExemptPaths     []string
+	// Canonical replaces the request's origin in generated URLs; it must be admitted by one of the lists.
+	// Unset uses the request's own origin.
+	Canonical value.Optional[Origin]
+	// ExemptPaths lists up to 64 exact request paths, such as health probes, served whatever their Host.
+	ExemptPaths []string
 }
 
+// PublicURLMiddlewareID identifies the PublicURLs middleware. Routes that generate public URLs need it in
+// the applied chain or on the route.
 const PublicURLMiddlewareID MiddlewareID = "foundry.public-url"
 
 // PublicURLRequiredMiddlewareID marks a route that generates public URLs.

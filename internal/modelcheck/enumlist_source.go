@@ -25,8 +25,9 @@ type migrationProblem struct {
 	path, display string
 	line          int
 	why           string
-	// words holds the words of the SQL text the migration does show, so a
-	// problem is reported only where a table of a model is named. Nil reports it always.
+	// words holds the words of the SQL text the migration does show, so a problem
+	// is reported only where a table with an enum column is named. Nil reports it
+	// whenever there is such a table.
 	words map[string]bool
 }
 
@@ -41,8 +42,8 @@ type migrationDefinition struct {
 	words    map[string]bool
 	pkg      *generate.AnalysisPackage
 	lit      *ast.CompositeLit
-	// function is set when the literal is the whole body of a no-argument
-	// function returning migrate.Definition, the shape applications register by call.
+	// function is set when migrationLiteral accepts the enclosing function: a
+	// no-argument function returning the literal, the shape applications register by call.
 	function string
 	declName string
 	declPath string
@@ -146,6 +147,17 @@ func sourceFiles(pkg *generate.AnalysisPackage) []*ast.File {
 		}
 	}
 	return files
+}
+
+// sortKeys orders migration keys as the registry does, roots and prerequisites
+// alike: by ID, then origin.
+func sortKeys(keys []migrationKey) {
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].id != keys[j].id {
+			return keys[i].id < keys[j].id
+		}
+		return keys[i].origin < keys[j].origin
+	})
 }
 
 // collectMigrations reads every migrate.Definition literal of the packages,
@@ -274,12 +286,7 @@ func collectMigrations(root string, pkgs []*generate.AnalysisPackage, analyses m
 		byKey[key] = definition
 		keys = append(keys, key)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].id != keys[j].id {
-			return keys[i].id < keys[j].id
-		}
-		return keys[i].origin < keys[j].origin
-	})
+	sortKeys(keys)
 	requires := func(key migrationKey) ([]migrationKey, bool) {
 		definition := byKey[key]
 		var result []migrationKey
@@ -290,6 +297,7 @@ func collectMigrations(root string, pkgs []*generate.AnalysisPackage, analyses m
 				}
 			}
 		}
+		sortKeys(result)
 		return result, true
 	}
 	ordered, failure := dependency.Order(keys, requires)

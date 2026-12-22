@@ -12,10 +12,14 @@ func (FieldRef) ValueNode() {}
 func (AggregateNode) ValueNode() {}
 
 type SelectItem struct {
-	NonCollatable bool // SQL result capability, independent of its destination codec.
-	Sensitive     bool // Explicit result-codec sensitivity, independent of its SQL expression.
-	Expression    ValueExpression
-	Alias         string
+	// NonCollatable is true when the SQL result takes no COLLATE clause, whatever codec decodes it.
+	NonCollatable bool
+	// Sensitive forces the output to count as sensitive, in addition to any sensitive input the expression reads.
+	Sensitive bool
+	// Expression is the SQL value that is selected.
+	Expression ValueExpression
+	// Alias is the AS name, unique in its SELECT; empty writes none.
+	Alias string
 }
 
 func ColumnSelections(table string, columns []Column) []SelectItem {
@@ -65,7 +69,8 @@ func (c *Compiler) RenderSelectedExpression(e ValueExpression, grouped map[Field
 	}
 }
 
-// Validation is pure: nested SELECTs bind only at their SQL output position.
+// Validation binds no SQL arguments: nested SELECTs bind only at their SQL
+// output position.
 func (c *Compiler) ValidateSelectedExpression(e ValueExpression, grouped map[FieldRef]bool, grouping bool) error {
 	c.ValueDepth++
 	defer func() { c.ValueDepth-- }()

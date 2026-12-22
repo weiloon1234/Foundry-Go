@@ -376,8 +376,8 @@ func TestFinishedWorkflowBytesLeaveLiveCapacity(t *testing.T) {
 	}
 	defer backend.Close()
 	f.backend = backend
-	// Each finished group once kept a few hundred bytes live: well past
-	// MaxBytes after this many workflows.
+	// A few hundred bytes of metadata per finished group, counted as live,
+	// would be well past MaxBytes after this many workflows.
 	for i := range 400 {
 		pending, err := f.definition.Capture(context.Background(), payload{Number: i, Labels: map[string]string{}}, jobs.Options[payload]{})
 		if err != nil {

@@ -10,7 +10,10 @@ func (n ConnectionName) Validate() error { return namedservice.Validate(string(n
 
 // Connection binds a typed name to an existing borrowed instance.
 type Connection struct {
-	Name  ConnectionName
+	// Name is the unique name of the connection: lower-case letters, digits, dots, underscores and hyphens,
+	// starting with a letter or digit, at most 128 bytes.
+	Name ConnectionName
+	// Value is the borrowed pool; NewConnections refuses nil and neither starts nor closes it.
 	Value *DB
 }
 

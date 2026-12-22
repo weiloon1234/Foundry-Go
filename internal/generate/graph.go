@@ -82,7 +82,7 @@ func (g *packageGraph) Import(path string) (*types.Package, error) {
 
 // loadGraph lists the selected packages without compiling them, then requests
 // compiled export data only for dependencies outside the selection. A tree
-// captured by recovery is reused so one run walks the source tree once.
+// captured by recovery is reused, so discovery does not walk the source again.
 func loadGraph(ctx context.Context, dir string, recursive bool, tree *generationTree, extraImports []string, listExports exportLister) (*packageGraph, error) {
 	if listExports == nil {
 		listExports = (*packageGraph).goList
@@ -387,7 +387,7 @@ func (g *packageGraph) selectPackage(pkg listedPackage) (bool, error) {
 }
 
 // declarationFile reports the first file with a Foundry type directive. Only
-// candidate files mentioning the directive prefix are parsed.
+// candidate files, which mayDeclare selects, are parsed.
 func declarationFile(dir string, names []string) (string, error) {
 	sorted := slices.Clone(names)
 	slices.Sort(sorted)

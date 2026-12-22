@@ -49,13 +49,13 @@ func (k Key) WindowOffset(window time.Duration) time.Duration {
 // bucket with a different policy is converted to the requested one: admitted
 // usage still counts (capped at the new capacity) and a new window starts on the
 // new policy's phase. Denials consume nothing; a denied take persists only a
-// conversion that ends later than the live bucket, so carried usage is never
-// released early. Windows use
-// Key.WindowOffset. A backward clock step inside a live bucket is clamped to that
-// bucket's start instead of reopening quota or failing. Implementations honor
-// cancellation, bound metadata reads and never implicitly retry a mutation or
-// fall back to another authority. The caller owns the adapter lifecycle; network
-// errors may leave consumption unconfirmed.
+// conversion that ends later than the live bucket, so a denial never releases
+// carried usage early. Windows use Key.WindowOffset. A backward clock step inside
+// a live bucket neither reopens quota nor fails: the authority clamps its reading
+// (Redis to the bucket's start, memory to the latest reading it observed).
+// Implementations honor cancellation, bound metadata reads and never implicitly
+// retry a mutation or fall back to another authority. The caller owns the adapter
+// lifecycle; network errors may leave consumption unconfirmed.
 type Backend interface {
 	// RateLimit atomically decides whether cost fits the key's fixed window, consuming
 	// capacity only on admission.
@@ -96,5 +96,5 @@ func ValidateClear(ctx context.Context, key Key) error {
 	return key.Validate()
 }
 
-// KeyFeature is the physical address family owned by this adapter.
+// KeyFeature is the physical address family of rate-limit keys.
 const KeyFeature keyspace.Feature = "ratelimit"

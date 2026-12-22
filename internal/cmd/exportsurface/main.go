@@ -1,6 +1,8 @@
-// Command exportsurface records the framework's exported API and checks that
-// every identifier removed since the previous release is in the retired-names
-// ledger.
+// Command exportsurface records the framework's exported API and checks it
+// against the previous release. On a stable major line (v1 and later) no
+// recorded identifier may be removed, change kind or change signature; otherwise
+// every removed or changed-kind exported declaration must be in the
+// retired-names ledger. The ledger may not lose a name recorded at that release.
 package main
 
 import (
@@ -25,15 +27,23 @@ func main() {
 		fmt.Fprintln(os.Stderr, docsource.Diagnostics(err))
 		os.Exit(1)
 	}
-	if err := run(*root, *out, *check, *release); err != nil {
+	var tag *string
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "release" {
+			tag = release
+		}
+	})
+	if err := run(*root, *out, *check, tag); err != nil {
 		fmt.Fprintln(os.Stderr, docsource.Diagnostics(err))
 		os.Exit(1)
 	}
 }
 
-func run(root, out string, check bool, release string) error {
+// run executes one command; tag is nil when --release was not given, so an empty
+// tag is refused like any other bad tag.
+func run(root, out string, check bool, tag *string) error {
 	modes := 0
-	for _, set := range []bool{check, out != "", release != ""} {
+	for _, set := range []bool{check, out != "", tag != nil} {
 		if set {
 			modes++
 		}
@@ -41,10 +51,13 @@ func run(root, out string, check bool, release string) error {
 	if modes > 1 {
 		return safeerror.New("--check, --out and --release are mutually exclusive; give at most one")
 	}
-	if release != "" && !retirement.ValidReleaseTag(release) {
-		return safeerror.New("--release " + release + ": want a tag of the form vMAJOR.MINOR.PATCH, for example v0.53.0")
-	}
-	if release != "" {
+	// A given tag is valid from here on, so an empty release means none.
+	var release string
+	if tag != nil {
+		release = *tag
+		if !retirement.ValidReleaseTag(release) {
+			return safeerror.New("--release " + release + ": want a tag of the form vMAJOR.MINOR.PATCH, for example v0.53.0")
+		}
 		problem, err := retirement.ReleaseTagProblem(root, release)
 		if err != nil {
 			return err

@@ -112,9 +112,10 @@ func (p *contributionPresentation) equivalent(actual *contributionPresentation, 
 	return len(allow) == 0
 }
 
-// DefineErrorShape has already checked both nodes: the root is a closed object
-// and the only scalar is the exact nonnullable ErrorCode. The property (including
-// its presentation) and root identity contain all remaining schema differences.
+// property returns the policy shape's only property. DefineErrorShape has already
+// checked both nodes: the root is a closed object and the only scalar is the
+// exact nonnullable ErrorCode. The property (including its presentation) and
+// root identity contain all remaining schema differences.
 func (p *ErrorPolicy) property() contract.Property {
 	for _, t := range p.schema.Types {
 		if t.ID == p.shape {

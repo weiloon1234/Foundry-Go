@@ -37,7 +37,7 @@ if err != nil {
 return app.Run(ctx, foundation.HTTP)
 ```
 
-Here `foundryhttp` imports `github.com/weiloon1234/Foundry-Go/http`, `http` imports
+Here `foundryhttp` imports `github.com/weiloon1234/Foundry-Go/http`, `stdhttp` imports
 `net/http`, and `foundry` imports the framework root. This is native handler
 interoperability; it does not infer request/response schemas or expose model
 fields as JSON. The independent [consumer fixture](../../tests/fixtures/consumer/httpkernel/kernel_test.go)
@@ -77,8 +77,9 @@ a longer route deadline starts at admission, keeps request values, client
 disconnect and forced-shutdown cancellation, and extends the native connection
 read/write deadlines by the same slack the kernel configuration has. A router
 that declares larger body limits raises only the kernel's early declared-length
-check; every other route still rejects bodies above `MaxBodyBytes` with 413
-before its handler runs. `ApplyMiddleware` retains this router ceiling.
+check. Every other route keeps the `MaxBodyBytes` limit: a larger declared length
+gets 413 before the handler runs, and reading a body without a declared length
+fails past the limit. `ApplyMiddleware` retains this router ceiling.
 
 Global response wrappers such as `Compression`, `ETags` and `BrowserSessions` run
 outside the router but observe the matched route's effective budget: while the
@@ -88,11 +89,13 @@ succeeded, an error response is being written (`WriteError`) or a route's
 handler returned, only client disconnect and forced shutdown end the delivery. Work after an expired deadline, such as opening a
 download source, keeps that real cancellation.
 
-Every 5xx response is logged with a redacted diagnostic except admission
-rejections: capacity exhaustion (`fault.Overloaded`), a closing server
-(`fault.Closed`) and the unavailable responses for draining and maintenance
+Every 5xx shared error response (a typed endpoint failure or `WriteError`) is
+logged with a redacted diagnostic except admission rejections: capacity exhaustion (`fault.Overloaded`), a closing
+server (`fault.Closed`) and the unavailable responses for draining and maintenance
 are counted as rejected request outcomes but are neither described nor logged per
-request, which would amplify load while the server is saturated.
+request, which would amplify load while the server is saturated. A request whose
+client already went away is not logged either. A 5xx status that a raw handler
+writes itself does not produce this diagnostic.
 
 For an operating-system-assigned port use `127.0.0.1:0`. Resolve the module's
 server key and call `server.Ready(ctx)` to await the actual bound address or the
@@ -111,8 +114,9 @@ connections. `Run` still waits for admitted handlers to actually exit, keeping
 their application dependencies alive. `Done` closes only at that point. An
 application caller's shorter shutdown deadline bounds its wait, not ownership.
 
-Raw handlers receive the original standard response writer, preserving streaming
-and `ResponseController` capabilities. A panic aborts the response and produces a
+Raw handlers receive the standard response writer, which the kernel may wrap to
+observe the response. Streaming and `ResponseController` capabilities are
+preserved. A panic aborts the response and produces a
 safe diagnostic without the panic payload; `http.ErrAbortHandler` remains silent.
 Foundry does not append an error document to a response a raw handler may already
 have started. Typed endpoints prepare responses before committing headers. The
@@ -122,7 +126,8 @@ A hijacked connection is no longer owned by the standard server. Foundry retains
 the synchronous handler's lifetime and applies the same grace to its context.
 Raw code must own and close a hijacked connection, and work it launches after
 returning needs a separate application lifecycle owner. Framework-managed
-WebSockets and their distributed shutdown are owned by the realtime hub. These
+WebSockets and their distributed shutdown are owned by the realtime hub.
+[Plain WebSockets](websocket-plain.md) are drained by this server's shutdown. These
 boundaries follow the standard server's [shutdown contract](https://pkg.go.dev/net/http#Server.Shutdown).
 
 Focused race tests cover normal requests, graceful completion, forced connection
@@ -135,12 +140,14 @@ their connection permit until their explicit owner closes them. The listener's
 closure stops admission without claiming those transferred connections have ended.
 `MaxConcurrentRequests` defaults to 1,024 live handlers. A request that finds no
 free slot waits in arrival order for at most min(`RequestTimeout`, 5s); if none
-frees, or its context ends first, it returns 503 `unavailable` (with
-`Retry-After: 1` for an exhausted wait). Shutdown ends waits immediately.
+frees, or its context ends during the wait, it returns 503 `unavailable` with
+`Retry-After: 1`. Shutdown ends waits immediately, without `Retry-After`. Routes
+with their own [upload pool](http-uploads.md) (`MultipartAdmission`) are bounded by
+that pool instead.
 Cancelled handlers retain their slot until actual return. Zero on either field
 selects its default; both have a maximum of 1,048,576. These are configurable
 resource ceilings, not a claim that every maximum fits every host. Handler
-admission and drain tracking use atomic counters rather than a shared lock.
+lifetime and drain tracking use atomic counters rather than a shared lock.
 
 Server configuration snapshots its maintenance-path slice. Read-only operational
 exceptions, trace trust and shared metrics are described in

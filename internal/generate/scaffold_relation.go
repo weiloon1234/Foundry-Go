@@ -397,7 +397,8 @@ func applyInserts(data []byte, edits []sourceInsert) []byte {
 
 // replaceSources swaps each handwritten file atomically under the package
 // guard, after checking that no input changed. The model's field is published
-// before the link that refers to it, so an interruption leaves valid Go.
+// before the link that refers to it, so an interruption cannot leave a link
+// without its field.
 func replaceSources(ctx context.Context, graph *packageGraph, write packageWrite, order []string, updated map[string][]byte) error {
 	input := write.input
 	release, err := acquireGuards(input.dir, nil)

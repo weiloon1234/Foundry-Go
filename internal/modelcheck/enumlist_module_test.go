@@ -124,6 +124,96 @@ func TestEnumListWrongGuessMessage(t *testing.T) {
 	}
 }
 
+// The registry runs a migration's prerequisites by ID, whatever order Requires
+// lists them in, so the narrow list here is replaced by the whole one.
+func TestEnumListReplaysPrerequisitesInRegistryOrder(t *testing.T) {
+	files := source(wrongGuessModule)
+	files["migrations.go"] = strings.ReplaceAll(`package app
+
+import "github.com/weiloon1234/Foundry-Go/database/migrate"
+
+func Table() migrate.Definition {
+	return migrate.Definition{Key: migrate.Key{Origin: "app", ID: "000_table"}, Version: "v0.1.0", SQL: []string{
+		§CREATE TABLE admins (id uuid PRIMARY KEY, permissions jsonb NOT NULL DEFAULT '[]'::jsonb)§,
+	}}
+}
+
+func Last() migrate.Definition {
+	return migrate.Definition{Key: migrate.Key{Origin: "app", ID: "001_last"}, Version: "v0.1.0", Requires: []migrate.Key{Whole().Key, Narrow().Key}, SQL: []string{§SELECT 1§}}
+}
+
+func Narrow() migrate.Definition {
+	return migrate.Definition{Key: migrate.Key{Origin: "app", ID: "002_narrow"}, Version: "v0.1.0", Requires: []migrate.Key{Table().Key}, SQL: []string{
+		§ALTER TABLE admins DROP CONSTRAINT IF EXISTS admins_permissions_check§,
+		§ALTER TABLE admins ADD CONSTRAINT admins_permissions_check CHECK (permissions <@ '["admins.read"]'::jsonb)§,
+	}}
+}
+
+func Whole() migrate.Definition {
+	return migrate.Definition{Key: migrate.Key{Origin: "app", ID: "003_whole"}, Version: "v0.1.0", Requires: []migrate.Key{Table().Key}, SQL: []string{
+		§ALTER TABLE admins DROP CONSTRAINT IF EXISTS admins_permissions_check§,
+		§ALTER TABLE admins ADD CONSTRAINT admins_permissions_check CHECK (permissions <@ '["*","admins.read","admins.manage","pages.export"]'::jsonb)§,
+	}}
+}
+
+func All() []migrate.Definition { return []migrate.Definition{Table(), Last(), Narrow(), Whole()} }
+`, "§", "`")
+	report, err := Check(t.Context(), enumModule(t, files), []string{"./..."})
+	if findings := report.Findings; err != nil || len(findings) != 0 {
+		t.Fatalf("the list written last holds every case: %v %v", findings, err)
+	}
+}
+
+// An enum of a dependency is not a package the patterns select: its cases are
+// loaded from it, and a finding about one is anchored at the model field.
+func TestEnumListReadsTheCasesOfADependencyEnum(t *testing.T) {
+	dir := enumModule(t, source(map[string]string{
+		"models.go": `package app
+
+import (
+	"github.com/weiloon1234/Foundry-Go/countries"
+	"github.com/weiloon1234/Foundry-Go/model"
+)
+
+//foundry:model table=stores var=Stores key=ID
+type Store struct {
+	ID     model.ID[Store]
+	Status countries.Status
+}
+
+//foundry:model table=branches var=Branches key=ID
+type Branch struct {
+	ID     model.ID[Branch]
+	Status countries.Status
+}
+`,
+		"migrations.go": `package app
+
+import "github.com/weiloon1234/Foundry-Go/database/migrate"
+
+func Create() migrate.Definition {
+	return migrate.Definition{Key: migrate.Key{Origin: "app", ID: "001_create"}, Version: "v0.1.0", SQL: []string{
+		§CREATE TABLE stores (id uuid PRIMARY KEY, status text NOT NULL CHECK (status IN ('enabled', 'disabled')))§,
+		§CREATE TABLE branches (id uuid PRIMARY KEY, status text NOT NULL CHECK (status IN ('enabled')))§,
+	}}
+}
+
+func All() []migrate.Definition { return []migrate.Definition{Create()} }
+`,
+	}))
+	report, err := Check(t.Context(), dir, []string{"./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := report.Findings
+	if len(findings) != 1 || !strings.HasSuffix(findings[0].Path, "models.go") || !strings.Contains(findings[0].Problem, `case "disabled" (DisabledStatus) can never be stored`) {
+		t.Fatalf("%v", findings)
+	}
+	if report.EnumColumns != 2 || report.EnumCompared != 2 {
+		t.Fatalf("both columns are compared: %+v", report)
+	}
+}
+
 func TestEnumListWrongGuessFixedByANewMigration(t *testing.T) {
 	files := source(wrongGuessModule)
 	files["migrations.go"] = strings.Replace(files["migrations.go"], "func All()", `func PagesExport() migrate.Definition {

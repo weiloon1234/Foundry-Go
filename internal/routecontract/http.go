@@ -7,7 +7,8 @@ func ValidHTTP(mode string) bool {
 	return mode == "body" || mode == "response" || mode == "both" || mode == HTTPError
 }
 
-// DefaultHTTP is the single transport-helper policy used by generation and migration.
+// DefaultHTTP is the helper mode generation gives a declaration that names none:
+// no transport helper, whatever its role.
 func DefaultHTTP(_ string) string { return "none" }
 
 func HasBody(mode string) bool     { return mode == "body" || mode == "both" }

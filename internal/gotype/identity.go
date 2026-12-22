@@ -9,9 +9,9 @@ import (
 	"unicode"
 )
 
-// Identity preserves historical composite IDs based on Go source type syntax.
-// Named/scalar types retain readable qualified identities. Generic argument
-// formatting is normalized without editing quoted struct tags.
+// Identity derives a type ID from Go source type syntax. With named set, the ID
+// is the readable qualified name, with generic argument formatting normalized
+// without editing quoted struct tags. Otherwise it is a hash of the source.
 func Identity(source string, named bool) string {
 	if named {
 		return Compact(source)

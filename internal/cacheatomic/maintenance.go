@@ -76,7 +76,8 @@ func (u *Usage) Fits(limits Limits, replaced, size int64) bool {
 }
 
 // ReconcileDue claims the right to reclaim/recount for a write at capacity. At
-// most one claim succeeds per reconcileGap; others reject from the estimate.
+// most one claim succeeds per reconcileGap, unless Reclaimed releases it; others
+// reject from the estimate.
 // Scheduled prune passes do not consume the claim.
 func (u *Usage) ReconcileDue() bool {
 	last := u.claimed.Load()
@@ -117,7 +118,7 @@ func CapacityError(adapter string) error {
 	return safeerror.NewFault(fault.Invalid, adapter+" capacity reached")
 }
 
-// RunPruner calls pass every interval until stop closes. A tick repeats full
+// RunPruner calls pass every interval until ctx is canceled. A tick repeats full
 // batches (bounded) so a backlog drains without waiting for later ticks.
 // Failures are reported through logger as redacted diagnostics only.
 func RunPruner(ctx context.Context, interval time.Duration, logger *slog.Logger, name string, pass func(context.Context) (PruneResult, error)) {

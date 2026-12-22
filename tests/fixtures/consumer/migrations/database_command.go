@@ -12,8 +12,9 @@ import (
 )
 
 // RunDatabaseCommand declares the application's history next to the framework
-// feature migrations and runs one database command without starting: only the
-// selected connection's primary pool is opened.
+// feature migrations and runs one database command. Migration and seeding
+// commands do not start the application: they open at most the selected
+// connection's primary pool.
 // doc-example:begin application-migrations
 func RunDatabaseCommand(ctx context.Context, settings application.Settings, args []string, stdout, stderr io.Writer) (err error) {
 	invocation, err := dbcommand.Parse(args, stderr)

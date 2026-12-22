@@ -78,8 +78,9 @@ func notLoaded() error {
 }
 
 // textSlot binds one model's Text field to its translated-field declaration.
-// Generated <Model>Extensions() constructs it; applications bind a manager once
-// with From. A bound slot is an eager-loading relation for With and Load.
+// TextOf wraps it in a TextHandle, usually held in the application's
+// <Model>Extensions variable; applications bind a manager once with From. A
+// bound handle's Relation is an eager-loading relation for With and Load.
 type textSlot[M any, K comparable] struct {
 	loader  extensionslot.Slot[M]
 	field   Field[M, K]
@@ -87,8 +88,8 @@ type textSlot[M any, K comparable] struct {
 	manager *Manager
 }
 
-// defineText is the generated declaration boundary for a Text slot. It reuses
-// Define, so the slot and the explicit Field API share one registration.
+// defineText builds the slot behind TextOf. It reuses Define, so the slot and
+// the explicit Field API share one registration.
 func defineText[M any, K comparable](owner extensions.Owner[M, K], name Name, options Options, binding extensions.SlotBinding[M, K, Text]) textSlot[M, K] {
 	s := textSlot[M, K]{field: Define(owner, name, options), binding: binding}
 	s.loader = s.relation(nil)
@@ -154,7 +155,7 @@ func (s textSlot[M, K]) bound() (*Manager, error) {
 	return s.manager, nil
 }
 func (s textSlot[M, K]) unbound() error {
-	return safeerror.NewFault(fault.Missing, "translated slot "+s.binding.Field+" is not bound to a translations manager; bind it with <Model>Extensions().From(runtime)")
+	return safeerror.NewFault(fault.Missing, "translated slot "+s.binding.Field+" is not bound to a translations manager; bind it with <Model>Extensions.From(runtime)")
 }
 
 func (s textSlot[M, K]) relation(fetch extensionslot.Fetch[M, Text]) extensionslot.Slot[M] {
@@ -172,7 +173,7 @@ func (s textSlot[M, K]) relation(fetch extensionslot.Fetch[M, Text]) extensionsl
 }
 
 // fetch loads one relation batch of parents, halving it when it exceeds the
-// row or byte limit. Owners that are soft-deleted or no longer exist keep an
+// row or byte limit. Owners that are soft-deleted or do not exist keep an
 // unloaded slot.
 func (s textSlot[M, K]) fetch(ctx context.Context, executor database.Executor, parents []M) ([]Text, error) {
 	m, err := s.bound()
@@ -322,7 +323,7 @@ func (s textSlot[M, K]) clear(ctx context.Context, owner M) (int, error) {
 
 // rule validates complete translated input, written with SyncIn, with one
 // catalog snapshot per check: keys must be supported locales, Options.Require
-// locales need nonempty text and each text is bounded by MaxBytes. Attach it
+// locales need nonblank text and each text is bounded by MaxBytes. Attach it
 // to the request field, for example validation.Rules(fields.Title, x.Title.Rule()). An
 // unbound slot yields a rule that fails endpoint registration.
 func (s textSlot[M, K]) rule() validation.Rule[map[i18n.LocaleID]string] {

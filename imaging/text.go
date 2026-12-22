@@ -16,6 +16,8 @@ import (
 )
 
 const (
+	// MaxTextRunes is the most Unicode code points one Plan.Text call may draw, counted again after
+	// each tab expands to four spaces; longer text is refused.
 	MaxTextRunes     = 4096
 	maxGlyphSegments = 65536
 	maxTextSegments  = 1 << 20
@@ -27,8 +29,11 @@ const (
 type TextAlignment uint8
 
 const (
+	// AlignLeft starts every line at the left edge of the text block; it is the zero value.
 	AlignLeft TextAlignment = iota
+	// AlignCenter centers every line within the text block.
 	AlignCenter
+	// AlignRight ends every line at the right edge of the text block.
 	AlignRight
 )
 
@@ -36,7 +41,10 @@ const (
 type MissingGlyph uint8
 
 const (
+	// RejectMissingGlyph fails the operation when the font lacks a character of the text; it is the zero
+	// value.
 	RejectMissingGlyph MissingGlyph = iota
+	// ReplaceMissingGlyph draws the missing-glyph outline of the font for each character it lacks.
 	ReplaceMissingGlyph
 )
 
@@ -47,14 +55,28 @@ const (
 // LineHeight is a size multiplier (0.5..4); zero selects 1.2. Align applies
 // within MaxWidth, or within the longest line when MaxWidth is zero.
 type TextOptions struct {
-	Font         Font
-	Size         float64
-	Color        color.NRGBA
-	Position     Position
-	X, Y         int
-	MaxWidth     int
-	Align        TextAlignment
-	LineHeight   float64
+	// Font is required and comes from BuiltinFont or ParseFont; the zero Font is refused.
+	Font Font
+	// Size is the required font size in pixels per em, from 1 to 512.
+	Size float64
+	// Color is the glyph color, not alpha-premultiplied. The zero value is fully transparent and draws
+	// nothing visible.
+	Color color.NRGBA
+	// Position is the canvas anchor the text block is aligned to; the zero value is Center.
+	Position Position
+	// X shifts the text block right from its anchor in pixels, or left when negative (-65535 to 65535).
+	X int
+	// Y shifts the text block down from its anchor in pixels, or up when negative (-65535 to 65535).
+	Y int
+	// MaxWidth is the block width in pixels at which lines wrap, up to 65535 and within Limits.Width;
+	// zero disables wrapping. A glyph wider than it is refused.
+	MaxWidth int
+	// Align places each line within MaxWidth, or within the longest line when MaxWidth is zero; the zero
+	// value is AlignLeft.
+	Align TextAlignment
+	// LineHeight is the distance between baselines as a multiple of Size, from 0.5 to 4; zero means 1.2.
+	LineHeight float64
+	// MissingGlyph decides what happens to a character the font lacks; the zero value refuses it.
 	MissingGlyph MissingGlyph
 }
 
@@ -219,7 +241,9 @@ func wrapText(glyphs []textGlyph, start, end, width int) ([]textLine, error) {
 				if i == start {
 					return nil, invalid("image text width is smaller than a glyph")
 				}
-				if lastSpace >= start {
+				// An overflowing space that follows a word is itself the break point, so that
+				// word stays. After another space, the line breaks at that earlier space.
+				if lastSpace >= start && (!g.space || glyphs[i-1].space) {
 					lines = append(lines, textLine{start, lastSpace, spaceWidth})
 					start = lastSpace + 1
 				} else {

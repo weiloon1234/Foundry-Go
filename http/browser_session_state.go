@@ -106,8 +106,7 @@ func (s *browserSessionState) operation(ctx context.Context, fn func(context.Con
 	return nil
 }
 
-// takeCookie seals session mutation at endpoint completion. A strict response
-// owns the returned value until representation negotiation chooses a final status.
+// sessionCookieDelivery is the staged cookie that takeCookie returns.
 type sessionCookieDelivery struct {
 	owner    *browserSessionAdapter
 	header   string
@@ -135,6 +134,8 @@ func (s *browserSessionState) clearingStaged() bool {
 	return s.clearing && s.cookie != ""
 }
 
+// takeCookie seals session mutation at endpoint completion. A strict response
+// owns the returned value until representation negotiation chooses a final status.
 func (s *browserSessionState) takeCookie() (sessionCookieDelivery, error) {
 	if s == nil {
 		return sessionCookieDelivery{}, nil

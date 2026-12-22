@@ -23,7 +23,8 @@ type dtoDeclaration struct {
 	position  token.Position
 	fieldHelp []fieldHelp
 	message   *messageOptions
-	// role is dtoResponseRole for DTOs that are never decoded from requests.
+	// role is dtoResponseRole for DTOs that are never decoded from requests,
+	// dtoRowRole for datatable rows, or empty.
 	role string
 	http string
 	dtoGraph
@@ -40,7 +41,7 @@ const (
 // string; it has no Go type of its own.
 const quotedTypePrefix = "quoted:"
 
-// dtoGraph is shared by complete JSON DTOs and explicit JSON multipart parts.
+// dtoGraph is shared by complete JSON DTOs, unions and explicit JSON multipart parts.
 type dtoGraph struct {
 	nodes      []*dtoNode
 	properties []jsonshape.Property[types.Type]

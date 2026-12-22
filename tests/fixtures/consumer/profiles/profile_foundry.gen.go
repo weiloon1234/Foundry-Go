@@ -13,6 +13,7 @@ import (
 
 // ProfileTable binds the declared fields of Profile.
 type ProfileTable struct {
+	// Table provides Profile queries and writes. Example: Profiles.Query().Limit(10).
 	//
 	// Table owns the concrete UUID key. Example: orm.Eq(Profiles.Key(), id).
 	//

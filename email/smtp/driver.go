@@ -25,12 +25,18 @@ import (
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
 
-// Security selects SMTP connection security.
+// Security selects SMTP connection security. Configuration files and variables
+// take the number: 1 STARTTLS, 2 TLS, 3 PlainLoopback.
 type Security uint8
 
 const (
+	// STARTTLS connects in plain text and upgrades with STARTTLS before authentication; a server that does not
+	// offer it is a Permanent failure.
 	STARTTLS Security = iota + 1
+	// TLS encrypts the connection from the first byte (implicit TLS).
 	TLS
+	// PlainLoopback sends without encryption, for development: the host must be localhost or a loopback address
+	// and Username must be empty.
 	PlainLoopback
 )
 
@@ -39,8 +45,12 @@ const (
 type Mechanism string
 
 const (
-	AuthPlain   Mechanism = "plain"
-	AuthLogin   Mechanism = "login"
+	// AuthPlain uses AUTH PLAIN; it is selected when Username is set and Auth is empty.
+	AuthPlain Mechanism = "plain"
+	// AuthLogin uses the AUTH LOGIN challenge exchange, for servers that require it.
+	AuthLogin Mechanism = "login"
+	// AuthXOAuth2 uses XOAUTH2 with Password as the access token. The driver keeps the token it was built with
+	// and does not refresh it.
 	AuthXOAuth2 Mechanism = "xoauth2"
 )
 
@@ -50,15 +60,28 @@ const (
 // many authenticated connections for IdleTimeout (default 30 seconds) and
 // resets them with RSET before reuse; zero opens one connection per message.
 type Config struct {
-	Address     string
-	Security    Security
-	Username    string
-	Password    secret.String
-	Auth        Mechanism
-	LocalName   string
-	TLSConfig   *tls.Config
-	Timeout     time.Duration
-	MaxIdle     int
+	// Address is the relay as host:port; the host is also the default TLS server name.
+	Address string
+	// Security selects STARTTLS, TLS or PlainLoopback. It is required: New refuses zero.
+	Security Security
+	// Username enables authentication. Set it together with Password or leave both empty; at most 512 bytes.
+	Username string
+	// Password authenticates Username, at most 8192 bytes; with AuthXOAuth2 it is the access token.
+	Password secret.String
+	// Auth is the authentication mechanism; empty selects AuthPlain when Username is set. A value without
+	// Username is refused.
+	Auth Mechanism
+	// LocalName is the EHLO identity, at most 255 visible ASCII characters; empty derives it from this machine.
+	LocalName string
+	// TLSConfig is cloned by New; nil verifies the server against the Address host with TLS 1.2 or later.
+	// InsecureSkipVerify and a MinVersion below TLS 1.2 are refused.
+	TLSConfig *tls.Config
+	// Timeout bounds one Send, connecting included. It must be positive and at most 10 minutes.
+	Timeout time.Duration
+	// MaxIdle is how many authenticated connections are kept for reuse, from 0 to 64; zero opens one
+	// connection per message.
+	MaxIdle int
+	// IdleTimeout is how long an idle connection may be reused, at most one hour; zero means 30 seconds.
 	IdleTimeout time.Duration
 }
 
@@ -151,7 +174,7 @@ func New(config Config) (*Driver, error) {
 	return &Driver{address: config.Address, host: host, username: config.Username, password: config.Password, auth: config.Auth, localName: localName, security: config.Security, tls: tlsConfig, timeout: config.Timeout, idleTimeout: config.IdleTimeout, maxIdle: config.MaxIdle}, nil
 }
 
-// validLocalName accepts a domain-like EHLO identity or an address literal.
+// validLocalName accepts an EHLO identity of 1 to 255 visible ASCII characters.
 func validLocalName(name string) bool {
 	if len(name) == 0 || len(name) > 255 {
 		return false
@@ -479,9 +502,10 @@ func authFailure(err error) error {
 	return beforeData(err)
 }
 
-// beforeData classifies failures before the message was submitted: a 5xx reply
-// (including 504 "parameter not implemented") is a definite permanent
-// rejection; 4xx replies and transport failures are temporary non-acceptance.
+// beforeData classifies failures that are known not to have accepted the
+// message: a 5xx reply (including 504 "parameter not implemented") is a definite
+// permanent rejection; 4xx replies and transport failures are temporary
+// non-acceptance.
 func beforeData(err error) error {
 	var status *textproto.Error
 	if callback.ErrorAs(err, &status) && status.Code >= 500 && status.Code < 600 {

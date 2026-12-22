@@ -14,11 +14,14 @@ import (
 
 // Dependencies are borrowed; the Store never closes them.
 type Dependencies struct {
+	// DB is the database whose primary pool stores and reads captures; it is required.
 	DB *database.DB
 	// Schema holds foundry_webhook_captures; it must be a valid identifier.
 	Schema string
 	// Clock supplies retention cutoffs. Receive times come from the kernel.
-	Clock  clock.Clock
+	Clock clock.Clock
+	// Logger receives warnings about an unavailable table, lost captures and failed
+	// retention, never captured data. It is required.
 	Logger *slog.Logger
 }
 

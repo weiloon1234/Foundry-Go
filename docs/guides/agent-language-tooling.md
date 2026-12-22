@@ -4,7 +4,7 @@ Foundry's agent command speaks the Language Server Protocol (LSP) to an existing
 
 The approved tool's version is pinned in [tools/gopls.version](../../tools/gopls.version), separately from framework runtime dependencies. Nothing installs gopls automatically.
 
-Run `make gopls-install` with the native Go toolchain to install the pinned development tool into ignored `bin/`. The real acceptance gate is `FOUNDRY_TEST_GOPLS="$PWD/bin/gopls" make agent-smoke`. It checks completion, typed hover information, definition lookup, original field help and getter/mutator notices in the independent consumer. Stored-field probes also reject removed computation methods while keeping ordinary comparisons and mutation methods visible. It also checks that source is unchanged. Ordinary tests skip that gate when no executable is selected; the smoke target fails if the selection is missing. A skipped test does not satisfy the real-language-server requirement.
+Run `make gopls-install` with the native Go toolchain to install the pinned development tool into ignored `bin/`. The real acceptance gate is `FOUNDRY_TEST_GOPLS="$PWD/bin/gopls" make agent-smoke`. It checks completion, typed hover information, definition lookup, original field help and getter/mutator notices in the independent consumer. Stored-field probes check that a column offers no members and that completion after `orm.` offers the comparison and mutation functions. It also checks that source is unchanged. Ordinary tests skip that gate when no executable is selected; the smoke target fails if the selection is missing. A skipped test does not satisfy the real-language-server requirement.
 
 <a id="agent-entry"></a>
 ## Agent entry
@@ -59,7 +59,7 @@ suggestions or offer a formatting action.
 
 ## Results and process ownership
 
-JSON is the default format. Its wrapper identifies the operation, workspace, source file, UTF-16 position, and server name/version, while `result` retains the actual LSP payload. Completion results can contain additional edits and documentation; they are returned as data. Text output prints completion labels/signatures with their documentation, hover text, or readable definition locations. In particular, handwritten field and handle comments make existing getters and write mutators visible on ordinary model-field inspection. Markdown formatting in server documentation is retained.
+JSON is the default format. Its wrapper identifies the operation, workspace, source file, UTF-16 position, and server name/version, while `result` retains the actual LSP payload. Completion results can contain additional edits and documentation; they are returned as data. Text output prints completion labels/signatures with their documentation, hover text, or definition locations as indented JSON. In particular, handwritten field and handle comments make existing getters and write mutators visible on ordinary model-field inspection. Markdown formatting in server documentation is retained.
 
 Inspection results include JSON `timing.initialize_ns` and `timing.request_ns`.
 Startup/initialization and request/response time are separate; request
@@ -76,15 +76,16 @@ The client has protocol tests for framing limits, Unicode positions, unsaved buf
 
 ## Verification batches and cache freshness
 
-The acceptance harness batches editor scenarios. Each consumer editor
-scenario starts one fresh gopls process and performs completion, hover and
+The acceptance harness batches editor scenarios. Up to five consumer editor
+scenarios share one fresh gopls process; each performs completion, hover and
 lookup with separate owned overlays. Initialization and each operation have
-independent deadlines. No server or unsaved state crosses scenarios. Every
-existing assertion remains required; a completed response does not hide failed
+independent deadlines. No server or unsaved state crosses groups. A group whose
+server dies before its first response is retried once on a fresh server. Every
+assertion remains required; a completed response does not hide failed
 cleanup. The harness does not alter the single-operation CLI contract.
 
 The independent consumer's named compiler-rejection tests retain one catalogue.
-Selected cases run in bounded batches of twelve packages. Each case must have
+Selected cases run in bounded batches of up to 96 packages. Each case must have
 its own failed build and expected diagnostic at its own invalid source file;
 a dependency failure, runtime failure or another case's error cannot satisfy it.
 Named `-run`/`-skip` selection remains supported.

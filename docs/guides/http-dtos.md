@@ -137,7 +137,7 @@ A real codec panic is retained even if cancellation also occurs.
 
 Descriptors support ordinary and named scalars, model-specific IDs, local and
 imported enums, exact decimals, temporal values, time.Time, fixed arrays, slices,
-string-keyed maps and recursive DTO fields. Byte slices use base64. Supported
+maps with [typed keys](http-json-map-keys.md) and recursive DTO fields. Byte slices use base64. Supported
 quoted scalar tags retain their JSON string representation. Custom codecs and
 enums cannot be overridden with a quoted scalar tag.
 

@@ -16,8 +16,8 @@ import (
 )
 
 // Hot paths and set-based maintenance use explicit schema-qualified SQL: the
-// typed query layer has neither runtime schema qualification nor set-based
-// deletes. Qualifying the table avoids a per-request transaction that only
+// typed query layer has no runtime schema qualification. Qualifying the table
+// avoids a per-request transaction that only
 // sets search_path, and temporary tables cannot shadow it. The schema passed
 // the shared identifier validator at construction; every value is bound.
 func (b *Backend) table(name string) string { return `"` + b.config.Schema + `".` + name }

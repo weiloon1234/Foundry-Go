@@ -17,7 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/observability"
 )
 
-func (s *Scheduler) execute(leader context.Context, index int, id ExecutionID, invocation Invocation, started time.Time) {
+func (s *Scheduler) execute(leader, admit context.Context, index int, id ExecutionID, invocation Invocation, started time.Time) {
 	d := s.registry.entries[index]
 	base := observability.WithContext(context.Background(), observability.FromContext(leader))
 	if attributed, err := attribution.WithContext(base, invocation.Origin); err == nil {
@@ -59,26 +59,25 @@ func (s *Scheduler) execute(leader context.Context, index int, id ExecutionID, i
 		// lease's parent. Renew until actual callback exit; do not deliberately
 		// admit overlapping work while a known live callback ignores cancellation.
 		ran, err := s.overlaps.With(context.Background(), overlapKey{s.config.Group, d.id}, d.options.OverlapTTL, 0, invoke)
-		if !ran {
+		interrupted := false
+		if !ran && err == nil && d.options.CatchUp.Window != 0 {
+			ran, interrupted, err = s.awaitOverlap(leader, admit, d, invoke)
+		}
+		switch {
+		case interrupted:
+			// Only a stop or a drain ends admission; otherwise leadership ended.
+			state, reason = Cancelled, LeadershipLost
+			if admit.Err() != nil {
+				reason = Stopped
+			}
+		case !ran:
 			state, reason = Skipped, OverlapBusy
 			if err != nil {
 				state, reason, failure = Failed, CoordinationFailed, err
 			}
-		} else if err != nil {
+		case err != nil:
 			failure = safeerror.Join("operation failed", failure, err)
-			lost := false
-			inspection := callback.Isolated("classify schedule coordination", func() error {
-				lost = errorgraph.Is(err, lease.ErrLost)
-				return nil
-			})
-			switch {
-			case inspection != nil:
-				state, reason = Failed, CoordinationFailed
-			case lost:
-				state, reason = Failed, OverlapLost
-			case state == Succeeded:
-				state, reason = Failed, CoordinationFailed
-			}
+			state, reason = coordinationOutcome(state, reason, err)
 		}
 	} else {
 		_ = invoke(leader)
@@ -103,6 +102,53 @@ func (s *Scheduler) execute(leader context.Context, index int, id ExecutionID, i
 	// Admission history may have been evicted while this long-running callback
 	// retained its slot. Still retain its terminal result within the same bound.
 	s.record(Record{Execution: id, Invocation: invocation, State: state, Reason: reason, StartedAt: started, FinishedAt: finished})
+}
+
+// awaitOverlap retries a catch-up occurrence whose overlap lease is held. The
+// holder may be a cancelled or dead run of that occurrence, whose lease expires
+// within OverlapTTL, so skipping it at once would record it as handled. The
+// wait never exceeds Timeout, which keeps the execution slot no longer than a
+// run does. interrupted reports that leadership or admission ended first.
+func (s *Scheduler) awaitOverlap(leader, admit context.Context, d Declaration, invoke func(context.Context) error) (ran, interrupted bool, err error) {
+	deadline := time.Now().Add(min(d.options.OverlapTTL+s.leasePoll, d.options.Timeout))
+	for {
+		pause := time.NewTimer(min(s.leasePoll, time.Until(deadline)))
+		select {
+		case <-leader.Done():
+		case <-admit.Done():
+		case <-pause.C:
+		}
+		pause.Stop()
+		if leader.Err() != nil || admit.Err() != nil {
+			return false, true, nil
+		}
+		ran, err = s.overlaps.WithLifetime(leader, context.Background(), overlapKey{s.config.Group, d.id}, d.options.OverlapTTL, 0, invoke)
+		if !ran && leader.Err() != nil {
+			return false, true, nil
+		}
+		if ran || err != nil || !time.Now().Before(deadline) {
+			return ran, false, err
+		}
+	}
+}
+
+// coordinationOutcome classifies an invocation whose overlap lease scope ended
+// with err.
+func coordinationOutcome(state State, reason Reason, err error) (State, Reason) {
+	lost := false
+	inspection := callback.Isolated("classify schedule coordination", func() error {
+		lost = errorgraph.Is(err, lease.ErrLost)
+		return nil
+	})
+	switch {
+	case inspection != nil:
+		return Failed, CoordinationFailed
+	case lost:
+		return Failed, OverlapLost
+	case state == Succeeded:
+		return Failed, CoordinationFailed
+	}
+	return state, reason
 }
 
 func (s *Scheduler) invoke(parent context.Context, d Declaration, invocation Invocation) (State, Reason, error) {

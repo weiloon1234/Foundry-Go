@@ -206,8 +206,9 @@ const enterStatement = `WITH previous AS MATERIALIZED (
  pg_catalog.set_config('search_path', $3, true)
 FROM previous`
 
-// restoreStatement returns the transaction to the caller's settings before
-// application code runs, so only the claim observes DuplicateWait.
+// restoreStatement returns the transaction to the caller's search_path and
+// lock_timeout before application code runs, so only the claim observes
+// DuplicateWait. statement_timeout stays at Config.Timeout.
 const restoreStatement = `SELECT pg_catalog.set_config('search_path', $1, true), pg_catalog.set_config('lock_timeout', $2, true)`
 
 // schemaStatement selects the store schema for a statement that is the last

@@ -73,6 +73,30 @@ func TestEnumUnexportedValueRequiresExportOrIgnore(t *testing.T) {
 	}
 }
 
+// A reason after the directive must not leave the constant a wire value without
+// any notice.
+func TestEnumIgnoreDirectiveWithOtherTextIsRefused(t *testing.T) {
+	t.Parallel()
+	fixtures := newRejectionFixtures(t)
+	for name, test := range map[string]struct{ declaration, position string }{
+		"line comment": {"const (\n B Status = \"b\" //foundry:ignore // internal\n)\n", "models.go:6:2:"},
+		"doc comment":  {"const (\n //foundry:ignore internal only\n B Status = \"b\"\n)\n", "models.go:7:2:"},
+		"group doc":    {"//foundry:ignore internal only\nconst (\n B Status = \"b\"\n)\n", "models.go:7:2:"},
+		"spaced":       {"const (\n B Status = \"b\" // foundry:ignore internal\n)\n", "models.go:6:2:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := fixtures.fixture(t, "package sample\n//foundry:enum\ntype Status string\nconst A Status = \"a\"\n"+test.declaration)
+			_, err := generateFixture(t.Context(), Options{Dir: dir})
+			if err == nil || !strings.Contains(err.Error(), test.position) || !strings.Contains(err.Error(), "constant B of enum Status has other text after //foundry:ignore") {
+				t.Fatalf("ignore directive with other text was not refused: %v", err)
+			}
+			if len(generatedSnapshot(t, dir)) != 0 {
+				t.Fatal("rejected enum published output")
+			}
+		})
+	}
+}
+
 func TestEnumDuplicateValuesExplainTheFix(t *testing.T) {
 	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:enum\ntype Status string\nconst (\n A Status = \"same\"\n B Status = \"same\"\n)\n")

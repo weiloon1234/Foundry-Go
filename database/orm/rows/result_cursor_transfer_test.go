@@ -172,7 +172,7 @@ func TestProjectionCursorGetterValidation(t *testing.T) {
 			t.Fatal(kind, e)
 		}
 	}
-	// Automatic typed getters replace the legacy separately declared getter codec.
+	// A column type that disagrees with its typed getter is refused.
 	field := schema.ID
 	fc := *field.core
 	fc.column.Typ = reflect.TypeFor[string]()

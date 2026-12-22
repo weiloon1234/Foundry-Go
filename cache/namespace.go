@@ -8,6 +8,8 @@ import (
 // Name identifies a declared cache family within an application/environment.
 type Name string
 
+// MaxKeyBytes is the highest allowed Config.MaxKeyBytes; a longer logical key is refused before
+// hashing.
 const MaxKeyBytes = keyspace.MaxKeyBytes
 
 func validName(name string) bool { return keyspace.ValidName(name) }
@@ -53,6 +55,10 @@ func NewNamespaceTagKey(namespace keyspace.Namespace) (EntryKey, error) {
 
 // Physical address families include the namespace generation metadata used by tags.
 const (
-	KeyFeature          keyspace.Feature = "cache"
+	// KeyFeature names the physical key family of entries and application tag versions, as in
+	// foundry:cache:v1:<application>:<environment>:<family>:<hash>.
+	KeyFeature keyspace.Feature = "cache"
+	// NamespaceKeyFeature names the separate key family of the namespace version that Store.Invalidate
+	// rotates. Key cleanup and access rules for a cache must cover it as well as KeyFeature.
 	NamespaceKeyFeature keyspace.Feature = "cache-namespace"
 )

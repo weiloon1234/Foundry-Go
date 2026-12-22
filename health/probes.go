@@ -21,16 +21,29 @@ type ProbeID string
 // never enter readiness reports; use the dependency's explicit diagnostics when
 // deeper inspection is authorized.
 type Probe struct {
-	ID    ProbeID
+	// ID names the probe in reports and is unique within a registry: 1 to 128
+	// lowercase letters, digits, '_', '.' or '-', starting with a letter or digit.
+	ID ProbeID
+	// Check is called by Registry.Check, on its own goroutine, with a context that
+	// ends at the probe deadline. A nil result means Up and an error means Down.
+	// Check itself is required.
 	Check func(context.Context) error
 }
 
 // Config configures probe counts, concurrency, and timeouts.
 type Config struct {
-	MaxProbes     int
+	// MaxProbes is the most probes NewRegistry accepts, from 1 to 256.
+	// DefaultConfig uses 64; zero is refused.
+	MaxProbes int
+	// MaxConcurrent is the most Check callbacks running at once across all
+	// readiness requests, from 1 to 64. DefaultConfig uses 8; zero is refused.
 	MaxConcurrent int
-	CheckTimeout  time.Duration
-	ProbeTimeout  time.Duration
+	// CheckTimeout bounds one whole Registry.Check call. It must be above zero and
+	// at most one minute. DefaultConfig uses 3 seconds.
+	CheckTimeout time.Duration
+	// ProbeTimeout bounds each probe, including its wait for a MaxConcurrent slot.
+	// It must be above zero and at most CheckTimeout. DefaultConfig uses 1 second.
+	ProbeTimeout time.Duration
 }
 
 // DefaultConfig returns default probe limits and timeouts.
@@ -50,12 +63,20 @@ func (c Config) Validate() error {
 type State string
 
 const (
-	Up             State = "up"
-	Down           State = "down"
-	TimedOut       State = "timed_out"
-	Cancelled      State = "cancelled"
+	// Up is reported when Check returned nil before its deadline.
+	Up State = "up"
+	// Down is reported when Check returned an error before its deadline.
+	Down State = "down"
+	// TimedOut is reported when the probe or whole-check deadline passed first,
+	// including while the probe waited for a concurrency slot.
+	TimedOut State = "timed_out"
+	// Cancelled is reported when the caller's context was cancelled first.
+	Cancelled State = "cancelled"
+	// CallbackFailed is reported when Check panicked or called runtime.Goexit.
 	CallbackFailed State = "callback_failed"
-	Closed         State = "closed"
+	// Closed is reported when Registry.Close sealed the registry before the probe
+	// could start, so Check was not called.
+	Closed State = "closed"
 )
 
 // Result reports a probe's identifier, state, and elapsed duration.

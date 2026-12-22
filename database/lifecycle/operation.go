@@ -5,11 +5,20 @@ package lifecycle
 type Operation uint8
 
 const (
+	// Create is the insert of one model; the Saving, Creating, Created and Saved hooks run.
 	Create Operation = iota + 1
+	// Update is a change to one model; the Saving, Updating, Updated and Saved hooks run.
 	Update
+	// Delete physically removes one model that has no soft deletes; the Deleting and Deleted hooks run.
 	Delete
+	// SoftDelete is a delete of a soft-delete model, which sets its deletion time. The Deleting and Deleted
+	// hooks run; the Saving and Updating hooks do not.
 	SoftDelete
+	// Restore clears the deletion time of a soft-deleted model. The Restoring and Restored hooks run; the
+	// Saving and Updating hooks do not.
 	Restore
+	// ForceDelete physically removes a soft-delete model. Hooks run in the order ForceDeleting, Deleting,
+	// then after the write Deleted, ForceDeleted.
 	ForceDelete
 )
 

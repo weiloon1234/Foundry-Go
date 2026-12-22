@@ -19,19 +19,29 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
+// SessionProvider names the module that registers the session store under SessionKey. It exists only when
+// sessions are enabled; list it in Requires to start after the store.
 const SessionProvider foundation.ProviderID = "foundry.application.sessions"
 
 // TokenProvider names the module that registers the token store under TokenKey. It exists only when
 // tokens are enabled; list it in Requires to start after the store.
 const TokenProvider foundation.ProviderID = "foundry.application.tokens"
+
+// MFAProvider names the module that registers the multi-factor store under MFAKey. It exists only when
+// features.auth.mfa is enabled; list it in Requires to start after the store.
 const MFAProvider foundation.ProviderID = "foundry.application.mfa"
 
+// MFAKey resolves the multi-factor store; it exists only when MFA is enabled. Services.MFA resolves it.
 var MFAKey = foundation.NewKey[*mfa.Store](string(MFAProvider))
 
 // AuthorizationProvider owns the application's shared authorization registry.
 const AuthorizationProvider foundation.ProviderID = "foundry.application.authorization"
 
+// SessionKey resolves the session store; it exists only when sessions are enabled. Services.Sessions resolves
+// it.
 var SessionKey = foundation.NewKey[*session.Store](string(SessionProvider))
+
+// TokenKey resolves the token store; it exists only when tokens are enabled. Services.Tokens resolves it.
 var TokenKey = foundation.NewKey[*token.Store](string(TokenProvider))
 
 // AuthorizationKey is the application-owned registry of contributed guards,
@@ -180,11 +190,16 @@ func guardRegistry(s Services, guard auth.Registration) (*auth.Registry, error) 
 // BrowserGuard retains one concrete actor across session issuance, browser policy
 // and its route-group default. Authentication is distinct from resource policy.
 // Its registry extends the application's AuthorizationKey registry, so routes
-// can use WithPermissions and handlers can authorize with contributed policies.
+// can require permissions with http.Permissions and handlers can authorize with
+// contributed policies.
 type BrowserGuard[M model.Identifiable, K any] struct {
+	// Sessions issues, rotates, lists, revokes and prunes this guard's persisted sessions.
 	Sessions *session.Sessions[M, K]
-	Browser  *http.BrowserSessions[M, K]
-	Binding  http.GuardBinding[M]
+	// Browser is the cookie transport: put Browser.Middleware() on the login route and sign in and out
+	// through it, so the cookie and CSRF checks follow the session.
+	Browser *http.BrowserSessions[M, K]
+	// Binding is the route group's default actor; pass it to http.Authenticated.
+	Binding http.GuardBinding[M]
 }
 
 // NewBrowserGuard constructs a browser guard using the configured session store and policy. An
@@ -223,9 +238,12 @@ func NewBrowserGuard[M model.Identifiable, K any](s Services, name auth.GuardNam
 
 // TokenGuard groups typed token operations, HTTP authentication, and their guard binding.
 type TokenGuard[M model.Identifiable, K any] struct {
-	Tokens         *token.Tokens[M, K]
+	// Tokens issues, refreshes, lists, revokes and prunes this guard's persisted tokens.
+	Tokens *token.Tokens[M, K]
+	// Authentication is the bearer transport that reads the credential source given to NewTokenGuard.
 	Authentication *http.Authentication
-	Binding        http.GuardBinding[M]
+	// Binding is the route group's default actor; pass it to http.Authenticated.
+	Binding http.GuardBinding[M]
 }
 
 // NewTokenGuard binds a token guard to the configured token store; options such

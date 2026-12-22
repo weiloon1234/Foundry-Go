@@ -18,7 +18,6 @@ return foundryhttp.ApplyMiddleware(router,
 			netip.MustParsePrefix("10.20.0.0/24"),
 		},
 		Headers: []foundryhttp.ProxyHeader{
-			foundryhttp.ForwardedHeader(),
 			foundryhttp.XForwardedForHeader(),
 		},
 	}),
@@ -48,15 +47,18 @@ resolved to establish trust. Client-address data never rejects a request.
 Chain traversal starts with the socket peer and works right to left. It accepts
 the previous address only while the current address belongs to an explicitly
 trusted network. The first untrusted address becomes the resolved client IP;
-earlier values cannot override it. Entries are parsed only as the walk consumes
-them, so client-supplied prefixes beyond the trust boundary (`unknown`, garbage,
-oversized values, empty list slots) are never inspected. An unknown, obfuscated,
-missing or malformed entry that the walk does consume stops traversal: the
-request retains the nearest trusted address, which may be a proxy, and does not
-claim an unknowable original IP. An empty `X-Forwarded-For` resolves to the peer.
+earlier values cannot override it. The walk stops at the trust boundary, so
+client-supplied prefixes beyond it (`unknown`, garbage, oversized values, empty
+list slots) never affect the result. An unknown, obfuscated, missing or malformed
+entry that the walk does consume stops traversal: the request retains the nearest
+trusted address, which may be a proxy, and does not claim an unknowable original
+IP. An empty `X-Forwarded-For` resolves to the peer.
 A repeated or unparseable single-address header also resolves to the peer.
 Proxy configuration must ensure that trusted peers append reliable chain entries
-or replace single-address headers.
+or replace single-address headers. Declare only headers your trusted proxy
+appends to or overwrites. Any other declared header can arrive as the client
+sent it, and then decides the client IP when no source listed before it is
+present.
 
 Middleware that reads the resolved address or public origin must run inside
 `TrustedProxy`: `ApplyMiddleware` rejects a chain in which rate limits, CSRF,

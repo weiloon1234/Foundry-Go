@@ -31,19 +31,31 @@ const lockName = ".foundry-lock"
 const lockDirectory = "locks"
 const markerMagic = "FNDLOCAL1\n"
 const tempPrefix = ".foundry-tmp-"
+
+// MaxPrune is the largest limit one Backend.Prune call accepts; a limit below 1 or above it is
+// refused.
 const MaxPrune = 256
 
 // Config sets the trusted store root, object and scan bounds, durability syncing and
 // clock.
 type Config struct {
-	Root           string
+	// Root is the absolute path of an existing directory that is empty or already a Foundry store;
+	// Start refuses other populated directories.
+	Root string
+	// MaxObjectBytes caps one object, from 1 to 1<<50; larger writes fail with LimitExceeded. Zero
+	// is refused; DefaultConfig sets 1 GiB.
 	MaxObjectBytes int64
-	Staging        StagingLimits
-	// MaxScan bounds files examined by one lexical listing or cleanup call. No
-	// incomplete listing is returned when this budget is exhausted.
+	// Staging limits the large writes staged at once by every process using this root; the zero
+	// value sets no such limit.
+	Staging StagingLimits
+	// MaxScan bounds files examined by one lexical listing call. No incomplete
+	// listing is returned when this budget is exhausted. Prune is not bounded by it.
 	MaxScan int
-	Sync    bool
-	Clock   clock.Clock
+	// Sync fsyncs files and directories before a write or delete reports success. DefaultConfig
+	// turns it on; without it a crash can lose data.
+	Sync bool
+	// Clock supplies object modification times and the latest cutoff Prune accepts; nil is refused.
+	Clock clock.Clock
 }
 
 // DefaultConfig returns bounded, synchronous storage settings rooted at root.
@@ -54,7 +66,7 @@ func DefaultConfig(root string) Config {
 // Validate checks the absolute root, bounds, clock and supported host platform without
 // filesystem I/O.
 func (c Config) Validate() error {
-	if !filepath.IsAbs(c.Root) || strings.ContainsRune(c.Root, 0) || c.MaxObjectBytes <= 0 || c.MaxObjectBytes > 1<<50 || c.MaxScan < 1 || c.Clock == nil {
+	if !filepath.IsAbs(c.Root) || strings.ContainsRune(c.Root, 0) || c.MaxObjectBytes <= 0 || c.MaxObjectBytes > maxRecordBytes || c.MaxScan < 1 || c.Clock == nil {
 		return failure(storage.Invalid, storage.OpenOperation, storage.Unchanged, nil)
 	}
 	if err := c.Staging.validate(c.MaxObjectBytes); err != nil {
@@ -364,10 +376,11 @@ func (b *Backend) lock(ctx context.Context) (func(), error) {
 	return lockFailure(filelock.Acquire(ctx, b.root, lockName))
 }
 
-// lockKey serializes check-and-publish for one key's hash shard. Publications
-// hold the store lock shared, so earlier framework versions that take it
-// exclusively still exclude every writer, while distinct shards proceed in
-// parallel. Hold it only across the condition check and rename.
+// lockKey serializes mutations of one key's hash shard. It also holds the store
+// lock shared, so an exclusive holder of the store lock excludes every writer,
+// while distinct shards proceed in parallel. An unconditional mutation releases
+// it after the rename or removal; a conditional one keeps it through the
+// directory sync.
 func (b *Backend) lockKey(ctx context.Context, key storage.ObjectKey) (func(), error) {
 	store, err := lockFailure(filelock.AcquireShared(ctx, b.root, lockName))
 	if err != nil {

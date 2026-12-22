@@ -11,6 +11,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
+// RequestIDHeader is the X-Request-ID response header in which the server returns
+// the request ID it generated. A value sent by the client is ignored.
 const RequestIDHeader = httpheader.RequestID
 
 // RequestID returns the request's typed correlation ID from shared attribution.

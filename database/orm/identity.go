@@ -105,12 +105,13 @@ func (d ModelIdentity[M, K]) Scope(keys ...K) Predicate[M] {
 	return comparison[M](d.key, querycore.In, keys, false)
 }
 
-// ActiveKeys selects currently visible keys in one bounded statement. Example: identity.ActiveKeys(ctx,db,ids).
+// ActiveKeys selects visible keys in one bounded statement. Example: identity.ActiveKeys(ctx,db,ids).
 func (d ModelIdentity[M, K]) ActiveKeys(ctx context.Context, ex database.Executor, keys []K) ([]K, error) {
 	return identityKeys(ctx, ex, d, keys, false, false)
 }
 
-// RetainedKeys includes soft-deleted owners for orphan inspection. Example: identity.RetainedKeys(ctx,db,ids).
+// RetainedKeys selects the keys whose rows exist, ignoring global scopes and
+// soft deletion, for orphan inspection. Example: identity.RetainedKeys(ctx,db,ids).
 func (d ModelIdentity[M, K]) RetainedKeys(ctx context.Context, ex database.Executor, keys []K) ([]K, error) {
 	return identityKeys(ctx, ex, d, keys, true, false)
 }
@@ -137,8 +138,13 @@ func identityKeys[M any, K comparable](ctx context.Context, ex database.Executor
 		return []K{}, nil
 	}
 	q := Query[M]{state: newQuery(d.table)}.Where(d.Scope(keys...)).OrderBy(columnOrder[M](d.key.core, false))
-	if retained && d.table.model.SoftDelete != nil {
-		q = q.WithTrashed()
+	if retained {
+		// A row that a global scope or soft deletion hides still exists, and
+		// maintenance must not treat it as deleted.
+		q = WithoutGlobalScopes(q)
+		if d.table.model.SoftDelete != nil {
+			q = q.WithTrashed()
+		}
 	}
 	q.state.ast.ScopeContext = ctx
 	node := q.state.ast.ModelSelect(nil)

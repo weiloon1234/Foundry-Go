@@ -25,9 +25,15 @@ type ProviderName string
 // the exact registered callback URI; it is sent verbatim in the authorization
 // and token requests and is never taken from an incoming request.
 type Credentials struct {
-	ClientID     string
+	// ClientID is the application's identifier at the provider: required, at most 512 bytes without spaces
+	// or control characters. An ID token must name it in its audience.
+	ClientID string
+	// ClientSecret is sent as client_secret in the token request, at most 4096 bytes. A zero value sends
+	// none and relies on PKCE alone.
 	ClientSecret secret.String
-	RedirectURL  string
+	// RedirectURL is the registered callback URI: HTTPS, or HTTP on a loopback host, without code, state or
+	// error query parameters. Flow.Finish requires the callback on its path.
+	RedirectURL string
 }
 
 // ProfileSource selects how a provider's user profile is read.
@@ -46,19 +52,30 @@ const (
 // Provider is an immutable provider declaration. Use a preset such as Google
 // or GitHub, or fill the fields for another OpenID Connect provider.
 type Provider struct {
-	Name             ProviderName
-	Credentials      Credentials
-	Source           ProfileSource
+	// Name identifies the provider in Profile.Provider and in the pending request. It starts with a
+	// lower-case letter or digit, then also allows dots, underscores and hyphens, at most 128 bytes.
+	Name ProviderName
+	// Credentials is the application's client registration at this provider.
+	Credentials Credentials
+	// Source selects how the profile is read, OpenIDConnect or GitHubUser; the zero value is refused.
+	Source ProfileSource
+	// AuthorizationURL is the provider page the browser is sent to by Begin; HTTPS, or HTTP on a loopback
+	// host.
 	AuthorizationURL string
-	TokenURL         string
-	Scopes           []string
+	// TokenURL is the endpoint Complete posts the authorization code to; HTTPS, or HTTP on a loopback host.
+	TokenURL string
+	// Scopes are requested at authorization, at most 32; an OpenIDConnect provider must include "openid".
+	Scopes []string
 	// Issuers and JWKSURL are required for OpenIDConnect. Every entry in Issuers
 	// must be a spelling of the same issuer, with one subject namespace. Use
 	// separate Provider declarations with distinct names for separate subject namespaces.
 	Issuers []string
+	// JWKSURL is where the keys that sign ID tokens are fetched from.
 	JWKSURL string
 	// UserURL and EmailsURL are used by GitHubUser.
-	UserURL   string
+	UserURL string
+	// EmailsURL is the GitHub emails API that yields the verified primary address. Empty skips it, and
+	// Profile.Email is then the unverified public address.
 	EmailsURL string
 }
 

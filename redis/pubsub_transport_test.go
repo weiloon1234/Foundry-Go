@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	driver "github.com/redis/go-redis/v9"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/pubsub"
 )
@@ -138,6 +140,25 @@ func TestPubSubMissingPongTerminatesIdleStream(t *testing.T) {
 	awaitSubscription(t, sub)
 	if !errors.Is(sub.Err(), pubsub.ErrDisconnected) {
 		t.Fatal(sub.Err())
+	}
+}
+func TestPubSubOversizedPayloadIsRefusedBeforeItIsCopied(t *testing.T) {
+	channel := pubsubTestChannel(t)
+	name := channel.String()
+	stream := &subscription{channels: map[string]pubsub.Channel{name: channel}, confirmed: map[string]bool{name: true}, payloadLimit: 4}
+	// The stream has already ended, so delivery allocates only its refusal.
+	stream.once.Do(func() {})
+	h := &hub{channels: map[string]*hubChannel{name: {server: true, streams: map[*subscription]struct{}{stream: {}}}}}
+	message := &driver.Message{Channel: name, Payload: strings.Repeat("x", 16<<20)}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	err := h.deliver(message)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated >= uint64(len(message.Payload)) {
+		t.Fatal("a refused payload was copied", allocated)
 	}
 }
 func TestPubSubConnectionLossReachesEveryStream(t *testing.T) {

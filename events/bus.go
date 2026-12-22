@@ -18,8 +18,12 @@ import (
 // A nested dispatch from an active listener never waits for capacity held by
 // its own ancestors; it fails immediately with fault.Overloaded instead.
 type Config struct {
+	// MaxInFlight is how many dispatches, outbox enqueues and reloads, and listener deliveries the bus runs at once.
+	// It must be positive; zero is refused, not defaulted. DefaultConfig uses 256.
 	MaxInFlight int
-	MaxDepth    int
+	// MaxDepth is how many dispatches can be active in one context chain, such as a listener dispatching again.
+	// The dispatch beyond it fails with fault.Cycle. It must be positive; DefaultConfig uses 32.
+	MaxDepth int
 }
 
 // DefaultConfig returns the default concurrency and dispatch-depth limits.

@@ -15,13 +15,21 @@ import (
 type Action string
 
 const (
-	Enrolled            Action = "enrolled"
-	Disabled            Action = "disabled"
-	Verified            Action = "verified"
+	// Enrolled is reported when Confirm turns a pending enrollment into the account's factor.
+	Enrolled Action = "enrolled"
+	// Disabled is reported when Disable removes a factor.
+	Disabled Action = "disabled"
+	// Verified is reported when a factor completes a pending login through Factors.Verifier.
+	Verified Action = "verified"
+	// RecoveryRegenerated is reported when RegenerateRecovery replaces the recovery codes.
 	RecoveryRegenerated Action = "recovery_regenerated"
-	Reencrypted         Action = "reencrypted"
-	Retired             Action = "retired"
-	Rejected            Action = "rejected"
+	// Reencrypted is reported by Factors.Reencrypt; batch rotation with Store.ReencryptStale reports
+	// nothing.
+	Reencrypted Action = "reencrypted"
+	// Retired is reported by RetireIn, also when the account had no factor.
+	Retired Action = "retired"
+	// Rejected is the action of a Notice given to Observer.Rejected: a wrong factor or a lockout refusal.
+	Rejected Action = "rejected"
 )
 
 // Notice exposes only the affected typed reference and action. It contains no
@@ -51,7 +59,11 @@ func (Notice[M, K]) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("MFA not
 // absent/inactive factors, missing models or infrastructure failures. Rejected
 // errors remain causes of the denial and cannot turn it into success.
 type Observer[M any, K any] struct {
-	Changed  func(context.Context, *database.Tx, Notice[M, K]) error
+	// Changed runs inside the factor transaction before commit; its error rolls the change back. It may be
+	// nil when Rejected is set.
+	Changed func(context.Context, *database.Tx, Notice[M, K]) error
+	// Rejected is called after a wrong factor or a lockout refusal; its error is added to the denial. It
+	// may be nil when Changed is set.
 	Rejected func(context.Context, Notice[M, K]) error
 }
 

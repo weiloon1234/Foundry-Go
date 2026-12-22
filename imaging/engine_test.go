@@ -181,7 +181,12 @@ func TestOrientationAndMetadataStripping(t *testing.T) {
 	if err := jpeg.Encode(&encoded, img, nil); err != nil {
 		t.Fatal(err)
 	}
-	for orientation := uint16(1); orientation <= 8; orientation++ {
+	// 0 and 9 are undefined values, which read as the normal orientation.
+	for orientation := uint16(0); orientation <= 9; orientation++ {
+		want := uint8(1)
+		if orientation >= 1 && orientation <= 8 {
+			want = uint8(orientation)
+		}
 		exif := make([]byte, 32)
 		copy(exif, []byte("Exif\x00\x00II\x2a\x00"))
 		binary.LittleEndian.PutUint32(exif[10:], 8)
@@ -190,11 +195,13 @@ func TestOrientationAndMetadataStripping(t *testing.T) {
 		binary.LittleEndian.PutUint16(exif[18:], 3)
 		binary.LittleEndian.PutUint32(exif[20:], 1)
 		binary.LittleEndian.PutUint16(exif[24:], orientation)
-		input := append([]byte{0xff, 0xd8, 0xff, 0xe1, 0, byte(len(exif) + 2)}, exif...)
+		// The decoder ignores stray bytes before a marker, as after this APP0
+		// segment, so they do not hide the EXIF segment.
+		input := append([]byte{0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0, 0x2a, 0xff, 0, 0xff, 0xe1, 0, byte(len(exif) + 2)}, exif...)
 		input = append(input, encoded.Bytes()[2:]...)
 		info, err := Inspect(input, DefaultLimits())
-		if err != nil || info.Orientation != uint8(orientation) {
-			t.Fatal("EXIF orientation", info, err)
+		if err != nil || info.Orientation != want {
+			t.Fatal("EXIF orientation", orientation, info, err)
 		}
 		e := testEngine(t, DefaultConfig())
 		result, err := e.ProcessBytes(t.Context(), input, NewPlan().Format(PNG))
@@ -202,7 +209,7 @@ func TestOrientationAndMetadataStripping(t *testing.T) {
 			t.Fatal(err)
 		}
 		w, h := 3, 2
-		if orientation >= 5 {
+		if want >= 5 {
 			w, h = h, w
 		}
 		if result.Info().Width != w || result.Info().Height != h || bytes.Contains(result.Bytes(), []byte("Exif")) {
@@ -211,6 +218,32 @@ func TestOrientationAndMetadataStripping(t *testing.T) {
 		ignored, err := e.ProcessBytes(t.Context(), input, NewPlan().Orientation(IgnoreOrientation))
 		if err != nil || ignored.Info().Width != 3 || ignored.Info().Height != 2 {
 			t.Fatal("ignore orientation", err)
+		}
+	}
+}
+
+func TestUndefinedTIFFOrientationReadsAsNormal(t *testing.T) {
+	e := testEngine(t, DefaultConfig())
+	for _, orientation := range []uint32{0, 9} {
+		// A 3x2 8-bit grayscale TIFF: tag, type and value of each entry in one
+		// directory, followed by its single strip at offset 122.
+		entries := [][3]uint32{{256, 3, 3}, {257, 3, 2}, {258, 3, 8}, {259, 3, 1}, {262, 3, 1}, {273, 4, 122}, {274, 3, orientation}, {278, 3, 2}, {279, 4, 6}}
+		input := []byte("II\x2a\x00\x08\x00\x00\x00")
+		input = binary.LittleEndian.AppendUint16(input, uint16(len(entries)))
+		for _, entry := range entries {
+			input = binary.LittleEndian.AppendUint16(input, uint16(entry[0]))
+			input = binary.LittleEndian.AppendUint16(input, uint16(entry[1]))
+			input = binary.LittleEndian.AppendUint32(input, 1)
+			input = binary.LittleEndian.AppendUint32(input, entry[2])
+		}
+		input = append(input, make([]byte, 4+6)...) // No next directory, then pixels.
+		info, err := Inspect(input, DefaultLimits())
+		if err != nil || info.Orientation != 1 {
+			t.Fatal("TIFF orientation", orientation, info, err)
+		}
+		result, err := e.ProcessBytes(t.Context(), input, NewPlan().Format(PNG))
+		if err != nil || result.Info().Width != 3 || result.Info().Height != 2 {
+			t.Fatal("TIFF with an undefined orientation", orientation, result.Info(), err)
 		}
 	}
 }

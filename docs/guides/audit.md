@@ -30,7 +30,11 @@ func registerAudit(r *foundation.Registrar, pool foundation.Key[*database.DB], h
 
 The pool and recorder keys retain their concrete service types. `orm.AuditPolicyOf` accepts typed `orm.AuditField` rules and retains its model and declaration owner. The zero `orm.AuditPolicy[M]` uses `record.Automatic` for every field. A policy for another model fails compilation. Duplicate auditing declarations for one model fail application construction through the ordinary observer registry. Recorder construction performs no I/O, owns no second database pool, and shares no global registration state between applications.
 
+Every column that the policy does not `record.Exclude` or `record.Ignore` needs a codec with an SQL representation, also under `record.Redact`; a custom codec declares it with `WithParameterType`. Otherwise `orm.Auditing` fails application construction.
+
 Register `audit.Migrations()` with the application's ordinary migration definitions and run the migration command explicitly. It creates `foundry_audit` in the selected database schema. Migrations and model writes must use the same schema. Missing audit storage fails an enabled model write; Foundry never treats missing storage as permission to discard history.
+
+Configured assembly (`features.audit.enabled`) registers the recorder under `application.AuditKey`, the audit scope and the migrations. It adds no model observers: an application provider adds them with `audit.Register` under its own recorder key, or with each declaration's `Register` method and a writer that resolves `application.AuditKey`.
 
 The second migration, `000002_add_history_keys`, rewrites the table once. It gives every existing row an insertion `sequence` in its previous `(created_at, id)` order, records that existing rows used redaction policy 1, copies each row's attribution request ID into `correlation`, and adds database-generated subject/actor lookup keys with their history indexes. Rows written by an older binary during a rollout still receive a sequence and lookup keys from the database. The lookup keys hash UTF-8 text, so the migration requires a `UTF8` (or `SQL_ASCII`) database encoding and fails otherwise. Run it during a maintenance window for large audit tables.
 
@@ -102,7 +106,7 @@ func findHistory(ctx context.Context, db database.Executor, recorder *audit.Reco
 
 `id` has type `audit.ModelID[hooks.Member]`; another model's ID fails compilation. `model.ParseID[audit.ModelEntry[hooks.Member]](text)` supplies the explicit string/transport boundary. A foreign model or area is absent. A malformed persisted snapshot fails validation. Neither lookup authenticates the caller nor fetches the original model.
 
-`orm.AuditRead` and `orm.AuditReadNullable` read historical fields through current typed columns. Encrypted fields have the corresponding encrypted reader functions. They preserve the historical stored type without hydrating a partial application model.
+`orm.AuditRead` and `orm.AuditReadNullable` read historical fields through current typed columns. Encrypted columns use the same two functions, and their values are redacted. They preserve the historical stored type without hydrating a partial application model.
 
 <!-- compiled-source: tests/fixtures/goway/migration/lifecycle_test.go#audit-field -->
 ```go
@@ -125,9 +129,9 @@ The layers preserve different meanings:
 
 The zero policy applies automatic sensitive-name redaction. Names are split at snake, kebab, dotted and camel-case boundaries and at letter/digit boundaries; digit suffixes and simple plurals are ignored (`apiKeys2` matches `api key`). Secret, token, password, passphrase, credential, authorization, API/private key, OTP, PIN, CVV/CVC, SSN, card number, cookie, session and recovery-code conventions are recognized, including joined names such as `accesstoken`. Short abbreviations such as `pin` and `otp` match only whole words, so `spinner` is not redacted. Nested JSON objects and arrays use the same rule. `record.Redact` hides a particular field's values; `record.Exclude` and `record.Ignore` remove the field entirely, with the different update-record behavior described above. Sensitive stored types and encrypted fields are redacted automatically, even under `Automatic`. Neither explicit hiding nor automatic sensitive-field redaction binds the hidden plaintext. Nested JSON redaction happens before audit bytes are stored.
 
-Every row stores the redaction policy that wrote it (`record.Redaction`; new rows use `record.CurrentRedaction`). Reads require the current redaction policy (2) and model snapshot version 2. Retired policy-1 rows and model version 1 are rejected; reads do not upgrade or mask them into the current format. Applied migrations remain unchanged. `Entry().Redaction()` and `Document().Redaction()` report the policy.
+Every row stores the redaction policy that wrote it (`record.Redaction`; new rows use `record.CurrentRedaction`). Reads require the current redaction policy (2) and model snapshot version 2. Retired policy-1 rows and model version 1 are rejected; reads do not upgrade or mask them into the current format. A history page, timeline or lookup that reaches such a row returns an error. The payload-free `Activity` timelines still list it. Applied migrations remain unchanged. `Entry().Redaction()` and `Document().Redaction()` report the policy.
 
-Convention matching cannot identify a secret with an unrelated name. Declare its typed field policy explicitly. An audit subject still stores its primary identity: policies that attempt to exclude, ignore or redact that same primary field fail rather than imply the identity was hidden.
+Convention matching cannot identify a secret with an unrelated name. Declare its typed field policy explicitly. An audit subject still stores its primary identity: policies that attempt to exclude, ignore or redact that same primary field fail rather than imply the identity was hidden. A model whose primary column has a sensitive name cannot be audited.
 
 Redacted fields keep assignment/change metadata and explicit redaction states. `FieldValue.Get` returns a `fault.Missing` error for redacted data. Partially redacted JSON is available as an audit snapshot, but cannot be decoded into a fabricated partial instance of its original Go type. Persisted redaction flags are checked against the representation on reload.
 
@@ -152,6 +156,8 @@ func approve(ctx context.Context, tx *database.Tx, recorder *audit.Recorder, mem
 	return err
 }
 ```
+
+`MaxValueBytes` does not apply to action payloads, and they are never stored as digests: a payload above the JSON limits (1 MiB, 64 levels, 10,000 nodes) makes recording return an error.
 
 Use `Approved.Record(ctx, tx, recorder, payload)` for an event without a model subject. Both paths require the actual `*database.Tx` and preserve its outcome. They do not deliver notifications or publish events. Payloads and subject references retain their concrete types; the serialized identity is confined to the persisted audit metadata boundary.
 
@@ -184,6 +190,6 @@ Heterogeneous timelines return payload-free `audit.Activity` summaries, newest f
 
 `Scope.PruneRetention(ctx, now, batch)` and `Scope.PruneBefore(ctx, cutoff, batch)` loop over bounded batches, each in its own transaction in the configured schema, until a batch removes fewer rows than requested. They return the rows removed by batches whose commit was confirmed, also when a later batch fails or the context ends. A batch that committed and then returned an error is counted when that error confirms the commit; a rolled-back batch, an unknown commit outcome, or an error that cannot be inspected completely is not. The count is never higher than the rows removed, and rerunning is safe. `PruneRetention` derives its cutoff once, before the first batch.
 
-`application.AuditCommand()` declares the operator command `audit prune [--before RFC3339] [--area name] [--batch 500] [--format text|json] [--apply]`. Register it in the application's CLI registry. Without `--before` it uses the configured retention and fails when retention is disabled. The command rejects a cutoff later than the current time. Omitting `--area` selects the recorder's default area. The dry run prints `area=<name> matching=N`. With `--apply`, the command removes matching entries in bounded transactions and prints `area=<name> removed=N`. `Scope.CountBefore` and `Scope.RetentionCutoff` expose the same count and cutoff to application code.
+`application.AuditCommand()` declares the operator command `audit prune [--before RFC3339] [--area name] [--batch 500] [--format text|json] [--apply]`. Register it in the application's CLI registry. Without `--before` it uses the configured retention and fails when retention is disabled. The command rejects a cutoff later than the current time. Omitting `--area` selects the recorder's default area. The dry run prints `area=<name> matching=N (dry run; rerun with --apply to remove)`. With `--apply`, the command removes matching entries in bounded transactions and prints `area=<name> removed=N`. `Scope.CountBefore` and `Scope.RetentionCutoff` expose the same count and cutoff to application code.
 
 No pruning runs automatically unless a configured application enables the [housekeeping schedule](production-operations.md#housekeeping-schedule), which applies `Scope.PruneRetention` to the configured area when retention is set. Zero `RetentionDays` disables the configured helpers; `DefaultConfig()` uses that setting. Otherwise a maintenance command or scheduler must explicitly invoke retention. These APIs remove audit history deliberately; they do not reset tables or databases.

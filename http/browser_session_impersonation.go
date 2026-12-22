@@ -64,7 +64,8 @@ func (b *BrowserSessions[M, K]) Impersonate(ctx context.Context, impersonation *
 // expiry (Impersonation.Resume). When the actor's session ended meanwhile, the
 // impersonation still ends, auth.Unauthenticated is returned, and the cookie
 // removal is sent with the handler's response, whether it returns a result or an
-// error. A handler that panics, or a request whose deadline ends first, sends none.
+// error. A handler that panics sends none. Neither does a request whose context
+// ends before this call completes, or before a successful result is published.
 func (b *BrowserSessions[M, K]) StopImpersonating(ctx context.Context, impersonation *session.Impersonation[M, K, M, K]) (session.Info[M, K], error) {
 	state, err := b.state(ctx)
 	if err != nil {

@@ -29,7 +29,7 @@ Integer division truncates toward zero. For fractional division of integer input
 
 ## Text values
 
-Text functions accept ordinary or named string operands with a preserved text capability. String-backed enums remain equality-only. Transformations return plain `string`, since transformed text is not automatically a valid value of the original named domain.
+Text functions accept ordinary or named string operands with a text SQL representation, string-backed enums included. A model's enum column itself takes no pattern comparison, but the result of a transformation on it is ordinary text that does. Transformations return plain `string`, since transformed text is not automatically a valid value of the original named domain.
 
 | Row function | Result or behavior |
 | --- | --- |

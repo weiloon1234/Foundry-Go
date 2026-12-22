@@ -16,8 +16,9 @@ func Handler(service httpendpoints.Service) (http.Handler, error) {
 		return nil, err
 	}
 	return foundryhttp.ApplyMiddleware(router, foundryhttp.TrustedProxy(foundryhttp.TrustedProxyConfig{
-		// These are fixture peers only. A deployed app declares its actual proxies.
+		// These are fixture peers only. A deployed app declares its actual proxies,
+		// and only the headers those proxies append to or overwrite.
 		Proxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")},
-		Headers: []foundryhttp.ProxyHeader{foundryhttp.ForwardedHeader(), foundryhttp.XForwardedForHeader()},
+		Headers: []foundryhttp.ProxyHeader{foundryhttp.XForwardedForHeader()},
 	}))
 }

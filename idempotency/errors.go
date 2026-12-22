@@ -17,8 +17,12 @@ const (
 	Mismatch Code = "idempotency_mismatch"
 	// InProgress reports that another submission with the same key has not yet committed; retry with the same key.
 	InProgress Code = "idempotency_in_progress"
-	Capacity   Code = "idempotency_capacity"
-	// Unavailable reports that the outcome could not be claimed, stored or replayed, including local admission being exhausted; retry with the same scope, key and input, but a stored outcome that cannot be replayed keeps returning it.
+	// Capacity reports that the scope's unexpired outcomes reached MaxRetainedPerCaller; the handler did not run. A
+	// retry succeeds only after stored outcomes expire or the quota is raised.
+	Capacity Code = "idempotency_capacity"
+	// Unavailable reports that no operation slot was free, a commit or stored outcome could not be resolved or
+	// replayed, or a lock wait other than the duplicate claim timed out. Retry with the same scope, key and input, but
+	// a stored outcome that cannot be replayed keeps returning it. Other database failures keep their own error.
 	Unavailable Code = "idempotency_unavailable"
 )
 

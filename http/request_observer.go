@@ -18,13 +18,24 @@ import (
 // raw paths/queries, headers, bodies, credentials and error payloads. An empty
 // Route means no declared route matched. Hijacked records the HTTP handoff only.
 type RequestEvent struct {
+	// RequestID is the generated ID also sent in the RequestIDHeader response header.
 	RequestID attribution.RequestID
-	Method    Method
-	Route     RouteID
-	Result    observability.Result
-	Duration  time.Duration
-	Bytes     int64
-	Hijacked  bool
+	// Method is the request method; one outside the Method constants reads OTHER.
+	Method Method
+	// Route is the ID of the matched route, SPA or fallback; empty when none
+	// matched or the request was rejected before routing.
+	Route RouteID
+	// Result holds the outcome and response status. Status is 0 when no status from
+	// 100 to 599 applies, for example after a panic before the response began.
+	Result observability.Result
+	// Duration covers capacity waiting, middleware and the handler, up to its return.
+	Duration time.Duration
+	// Bytes counts response body bytes written to the server, after compression.
+	// Headers and data sent over a hijacked connection are not counted.
+	Bytes int64
+	// Hijacked is true when a handler took over the connection, for example to
+	// upgrade it to a WebSocket.
+	Hijacked bool
 }
 
 // RequestObserver runs once after handling (including rejection/abort), before

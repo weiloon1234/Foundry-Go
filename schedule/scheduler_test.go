@@ -285,9 +285,10 @@ func TestEnvironmentFiltersAndUncooperativeShutdown(t *testing.T) {
 	}
 }
 
-// Guide (docs/guides/scheduler.md:143): when the backlog exceeds Max, "the most
-// recent occurrences run". A dense burst beyond the scan limit must not discard
-// every recent occurrence.
+// Guide (docs/guides/scheduler.md): when more than Max eligible occurrences are
+// due, "the scheduler selects the most recent ones that pass the calendar
+// filters". A dense burst beyond the scan limit must not discard every recent
+// occurrence.
 func TestCatchUpRunsMostRecentOccurrenceAfterDenseBurstBeyondScanLimit(t *testing.T) {
 	occurrences := make(chan schedule.Invocation, 4)
 	options := schedule.DefaultOptions()

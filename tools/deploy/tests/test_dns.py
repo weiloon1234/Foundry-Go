@@ -743,6 +743,35 @@ class DNSLifecycleTests(FeatureWiringFixture):
         pending = next(v for v in report["dns"] if v["state"] == "public_admission_pending")
         self.assertEqual(pending["operation_id"], operation)
 
+    def test_reconcile_ends_an_unfinished_admission_so_a_new_review_can_run(self):
+        import feature_network
+        self.build_managed()
+        self.bootstrap()
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        original = copy.deepcopy(self.profile)
+        self.build_managed(version="20261115T000000Z-abcdef12", ttl=600)
+        self.profile = original
+        operation = str(uuid.uuid4())
+        with patch.object(feature_network, "open_public", side_effect=c.DeployError("readiness_failed", "Opening failed")):
+            with self.assertRaises(c.DeployError):
+                self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive), operation_id=operation)
+        entry = self.host.read_registry()["instances"][self.profile["instance_id"]]
+        self.profile = entry["profile"]
+        state = dns.load(self.host, entry)
+        self.assertEqual(state["operations"][operation]["public_admission"], "pending")
+        # The write reached the provider but its read-back was lost.
+        state["operations"][operation]["results"][OWNER] = "pending"
+        dns.save(self.host, entry, state)
+        self.assertEqual(self.request("reconcile", confirm=True)["status"], "stopped")
+        closed = dns.load(self.host, entry)["operations"][operation]
+        self.assertEqual((closed["public_admission"], closed["results"][OWNER]), ("failed", "applied"))
+        with self.assertRaises(c.DeployError) as refused:
+            self.request("restart")
+        self.assertEqual(refused.exception.code, "dns_review_required")
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertTrue(self.host.running)
+        self.assertEqual({item["public_admission"] for item in dns.load(self.host, entry)["operations"].values()}, {"committed"})
+
     def test_failed_listener_removal_reports_retained_owned_records(self):
         import feature_lifecycle
         import services

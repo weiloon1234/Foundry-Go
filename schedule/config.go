@@ -19,12 +19,26 @@ type Group string
 
 // Config supplies scheduler identity, timing, capacity, history, and shutdown policy.
 type Config struct {
-	Group         Group
-	Clock         clock.Clock
-	Concurrency   int
-	MaxHistory    int
-	MaxPerTick    int
-	PollInterval  time.Duration
+	// Group names the leader election: replicas of one lease namespace and Group elect one leader. It is part of
+	// occurrence IDs and cursor keys, and must be a semantic name.
+	Group Group
+	// Clock decides which occurrences are due and stamps records. It is required; DefaultConfig uses
+	// clock.System. Leases, timeouts and draining use real time.
+	Clock clock.Clock
+	// Concurrency is how many scheduled runs can execute at once in this process, 1 to 4096; RunNow is not
+	// counted. DefaultConfig uses 16.
+	Concurrency int
+	// MaxHistory is how many records Snapshot.History keeps, dropping the oldest; 1 to 65536.
+	// DefaultConfig uses 1024.
+	MaxHistory int
+	// MaxPerTick is the most runs started or skipped in one tick, apart from backlog summaries; the rest wait
+	// for the next tick. 1 to 4096; DefaultConfig uses 256.
+	MaxPerTick int
+	// PollInterval is how often the leader looks for due occurrences (unless Wake is set) and the pause before
+	// contending for leadership again. Above zero, at most 1 minute; DefaultConfig uses 100 milliseconds.
+	PollInterval time.Duration
+	// LeadershipTTL is the duration of the leadership lease, renewed while held; 10 milliseconds to 24 hours.
+	// DefaultConfig uses 30 seconds.
 	LeadershipTTL time.Duration
 	// Grace bounds lateness for schedules without catch-up. Older occurrences are
 	// skipped. Process startup itself skips all missed occurrences by default.
@@ -35,7 +49,9 @@ type Config struct {
 	// DrainTimeout is the graceful-shutdown budget. When Run's context ends or
 	// Drain is called, admission stops while running tasks keep leadership and
 	// overlap leases for up to DrainTimeout; they are then cancelled. Zero
-	// cancels immediately. Keep it within the application shutdown timeout.
+	// cancels immediately. Keep it within the application shutdown timeout. A
+	// catch-up run still waiting for its overlap lease is cancelled when the
+	// drain starts.
 	DrainTimeout time.Duration
 	// Logger receives skipped occurrences and failures with redacted
 	// diagnostics. Module uses the application logger when it is nil.

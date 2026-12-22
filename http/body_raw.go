@@ -21,6 +21,8 @@ const maxRawMediaTypes = 16
 // kernel MaxBodyBytes) still applies; raise both for large uploads. A zero
 // value is allowed on endpoints without a raw body.
 type RawBodyLimits struct {
+	// Bytes is the largest raw body accepted; a larger one is 413. On a raw body endpoint it must be
+	// positive and at most MaxRouteBodyBytes. DefaultEndpointLimits sets 2 MiB.
 	Bytes int64
 }
 
@@ -34,6 +36,7 @@ func (l RawBodyLimits) Validate() error {
 
 // RawBodyInfo describes a raw request body's accepted media types.
 type RawBodyInfo struct {
+	// MediaTypes lists the accepted request content types in declaration order.
 	MediaTypes []MediaType `json:"media_types"`
 }
 
@@ -42,8 +45,8 @@ type RawBodyInfo struct {
 // by EndpointLimits.Raw.Bytes and the route's body limit. Read errors are
 // framework errors a handler may return as-is: an oversized body is 413, a
 // client that sends too slowly is 408 and a broken transfer is 400. The body
-// closes when the handler returns. Preparation, authorization and validation
-// receive it too, but must not read it.
+// closes when the endpoint finishes the request, after the response is written.
+// Preparation, authorization and validation receive it too, but must not read it.
 type RawBody struct {
 	reader *rawBodyReader
 	media  MediaType
@@ -67,7 +70,7 @@ type rawBodyDescriptor[B any] struct {
 	open  func(stdhttp.ResponseWriter, *stdhttp.Request, RawBodyLimits) (B, func() error, error)
 }
 
-// Read reads the request body. It fails once the handler has returned.
+// Read reads the request body. It fails once the endpoint has finished the request.
 func (b RawBody) Read(data []byte) (int, error) {
 	if b.reader == nil {
 		return 0, safeerror.NewFault(fault.Invalid, "raw request body is not open")
@@ -93,7 +96,7 @@ type rawBodyReader struct {
 }
 
 // Read reads the request body and classifies I/O failures, rejecting reads after the
-// handler lifetime ends.
+// endpoint has finished the request.
 func (r *rawBodyReader) Read(data []byte) (int, error) {
 	if r.closed.Load() {
 		return 0, safeerror.NewFault(fault.Closed, "raw request body was read after its handler returned")

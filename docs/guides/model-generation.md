@@ -26,13 +26,13 @@ The generator skips packages excluded by build constraints when they have no Fou
 
 `foundry generate` compares the framework version it was built from with the version the consumer module selects. A known different release fails before analysis; run the module-pinned `go tool foundry` (see [team adoption](team-adoption.md)). Development builds and local `replace` directories cannot be compared and are accepted. `foundry doctor` reports the same comparison as its `tool-version` check.
 
-Diagnostics name module-relative source paths such as `models/user.go:12:6`. A failed `--check` lists every stale target with its reason: `missing`, `obsolete`, `content differs`, `comments differ`, `formatting differs` or `ownership manifest differs`. Generated headers name their declaration's source file without a line number, so adding lines above a declaration does not rewrite other generated files.
+Diagnostics name module-relative source paths such as `models/user.go:12:6`. A failed `--check` lists the stale targets (at most 50, then a count of the rest), each with its reason: `missing`, `obsolete`, `content differs`, `comments differ`, `formatting differs` or `ownership manifest differs`. Generated headers name their declaration's source file without a line number, so adding lines above a declaration does not rewrite other generated files.
 
-Packages are processed in dependency order; independent packages are analyzed concurrently with a bounded worker count, and errors are reported in the same dependency order as a sequential run. Only dependencies outside the selection are compiled for export data; selected packages are type-checked from source once for declarations and once as the complete overlay, and packages without Foundry directives skip the declaration pass. Generated dependencies are shared as checked Go packages in memory, so a fresh checkout can contain handwritten methods that return generated types from other selected packages. Every selected package is validated before any output is published. Import paths beginning with `-` fail at their source location before dependency compilation, including when tolerant Go package metadata omits them; package operands are separated from Go command options. Import cycles, invalid dependents, stale files, and concurrent package/module-file changes fail generation. Dependencies outside the selected tree must already compile; select the appropriate consumer module root when those dependencies also need generation.
+Packages are processed in dependency order; independent packages are analyzed concurrently with a bounded worker count, and errors are reported in the same dependency order as a sequential run. Only dependencies outside the selection are compiled for export data; selected packages are type-checked from source once for declarations and once as the complete overlay, and packages without Foundry directives skip the declaration pass. Generated dependencies are shared as checked Go packages in memory, so a fresh checkout can contain handwritten methods that return generated types from other selected packages. Every selected package is validated before any output is published. Import paths beginning with `-` fail at their source location before dependency compilation, including when tolerant Go package metadata omits them; package operands are separated from Go command options. Import cycles, invalid dependents, edited or unowned outputs, and concurrent package/module-file changes fail generation. Dependencies outside the selected tree must already compile; select the appropriate consumer module root when those dependencies also need generation.
 
 Generation discovers model, enum, DTO, validation, configuration, message, multipart,
-union and HTTP path/query declarations, then checks the complete package with its
-generated overlay before publication. Generic DTOs retain their concrete type
+union and HTTP path, query and form declarations, then checks the complete
+package with its generated overlay before publication. Generic DTOs retain their concrete type
 parameters. Model directives and checked generated table bindings identify
 persistence types after overlay checking. Those models cannot
 become transport fields, embeddings or map keys. Use a separate DTO.
@@ -46,8 +46,8 @@ Commit the generated `*_foundry.gen.go` files and `.foundry-gen.json` alongside 
 Publication rechecks source/target state, stages synced output and backups, records a recovery journal, replaces individual files by atomic rename, and writes ownership last. Ordinary failures and cancellation roll back applied changes. File permissions are preserved. If an editor changes a published file during failure handling, rollback retains the journal and refuses to overwrite that edit.
 
 Generation never edits handwritten files. Field comments belong to the author.
-Unknown fields and unsupported journal versions are rejected without changing
-staging. Supported journal formats are defined in
+Unknown journal fields and unsupported journal versions are rejected without
+changing staging. Supported journal formats are defined in
 [`internal/generate/recover.go`](../../internal/generate/recover.go).
 
 On the implemented Unix advisory-lock platforms, the next ordinary generation automatically recovers an interrupted publication. `foundry generate --recover --dir generation-root` performs recovery alone, using the scope recorded in the journal; omit `--recursive` for this command. Recovery keeps a completely published set or restores an incomplete set, including deleted and newly created outputs. It verifies hashes, file types, permissions and backups before restoration, and refuses to run while another publisher holds the process guard. `--check` never performs recovery or creates staging/guards.
@@ -58,11 +58,11 @@ The advisory-lock adapter covers Linux, macOS, FreeBSD, NetBSD, OpenBSD and Drag
 
 ## Enums and language tooling
 
-Attach `//foundry:enum` to an exported string/integer type with typed constants. Its cases are the exported constants of that type declared as values. Aliases whose value is another case (`const DefaultStatus = StatusActive`, or `Status(StatusActive)`) and constants marked `//foundry:ignore` (on the constant, as its line comment, or on a const group's documentation) keep their Go meaning without becoming wire values. An unexported constant with its own value, such as a `statusCount` sentinel, fails generation with its position: export it to keep it as a case, or mark it `//foundry:ignore`. Use the exact directive spelling `//foundry:enum`; whitespace in the prefix is rejected. Two cases with the same serialized value fail with both names. The generator emits a source-ordered values list, parsing, membership validation, and text/JSON marshaling. Values slices are independent copies. Invalid casts remain possible in Go, so decoding, serialization, and explicit `Validate` enforce membership at runtime. Integer parsing checks its underlying width. Null input is rejected and failed decoding leaves the receiver unchanged. Enum strings must be valid UTF-8; pointer-sized `uintptr` is unsupported.
+Attach `//foundry:enum` to an exported string/integer type with typed constants. Its cases are the exported constants of that type declared as values. Aliases declared as another constant of the same type (`const DefaultStatus = StatusActive`, or `Status(StatusActive)`) and constants marked `//foundry:ignore` (on the constant, as its line comment, or on a const group's documentation) keep their Go meaning without becoming wire values. An unexported constant with its own value, such as a `statusCount` sentinel, fails generation with its position: export it to keep it as a case, or mark it `//foundry:ignore`. The ignore directive takes no other text: a comment such as `//foundry:ignore // reason` on a case fails generation with its position, so put the reason on a separate comment line. Use the exact directive spelling `//foundry:enum`; whitespace in the prefix is rejected. Two cases with the same serialized value fail with both names. The generator emits a source-ordered values list, parsing, membership validation, and text/JSON marshaling. Values slices are independent copies. Invalid casts remain possible in Go, so decoding, serialization, and explicit `Validate` enforce membership at runtime. Integer parsing checks its underlying width. Null input is rejected and failed decoding leaves the receiver unchanged. Enum strings must be valid UTF-8; pointer-sized `uintptr` is unsupported.
 
 Generated enums expose a `StatusCodec()`-style typed codec and implement `database/sql/driver.Valuer` and `database/sql.Scanner` by delegating to it. The shared codec calls the generated `Validate` rule at both boundaries. String enums bind as strings; integer enums bind as signed `int64`, rejecting unsigned values outside the SQL integer range. Scanning accepts text/bytes and, for integer enums, `int64`; invalid values, overflow, floats, booleans and SQL null are rejected without modifying the receiver. `codec.Nullable(models.StatusCodec())` handles explicit null. Real PostgreSQL consumer tests verify valid and malformed stored enums through both direct codecs and native ORM model hydration.
 
-An enum value's `EnumDescriptor()` returns a typed `enum.Descriptor[YourEnum]` independent of the receiver's value. Generated enum, DTO, message, validation-field, path, query, multipart and configuration-key descriptors are immutable and built once on first use through a package-level `sync.OnceValue`; generic DTO descriptors are built per call because each instantiation differs. Its cases preserve constant names, values and declaration order. `Definition()` produces a validated serialization boundary for registered contract exporters, preserving large integer values as exact JSON rather than `float64`. Custom descriptors must preserve the scalar wire type and round-trip value. This descriptor does not expose a model as a public response DTO or generate an HTTP/TypeScript contract by itself.
+An enum value's `EnumDescriptor()` returns a typed `enum.Descriptor[YourEnum]` independent of the receiver's value. Generated enum, DTO, message, validation-field, path, query, multipart, datatable-column and configuration-key descriptors are immutable and built once on first use through a package-level `sync.OnceValue`; generic DTO descriptors are built per call because each instantiation differs. Its cases preserve constant names, values and declaration order. `Definition()` produces a validated serialization boundary for registered contract exporters, preserving large integer values as exact JSON rather than `float64`. Custom descriptors must preserve the scalar wire type and round-trip value. This descriptor does not expose a model as a public response DTO or generate an HTTP/TypeScript contract by itself.
 
 Handwritten field help is retained on generated JSON property selectors and
 transport validation fields. Leading and trailing comments remain editable on
@@ -77,14 +77,16 @@ hover and definition over unsaved buffers.
 
 [HTTP path bindings](http-path-generation.md), [query strings](http-queries.md),
 [JSON DTO contracts](http-dtos.md), validation, configuration, messages,
-multipart and unions share discovery, fresh-checkout support, publication and
-stale-output checks. Enums reuse their generated descriptors. Explicit
+multipart, [URL-encoded forms](forms-request-lifecycle.md) and unions share
+discovery, fresh-checkout support, publication and stale-output checks. Enums reuse their generated descriptors. Explicit
 `//foundry:dto role=response` declarations retain their JSON descriptor without
 request-validation fields. `//foundry:dto role=row` declarations, used as
 datatable rows, retain it and emit typed column bindings (`XColumns()`) in place
 of validation fields. Generic DTO descriptors are constructed per concrete
 instantiation. Concrete DTOs can request HTTP body/response helpers with the
-independent `http=body|response|both` key; the default emits none. Multipart
+independent `http=body|response|both` key, and an
+[error DTO](http-application-errors.md#recipe-strict-error-policy) requests its
+shape with `http=error`; the default emits none. Multipart
 declarations accept `http=body` and use a directory argument. Helpers reuse
 the existing descriptor; naming collisions abort generation. See
 [staged routes](flat-routes.md#generated-http-pieces).
@@ -143,7 +145,8 @@ including fields otherwise skipped by their transport tag.
 
 These descriptors retain the existing ownership manifest and `sync.OnceValue`
 cache. Regenerate with the matching framework generator after changing tags.
-Mixed query/header inputs generate no `ValidationFields` helper.
+Query declarations, with or without headers, generate no `ValidationFields`
+helper; `//foundry:form` declarations do.
 
 Persistence models are never implicitly public responses. A row projection may
 hydrate a separate DTO whose transport declaration is generated independently;

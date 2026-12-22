@@ -9,39 +9,58 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-// queryCore owns model-independent builder state and planning. Public adapters
+// QueryCore owns model-independent builder state and planning. Public adapters
 // check concrete owner/value types before lowering into the existing SQL AST.
 // Values are immutable: every operation extending a slice makes an owned copy.
 type QueryCore struct {
-	Table      string
+	// Table is the queried table; fields in Predicates and Orders must name it.
+	Table string
+	// Predicates are the explicit filters, joined with AND; EffectivePredicates adds the automatic soft-delete
+	// and global scope filters.
 	Predicates []Expression
-	Orders     []QueryOrder
-	Limit      value.Optional[int]
-	Offset     int
+	// Orders are the caller's ORDER BY keys, most significant first.
+	Orders []QueryOrder
+	// Limit caps the returned rows; unset means no limit, zero returns none and a negative value is refused.
+	Limit value.Optional[int]
+	// Offset is the number of rows skipped; a negative value is refused.
+	Offset int
 
+	// SoftDeleteScope selects visibility; a value other than ActiveRecords requires a soft-delete model.
 	SoftDeleteScope SoftDeleteScope
-	// Global scope options: removed scopes, all scopes removed, and the
-	// context that resolves context scopes (see WithScopeContext).
+	// WithoutScopes names the global scopes removed from this query; an undeclared name is refused.
 	WithoutScopes []GlobalScopeName
-	AllScopesOff  bool
-	ScopeContext  context.Context
-	// skipModelHooks acknowledges hook-free set-based writes only.
+	// AllScopesOff removes every global scope; soft-delete visibility still applies.
+	AllScopesOff bool
+	// ScopeContext resolves context global scopes when no executing call supplies a context; see WithScopeContext.
+	ScopeContext context.Context
+	// SkipModelHooks acknowledges hook-free set-based writes only.
 	SkipModelHooks bool
-	// distinctOnKey is set only by one-of-many relation loading.
+	// DistinctOnKey is set only by one-of-many relation loading.
 	DistinctOnKey *FieldRef
-	Model         *ModelDefinition
+	// Model is the metadata of the queried model; model reads and writes need it.
+	Model *ModelDefinition
 }
 
-// modelDefinition contains immutable SQL metadata. Hydration, field getters and
-// lifecycle callbacks remain on Definition[M]; no service or model is boxed.
+// ModelDefinition contains immutable SQL metadata. Hydration, field getters and
+// lifecycle callbacks remain with the typed table in database/orm; no service or
+// model is boxed.
 type ModelDefinition struct {
-	Sensitive      map[string]bool
-	Table, Primary string
-	Columns        []Column
-	Timestamps     *TimestampColumns
-	SoftDelete     *SoftDeleteColumn
-	GlobalScopes   []ScopeDefinition
-	ScopeSource    *LazyScopes
+	// Sensitive marks, by column name, the columns with sensitive values; a missing name is not sensitive.
+	Sensitive map[string]bool
+	// Table is the SQL table name, optionally schema-qualified.
+	Table string
+	// Primary is the primary-key column; it must be in Columns and be neither nullable nor encrypted.
+	Primary string
+	// Columns are the persisted columns, in the order reads and RETURNING clauses select them.
+	Columns []Column
+	// Timestamps names the managed timestamp columns; nil when the model has none.
+	Timestamps *TimestampColumns
+	// SoftDelete names the deletion column; nil when the model has no soft deletion.
+	SoftDelete *SoftDeleteColumn
+	// GlobalScopes are scope definitions held directly; those from ScopeSource are applied after them.
+	GlobalScopes []ScopeDefinition
+	// ScopeSource builds further global scopes on first use; nil when there are none to build.
+	ScopeSource *LazyScopes
 }
 
 func (d ModelDefinition) ValidateColumns(hasDecoder bool) (map[string]bool, error) {
@@ -71,10 +90,14 @@ func (d ModelDefinition) ValidateColumns(hasDecoder bool) (map[string]bool, erro
 }
 
 type QueryOrder struct {
-	Field      FieldRef
-	Computed   *ComputedOrder
+	// Field is the ordered column; it stays zero when Computed is set, and setting both is refused.
+	Field FieldRef
+	// Computed orders by an expression instead of a column; nil for a plain column.
+	Computed *ComputedOrder
+	// Descending sorts from high to low; false sorts ascending.
 	Descending bool
-	Nulls      NullPlacement
+	// Nulls places NULLs; zero keeps the PostgreSQL default, last when ascending and first when descending.
+	Nulls NullPlacement
 }
 
 func (o QueryOrder) Value() ValueExpression {

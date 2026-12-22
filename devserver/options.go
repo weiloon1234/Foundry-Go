@@ -13,9 +13,15 @@ import (
 
 // Default timing intervals for filesystem monitoring and child process lifecycle.
 const (
-	DefaultPollInterval   = 500 * time.Millisecond
+	// DefaultPollInterval is how often the watched files are checked for changes when Options.PollInterval is zero or
+	// negative.
+	DefaultPollInterval = 500 * time.Millisecond
+	// DefaultSettleInterval is how long the watched files must stay unchanged after a change before the loop reacts, used
+	// when Options.SettleInterval is zero or negative.
 	DefaultSettleInterval = 200 * time.Millisecond
-	DefaultWaitDelay      = 5 * time.Second
+	// DefaultWaitDelay is how long a child process or go build that the loop stops on Unix has to exit after SIGTERM before
+	// it is killed. Options has no field to change it.
+	DefaultWaitDelay = 5 * time.Second
 )
 
 // Helper specifies a persistent auxiliary background process to supervise,
@@ -36,8 +42,9 @@ type Helper struct {
 	// Env contains optional additional environment variables.
 	Env []string
 
-	// Banner is an optional startup announcement line printed to the status stream
-	// when all children are ready (e.g. "admin: http://127.0.0.1:8080/ (Vite on 5173)").
+	// Banner is an optional startup announcement line printed once to the status
+	// stream after the helpers are started, before the first build
+	// (e.g. "admin: http://127.0.0.1:8080/ (Vite on 5173)").
 	Banner string
 }
 
@@ -50,7 +57,7 @@ type Command struct {
 	// Args contains the arguments passed to the server binary.
 	Args []string
 
-	// Banner is an optional announcement printed when the children are ready.
+	// Banner is an optional announcement printed once before the first build.
 	Banner string
 }
 
@@ -75,7 +82,10 @@ type Options struct {
 
 	// Watched contains additional file, directory, or glob paths to watch beyond the defaults.
 	// Default watched paths include cmd/, internal/, root .go files, go.mod, and go.sum.
-	// Glob patterns and relative paths are evaluated relative to Root.
+	// Glob patterns and relative paths are evaluated relative to Root and may
+	// leave it. A directory named literally is watched even when it is a symlink
+	// or has a name that is otherwise ignored (hidden, node_modules, testdata,
+	// vendor).
 	Watched []string
 
 	// PollInterval is the polling frequency for filesystem changes (default: 500ms).
@@ -89,6 +99,9 @@ type Options struct {
 	// Each helper copies a generic Streams.In reader in a goroutine. A blocked
 	// read keeps that goroutine until it returns. Pass a file or nil if the
 	// reader can block indefinitely.
+	// On Unix a helper cannot read the terminal: when Streams.In is a terminal
+	// (a character device), the helper gets a pipe that carries nothing and
+	// stays open until the helper exits.
 	// A blocked output writer delays cleanup of the helper's process group.
 	// Pass writers that do not block.
 	Helpers []Helper

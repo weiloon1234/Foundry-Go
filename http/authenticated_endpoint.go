@@ -76,8 +76,8 @@ func HandleAuthenticatedBound[P, Q, B, M, R any](e AuthenticatedEndpoint[P, Q, B
 	return HandleBound(authenticatedEndpointAuthorized(e), bindSubject(bind, e.binding.guard.Require))
 }
 
-// authorized installs actor authorization as the endpoint's request
-// authorization stage, so it runs before validation (FormRequest order).
+// authenticatedEndpointAuthorized installs actor authorization as the endpoint's
+// request authorization stage, so it runs before validation (FormRequest order).
 func authenticatedEndpointAuthorized[P, Q, B, M, R any](e AuthenticatedEndpoint[P, Q, B, M, R]) Endpoint[P, Q, B, R] {
 	endpoint := authenticatedEndpointBound(e, false)
 	if e.authorization == nil {
@@ -153,8 +153,8 @@ func HandleOptionalBound[P, Q, B, M, R any](e OptionalAuthenticationEndpoint[P, 
 	return HandleBound(optionalAuthenticationEndpointAuthorized(e), bindSubject(bind, e.required.binding.guard.Optional))
 }
 
-// authorized installs optional-actor authorization as the endpoint's request
-// authorization stage, before validation.
+// optionalAuthenticationEndpointAuthorized installs optional-actor authorization
+// as the endpoint's request authorization stage, before validation.
 func optionalAuthenticationEndpointAuthorized[P, Q, B, M, R any](e OptionalAuthenticationEndpoint[P, Q, B, M, R]) Endpoint[P, Q, B, R] {
 	endpoint := authenticatedEndpointBound(e.required, true)
 	if e.authorization == nil {

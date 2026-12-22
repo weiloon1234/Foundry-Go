@@ -300,6 +300,12 @@ func TestStatementFormsThePostgreSQLRuleDoesNotApply(t *testing.T) {
 		if got, _ := check(`CREATE TABLE invoices (id uuid, status char(6), CHECK (status IN ('draft','paid','void ')))`); len(got) != 1 || !strings.Contains(got[0], "pads its values") {
 			t.Fatalf("a literal with a trailing space: %v", got)
 		}
+		for _, excluded := range []string{`status <> 'void '`, `status NOT IN ('void ')`} {
+			got, compared := check(`CREATE TABLE invoices (id uuid, status char(6), CHECK (status IN ('draft','paid','void') AND ` + excluded + `))`)
+			if compared || len(got) != 1 || !strings.Contains(got[0], "pads its values") {
+				t.Fatalf("%s: a negated literal with a trailing space: %v compared=%v", excluded, got, compared)
+			}
+		}
 		country := textField("publications", "country", "MY", "SG")
 		h, _ := replay(map[string]map[string]bool{"publications": {"country": true}}, []string{`CREATE TABLE publications (country char(2) NOT NULL CHECK(country IN ('MY','SG')))`})
 		if findings, compared := compareField(country, h); len(findings) != 0 || !compared {
@@ -357,6 +363,12 @@ func TestStatementFormsThePostgreSQLRuleDoesNotApply(t *testing.T) {
 	})
 	t.Run("an unnamed NOT ENFORCED check is not evaluated either", func(t *testing.T) {
 		if got, _ := check(`CREATE TABLE invoices (id uuid, status text, CHECK (status IN ('draft')) NOT VALID NOT ENFORCED)`); len(got) != 0 {
+			t.Fatalf("%v", got)
+		}
+	})
+	t.Run("NOT ENFORCED belongs to the constraint it follows", func(t *testing.T) {
+		got, _ := check(`CREATE TABLE invoices (id uuid, status text CHECK (status IN ('draft')) CHECK (status <> '') NOT ENFORCED)`)
+		if len(got) != 1 || !strings.Contains(got[0], `cases "paid" (CasePaid), "void" (CaseVoid) can never be stored`) {
 			t.Fatalf("%v", got)
 		}
 	})

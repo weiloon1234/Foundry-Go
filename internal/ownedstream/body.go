@@ -104,6 +104,12 @@ func (b *Body) Read(p []byte) (int, error) {
 		b.tap.End(httpcapture.TapFailed)
 		return n, err
 	}
+	// Close interrupts a pending read through the source, so a read that ends in
+	// an error or short of the expected length while the stream is closing is the
+	// closure itself, not a stream failure.
+	if b.closing.Load() && readErr != nil && (readErr != io.EOF || b.expected >= 0 && b.read != b.expected) {
+		return n, safeerror.NewFault(fault.Closed, "stream is closed")
+	}
 	if readErr == io.EOF && b.expected >= 0 && b.read != b.expected {
 		readErr = io.ErrUnexpectedEOF
 	}

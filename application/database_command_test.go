@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -16,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/seed"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 )
 
@@ -149,5 +151,41 @@ func TestRunDatabaseCommandSeedsWithTheApplicationKeyRing(t *testing.T) {
 	}
 	if err := app.RunDatabaseCommand(t.Context(), command, application.DatabaseCommandResources{Seeders: seeders}, io.Discard); err != nil || !keyed {
 		t.Fatal("database command pool lacks the application key ring", err)
+	}
+}
+
+func TestRunDatabaseCommandSeedsWithTheApplicationClock(t *testing.T) {
+	db := pgtest.Open(t)
+	s := settings()
+	s.HTTP.Enabled = false
+	connection := infrastructure.DefaultConnectionSettings()
+	connection.Primary = infrastructure.PostgreSQLSettingsFromConfig(pgtest.Config(t))
+	connection.Primary.Schema = pgtest.Namespace(t, db)
+	s.Services.Database.Connections = infrastructure.DatabaseConnections{"default": connection}
+	fixed := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
+	app, err := application.New(s, quiet(), application.WithClock(testkit.NewClock(fixed))).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, app) })
+	// Seeders read time from the transaction, as managed timestamps do.
+	var seeded time.Time
+	seeders, err := seed.New(seed.Definition{ID: "app.clocked", Run: func(_ context.Context, tx *database.Tx) error {
+		source, err := database.ClockOf(tx)
+		if err != nil {
+			return err
+		}
+		seeded = source.Now()
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := dbcommand.Parse([]string{"seed", "run"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.RunDatabaseCommand(t.Context(), command, application.DatabaseCommandResources{Seeders: seeders}, io.Discard); err != nil || !seeded.Equal(fixed) {
+		t.Fatal("database command pool ignores the application clock", seeded, err)
 	}
 }

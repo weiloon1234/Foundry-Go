@@ -30,7 +30,7 @@ type memberSide struct{}
 type orderSide struct{}
 type OrderScope = rows.Inner[rows.Alias[memberSide, Member], rows.Alias[orderSide, Order]]
 
-// SelectOrders mirrors the existing report's joined Source plus its stable order.
+// SelectOrders joins one tenant's members to their orders, ordered by order ID.
 func SelectOrders(tenant int64) rows.Query[OrderScope, OrderRow] {
 	members := rows.As[memberSide](Members.Query(), "members")
 	orders := rows.As[orderSide](Orders.Query(), "orders")

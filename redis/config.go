@@ -5,6 +5,7 @@ package redis
 import (
 	"crypto/tls"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,8 @@ type TLSMode string
 
 const (
 	// VerifyTLS encrypts the connection with TLS 1.2 or newer and verifies the server certificate and host name; DefaultConfig uses it, and a TLSConfig that skips verification is refused with it.
-	VerifyTLS  TLSMode = "verify-full"
+	VerifyTLS TLSMode = "verify-full"
+	// DisableTLS sends commands and credentials unencrypted; Config.TLSConfig must be nil with it.
 	DisableTLS TLSMode = "disable"
 )
 
@@ -31,24 +33,53 @@ const (
 // credential-file discovery. Cluster and Sentinel routing are not implemented.
 // TLS certificate/key material must remain immutable after Prepare.
 type Config struct {
-	Host           string
-	Port           uint16
-	Database       int
-	User           string
-	Password       secret.String
-	TLS            TLSMode
-	TLSConfig      *tls.Config
+	// Host is the server host name or IP address, without a port or IPv6 brackets. It is required.
+	Host string
+	// Port is the server TCP port. Zero is refused; DefaultConfig sets 6379.
+	Port uint16
+	// Database is the logical database number selected on each connection. Negative values are refused.
+	// It does not separate pub/sub channels.
+	Database int
+	// User is the Redis ACL user name, sent only with a non-empty Password. A name other than "default"
+	// without a Password is refused. An empty User with a Password authenticates the default user.
+	User string
+	// Password authenticates each connection. Empty sends no credentials.
+	Password secret.String
+	// TLS must be VerifyTLS, which DefaultConfig sets, or DisableTLS; an empty value is refused.
+	TLS TLSMode
+	// TLSConfig customizes VerifyTLS, for example with private roots or a client certificate; nil is
+	// allowed. An empty ServerName becomes Host. InsecureSkipVerify and versions below TLS 1.2 are refused.
+	TLSConfig *tls.Config
+	// MaxConnections caps the pooled command connections, 1 to 65536 (DefaultConfig: 64). The shared
+	// pub/sub connection is extra.
 	MaxConnections int
-	MaxOperations  int
+	// MaxOperations caps the commands admitted at once, including those waiting for a pooled connection,
+	// from MaxConnections to 1048576 (DefaultConfig: 1024). A command over the cap waits at most
+	// OperationTimeout, and never more than five seconds, then fails with fault.Overloaded.
+	MaxOperations int
 	// MaxSubscriptions bounds live pub/sub subscriptions, which share one connection.
 	MaxSubscriptions int
-	ConnectTimeout   time.Duration
+	// ConnectTimeout bounds the connectivity check of Start and each dial, including the TLS handshake.
+	// It must be positive (DefaultConfig: 5s).
+	ConnectTimeout time.Duration
+	// OperationTimeout bounds each admitted command and each socket read or write of a command; it is
+	// also the pub/sub heartbeat interval. It must be positive (DefaultConfig: 5s).
 	OperationTimeout time.Duration
-	PoolTimeout      time.Duration
-	MaxIdleTime      time.Duration
-	MaxLifetime      time.Duration
+	// PoolTimeout bounds the wait for a free pooled connection; a wait that it ends fails with
+	// fault.Overloaded and the command does not run. The wait also counts against OperationTimeout, which
+	// ends it first unless PoolTimeout is shorter; the error is then context.DeadlineExceeded. It must be
+	// positive (DefaultConfig: 5s).
+	PoolTimeout time.Duration
+	// MaxIdleTime is how long a pooled connection may sit idle before it is replaced instead of reused.
+	// It must be positive (DefaultConfig: 5 minutes).
+	MaxIdleTime time.Duration
+	// MaxLifetime is the age at which a pooled connection is replaced instead of reused. It must be
+	// positive (DefaultConfig: 30 minutes).
+	MaxLifetime time.Duration
 	// MaxValueBytes bounds cache writes and server-side reads before GET returns
-	// the value. It is not a bound on an untrusted server's RESP parser allocations.
+	// the value. It also caps publication payloads and redis/data values, and must be
+	// from 1 byte to 512 MiB (DefaultConfig: 1 MiB). It is not a bound on an
+	// untrusted server's RESP parser allocations.
 	MaxValueBytes int
 }
 
@@ -67,6 +98,15 @@ func DefaultConfig() Config {
 func (c Config) Validate() error {
 	if c.Host == "" || strings.ContainsAny(c.Host, ",/\\ \t\r\n") || !validText(c.Host) || c.Port == 0 || c.Database < 0 || c.Database > int(^uint32(0)>>1) || !validText(c.User) || !validText(c.Password.Reveal()) {
 		return safeerror.NewFault(fault.Invalid, "Redis needs an explicit TCP endpoint and valid credentials/database")
+	}
+	if strings.Contains(c.Host, ":") {
+		if _, err := netip.ParseAddr(c.Host); err != nil {
+			return safeerror.NewFault(fault.Invalid, "Redis host must be a name or an address, without brackets or a port")
+		}
+	}
+	// The driver authenticates only with a password, so the name would be ignored.
+	if c.User != "" && c.User != "default" && c.Password.Reveal() == "" {
+		return safeerror.NewFault(fault.Invalid, "a Redis user requires a password")
 	}
 	if c.MaxConnections <= 0 || c.MaxConnections > 65536 || c.MaxOperations < c.MaxConnections || c.MaxOperations > 1<<20 || c.MaxSubscriptions <= 0 || c.MaxSubscriptions > 65536 || c.ConnectTimeout <= 0 || c.OperationTimeout <= 0 || c.PoolTimeout <= 0 || c.MaxIdleTime <= 0 || c.MaxLifetime <= 0 || c.MaxValueBytes <= 0 || c.MaxValueBytes > 512<<20 {
 		return safeerror.NewFault(fault.Invalid, "invalid Redis connection, operation or payload bounds")

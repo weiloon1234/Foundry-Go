@@ -19,16 +19,24 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// PrometheusContentType is the Content-Type to send with the output of Recorder.WritePrometheus.
 const PrometheusContentType = "text/plain; version=0.0.4; charset=utf-8"
 
-// Collector bounds. A collector exceeding them has its remaining samples
-// dropped and counted in foundry_collector_failures_total.
+// Collector bounds. Registration beyond MaxCollectors is refused. A sample that
+// exceeds a sample, name, help or label bound is dropped, and its collector run
+// is counted once in foundry_collector_failures_total.
 const (
-	MaxCollectors           = 32
-	MaxCollectorSamples     = 1024
-	MaxMetricLabels         = 16
-	MaxMetricNameBytes      = 128
-	MaxMetricHelpBytes      = 256
+	// MaxCollectors is the most collectors of one recorder, including those the framework registers itself.
+	MaxCollectors = 32
+	// MaxCollectorSamples is the most samples one collector can emit in one scrape.
+	MaxCollectorSamples = 1024
+	// MaxMetricLabels is the most labels on one sample.
+	MaxMetricLabels = 16
+	// MaxMetricNameBytes is the longest metric name or label name.
+	MaxMetricNameBytes = 128
+	// MaxMetricHelpBytes is the longest help text of a metric.
+	MaxMetricHelpBytes = 256
+	// MaxMetricLabelBytes is the longest label value.
 	MaxMetricLabelBytes     = 256
 	maxExpositionFamilies   = 512
 	collectorFailureMetric  = "foundry_collector_failures_total"
@@ -54,7 +62,9 @@ var processStarted = time.Now()
 // Label is one Prometheus label on a collector sample. Keep values bounded
 // operational identities (connection names, roles), never user or request data.
 type Label struct {
-	Name  string
+	// Name is a Prometheus label name, unique within the sample. "le" and names starting with "__" are refused.
+	Name string
+	// Value is the label value, valid UTF-8 of at most MaxMetricLabelBytes; the writer escapes it.
 	Value string
 }
 

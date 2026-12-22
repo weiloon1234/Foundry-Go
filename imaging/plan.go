@@ -10,7 +10,11 @@ import (
 type Orientation uint8
 
 const (
+	// ApplyOrientation turns or mirrors the input as its EXIF or AVIF metadata says, including the AVIF
+	// crop, before any transform; it is the zero value.
 	ApplyOrientation Orientation = iota
+	// IgnoreOrientation transforms the stored pixels as they are. HEIF and AVIF input processed through
+	// libvips refuses it.
 	IgnoreOrientation
 )
 
@@ -18,8 +22,12 @@ const (
 type Frames uint8
 
 const (
+	// RejectAnimation refuses animated input and multipage TIFF or native input; it is the zero value.
 	RejectAnimation Frames = iota
+	// FirstFrame processes only the first frame or page; for animated PNG that is its default image.
 	FirstFrame
+	// PreserveAnimation transforms every frame of animated GIF, PNG, WebP or AVIF input. Animated input
+	// needs GIF, PNG or WebP output, so AVIF input needs Plan.Format. Still input stays still.
 	PreserveAnimation
 )
 
@@ -27,11 +35,20 @@ const (
 // Preservation requires an available libvips runtime and an output with WriteMetadata support.
 // PreserveMetadata includes EXIF (including GPS), XMP, IPTC and ICC where supported;
 // obsolete EXIF orientation, dimensions and thumbnails are normalized on output.
+// The orientation is reset even with IgnoreOrientation, which leaves the pixels unturned: the output
+// of an input whose EXIF turns or mirrors it then displays differently from that input.
 type Metadata uint8
 
 const (
+	// StripMetadata writes output without EXIF (including GPS), XMP, IPTC, comments or ICC profile; it
+	// is the zero value.
 	StripMetadata Metadata = iota
+	// PreserveMetadata keeps EXIF (including GPS), XMP, IPTC and ICC where the output supports them. It
+	// needs libvips and an output with WriteMetadata. Animated input needs FirstFrame; AVIF sequences
+	// and BMP or ICO input are refused.
 	PreserveMetadata
+	// PreserveColorProfile keeps the ICC profile and drops the other metadata. It needs libvips and an
+	// output with WriteMetadata, and takes the same input as PreserveMetadata.
 	PreserveColorProfile
 )
 
@@ -39,8 +56,11 @@ const (
 type Rotation uint16
 
 const (
-	Rotate90  Rotation = 90
+	// Rotate90 turns the image a quarter turn clockwise, swapping width and height.
+	Rotate90 Rotation = 90
+	// Rotate180 turns the image upside down, keeping its dimensions.
 	Rotate180 Rotation = 180
+	// Rotate270 turns the image a quarter turn counterclockwise, swapping width and height.
 	Rotate270 Rotation = 270
 )
 
@@ -119,6 +139,9 @@ type Plan struct {
 	srgb           bool
 }
 
+// MaxTransforms is the most transform steps (resizes, crops, flips, rotations, effects, drawings,
+// text, inserts and masks) one Plan may hold; a longer plan is refused. Output settings such as Format
+// do not count.
 const MaxTransforms = 32
 
 // String and GoString redact prepared layer bytes from routine/debug formatting.

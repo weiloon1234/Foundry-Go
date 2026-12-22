@@ -10,7 +10,8 @@ roles have `kind: "executable"` and a nonreserved name. Placement is separate fr
 role declaration. An executable may reference a pinned artifact export as in the [worked example](host-capabilities-declarations.md#worked-example-app-with-an-authenticated-media-relay),
 a package plus an absolute path, or an `application` executable name declared in
 `application_executables` with `go_package: "./cmd/<name>"` or platform-specific
-paths under `deploy/bin/`.
+paths under `deploy/bin/`. The build takes those files from Git, so a file that an ignore rule such as
+`bin/` matches needs `git add -f`.
 
 - **Packages:** role-local lists of literal distribution package names. There are
   no repository additions, version expressions or apt options in this field. A
@@ -25,25 +26,36 @@ paths under `deploy/bin/`.
   foreign unit configuration. Unrelated dpkg changes and foreign runtime activity
   during review or payload download do not invalidate approval. After downloads,
   installation records a fresh package inventory and service baseline before mutation.
-  Foundry unit observations remain exact throughout review and installation.
+  Within one boot, Foundry unit observations remain exact throughout review and
+  installation.
 
   From that baseline, package installation refuses configuration changes to any preexisting unit and
   runtime changes to independently managed services, including starts, stops,
   failures and restarts. It ignores runtime changes to numeric `user@` and
-  `user-runtime-dir@` session services, transient units, static `Type=dbus`
-  services, static run-to-completion oneshots (`RemainAfterExit=no`, such as Ubuntu
-  Pro's hook-started `esm-cache.service`) and services triggered only by timers.
+  `user-runtime-dir@` session services, transient units, static bus-activated
+  services (`Type=dbus` or `BusName=`), static run-to-completion oneshots
+  (`RemainAfterExit=no`, such as Ubuntu Pro's hook-started `esm-cache.service`) and
+  services triggered only by timers.
   Other static services, including state-holding oneshots, may change freely while
   they were inactive; once active, stopping, failing or restarting them still
   refuses installation. Services triggered by a socket or path, such as
   `ssh.service`, `dbus.service` or `systemd-fsckd.service`, may also start or exit
-  cleanly while idle, but a restart or failure still refuses; their socket's
-  `ActiveState` stays compared. Timer, path, target and socket units ignore only
+  cleanly while idle, but restarting or failing a running one still refuses;
+  their socket's `ActiveState` stays compared.
+  Timer, path, target and socket units ignore only
   `SubState` changes and still compare `ActiveState`. Session and transient units that appear
   or disappear are ignored. A new instance of a template that existed before
   installation, such as `modprobe@sd_mod.service`, is not unowned activation when
   it is not running or is a run-to-completion oneshot. These rules also apply when
-  resuming an interrupted package installation.
+  resuming an interrupted package installation. Between attempts, packages outside
+  the approved transaction may change, but none may be left incomplete, and a unit
+  file that such a change adds still refuses as unowned activation. When the
+  install journal records a boot ID, the first resume after a server reboot reads
+  the runtime state of preexisting units and services again before it runs package
+  commands. It still compares their configuration with the first record, and
+  ignores transient units. Within one boot the recorded runtime state stays in
+  force, so a refused restart of a running service stays refused; with such a
+  journal, reboot the server and run the action again.
 - **Artifacts:** `version` is a single path component. `platforms` maps
   `linux-amd64` and/or `linux-arm64` to an HTTPS `url` and 64-hex `sha256` of the
   download, or a [release source](host-capabilities-service-files.md#release-carried-artifacts). Declared URLs cannot
@@ -61,6 +73,8 @@ paths under `deploy/bin/`.
   members beneath those directories. Bundles require `provenance` with
   `source_revision`, `build_inputs`, `license` and `service_abi` strings; the
   deploy requires `service_abi` to match the observed consuming package version.
+  An artifact with bundles must be mounted by at least one custom role, and every
+  custom role that mounts it must run a package executable of that one version.
 - **Bundle views:** a role's `artifact_mounts` maps local names to
   `{"artifact":"assets","bundle":"templates","area":"config","path":"templates"}`
   (or area `data`). A binding `{"bundle":"<mount-name>"}` or argv
@@ -74,7 +88,9 @@ paths under `deploy/bin/`.
   names a declared configuration. `state_path` and `runtime_path` contain relative
   paths; `config_root`, `data_root` and `copy_number` use the value `self`
   (`copy_number` resolves to the placed copy's ordinal).
-  `secret_file` supplies a private file path, never secret bytes.
+  `secret_file` supplies a private file path, never secret bytes. `bundle` names an
+  artifact mount and `shared_directory_path` a [shared directory](host-capabilities-shared-directories.md).
+  The `listener_socket_*` and `binding_socket_*` forms are in [Unix socket listeners](host-capabilities-private-listeners.md#unix-socket-listeners).
   Maximum 128 arguments, 32 KiB combined values, 4096 bytes per literal.
 - **Listeners:** TCP uses `bind: "loopback"` or `"public"`. Loopback listeners
   omit `tls` and `authentication`. Public listeners require `tls: "edge"` or
@@ -120,9 +136,10 @@ paths under `deploy/bin/`.
   restart. Actual systemd enablement remains unchanged. `up` restores the remembered
   running copies that are still declared and enabled; a deliberate disable wins.
   Standard instances use application maintenance state for built-in worker and scheduler admission.
-- **Dependencies:** `requires` names role prerequisites and must be acyclic.
-  Defaults are `[]`, except scheduler/worker default to `["http"]`. Enabled roles
-  require enabled prerequisites. Executable and endpoint bindings resolve values;
+- **Dependencies:** `requires` names role prerequisites and must be acyclic;
+  `copies` binding edges count in that cycle check. Defaults are `[]`, except
+  scheduler/worker default to `["http"]`. Enabled roles require enabled
+  prerequisites. Executable and endpoint bindings resolve values;
   they do not implicitly start a service or add a dependency edge. Unix endpoint
   consumers must explicitly include the provider in `requires`.
 - **Bindings:** each name selects `{"endpoint":{"role":"relay","listener":"control","scheme":"http"}}`,
@@ -132,16 +149,23 @@ paths under `deploy/bin/`.
   is `http`. An enabled consumer cannot bind an unplaced endpoint producer.
   `{"public_listener":{"role":"relay","listener":"ingress"}}` supplies a
   public listener record through the runtime descriptor. It has no implicit argv
-  or environment conversion.
+  or environment conversion. `{"copies":{"role":"renderer","listener":"control","scheme":"http"}}`
+  [lists every placed copy](host-capabilities-copies.md#lists-of-placed-copies).
+- **Secrets and other fields:** top-level `secrets` declares each secret with an
+  optional `prompt` and `scope: "copy"`; a role's `secret_files` maps `_FILE` names to them,
+  as in [secret configuration templates](host-capabilities-service-files.md#secret-configuration-templates).
+  Role `network` and listener `wildcard` are in [loopback-confined roles](host-capabilities-private-listeners.md#loopback-confined-roles-and-wildcard-private-listeners).
+  Top-level `shared_directories` is in [shared file directories](host-capabilities-shared-directories.md).
 
 Custom `configs` map names to either a single-file declaration or a `files` map
 under one config directory. Each file declares `source` under `deploy/files/` and `mode`:
 `immutable`, `seed-once`, `recreate`, `rendered-json`, or `rendered-template`. Per-start preparation
 rebuilds `recreate` files; `seed-once` retains the initial seed across starts.
-Only `recreate` and `rendered-json` accept `bindings`, a map from JSON pointers to
-typed listener address/port, bundle, binding or copy-number values. Do not insert
-secrets here. Custom `environment` is an explicit map of nonsecret typed argv
-values; reserved process/application names and `_FILE` names are rejected.
+Only `recreate` and `rendered-json` entries without a `format` accept `bindings`,
+a map from JSON pointers to typed listener address/port, bundle, binding,
+copy-number or `secret_file` path values. Do not insert secret values here.
+Custom `environment` is an explicit map of nonsecret typed argv values; reserved
+process/application names and `_FILE` names are rejected.
 See [secret configuration templates](host-capabilities-service-files.md#secret-configuration-templates) for tree
 limits and shared directory environments, and the [OBS config tree](host-capabilities-service-files.md#obs-config-tree)
 for a complete example.
@@ -154,8 +178,8 @@ Custom executable roles accept 0–128, with at most 256 concrete units per inst
 All prerequisites of a placed role must also be placed. The builder validates the
 profile architecture against artifact platform coverage.
 
-The profile `listeners` map uses `<role>.<listener>` keys for exactly the enabled
-public custom listeners. Loopback listeners have no profile entry. Each has:
+The profile `listeners` map uses `<role>.<listener>` keys for exactly the public
+custom listeners of placed roles. Loopback listeners have no profile entry. Each has:
 
 - `ports`: one explicit port per placed copy, ordered by ordinal, 1–65535 and
   unique across the profile; 22, 80 and 443 are reserved. These are public ports,

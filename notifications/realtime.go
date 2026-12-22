@@ -100,11 +100,12 @@ func RealtimeChannel[C any, M model.Identifiable, K comparable, P, D any](id Cha
 		}
 		_, err = websocket.Publish(ctx, publisher, realtime.channel, reference.Key(), realtime.event, message)
 		if err != nil {
-			// A declaration mismatch can never succeed. Only a failure that
-			// provably happened before anything was published (local
-			// admission, a closing hub, encoding) is retried; a distributed
-			// failure may follow partial fan-out or history and stays
-			// uncertain for an operator decision.
+			// A fault.Invalid failure (such as a message over the hub's payload
+			// limits or the replay byte bound) can never succeed. Any other
+			// failure that provably happened before anything was published
+			// (local admission, a closing hub, an unregistered channel) is
+			// retried; a distributed failure may follow partial fan-out or
+			// history and stays uncertain for an operator decision.
 			if errorgraph.Is(err, fault.Invalid) {
 				return Reject, nil
 			}

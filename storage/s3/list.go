@@ -84,7 +84,7 @@ func (b *Backend) List(ctx context.Context, options storage.ListOptions) (storag
 			continue
 		}
 		directory, err := storage.ParsePrefix(relative)
-		if err != nil || strings.Contains(strings.TrimSuffix(strings.TrimPrefix(relative, options.Prefix.String()), "/"), "/") || len(relative) <= len(options.Prefix.String())+1 {
+		if err != nil || strings.Contains(strings.TrimSuffix(strings.TrimPrefix(relative, options.Prefix.String()), "/"), "/") || len(relative) <= len(options.Prefix.String()) {
 			page.Skipped++
 			continue
 		}

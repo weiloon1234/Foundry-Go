@@ -88,13 +88,16 @@ the stand-in. Supply a private file, mode `0600`, with this shape:
 Rehearsal supplies isolated test buckets and credentials and preserves the disk's
 other settings. R2 maps to conditional create and replace, NFC keys, and no
 single-request cap, matching the certified R2 driver. S3-compatible disks retain
-their declared `cloud.compatible` block without gaining capabilities.
+their declared `cloud.compatible` block without gaining capabilities. The
+stand-in has no binding for the `s3` driver, so rehearsal refuses an application
+that declares such a disk.
 
 Multipart conditions require a passing certification record for the exact pinned
 stand-in image. The pinned VersityGW v1.10.0 is uncertified: its
 `ListMultipartUploads` response omits the requested `EncodingType=url` and fails
-S3 listing conformance. Rehearsal of R2 policies above `PartBytes` requires the explicit `allow_single_request_conditions` opt-in below and reports
-reduced fidelity. Production R2 behavior is unaffected.
+S3 listing conformance. Every R2 disk therefore needs the explicit
+`allow_single_request_conditions` opt-in below, whatever its policy sizes, and
+the run reports reduced fidelity. Production R2 behavior is unaffected.
 
 Without the opt-in, rehearsal refuses any bound disk that declares multipart
 conditions before creating containers. The error names the disk, the listing

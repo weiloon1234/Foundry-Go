@@ -83,7 +83,11 @@ func invalid() error {
 func semantic(text string) bool            { return identifier.Semantic(text) }
 func stringVersion(version Version) string { return strconv.FormatUint(uint64(version), 10) }
 
+// MaxChannels is the most channels one binding may declare; NewRegistry refuses more.
 const MaxChannels = 16
+
+// MaxPayloadBytes bounds the encoded notification input and each channel's rendered output. Larger input
+// fails capture; larger output makes the channel Rejected.
 const MaxPayloadBytes = 768 << 10
 
 func payloadLimits() contract.JSONLimits {
@@ -95,14 +99,26 @@ func payloadLimits() contract.JSONLimits {
 type State string
 
 const (
-	Pending    State = "pending"
-	Prepared   State = "prepared"
-	Running    State = "running"
-	Delivered  State = "delivered"
-	Skipped    State = "skipped"
+	// Pending is a stored channel whose output is not rendered yet; a delivery attempt may run it.
+	Pending State = "pending"
+	// Prepared has its output rendered and frozen, waiting to be delivered or retried with the same content.
+	Prepared State = "prepared"
+	// Running was claimed for an external call. It is not retried automatically: settle it with
+	// Manager.ResolveDelivery after confirming the process that claimed it is gone.
+	Running State = "running"
+	// Delivered means the transport reported acceptance, the inbox record was committed or an operator
+	// confirmed acceptance. It is final.
+	Delivered State = "delivered"
+	// Skipped means the recipient's preferences disabled the channel for this notification. It is final.
+	Skipped State = "skipped"
+	// Ineligible means the recipient was missing or not eligible when delivery was attempted. It is final.
 	Ineligible State = "ineligible"
-	Rejected   State = "rejected"
-	Uncertain  State = "uncertain"
+	// Rejected means the output could not be produced or was definitely refused, or an operator resolved it
+	// so. It is final.
+	Rejected State = "rejected"
+	// Uncertain means acceptance cannot be established. It is not retried automatically: check with the
+	// provider and use Manager.ResolveDelivery.
+	Uncertain State = "uncertain"
 )
 
 // Retryable reports whether the state is pending or prepared.
@@ -146,8 +162,13 @@ func (Report[M]) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("notificati
 type Outcome uint8
 
 const (
+	// Accepted reports that the service accepted the delivery; the channel becomes Delivered.
 	Accepted Outcome = iota + 1
+	// Retry reports definite nonacceptance; the channel returns to Prepared and is sent again later.
 	Retry
+	// Reject reports a definite permanent refusal; the channel becomes Rejected.
 	Reject
+	// Unknown reports that the service may have accepted it; the channel becomes Uncertain, as it does for any
+	// other value or a non-nil error.
 	Unknown
 )

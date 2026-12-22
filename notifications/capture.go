@@ -192,8 +192,8 @@ func deliveryKey(id model.ID[store.Envelope], channel ChannelID) string {
 	return digest(id.String(), string(channel))
 }
 
-// requestFingerprint is shared by capture and persisted-input restoration. It
-// covers the channel selection current at capture time.
+// requestFingerprint fingerprints a captured request. It covers the channel
+// selection current at capture time.
 func requestFingerprint(r *registration, identity, payload string) string {
 	channels := make([]string, 0, len(r.channels))
 	for _, channel := range r.channels {
@@ -202,8 +202,9 @@ func requestFingerprint(r *registration, identity, payload string) string {
 	return fingerprintWith(r, identity, payload, channels)
 }
 
-// fingerprintWith verifies a stored notification against the channel list it
-// was captured with (its delivery rows), so later binding changes stay readable.
+// fingerprintWith computes the fingerprint for an explicit channel list. A
+// stored notification is verified with the channels it was captured with (its
+// delivery rows), so later binding changes stay readable.
 func fingerprintWith(r *registration, identity, payload string, channels []string) string {
 	parts := []string{r.scope, identity, string(r.key.name), stringVersion(r.key.version), payload}
 	channels = append([]string(nil), channels...)

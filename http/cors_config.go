@@ -14,6 +14,7 @@ import (
 // AnyHeaders/AnyMethod answer with validated requested names/methods, including
 // credentialed preflights. AnyOrigin cannot be combined with Credentials.
 type CORSConfig struct {
+	// Origins lists the exact origins, at most 256, that may read responses.
 	Origins []Origin
 	// OriginPatterns adds exact non-HTTP(S) origins (capacitor://localhost,
 	// tauri://localhost, chrome-extension://<id>) and validated HTTP(S)
@@ -24,15 +25,20 @@ type CORSConfig struct {
 	// AnyOrigin shares with every origin; it cannot be combined with Origins, OriginPatterns or Credentials.
 	AnyOrigin bool
 	// Methods lists the methods a preflight may request; a preflight for another method is refused with Forbidden unless AnyMethod is set.
-	Methods   []Method
+	Methods []Method
+	// AnyMethod allows a preflight for any framework HTTP method. It cannot be combined with Methods.
 	AnyMethod bool
 	// Headers lists the request headers a preflight may ask for; each must be an explicit valid field name, not "*", and a preflight naming another header is refused with Forbidden unless AnyHeaders is set.
-	Headers    []HeaderName
+	Headers []HeaderName
+	// AnyHeaders allows every valid request header name a preflight asks for and echoes the names back.
+	// It cannot be combined with Headers.
 	AnyHeaders bool
 	// ExposeHeaders lists additional response headers exposed to allowed origins.
 	// Each must be an explicit valid field name. WWW-Authenticate is always exposed.
 	ExposeHeaders []HeaderName
-	Credentials   bool
+	// Credentials lets browsers expose responses to requests that carried cookies or other credentials.
+	// It cannot be combined with AnyOrigin and grants no CSRF trust.
+	Credentials bool
 	// MaxAge is a whole number of seconds from zero through 24 hours.
 	// Zero explicitly disables preflight caching.
 	MaxAge time.Duration

@@ -44,6 +44,9 @@ func emitModels(p *packageInput, declarations []modelDeclaration) ([]byte, error
 			} else if name == "Soft" && d.hasSoft {
 				field = deleted
 			}
+			if name == "Table" {
+				e.line("// Table provides %s queries and writes. Example: %s.Query().Limit(10).", d.name, d.variable)
+			}
 			e.emitFieldHelp(field.help)
 			e.line("// See [%s.%s].", d.name, field.field.Name())
 			switch name {

@@ -32,11 +32,20 @@ func (UniqueKey[P]) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("job uni
 // UntilProcessing releases the window as soon as the job's first attempt
 // starts, so a new job with the same key can be queued while this one runs; the
 // window still bounds how long a job that never starts suppresses others.
+//
+// A job recorded through an Outbox is checked when it is published, not at
+// Enqueue, and the window starts when the queue accepts it. The outbox never
+// drops a committed row: a refused row stays pending, is retried, and runs once
+// the window has ended, or ends failed if its publication attempts run out
+// first. To skip a duplicate, decide it inside the business transaction before
+// Enqueue, or make the handler do nothing the second time.
 type Unique[P any] struct {
 	// Key is the business key that identifies duplicate dispatches; it is required whenever uniqueness is used.
 	Key UniqueKey[P]
 	// For is how long a successful enqueue suppresses other dispatches with the same key, in whole milliseconds from 1 ms to MaxDelay.
-	For             time.Duration
+	For time.Duration
+	// UntilProcessing releases the window when the job's first attempt starts, even if For has not
+	// passed.
 	UntilProcessing bool
 }
 

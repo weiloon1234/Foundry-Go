@@ -11,8 +11,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/lease"
 )
 
-// snapshotAttempts bounds how often a pure read re-resolves a tag snapshot that
-// a concurrent invalidation replaced before it reports a miss.
+// snapshotAttempts is how many tag snapshots a pure read tries, when concurrent
+// invalidations keep replacing them, before it reports a miss.
 const snapshotAttempts = 3
 
 func tagCapability(store *Store) (TaggedBackend, error) {

@@ -14,8 +14,9 @@ import (
 // PasswordAttempts is shared across kernels using this account provider. The
 // same submitted, canonical email reaches lockout and the account lookup. A
 // tenant-aware application would declare a concrete tenant+email key instead.
-// Client-aware limits count failures per (email, trusted client IP) with
-// account-wide and per-IP ceilings, so one source cannot lock a victim out.
+// Client-aware limits count failures per (email, trusted client IP) under an
+// account-wide ceiling, so one source cannot lock a victim out. DefaultLimits
+// leaves the per-address ceiling off.
 var PasswordAttempts = lockout.DefineLogin("password.accounts", keyspace.StringKeys[string](), lockout.DefaultLimits())
 
 func ProtectLogin(login *Login, store *lockout.Store) (*Login, error) {

@@ -17,7 +17,10 @@ import (
 // bounds cpu and trace capture. debug=1 selects the text form of named
 // profiles. One profile runs at a time per Runtime; others receive 503.
 const (
-	MaxProfileSeconds     = 20
+	// MaxProfileSeconds is the longest cpu or trace capture the seconds parameter may ask for. A larger value,
+	// or one below 1, gets 400.
+	MaxProfileSeconds = 20
+	// DefaultProfileSeconds is how long a cpu or trace capture runs when the request has no seconds parameter.
 	DefaultProfileSeconds = 5
 )
 

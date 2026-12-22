@@ -13,6 +13,24 @@ type rawSignature struct {
 	signature *types.Signature
 }
 
+// resolver reads the types that calls are compared with through the graph's
+// importer, so they are identical to those of the packages that importer checks.
+func (g *packageGraph) resolver() (callResolver, error) {
+	var contextType types.Type
+	if _, ok := g.exports["context"]; ok {
+		p, err := g.importer.Import("context")
+		if err != nil {
+			return callResolver{}, safeerror.New(fmt.Sprintf("no-raw: cannot load context type information"))
+		}
+		contextType = p.Scope().Lookup("Context").Type()
+	}
+	signatures, executorType, err := g.rawSignatures()
+	if err != nil {
+		return callResolver{}, err
+	}
+	return callResolver{contextType: contextType, executorType: executorType, signatures: signatures}, nil
+}
+
 // Read declarations from the project's framework version. Generic parameters
 // remain patterns, so a caller does not need to mention a raw constructor first.
 func (g *packageGraph) rawSignatures() ([]rawSignature, types.Type, error) {

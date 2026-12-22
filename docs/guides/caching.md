@@ -151,30 +151,34 @@ when the adapter implements TaggedCounterBackend.
 
 Reads may initialize missing tag metadata with fresh random versions. Recreating
 missing or evicted metadata never restores an earlier/default version.
-Redis tag and namespace metadata expires after 30 days without use (every read or
-write refreshes it) and never before a finite tagged entry written under it; an
-idle expiry therefore only turns old entries into misses. Namespace rotation
-reuses one metadata key, so it does not accumulate keys. Tagged data
-uses stable storage addresses plus stored version fingerprints, so repeated
-invalidation does not create a new persistent key per generation. Stale data is
-reclaimed lazily on read or replaced at its existing key. Forever remains persistent;
-normal backend capacity eviction still applies.
+Redis tag and namespace metadata gets a 30-day expiry that a read or write extends
+only when less than 15 days, or less than the finite TTL being written, remain
+(batch removal and an `Add` that finds its entry do not), so it expires no sooner
+than 15 days after its last use. It never expires before a
+finite tagged entry written under it. An idle expiry only turns old entries,
+`Forever` entries included, into misses. Namespace rotation reuses one metadata
+key, so it does not accumulate keys. Tagged data uses stable storage addresses plus
+stored version fingerprints, so repeated invalidation does not create a new
+persistent key per generation. Stale data is reclaimed lazily on read or replaced
+at its existing key. Forever remains persistent; normal backend capacity eviction
+still applies.
 
 Writes and cleanup compare their captured tag snapshot atomically. A write crossing
 invalidation or metadata eviction may return `fault.Conflict`; it does not silently
-retry or overwrite/delete a newer result. Pure reads (`Get`, `Exists` and the lookup
-inside `Remember`) never return `Conflict`: they re-resolve the snapshot up to three
-times and otherwise report a miss. Adapters implementing `cache.SnapshotReadBackend`
-(Redis) resolve metadata and read the entry in one atomic round trip. Adapters
-implementing `cache.SnapshotWriteBackend` (Redis) also resolve metadata inside each
-direct `Put`, `Add`, `Forget`, `Increment` and `Expire`, so these cost one round
-trip and apply to the snapshot current at that instant instead of returning
-`Conflict`; Remember publications keep the snapshot they read. A Remember
-whose loader finished after an invalidation still returns its loaded value to the
-callers that started before it, but its stale publication is rejected and reported
-as a write failure, never stored. Remember coalescing also
-includes the captured versions, so calls after invalidation do not join an obsolete
-fill. Backend errors, corruption and callback failures remain explicit errors.
+retry or overwrite/delete a newer result. Pure reads (`Get`, `GetMany`, `Exists` and
+the lookups inside `Remember` and `Flexible`) never return `Conflict`: they try up to
+three snapshots and otherwise report a miss. Adapters implementing
+`cache.SnapshotReadBackend` (Redis) resolve metadata and read the entry in one
+atomic round trip. Adapters implementing `cache.SnapshotWriteBackend` (Redis) also
+resolve metadata inside each direct `Put`, `Add`, `Forget`, `Increment` and
+`Expire`, so these cost one round trip and apply to the snapshot current at that
+instant instead of returning `Conflict`; Remember publications keep the snapshot
+they read. A Remember whose loader finished after an invalidation still returns
+its loaded value to the callers that started before it, but its stale publication
+is rejected and reported as a write failure, never stored. Remember coalescing
+also includes the captured versions, so calls after invalidation do not join an
+obsolete fill. Backend errors, corrupt tag metadata and callback failures remain
+explicit errors.
 Invalid TTLs and nil Remember loaders fail before tag metadata I/O.
 
 The memory adapter charges metadata entries, physical keys, payload bytes and the
@@ -185,9 +189,9 @@ These bounds cover retained storage; arbitrary allocations in codecs/loaders rem
 outside the cache's control. Stable addresses avoid generation-key accumulation,
 but cache eviction/retention policies still govern entries never read again.
 
-TaggedBackend and TaggedCounterBackend are explicit adapter contracts. Memory and
-[Redis](redis.md#typed-tags-across-redis-clients) implement both; the same typed view
-API works across them. Redis tag scripts require Redis 7 or newer.
+TaggedBackend and TaggedCounterBackend are explicit adapter contracts. The memory,
+null and [Redis](redis.md#typed-tags-across-redis-clients) adapters implement both;
+the same typed view API works across them. Redis tag scripts require Redis 7 or newer.
 
 <a id="recipe-invalidate-cache"></a>
 ## Invalidate a complete cache namespace
@@ -221,7 +225,8 @@ Calls resolving the new version use a separate local/distributed fill identity.
 There is no automatic retry. Reads that completed before rotation may still return
 the snapshot they already obtained; invalidation cannot recall caller-owned values.
 
-This operation performs logical invalidation, without scans or global Redis flushes.
+On memory and Redis stores this performs logical invalidation, without scans or
+global Redis flushes.
 Application tag metadata, lease ownership, rate limits, pub/sub and other namespaces
 remain intact. Payload addresses remain stable across rotations, including
 `Forever` entries. Old payloads are reclaimed on access/replacement or normal
@@ -233,7 +238,8 @@ untagged entry must fit one metadata entry plus its payload (at least two entrie
 Custom adapters implementing `TaggedBackend` receive the same automatic protection.
 Adapters without tags that implement `cache.FlushBackend` (the file and PostgreSQL
 stores) invalidate by physically removing the namespace's entries; a flush is not a
-fence, so a fill that started earlier may still publish afterwards. Other basic
+fence, so a fill that started earlier may still publish afterwards, and a `Remember`
+called after the flush can join that fill. Other basic
 `Backend` adapters support ordinary typed cache operations, but `Invalidate`
 returns `fault.Invalid`; Foundry does not claim namespace invalidation for them. Counter and coordinated adapters must also implement their corresponding
 tagged capability so they cannot bypass namespace protection.
@@ -283,10 +289,12 @@ payload and cannot read it. `Put` can explicitly replace an unreadable record.
 
 Overflow returns an error without changing the existing value or expiry. Stored
 integers use canonical decimal bytes; malformed data, fractional values and values
-outside int64 fail rather than being rounded or treated as zero. Counts above 2^53
-remain exact. This is cache storage, so eviction or expiry can discard a count;
-use durable domain storage for accounting and [typed rate limiting](rate-limiting.md)
-for atomic admission decisions.
+outside int64 fail rather than being rounded or treated as zero. A Redis key of
+another type, a damaged file record and a file or PostgreSQL entry over
+`MaxValueBytes` count as missing instead, and `Increment` replaces them. Counts
+above 2^53 remain exact. This is cache storage, so eviction or expiry can discard
+a count; use durable domain storage for accounting and
+[typed rate limiting](rate-limiting.md) for atomic admission decisions.
 
 Counters reuse cache declaration ownership, namespace encoding, cancellation,
 codecs, error handling and the memory adapter's entry/LRU budget. The counter
@@ -297,8 +305,8 @@ the whole signed int64 range. Per-entry backend capacity can still reject writes
 
 The memory adapter implements this capability. Get/Put/Add/Forget and Increment
 operate on the same storage under the same lock. Remote errors may hide a completed
-mutation, so no automatic retry is permitted. Redis implements the same counter
-capability.
+mutation, so no automatic retry is permitted. The Redis, file, PostgreSQL and null
+adapters implement the same counter capability.
 
 ## Existence, expiry and batch removal
 
@@ -347,9 +355,9 @@ the handle and context but does not call the backend.
 One namespace/application-tag snapshot covers the whole batch. Native adapters
 validate every snapshot and storage envelope before deleting any live entry.
 A superseded snapshot fails the batch and preserves live entries. An unusable
-entry is removed as a miss, and the batch succeeds. Redis sends one EVAL with one
-exact DEL after validation. A lost reply may hide an applied deletion. Callers
-receive zero and an error when the deletion count is unknown.
+entry is removed as a miss, and the batch succeeds. Redis validates and removes the
+batch in one script with one exact DEL. A lost reply may hide an applied deletion.
+Callers receive zero and an error when the deletion count is unknown.
 
 Counter exposes the same three methods with its concrete key type. WithTags views
 retain these APIs and their namespace protection. No payload codec or model getter
@@ -359,6 +367,8 @@ getter values selected when they were created.
 These methods borrow focused `EntryBackend`/`BatchBackend` capabilities and their
 snapshot-aware `TaggedEntryBackend`/`TaggedBatchBackend` counterparts. Unsupported
 adapters return `fault.Invalid`; Foundry does not emulate them with a Get/Put loop.
+The file and PostgreSQL stores support `Exists` and `Expire`, but not `ForgetMany`
+or tags.
 Batch adapters accept canonical, same-namespace keys and validate the shared hard
 bound. Tagged batches require identical exact stamps for all selected entries.
 A Store operation owns key/adapter callbacks until they actually return, including
@@ -371,7 +381,7 @@ distinguishes a miss from a stored zero value. The same `MaxBatchEntries` bound
 applies and one namespace/tag snapshot covers the batch; a snapshot replaced by a
 concurrent invalidation is re-resolved like `Get` and otherwise every key is a
 miss. Adapters implementing `cache.BatchReadBackend`/`TaggedBatchReadBackend`
-(memory and Redis) read the whole batch in one operation (one Redis script);
+(memory, Redis and null) read the whole batch in one operation (one Redis script);
 other adapters read each distinct key in turn. Missing, expired, over-bound and
 unusable entries are misses. `Pull(ctx, key)` reads and then forgets one entry. It
 is not atomic: a concurrent writer can replace the value between the read and the
@@ -380,7 +390,8 @@ removal, so use it for single-consumer values such as one-time notices.
 `PutMany(ctx, ttl, entries...)` writes up to `MaxBatchEntries` typed
 `cache.Entry[K, V]{Key, Value}` pairs with one TTL. Every key and value is encoded
 before the first write, so a codec failure writes nothing. Entries are then written
-in input order under one snapshot (a repeated key keeps its last value); the batch
+in input order under one snapshot (Redis instead resolves the current snapshot
+inside each write), and a repeated key keeps its last value. The batch
 is not atomic, the first failure stops the remaining writes and earlier entries
 stay stored. `Config.Timeout` bounds the whole batch and no write is retried.
 
@@ -490,7 +501,9 @@ marker is returned immediately. The store requests a background refresh unless
 a fill for that key already owns it, a fill limit is reached, or a cycle is
 detected. The refresh keeps the caller's context values but not its cancellation,
 is bounded by `LoadTimeout`, and its failure is logged (`cache.WithLogger`).
-The next stale read can try again. A missing or expired value is loaded like
+On a coordinated store, a refresh that ends only because another instance holds
+the fill lease is not a failure and is not logged. The next stale read can try
+again. A missing or expired value is loaded like
 `Remember` and stored for `fresh+stale`. Freshness is a reserved marker entry
 written after the value with TTL `fresh`. Both entries use the same batch read
 path, including its per-key fallback for adapters without batch reads.
@@ -508,8 +521,10 @@ written without a marker is served stale and refreshed by the next `Flexible`.
 lifetime, typically one request. The first `Get`, `GetMany`, `Exists` or
 `Remember` of a key reads the store; later reads of that key through the same
 context return the memoized result without I/O, even if another request or process
-has changed the entry since. `Remember` still consults the store after a memoized
-miss because a fill needs its snapshot. Writes through the context (`Put`,
+has changed the entry since. An `Exists` that finds the key records nothing; only
+its misses are memoized. `Pull` always reads the store and drops the key's
+memoized results. `Remember` still consults the store after a memoized miss
+because a fill needs its snapshot. Writes through the context (`Put`,
 `PutMany`, `Add`, `Forget`, `ForgetMany`, counter `Increment`, `Expire`) forget
 the key's memoized results, and `Store.Invalidate`/`InvalidateTags` through it
 forget the whole store's. An invalidation also prevents reads already in flight
@@ -523,7 +538,7 @@ is not memoized.
 Application assembly creates the backend and store. Domain services receive their
 bound typed cache; they do not format storage keys or serialize payloads.
 
-The application retains `store` and its `backend`; after all cache users stop, its shutdown closes `backend` with `Close(ctx)`. Setup failure closes the backend immediately.
+The application retains `store` and its `backend`; after all cache users stop, its shutdown closes `store` and then `backend` with `Close(ctx)`. Setup failure closes the backend immediately.
 
 <!-- compiled-source: tests/fixtures/consumer/caching/guide_operations.go#caching-5 -->
 ```go
@@ -541,19 +556,24 @@ if err != nil {
 ```
 
 `store.Stats()` returns lock-free totals since construction: hits and misses of
-`Get`/`Remember`, successful writes, Remember publication failures, loader runs,
-coalesced followers, uncoalesced loads and snapshot re-resolutions. Optional
-collaborators are passed at construction, for example
+`Get`, `GetMany`, `Remember` and `Flexible`; successful `Put`, `PutMany`, `Add` and
+fill publications (`Increment` is not counted); failed fill and freshness-marker
+publications; loader runs, coalesced followers, uncoalesced loads and snapshot
+re-resolutions. Optional collaborators are passed at construction, for example
 `cache.NewStore(backend, config, cache.WithLogger(logger))`.
 
 `cache.WithObserver(func(ctx context.Context, event cache.Event))` receives every
 completed typed call synchronously for metrics or tracing: the declaration name
-(`Family`, empty for store-wide invalidation), the `Operation` (its `String` is a
-stable label such as `get_many`), key `Hits`/`Misses` of reads, `Loaded` and
-`Unpublished` for Remember and Flexible misses, `Stale` for a Flexible value served
-without a live freshness marker, the `Duration` and, on failure, the framework fault `Code`. Keys, values and error text are never exposed. The observer must be
-fast and must not use the cache; a panic is contained and never changes the result.
-One observer is allowed per Store.
+(`Family`, empty for `Invalidate` and `InvalidateTags`), the `Operation` (its
+`String` is a stable label such as `get_many`), key `Hits`/`Misses` of reads,
+`Loaded` and `Unpublished` for Remember and Flexible misses, `Stale` for a
+Flexible value served without a live freshness marker, the `Duration` and, on
+failure, the framework fault `Code`. Keys, values and error text are never
+exposed. The observer must be fast and must not use the cache; a panic is
+contained and never changes the result. A call refused up front (invalid TTL,
+loader, option, `Flexible` duration, negative `Decrement` or tag set, and
+`Remember` or `Flexible` on a closed store) is not reported. One observer is
+allowed per Store.
 
 `cache/null` is a backend that retains nothing. Reads miss, valid writes store
 nothing, and `Remember` loads on a miss. It supports tags, counters, entry
@@ -564,8 +584,8 @@ The caller owns backend lifecycle and eventually calls `backend.Close(ctx)` afte
 its use. The store borrows the cache capability, so constructing or binding another
 store does not close a shared adapter. `store.Close(ctx)` must run first: it
 rejects new operations with `fault.Closed`, cancels the contexts of the store's
-running fills (Remember loaders whose callers have gone, uncoalesced loads and
-Flexible background refreshes) and waits until they have exited, bounded by `ctx`;
+running fills (every Remember loader, uncoalesced loads included, and Flexible
+background refreshes) and waits until they have exited, bounded by `ctx`;
 `store.Done()` closes once they have. Cancellation reaches the backend through
 the fill context. A write that reached the backend may still take effect.
 When a configured application starts, its cache providers register shutdown
@@ -604,15 +624,16 @@ whose Now method returns promptly and does not reenter this backend.
 The application, environment and family are part of every physical key. Each
 namespace/family component is 1–128 ASCII letters, digits, dots, underscores or
 hyphens. Logical key text is hashed after validation; storage addresses do not
-contain raw logical keys such as email addresses. Hashing is an address format,
-not encryption. Custom key codecs must be deterministic and distinguish different
-semantic keys. The store applies its configured key bound before hashing.
+contain raw logical keys such as email addresses. Hashing is an address format, not
+encryption. A logical key must be non-empty UTF-8 without control characters.
+Custom key codecs must be deterministic and distinguish different semantic keys.
+The store applies its configured key bound before hashing.
 
 Built-ins include StringKeys for named strings, SignedKeys and UnsignedKeys for
 exact integer IDs, and TextKeys for types implementing encoding.TextMarshaler,
-including Foundry's model.ID. NewKeyCodec is an explicit custom encoding boundary.
-Applications use their key type; the exported EntryKey/Backend interfaces are for
-adapter authors and focused test transports.
+including Foundry's model.ID. keyspace.NewCodec is an explicit custom encoding boundary.
+Applications use their key type; the exported EntryKey type and Backend interfaces
+are for adapter authors and focused test transports.
 
 JSON follows Go's encoding/json rules, preserves dynamic numbers as json.Number,
 and rejects trailing documents. It creates internal cache snapshots without declaring

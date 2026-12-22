@@ -128,12 +128,11 @@ func changePivots(ctx context.Context, tx *database.Tx, q queryState, kind query
 		// Retain numeric adjustment bounds captured by the typed assignment.
 		p.query.ast.Predicates = append(slices.Clone(p.query.ast.Predicates), update.query.ast.Predicates...)
 	}
-	if !hooked {
+	// An encrypted value is sealed for one row's primary key, so an update that
+	// assigns one changes each pivot separately, as a hooked write does.
+	if !hooked && !querycore.HasEncryptedAssignments(p.assignments) {
 		p.many = true
 		p.returnLimit = limit
-		if querycore.HasEncryptedAssignments(p.assignments) {
-			return nil, querycore.SetEncryptedError()
-		}
 		return mutatePivotPlan(ctx, tx, p, false)
 	}
 	candidates, err := pivotRead(ctx, tx, p.query, querycore.LockUpdate, limit, true)

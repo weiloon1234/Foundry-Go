@@ -106,6 +106,47 @@ func TestDispatcherRejectsConflictingDefinitions(t *testing.T) {
 	}
 }
 
+func TestRedispatchReturnsTheNewIdentityWhenAcceptanceIsUnconfirmed(t *testing.T) {
+	backend, err := memory.New(memory.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	peer := &durablePeer{Backend: backend}
+	definition := jobs.Define[payload]("redispatch.work", 1, jobs.DefaultPolicy("default"))
+	declaration, err := definition.Declare(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := jobs.NewRegistry(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher, err := jobs.NewDispatcher(peer, registry, jobs.DefaultDispatchConfig(keyspace.Namespace{Application: "jobs", Environment: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := definition.Capture(t.Context(), payload{Labels: map[string]string{}}, jobs.Options[payload]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer.loseReply.Store(true)
+	id, err := dispatcher.Redispatch(t.Context(), pending.Envelope())
+	if err == nil || id.IsZero() {
+		t.Fatal("unconfirmed redispatch lost its identity", id.IsZero(), err)
+	}
+	if found, err := dispatcher.Inspect(t.Context(), "default", id); err != nil || !found.IsSet() {
+		t.Fatal("returned identity does not name the accepted job", err)
+	}
+	unregistered, err := jobs.Define[payload]("redispatch.unregistered", 1, jobs.DefaultPolicy("default")).Capture(t.Context(), payload{Labels: map[string]string{}}, jobs.Options[payload]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := dispatcher.Redispatch(t.Context(), unregistered.Envelope()); err == nil || !id.IsZero() {
+		t.Fatal("refusal before submission returned an identity", err)
+	}
+}
+
 type workerFixture struct {
 	backend    *memory.Backend
 	definition jobs.Definition[payload]

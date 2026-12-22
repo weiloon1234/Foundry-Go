@@ -13,6 +13,7 @@ import (
 
 type iconEntry struct {
 	width, height int
+	bits          int // Stored bits per pixel, from the image data itself.
 	orientation   uint8
 	data          []byte
 }
@@ -58,14 +59,32 @@ func selectIcon(data []byte, l Limits) (iconEntry, int, error) {
 				return iconEntry{}, 0, unsupported()
 			}
 			entry.orientation = container.orientation
+			entry.bits = pngPixelBits(container.header)
 		} else if _, err := iconBitmap(entry, false); err != nil {
 			return iconEntry{}, 0, err
+		} else {
+			entry.bits = int(binary.LittleEndian.Uint16(entry.data[14:]))
 		}
-		if w*h > selected.width*selected.height {
+		// The largest area wins, then the deepest color among entries of that area.
+		if area, best := w*h, selected.width*selected.height; area > best || area == best && entry.bits > selected.bits {
 			selected = entry
 		}
 	}
 	return selected, count, nil
+}
+
+// pngPixelBits returns the stored bits per pixel of a validated PNG IHDR body.
+func pngPixelBits(header []byte) int {
+	channels := 1 // Grayscale and palette.
+	switch header[9] {
+	case 2:
+		channels = 3
+	case 4:
+		channels = 2
+	case 6:
+		channels = 4
+	}
+	return int(header[8]) * channels
 }
 
 // iconBitmap validates the DIB before adapting it to the existing BMP decoder.
@@ -166,7 +185,7 @@ func encodeIcon(w io.Writer, img image.Image, maximum int64) error {
 		return invalid("ICO dimensions must not exceed 256")
 	}
 	pngBytes := boundedOutput{maximum: maximum}
-	if err := png.Encode(&pngBytes, img); err != nil {
+	if err := png.Encode(&pngBytes, eightBitPNG(img)); err != nil {
 		return err
 	}
 	header := make([]byte, 22)

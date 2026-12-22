@@ -13,8 +13,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// Backend implements every typed cache capability without storage, so stores
-// requiring tags, counters, entries or batches accept it. Inputs are validated
+// Backend implements the counter, entry, batch and tag capabilities without
+// storage, so stores requiring tags, counters, entries or batches accept it. Inputs are validated
 // like any adapter's. Add reports true (the entry was absent) and Increment
 // returns delta (a counter starting at zero), although nothing is retained;
 // neither can serve as a lock or an accumulator. Tag resolution returns fresh

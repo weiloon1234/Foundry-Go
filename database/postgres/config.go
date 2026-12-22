@@ -24,7 +24,10 @@ type TLSMode string
 const (
 	// VerifyFull encrypts the connection and verifies the server certificate and host name; DefaultConfig uses it, and a TLSConfig that skips verification is refused with it.
 	VerifyFull TLSMode = "verify-full"
-	RequireTLS TLSMode = "require" // Encrypts transport; does not verify server identity.
+	// RequireTLS encrypts the connection but does not verify the server certificate or host name, even when
+	// TLSConfig supplies roots.
+	RequireTLS TLSMode = "require"
+	// DisableTLS connects in plaintext; a TLSConfig is refused with it.
 	DisableTLS TLSMode = "disable"
 )
 
@@ -35,28 +38,47 @@ type Config struct {
 	// RegisterTypes configures each physical connection before it enters the pool.
 	// Use the scoped registry for custom PostgreSQL codecs and Go type mappings.
 	// The registry cannot be retained or used after this callback returns.
-	RegisterTypes   func(context.Context, *TypeRegistry) error
-	Host            string
-	Port            uint16
-	Database        string
-	User            string
-	Password        secret.String
-	TLS             TLSMode
-	TLSConfig       *tls.Config
+	RegisterTypes func(context.Context, *TypeRegistry) error
+	// Host is the server's TCP host name or IP address, required; spaces, commas and slashes are refused, so no Unix
+	// socket or host list. It is also the TLS server name unless TLSConfig.ServerName is set.
+	Host string
+	// Port is the server's TCP port; zero is refused and DefaultConfig sets 5432.
+	Port uint16
+	// Database is the name of the database to connect to; it is required.
+	Database string
+	// User is the PostgreSQL role to log in as; it is required and is not taken from PGUSER.
+	User string
+	// Password authenticates User; empty is accepted. It is not read from PGPASSWORD or a password file.
+	Password secret.String
+	// TLS selects the transport policy; DefaultConfig sets VerifyFull and an empty value is refused.
+	TLS TLSMode
+	// TLSConfig optionally supplies roots, a server name or client certificates. It is refused with DisableTLS, and
+	// version limits below TLS 1.2 are refused.
+	TLSConfig *tls.Config
+	// ApplicationName is sent as application_name, which pg_stat_activity shows; DefaultConfig sets foundry-go.
 	ApplicationName string
 	// Schema selects one existing application schema with no public fallback.
 	// Empty preserves the server default. Scoped pools restore this on checkout.
-	Schema                  string
-	Pool                    database.PoolConfig
-	StatementCacheCapacity  int
+	Schema string
+	// Pool sets the connection limits and the connect, acquire, commit and startup deadlines. Its zero value is
+	// refused; DefaultConfig uses database.DefaultPoolConfig.
+	Pool database.PoolConfig
+	// StatementCacheCapacity is the number of prepared statements cached per connection, at most 65536;
+	// DefaultConfig sets 512. Zero disables the cache: a query is then described and executed in two round trips,
+	// which a transaction-pooling proxy can send to different server connections, so zero does not make such a
+	// proxy safe.
+	StatementCacheCapacity int
+	// MaxProtocolMessageBytes caps one message body from the server, not a whole result; a larger one fails the
+	// query. Allowed: 1024 bytes to 1 GiB (zero is refused); DefaultConfig sets 64 MiB.
 	MaxProtocolMessageBytes int
-	// Server-side session limits, set once per connection in whole
-	// milliseconds. Zero keeps the server default. StatementTimeout cancels a
-	// statement (QueryCanceled), LockTimeout bounds lock waits
-	// (LockNotAvailable) and IdleInTransactionSessionTimeout terminates a
-	// session left idle inside an open transaction.
-	StatementTimeout                time.Duration
-	LockTimeout                     time.Duration
+	// StatementTimeout is the server's statement_timeout, set per connection; a statement past it fails with
+	// database.QueryCanceled. Zero keeps the server default; otherwise use whole milliseconds.
+	StatementTimeout time.Duration
+	// LockTimeout is the server's lock_timeout, set per connection; a lock wait past it fails with
+	// database.LockNotAvailable. Zero keeps the server default; otherwise use whole milliseconds.
+	LockTimeout time.Duration
+	// IdleInTransactionSessionTimeout is the server's idle_in_transaction_session_timeout: PostgreSQL ends a
+	// session left idle inside a transaction. Zero keeps the server default; otherwise use whole milliseconds.
 	IdleInTransactionSessionTimeout time.Duration
 }
 

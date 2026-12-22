@@ -3,11 +3,16 @@ package capture
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
 const (
-	MigrationOrigin    migrate.Origin  = "foundry.webhook_capture"
-	CreateTable        migrate.ID      = "000001_create_webhook_captures"
-	AddResponseHeaders migrate.ID      = "000002_add_response_headers"
-	Introduced         migrate.Version = "v0.17.0"
-	ResponseHeadersIn  migrate.Version = "v0.18.0"
+	// MigrationOrigin is the owner of the capture migrations in the migration history.
+	MigrationOrigin migrate.Origin = "foundry.webhook_capture"
+	// CreateTable is the migration that creates foundry_webhook_captures.
+	CreateTable migrate.ID = "000001_create_webhook_captures"
+	// AddResponseHeaders is the migration that adds the response_headers column.
+	AddResponseHeaders migrate.ID = "000002_add_response_headers"
+	// Introduced is the release recorded as the version of CreateTable.
+	Introduced migrate.Version = "v0.17.0"
+	// ResponseHeadersIn is the release recorded as the version of AddResponseHeaders.
+	ResponseHeadersIn migrate.Version = "v0.18.0"
 )
 
 // Migrations returns the framework-owned capture table. Application assembly

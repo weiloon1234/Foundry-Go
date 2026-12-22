@@ -17,7 +17,14 @@ import (
 
 // StatementDetectorConfig bounds one test/request scope. Threshold is per shape.
 // Example: c := database.DefaultStatementDetectorConfig().
-type StatementDetectorConfig struct{ Threshold, MaxShapes int }
+type StatementDetectorConfig struct {
+	// Threshold is how often one statement shape may run in a scope; a higher count is reported as a violation.
+	// From 1 to 1,000,000; DefaultStatementDetectorConfig sets 10.
+	Threshold int
+	// MaxShapes is how many distinct shapes one scope counts, from 1 to 1,024; further shapes are not counted
+	// and set StatementReport.Overflow. DefaultStatementDetectorConfig sets 128.
+	MaxShapes int
+}
 
 // DefaultStatementDetectorConfig permits ten executions per shape and 128 shapes
 // per scope. Example: limits := database.DefaultStatementDetectorConfig().
@@ -131,8 +138,9 @@ type statementAllowance struct{}
 
 // AllowRepeatedStatements lets each shape executed with the returned context run
 // up to limit times in one detector scope, when limit is above the configured
-// threshold. Set it on one test request's context, or around one bounded loop
-// whose statements repeat by design. Executions without the returned context are
+// threshold. Set it on the context of one request served in-process by a test
+// (a test server does not receive the client's context), or around one bounded
+// loop whose statements repeat by design. Executions without the returned context are
 // counted apart, in their own place under MaxShapes, and keep the configured
 // threshold. A nested call replaces the outer limit; one within the threshold
 // ends the allowance. When one shape runs under several limits in a scope, the

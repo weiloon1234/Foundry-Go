@@ -70,7 +70,7 @@ func assetSourceError(ctx context.Context, err error) error {
 		switch {
 		case ctx.Err() != nil && errorgraph.Is(err, ctx.Err()):
 			result = Unavailable.WithCause(err)
-		case errorgraph.Is(err, fs.ErrNotExist):
+		case missingFileError(err):
 			result = NotFound.WithCause(err)
 		case errorgraph.Is(err, fs.ErrPermission):
 			result = Forbidden.WithCause(err)

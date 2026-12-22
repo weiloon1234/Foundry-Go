@@ -529,7 +529,8 @@ class AdmissionStore:
         for value in self.cleanup_records().values():
             require(value["status"] == "complete" or
                     value["status"] in ("reserved", "armed") and value["operation_id"] == validation_operation,
-                    "operation_cleanup_pending", "An independent cleanup owner remains unresolved; starts are blocked.")
+                    "operation_cleanup_pending", "The cleanup of an earlier operation is unresolved, so nothing can start. Inspect ACTION=status; "
+                    "ACTION=reconcile releases a failed start (phase health).")
 
     # Durable request history and its reference inventory, scoped to this instance.
 
@@ -1259,6 +1260,16 @@ class AdmissionStore:
                 "admission_closed_required", "Boot preparation requires complete current-boot closure.")
         self._write(self.runtime / "boot.json", evidence)
 
+    @staticmethod
+    def _failed_maintenance(attempt):
+        return attempt.get("outcome") == "failed" and attempt.get("maintenance_action") in ("down", "up")
+
+    def maintainable(self):
+        """Maintenance needs a completed selection, or its own failed attempt to retry."""
+        selected, _ = self._selection()
+        return (selected.admission.disposition is AdmissionDisposition.COMMITTED
+                or self._failed_maintenance(self._operations().get(selected.admission.operation_id, {})))
+
     def retain_units(self, old, candidate, names, operation_id):
         """Freeze unchanged per-role origins before selecting a partial transition."""
         from contracts import canonical_digest
@@ -1268,9 +1279,7 @@ class AdmissionStore:
         previous = self._retained_records(resolution)
         attempt = attempts.get(selected.admission.operation_id, {})
         retry_maintenance = (selected.admission.disposition is AdmissionDisposition.PENDING
-                             and attempt.get("outcome") == "failed"
-                             and attempt.get("maintenance_action") in ("down", "up")
-                             and set(names) <= previous.keys())
+                             and self._failed_maintenance(attempt) and set(names) <= previous.keys())
         require(resolution == old.resolution and
                 (selected.admission.disposition is AdmissionDisposition.COMMITTED or retry_maintenance),
                 "admission_retained", "Only committed units or unchanged origins of cleaned maintenance can be retained.")
@@ -1295,6 +1304,9 @@ class AdmissionStore:
                     "admission_retained", "Retained units need current-boot closure.")
             from release import service
             observed = service(self.host, old.units[name])
+            # The network owner compares retained process identities once the admission is pending.
+            require(observed["ActiveState"] in ("active", "inactive", "failed"), "admission_retained",
+                    "A unit outside this operation is starting or restarting; stop it or operate on every role.")
             invocation = None
             if observed["ActiveState"] == "active":
                 invocation_id = observed.get("InvocationID", "")

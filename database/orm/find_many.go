@@ -13,7 +13,8 @@ import (
 // requested key, with the same visibility as Find: global scopes and soft
 // deletion apply, so a missing or hidden key is simply absent from the map.
 // Repeated keys are read once. Give each key in the form the database returns it: a
-// key it only treats as equal, such as another letter case, is refused. Keys are read in batches of
+// key it only treats as equal, such as another letter case, is refused, or left out
+// of the map when the returned form was requested too. Keys are read in batches of
 // DefaultRelationLimits().BatchSize, one statement each, and an empty slice runs
 // none; use a transaction when the batches must see one snapshot. A failure
 // returns no map. Example: orm.FindMany(ctx, db, Orders.Table, ids).

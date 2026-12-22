@@ -18,6 +18,8 @@ type Builder[P any] func(context.Context, P) (Message, error)
 // existing jobs API. Each execution reuses its stable ID as provider key.
 // Ambiguous acceptance is terminal, including on idempotent providers: provider
 // retention is finite and does not cover arbitrary worker redelivery intervals.
+// A builder error is terminal unless it classifies as Transient or the attempt's
+// context has ended.
 func JobHandler[P any](mailer *Mailer, build Builder[P]) jobs.Handler[P] {
 	return func(ctx context.Context, data P) error {
 		attempt, ok := jobs.Current(ctx)

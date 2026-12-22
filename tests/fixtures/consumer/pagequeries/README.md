@@ -1,10 +1,10 @@
 # pagequeries consumer
 
-Ordinary model pagination, eager lookahead and projected pages use ORM/rows declarations. Counts, lookahead hydration, eager-query accounting, cancellation and failure disposal retain their assertions.
+Ordinary model pagination, eager lookahead and projected pages use ORM/rows declarations. Tests assert counts, lookahead hydration, eager-query accounting, cancellation and failure disposal.
 
-Grouped results, DTO DISTINCT ON, CTE/set windows and nullable/window scalar
-pagination use ORM/rows. `record_distinct_postgres_test.go` keeps the joined
-complete-model DISTINCT ON assertion through `rows.DistinctOnRecord`, preserving
-input-scope ordering and the complete model decoder.
+Grouped results, CTE/set windows and nullable/window scalar pagination use
+ORM/rows. `record_distinct_postgres_test.go` asserts joined complete-model
+DISTINCT ON through `rows.DistinctOnRecord`, with input-scope ordering and the
+complete model decoder.
 
 PostgreSQL cases are opt-in (`make test-postgres`).

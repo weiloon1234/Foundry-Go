@@ -13,9 +13,7 @@ import (
 
 // FactorTable binds the declared fields of Factor.
 type FactorTable struct {
-	//
 	// Table provides Factor queries and writes. Example: Factors.Query().Limit(10).
-	//
 	// See [Factor.Key].
 	orm.Table[Factor, string]
 	//

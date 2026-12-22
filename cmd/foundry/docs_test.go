@@ -217,6 +217,19 @@ func TestDocsActiveModuleInstructions(t *testing.T) {
 	}
 }
 
+func TestDocsChecksSkillsNamedLikeBuildDirectories(t *testing.T) {
+	for _, skill := range []string{"build", "dist", "target", "coverage", "bin", "testdata"} {
+		t.Run(skill, func(t *testing.T) {
+			app, _, goBinary, build := documentationFixture(t, "match")
+			putDocumentation(t, app, ".claude/skills/"+skill+"/SKILL.md", "Foundry guides: `missing`\n")
+			err := checkDocs(t.Context(), app, goBinary, build)
+			if err == nil || !strings.Contains(err.Error(), ".claude/skills/"+skill+"/SKILL.md") {
+				t.Fatalf("skill was not checked: %v", err)
+			}
+		})
+	}
+}
+
 func TestDocsRejectsWrongSelectedGuideAndToolBeforeScanning(t *testing.T) {
 	app, framework, goBinary, build := documentationFixture(t, "match")
 	putDocumentation(t, app, "docs/guides/orm.md", "<a id=\"only-in-app\"></a>\n")

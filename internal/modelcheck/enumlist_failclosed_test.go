@@ -285,6 +285,27 @@ func TestTypesAndCopiedTablesAreUnreadable(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name  string
+		later []string
+	}{
+		{"a column changed away from the type", []string{`ALTER TABLE t ALTER COLUMN status TYPE text USING status::text`}},
+		{"a column of the type dropped and added again as text", []string{`ALTER TABLE t DROP COLUMN status`, `ALTER TABLE t ADD COLUMN status text`}},
+	} {
+		t.Run(tc.name+" is not a finding", func(t *testing.T) {
+			h, _ := replay(watch, []string{`CREATE TYPE st AS ENUM ('a')`, `CREATE TABLE t (id int, status st)`}, tc.later)
+			if findings, _ := compareField(field, h); len(findings) != 0 {
+				t.Fatalf("%v", findings)
+			}
+		})
+	}
+	t.Run("a renamed table keeps what its column's type says", func(t *testing.T) {
+		h, _ := replay(watch, []string{`CREATE TYPE st AS ENUM ('a')`, `CREATE TABLE old (status st)`}, []string{`ALTER TABLE old RENAME TO t`})
+		findings, compared := compareField(field, h)
+		if compared || len(findings) != 1 || !strings.Contains(findings[0].Problem, "the column's type st is a database enum type") {
+			t.Fatalf("%v compared=%v", findings, compared)
+		}
+	})
 	t.Run("an ordinary type is not a finding", func(t *testing.T) {
 		h, _ := replay(watch, []string{`CREATE TYPE other AS ENUM ('a')`, `CREATE TABLE t (status text, note other)`})
 		if findings, _ := compareField(field, h); len(findings) != 0 {
@@ -309,6 +330,48 @@ func TestTypesAndCopiedTablesAreUnreadable(t *testing.T) {
 			t.Fatalf("%v", tableOf(h, "t").dynamic)
 		}
 	})
+}
+
+// TestARenameConcernsOnlyWhatItCanChange shows a renamed column or constraint is a
+// finding only where a tracked CHECK concerns it, or where what is recorded about
+// the column moves to an enum column.
+func TestARenameConcernsOnlyWhatItCanChange(t *testing.T) {
+	watch := map[string]map[string]bool{"t": {"status": true}}
+	const keyed = `CREATE TABLE t (id int, name text, status text)`
+	const bounded = `CREATE TABLE t (name text, status text, amount int CHECK (amount > 0))`
+	for _, tc := range []struct {
+		name   string
+		before []string
+		rename string
+		want   string
+	}{
+		{"another column", []string{keyed}, `ALTER TABLE t RENAME COLUMN name TO full_name`, ""},
+		{"a key", []string{keyed}, `ALTER TABLE t RENAME CONSTRAINT t_pkey1 TO t_pkey`, ""},
+		{"a column beside a CHECK on another", []string{bounded}, `ALTER TABLE t RENAME COLUMN name TO full_name`, ""},
+		{"a key beside a CHECK", []string{bounded}, `ALTER TABLE t RENAME CONSTRAINT t_pkey1 TO t_pkey`, ""},
+		{"a replacement column", []string{`CREATE TABLE t (status text)`, `ALTER TABLE t ADD COLUMN status_new text`, `ALTER TABLE t DROP COLUMN status`},
+			`ALTER TABLE t RENAME COLUMN status_new TO status`, ""},
+		{"a CHECK constraint", []string{`CREATE TABLE t (status text CONSTRAINT c CHECK (status IN ('a')))`}, `ALTER TABLE t RENAME CONSTRAINT c TO d`,
+			"constraint c was added at m1.go:10, and a RENAME at m2.go:10 may have changed it"},
+		{"a column its CHECK mentions", []string{`CREATE TABLE t (status_new text CHECK (status_new IN ('a')))`}, `ALTER TABLE t RENAME COLUMN status_new TO status`,
+			"a RENAME at m2.go:10, so the rule cannot tell"},
+		{"a column of a database enum type", []string{`CREATE TYPE st AS ENUM ('a')`, `CREATE TABLE t (status_new st)`}, `ALTER TABLE t RENAME COLUMN status_new TO status`,
+			"the column's type st is a database enum type"},
+		{"a column a DO block constrained", []string{`CREATE TABLE t (status_new text)`, `DO $$ BEGIN ALTER TABLE t ADD CONSTRAINT c CHECK (status_new IN ('a')); END $$`},
+			`ALTER TABLE t RENAME COLUMN status_new TO status`, "a DO block at m1.go:11"},
+		{"a column a DO block added", []string{`CREATE TABLE t (status text)`, `DO $$ BEGIN ALTER TABLE t ADD COLUMN status_new text CHECK (status_new IN ('a')); END $$`, `ALTER TABLE t DROP COLUMN status`},
+			`ALTER TABLE t RENAME COLUMN status_new TO status`, "a RENAME at m2.go:10, so the rule cannot tell"},
+		{"a column a search_path migration constrained", []string{`CREATE TABLE public.t (status text, status_new text)`, `SET search_path TO public`, `ALTER TABLE t ADD CHECK (status_new IN ('a'))`, `ALTER TABLE public.t DROP COLUMN status`},
+			`ALTER TABLE public.t RENAME COLUMN status_new TO status`, "a search_path change at m1.go:11"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := replay(watch, tc.before, []string{tc.rename})
+			findings, _ := compareField(textField("t", "status", "a"), h)
+			if tc.want == "" && len(findings) != 0 || tc.want != "" && (len(findings) != 1 || !strings.Contains(findings[0].Problem, tc.want)) {
+				t.Fatalf("%v", findings)
+			}
+		})
+	}
 }
 
 // registrationModule exercises how a migration is recognised and registered.

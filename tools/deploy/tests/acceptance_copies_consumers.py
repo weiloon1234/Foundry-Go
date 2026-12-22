@@ -1,4 +1,4 @@
-"""Consumer checks called by the merged feature scenario; this module starts no containers."""
+"""Consumer checks called by the feature scenario; this module starts no containers."""
 from pathlib import Path
 import os
 import stat
@@ -13,7 +13,7 @@ def check(host, entry, inventory, *, consumer, binding_name, producer,
 
     Inputs:
       host/entry: the current Host and registered entry after activation or resize.
-      inventory: A1's UnitIdentity-keyed UnitInventory for that selected resolution.
+      inventory: the UnitIdentity-keyed UnitInventory for that selected resolution.
       consumer: the UnitIdentity of a running builtin fixture consumer (HTTP or scheduler).
       binding_name: its `copies` binding, delivering producer's copy-scoped secret paths.
       producer/secret_variable: executable role name and its declared `_FILE` alias.
@@ -28,8 +28,8 @@ def check(host, entry, inventory, *, consumer, binding_name, producer,
 
     Returns the private name-to-path snapshot for the next resize assertion.
     Never put that return value in public acceptance output. No value is printed.
-    Call after count 2, growth to 3, shrink to 1 and regrowth to 3. A1 owns those
-    transitions and must keep every placed producer enabled during these checks.
+    Call after count 2, growth to 3, shrink to 1 and regrowth to 3. The caller runs
+    those transitions and must keep every placed producer enabled during these checks.
     """
     guard()
     from contracts import copy_key

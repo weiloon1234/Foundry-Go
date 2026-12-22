@@ -37,7 +37,9 @@ snapshotted canonically and decoded afresh, preserving integer precision and
 avoiding shared mutable maps/slices. A value is limited to 256 KiB.
 
 Configured assembly registers the keys in `FeatureDeclarations.Settings` and
-borrows the configured extension store. Its migration set already includes
+borrows the configured extension store. It requires
+`Features.Extensions.Enabled`; the build fails when settings are declared without
+it. Its migration set already includes
 `settings.Migrations()`; do not register it twice. Resolve the manager with
 `services.Settings()`. For advanced standalone assembly, apply
 `settings.Migrations()` through the ordinary migration runner in the
@@ -96,19 +98,19 @@ return settings.New(store,
 	SiteName.RegistrationWith(settings.Options[string]{Cache: 30 * time.Second}))
 ```
 
-`Get`, `GetOr`, `Find` and `settings.Load` then serve a validated snapshot without a
-database query until the entry is older than `Cache` (at most `MaxCacheTTL`, one
-hour), and decode a fresh value on every call. Every write through the same
-manager (`Create`, `Ensure`, `Set`, `Upsert`, `Configure`, `ResetPresentation`,
-`Remove`, `Reconcile`) invalidates the entry before and after the write; joined
-writes (`EnsureIn`, `SetIn`, `UpsertIn`) invalidate again after the caller's transaction
-commits, so a concurrent read cannot keep the old value. Other processes, and
-changes made outside the manager, become visible after at most `Cache`: that is
-the staleness bound for multi-process deployments. `manager.Invalidate(keys...)`
-drops entries explicitly, for example after a SQL migration. Keys without
-`Cache` read the database each time. The cache is bounded by the registered keys
-and holds no process-global state. The cache measures TTL from the start of the
-read using the extension store's clock.
+`Get`, `GetOr`, `Find`, `settings.Load` and `settings.LoadGroup` then serve a
+validated snapshot without a database query until the entry is older than `Cache`
+(at most `MaxCacheTTL`, one hour), and decode a fresh value on every call. Every
+write through the same manager (`Create`, `Ensure`, `Set`, `Upsert`, `Configure`,
+`ResetPresentation`, `Remove`, `Reconcile`) invalidates the entry before and after
+the write; joined writes (`EnsureIn`, `SetIn`, `UpsertIn`) invalidate again after
+the caller's transaction commits, so a concurrent read cannot keep the old value.
+Other processes, and changes made outside the manager, become visible after at
+most `Cache`: that is the staleness bound for multi-process deployments.
+`manager.Invalidate(keys...)` drops entries explicitly, for example after a SQL
+migration. Keys without `Cache` read the database each time. The cache is bounded
+by the registered keys and holds no process-global state. The cache measures TTL
+from the start of the read using the extension store's clock.
 
 <a id="recipe-upgrade-settings"></a>
 ## Versions and upgrades
@@ -183,8 +185,9 @@ cursor from a record with `settings.After`. A page retains at most 4 MiB of JSON
 including values after upgrades. If a later row exceeds the remaining budget or
 its conversion fails, the page returns the admitted rows. The cursor resumes at
 the rejected row. A conversion failure on the first row returns an error.
-`List` reads consecutive pages in separate snapshots and keeps up to
-`MaxLoadBytes` (64 MiB). Use `ListPage` for larger administrative listings.
+`List` reads consecutive pages in separate snapshots. It fails with
+`fault.Conflict` when the result exceeds `MaxLoadBytes` (64 MiB); use `ListPage`
+for larger administrative listings.
 `Groups` reads presentation columns only and never loads values.
 
 `settings.Load(ctx, manager, SiteName, MailPort)` reads several registered keys
@@ -194,6 +197,7 @@ is `mail`, including keys without a stored row. Decode with
 `MailPort.From(ctx, batch)` or `FromOr(ctx, batch, fallback)`; neither performs
 I/O, and reading a key that was not selected is an error. `Load` and `LoadGroup`
 apply `MaxLoadBytes` to the combined JSON bytes of cached and newly loaded records.
-The same limit applies when every selected record is cached. `Remove` returns
+The same limit applies when every selected record is cached, and exceeding it
+fails with `fault.Conflict`. `Remove` returns
 whether a row was deleted (with an error, true only when the error confirms the
 commit) and is safe to repeat.

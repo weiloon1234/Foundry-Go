@@ -14,18 +14,32 @@ import (
 type Operation uint8
 
 const (
+	// OperationGet reports Get on a Cache or Counter, including the read made by Pull.
 	OperationGet Operation = iota + 1
+	// OperationGetMany reports one GetMany call, with a hit or miss for each requested key.
 	OperationGetMany
+	// OperationRemember reports Remember as a hit, or as a miss with Loaded and possibly Unpublished.
 	OperationRemember
+	// OperationPut reports Put on a Cache or Counter.
 	OperationPut
+	// OperationPutMany reports one PutMany call for the whole batch.
 	OperationPutMany
+	// OperationAdd reports Add, whether or not the value was inserted.
 	OperationAdd
+	// OperationForget reports Forget, including the removal made by Pull.
 	OperationForget
+	// OperationForgetMany reports one ForgetMany call for the whole batch.
 	OperationForgetMany
+	// OperationIncrement reports a counter's Increment or Decrement.
 	OperationIncrement
+	// OperationExists reports Exists, with a hit when the entry is present.
 	OperationExists
+	// OperationExpire reports Expire on a Cache or Counter.
 	OperationExpire
+	// OperationInvalidate reports Store.Invalidate, Store.InvalidateTags and Tags.Invalidate; the event
+	// has no Family.
 	OperationInvalidate
+	// OperationFlexible reports Flexible; Stale marks a hit served without a live freshness marker.
 	OperationFlexible
 )
 
@@ -42,8 +56,8 @@ func (o Operation) String() string {
 // Event describes one completed typed cache call. Family is the declaration
 // name; it is empty for Store.Invalidate and Store.InvalidateTags. Hits and
 // Misses count the keys a read observed (Get, GetMany, Exists and the lookup
-// inside Remember and Flexible). Loaded reports a miss that ran or joined a
-// loader, and Unpublished that the loaded value could not be stored (the caller
+// inside Remember and Flexible). Loaded reports a Remember or Flexible miss that
+// went on to a fill (the loader may not have run), and Unpublished that the loaded value could not be stored (the caller
 // still received it). Stale reports a Flexible hit served while a background
 // refresh was requested. Code is the framework classification of a failure and
 // is empty on success. Keys, values and error text are never exposed.

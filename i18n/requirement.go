@@ -1,16 +1,16 @@
 package i18n
 
 // LocaleRequirement selects which supported locales locale-keyed input, such
-// as translated model text, must supply with nonempty text. The zero value
+// as translated model text, must supply with nonblank text. The zero value
 // requires none.
 type LocaleRequirement uint8
 
 const (
 	// OptionalLocales is the zero requirement: no locale is required.
 	OptionalLocales LocaleRequirement = iota
-	// DefaultLocale requires nonempty text for the catalog's default locale.
+	// DefaultLocale requires nonblank text for the catalog's default locale.
 	DefaultLocale
-	// AllLocales requires nonempty text for every supported locale of the catalog.
+	// AllLocales requires nonblank text for every supported locale of the catalog.
 	AllLocales
 )
 

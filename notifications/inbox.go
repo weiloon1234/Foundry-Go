@@ -20,12 +20,17 @@ import (
 // declared DatabaseChannel, then construct a typed HTTP response DTO. Persistence
 // rows and unrelated notification payloads never become dynamic response maps.
 type Record[M any] struct {
-	ID        ID[M]
-	Name      Name
-	Version   Version
+	// ID is the notification's identifier, the one MarkRead, Delete and Status take.
+	ID ID[M]
+	// Name is the notification definition's name; use it to choose the DatabaseChannel that decodes the data.
+	Name Name
+	// Version is the definition version the record was stored with; DatabaseChannel.Decode refuses another.
+	Version Version
+	// CreatedAt is when the notification was first stored, not when this record reached the inbox.
 	CreatedAt temporal.DateTime
-	ReadAt    value.Nullable[temporal.DateTime]
-	data      string
+	// ReadAt is when the record was marked read; null while it is unread.
+	ReadAt value.Nullable[temporal.DateTime]
+	data   string
 }
 
 // Format writes a fixed label without exposing inbox data.

@@ -149,6 +149,8 @@ var typedDiagnosticOwners = map[string]int{
 	"jobs/permanent.go#Permanent#permanentError": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"pubsub/supervise.go#failedHandler#handlerFailure": 1,
+	// Concrete diagnostic captured by Owned/Retain at this owner.
+	"pubsub/topic.go#failedKey#keyFailure": 1,
 	// Public constructor: untrusted until a framework owner captures it.
 	"storage/error.go#Failure#Error": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.

@@ -1,6 +1,6 @@
 # Soft deletion and restoration
 
-Declare `value.Nullable[time.Time]` or `value.Nullable[temporal.DateTime]` with `foundry:"role=soft-delete"`. Generation emits the deletion handle and the `Soft` capability. The [typed roles guide](model-declarations.md) shows `Articles.DeletedAt` and `Articles.Soft`.
+Declare `value.Nullable[time.Time]` or `value.Nullable[temporal.DateTime]` with `foundry:"role=soft-delete"`. Generation emits the deletion handle and the `Soft` capability. For an `Article` model with a `DeletedAt` field these are `Articles.DeletedAt` and `Articles.Soft`; see the [soft-delete capability](model-declarations.md#recipe-soft-delete).
 
 The column must be non-primary. Migrations own its nullable SQL column. `softdeletes=none` on the directive leaves an ordinary deletion field under application control and conflicts with `role=soft-delete`. A nullable timestamp declaration alone does not supply the force-delete capability.
 
@@ -8,7 +8,7 @@ The column must be non-primary. Migrations own its nullable SQL column. `softdel
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `database`, `database/orm`.
 
-`orm.Delete` soft-delete configured models, returning the stored post-write model. `orm.Restore` clears the deletion time on one deleted key. `orm.RestoreEach` restores a bounded set and requires the soft token. Ordinary models retain physical deletion.
+`orm.Delete` soft-deletes configured models, returning the stored post-write model. `orm.Restore` clears the deletion time on one deleted key. `orm.RestoreEach` restores a bounded set and requires the soft token. Ordinary models retain physical deletion.
 
 <!-- compiled-source: tests/fixtures/goway/migration/examples_test.go#force-delete -->
 ```go

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -251,6 +252,18 @@ func TestImportHandlerFailuresPanicsAndCancellationStopTheRun(t *testing.T) {
 	}
 	if _, err := definition.Run(t.Context(), CSVSource(strings.NewReader(input)), func(context.Context, []Row[memberImport]) error { panic("private payload") }); !errors.Is(err, fault.Panicked) || strings.Contains(err.Error(), "private payload") {
 		t.Fatal("handler panic was not contained", err)
+	}
+	for name, exit := range map[string]func(){"panic": func() { panic("private payload") }, "goexit": runtime.Goexit} {
+		handled := 0
+		report, err := definition.Run(t.Context(), CSVSource(strings.NewReader(input)), func(context.Context, []Row[memberImport]) error {
+			if handled++; handled == 2 {
+				exit()
+			}
+			return nil
+		})
+		if !errors.Is(err, fault.Panicked) || report.Rows != 2 || report.Imported != 1 {
+			t.Fatal("report lost the chunks handled before the handler exited", name, report, err)
+		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	report, err = definition.Run(ctx, CSVSource(strings.NewReader(input)), func(context.Context, []Row[memberImport]) error { cancel(); return nil })
@@ -690,10 +703,10 @@ func TestXLSXImportRefusesDirectoryWhoseRealCountExceedsTheBound(t *testing.T) {
 	}
 }
 
-// Audit 3 claim 3. Guide (docs/guides/datatable.md:1139): date-times are "read
-// as wall time in the spec's `TimeZone`". A wall time that does not exist (spring
-// forward gap) or occurs twice (autumn overlap) has no single instant and must
-// be reported, as the temporal service does.
+// Audit 3 claim 3. Guide (docs/guides/datatable.md): "date-times without an
+// offset are interpreted in the spec's `TimeZone`". A wall time that does not
+// exist (spring forward gap) or occurs twice (autumn overlap) has no single
+// instant and must be reported, as the temporal service does.
 func TestXLSXImportRejectsNonexistentAndAmbiguousWallTimes(t *testing.T) {
 	// 2026-03-08 02:30 and 2026-11-01 01:30 in America/New_York.
 	sheet := memberHeadingRow() +

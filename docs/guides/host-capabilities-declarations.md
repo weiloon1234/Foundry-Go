@@ -8,7 +8,7 @@ Declaration ownership, a worked example of an app with a relay, and loading the 
 | File | Owns |
 | --- | --- |
 | `deploy/project.json` | Schema-1 project UUID and slug; retain this identity across environments. |
-| `deploy/topology.json` | Schema-2 role names, commands, packages, artifact pins, private listener intent, readiness, dependencies and binding names. |
+| `deploy/topology.json` | Schema-2 role names, commands, packages, artifact pins, listener intent, readiness, dependencies and binding names. |
 | `deploy/environments/production.json` | Schema-3 host/instance identity, placement, public ports, source CIDRs, DNS intent and existing environment settings. |
 | `deploy/files/` | Nonsecret configuration templates referenced by topology. |
 | Application source | Binding consumption, HTTP authorization callback and business authorization. |
@@ -230,4 +230,6 @@ must not turn errors into defaults. Missing named lookups return `fault.Missing`
 `Bindings.Unit()` identifies instance, role and ordinal. Keep the immutable
 snapshot and inject only
 the concrete values each component needs. `deployment.Detect()` reads the same
-role descriptor. Neither loader downloads artifacts nor replaces host verification.
+role descriptor; when the selector is absent, it reads `config/deploy-runtime.json`
+below the running executable's directory instead. Neither loader downloads
+artifacts nor replaces host verification.

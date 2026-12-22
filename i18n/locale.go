@@ -18,6 +18,8 @@ import (
 // LocaleID identifies a canonical locale.
 type LocaleID string
 
+// MaxLocales is the most supported locales a LocaleSet holds; NewLocaleSet
+// refuses a longer list.
 const MaxLocales = 64
 
 // ParseLocale normalizes a BCP 47 tag. It does not grant membership in a

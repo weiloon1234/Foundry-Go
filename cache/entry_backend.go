@@ -45,7 +45,10 @@ type TaggedBatchBackend interface {
 // BatchValue is one adapter batch-read result. Found distinguishes a miss from a
 // present empty payload; Data is owned by the caller.
 type BatchValue struct {
-	Data  []byte
+	// Data is the stored payload, a copy the caller owns. It means nothing when Found is false, and a
+	// present entry may be empty.
+	Data []byte
+	// Found reports a live, usable entry; it is false for a missing, expired or unusable one.
 	Found bool
 }
 

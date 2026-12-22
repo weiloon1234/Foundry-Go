@@ -16,9 +16,13 @@ import (
 
 // Config configures Cloudflare email HTTP transport, account, and credentials.
 type Config struct {
-	HTTP      email.HTTPConfig
+	// HTTP sets the endpoint, request timeout and transport; start from email.DefaultHTTPConfig.
+	HTTP email.HTTPConfig
+	// AccountID is the Cloudflare account identifier, exactly 32 hexadecimal characters.
 	AccountID string
-	Token     secret.String
+	// Token is the API token with Email Sending access, sent as a bearer token; New requires visible ASCII
+	// without spaces.
+	Token secret.String
 }
 
 // Format writes a fixed label without exposing configuration.

@@ -14,59 +14,118 @@ import (
 // CacheSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type CacheSettingsConfigKeySet struct {
 	// Driver selects driver. Set accepts CacheDriver.
-	Driver   config.Key[CacheSettings, CacheDriver]
-	Config   CacheSettingsConfigConfigKeySet
-	Memory   CacheSettingsMemoryConfigKeySet
-	File     CacheSettingsFileConfigKeySet
+	//
+	// Driver selects the adapter; DefaultCacheSettings uses MemoryCache.
+	//
+	Driver config.Key[CacheSettings, CacheDriver]
+	//
+	// Config holds the limits every driver obeys. An empty Config.Namespace becomes the application namespace with
+	// the store name added to its application.
+	//
+	Config CacheSettingsConfigConfigKeySet
+	//
+	// Memory bounds the memory driver; other drivers ignore it.
+	//
+	Memory CacheSettingsMemoryConfigKeySet
+	//
+	// File configures the file driver; other drivers ignore it.
+	//
+	File CacheSettingsFileConfigKeySet
+	//
+	// Postgres configures the postgres driver. Its Schema also places the cache migration target of a store with
+	// another driver.
+	//
 	Postgres CacheSettingsPostgresConfigKeySet
 	// Redis selects redis. Set accepts redis.ConnectionName.
+	//
+	// Redis names the connection of the redis driver; empty selects the default Redis connection.
+	//
 	Redis config.Key[CacheSettings, redis.ConnectionName]
 	// Database selects database. Set accepts database.ConnectionName.
-	Database     config.Key[CacheSettings, database.ConnectionName]
-	Require      CacheSettingsRequireConfigKeySet
-	Leases       CacheSettingsLeasesConfigKeySet
+	//
+	// Database names the connection of the postgres driver; empty selects the default database connection.
+	//
+	Database config.Key[CacheSettings, database.ConnectionName]
+	//
+	// Require lists capabilities the store must have, and assembly fails when the driver lacks one.
+	// DistributedFills needs the redis driver and turns on cross-process fill leases.
+	//
+	Require CacheSettingsRequireConfigKeySet
+	//
+	// Leases configures the fill leases and is used only with Require.DistributedFills. An empty Leases.Namespace
+	// takes the cache namespace; a different one is refused.
+	//
+	Leases CacheSettingsLeasesConfigKeySet
+	//
+	// Coordination sets the duration of a fill lease and the wait for one; it is used only with
+	// Require.DistributedFills.
+	//
 	Coordination CacheSettingsCoordinationConfigKeySet
 }
 
 // CacheSettingsConfigConfigKeySet exposes compiler-checked configuration overrides.
 type CacheSettingsConfigConfigKeySet struct {
+	//
+	// Namespace is the application and environment that prefix every key of the store; NewStore requires a
+	// valid one. Configured assembly derives a zero value from the application namespace, with a dot and
+	// the store name appended to Application.
+	//
 	Namespace CacheSettingsConfigNamespaceConfigKeySet
 	// MaxKeyBytes selects config.max_key_bytes. Set accepts int.
+	//
+	// MaxKeyBytes is the most bytes a key codec may return for one key, counted before hashing; a longer
+	// key is refused with fault.Invalid. It must be 1 to cache.MaxKeyBytes (4096); DefaultConfig uses
+	// 1024.
+	//
 	MaxKeyBytes config.Key[CacheSettings, int]
 	// MaxValueBytes selects config.max_value_bytes. Set accepts int.
+	//
+	// MaxValueBytes is the largest encoded value in bytes: a larger write is refused with fault.Invalid
+	// and a larger stored value reads as a miss. It must be positive, at least 20 to bind a counter;
+	// DefaultConfig uses 1 MiB. Configured file and PostgreSQL stores also use it as the adapter bound,
+	// which must be 20 bytes to 64 MiB.
+	//
 	MaxValueBytes config.Key[CacheSettings, int]
 	// MaxDeclarations selects config.max_declarations. Set accepts int.
+	//
+	// MaxDeclarations is the most value, counter and tag families that can be bound to one store; binding
+	// one more is refused with fault.Invalid. It must be positive; DefaultConfig uses 256.
+	//
 	MaxDeclarations config.Key[CacheSettings, int]
 	// MaxBatchEntries selects config.max_batch_entries. Set accepts int.
 	//
-	// Maximum batch input keys before deduplication; bounded by MaxBatchEntries.
+	// MaxBatchEntries is the most entries or keys one PutMany, GetMany or ForgetMany call may pass,
+	// repeats included; more are refused with fault.Invalid. It must be 1 to cache.MaxBatchEntries (256);
+	// DefaultConfig uses 64.
 	//
 	MaxBatchEntries config.Key[CacheSettings, int]
 	// MaxTags selects config.max_tags. Set accepts int.
 	//
-	// Maximum references in a tagged view/invalidation; bounded by cache.MaxTags.
+	// MaxTags is the most tags one WithTags view or InvalidateTags call may name; more are refused with
+	// fault.Invalid. It must be 1 to cache.MaxTags (64); DefaultConfig uses 16.
 	//
 	MaxTags config.Key[CacheSettings, int]
 	// MaxFills selects config.max_fills. Set accepts int.
 	//
-	// MaxFills bounds concurrent Remember loaders across this store.
+	// MaxFills bounds concurrent coalesced fills (Remember and Flexible) across this
+	// store. It is not a loader limit: further misses load without coalescing.
 	//
 	MaxFills config.Key[CacheSettings, int]
 	// MaxFillWaiters selects config.max_fill_waiters. Set accepts int.
 	//
-	// MaxFillWaiters bounds followers of each Remember loader (excluding its owner).
+	// MaxFillWaiters bounds followers of each coalesced fill (excluding its owner).
 	//
 	MaxFillWaiters config.Key[CacheSettings, int]
 	// Timeout selects config.timeout. Set accepts time.Duration.
 	//
 	// Timeout bounds each backend step (read, write, metadata) and every other
-	// operation. It does not cap Remember loaders; LoadTimeout does.
+	// operation. It does not cap Remember or Flexible loaders; LoadTimeout does.
 	//
 	Timeout config.Key[CacheSettings, time.Duration]
 	// LoadTimeout selects config.load_timeout. Set accepts time.Duration.
 	//
-	// LoadTimeout bounds one Remember loader run, detached from the requesting
-	// caller's cancellation. A call can narrow it with WithLoadTimeout.
+	// LoadTimeout bounds one Remember or Flexible loader run; a coalesced run is detached from the
+	// requesting caller's cancellation. A call can replace it with WithLoadTimeout.
 	//
 	LoadTimeout config.Key[CacheSettings, time.Duration]
 }
@@ -89,7 +148,7 @@ type CacheSettingsConfigNamespaceConfigKeySet struct {
 type CacheSettingsMemoryConfigKeySet struct {
 	// MaxEntries selects memory.max_entries. Set accepts int.
 	//
-	// MaxEntries is the most entries the cache holds before it evicts the least recently used; it must be positive (DefaultConfig uses 10000).
+	// MaxEntries is the most entries the cache holds before it evicts, approximately least recently used first; it must be positive (DefaultConfig uses 10000).
 	//
 	MaxEntries config.Key[CacheSettings, int]
 	// MaxBytes selects memory.max_bytes. Set accepts int.
@@ -102,57 +161,140 @@ type CacheSettingsMemoryConfigKeySet struct {
 // CacheSettingsFileConfigKeySet exposes compiler-checked configuration overrides.
 type CacheSettingsFileConfigKeySet struct {
 	// Root selects file.root. Set accepts string.
+	//
+	// Root is the absolute path of an existing trusted directory, required by the file driver. It must be empty on
+	// first use or already initialized by a file cache; Start refuses any other directory.
+	//
 	Root config.Key[CacheSettings, string]
 	// MaxEntries selects file.max_entries. Set accepts int.
+	//
+	// MaxEntries caps the stored records, from 1 to 1000000 (default 10000). A write that still does not fit after
+	// expired records are reclaimed fails with fault.Invalid, as does one that does not fit and cannot reclaim them
+	// right then (see cache/file.Config).
+	//
 	MaxEntries config.Key[CacheSettings, int]
 	// MaxBytes selects file.max_bytes. Set accepts int64.
+	//
+	// MaxBytes caps the bytes of the record files, envelopes included, from 1 to 1 TiB (default 64 MiB). Processes
+	// sharing a root can overshoot briefly.
+	//
 	MaxBytes config.Key[CacheSettings, int64]
 	// Sync selects file.sync. Set accepts bool.
+	//
+	// Sync flushes files and directories to disk before a change is acknowledged; DefaultCacheSettings sets true.
+	//
 	Sync config.Key[CacheSettings, bool]
 	// PruneInterval selects file.prune_interval. Set accepts time.Duration.
+	//
+	// PruneInterval is from 1s to 24h when it is not zero.
+	//
 	PruneInterval config.Key[CacheSettings, time.Duration]
 }
 
 // CacheSettingsPostgresConfigKeySet exposes compiler-checked configuration overrides.
 type CacheSettingsPostgresConfigKeySet struct {
 	// Schema selects postgres.schema. Set accepts string.
+	//
+	// Schema is the PostgreSQL schema of the cache table (default public). Settings.WithDatabaseScopes replaces
+	// public or empty with the schema of the selected connection.
+	//
 	Schema config.Key[CacheSettings, string]
 	// MaxEntries selects postgres.max_entries. Set accepts int.
+	//
+	// MaxEntries caps the stored rows, from 1 to 1000000 (default 10000). A write that still does not fit after
+	// expired rows are reclaimed fails with fault.Invalid, as does one that does not fit and cannot reclaim them
+	// right then (see cache/postgres.Config).
+	//
 	MaxEntries config.Key[CacheSettings, int]
 	// MaxBytes selects postgres.max_bytes. Set accepts int64.
+	//
+	// MaxBytes caps the estimated stored bytes, from 1 to 1 TiB (default 64 MiB). Processes sharing the table can
+	// overshoot briefly.
+	//
 	MaxBytes config.Key[CacheSettings, int64]
 	// PruneInterval selects postgres.prune_interval. Set accepts time.Duration.
+	//
+	// PruneInterval is from 1s to 24h when it is not zero (default one minute).
+	//
 	PruneInterval config.Key[CacheSettings, time.Duration]
 }
 
 // CacheSettingsRequireConfigKeySet exposes compiler-checked configuration overrides.
 type CacheSettingsRequireConfigKeySet struct {
 	// Tags selects require.tags. Set accepts bool.
+	//
+	// Tags requires tag support, for WithTags views and InvalidateTags. The file and PostgreSQL adapters
+	// do not have it.
+	//
 	Tags config.Key[CacheSettings, bool]
 	// Counters selects require.counters. Set accepts bool.
+	//
+	// Counters requires atomic increments for counter families, tagged ones included on an adapter with
+	// tags.
+	//
 	Counters config.Key[CacheSettings, bool]
 	// Entries selects require.entries. Set accepts bool.
+	//
+	// Entries requires Exists and Expire, their tagged forms included on an adapter with tags.
+	//
 	Entries config.Key[CacheSettings, bool]
 	// Batches selects require.batches. Set accepts bool.
+	//
+	// Batches requires atomic batch removal with ForgetMany. GetMany and PutMany work without it.
+	//
 	Batches config.Key[CacheSettings, bool]
 	// DistributedFills selects require.distributed_fills. Set accepts bool.
+	//
+	// DistributedFills requires fills coordinated across instances by a lease, as NewCoordinatedStore
+	// provides. Configured assembly builds such a store when this is set, and only for the Redis driver.
+	//
 	DistributedFills config.Key[CacheSettings, bool]
 }
 
 // CacheSettingsLeasesConfigKeySet exposes compiler-checked configuration overrides.
 type CacheSettingsLeasesConfigKeySet struct {
+	//
+	// Namespace is the application and environment in every lease key; managers that share a backend and namespace
+	// contend for the same leases. It is required, and infrastructure assembly derives a zero one from the
+	// application namespace.
+	//
 	Namespace CacheSettingsLeasesNamespaceConfigKeySet
 	// MaxActive selects leases.max_active. Set accepts int.
+	//
+	// MaxActive is the number of slots shared by acquisitions in progress, live guards, With callbacks and forced
+	// releases. A further operation queues briefly, then fails with fault.Overloaded. It must be positive;
+	// DefaultConfig uses 128.
+	//
 	MaxActive config.Key[CacheSettings, int]
 	// MaxDeclarations selects leases.max_declarations. Set accepts int.
+	//
+	// MaxDeclarations is the most family names the manager binds; binding a further name fails with fault.Invalid.
+	// It must be positive; DefaultConfig uses 256.
+	//
 	MaxDeclarations config.Key[CacheSettings, int]
 	// MaxKeyBytes selects leases.max_key_bytes. Set accepts int.
+	//
+	// MaxKeyBytes is the longest encoded resource key in bytes, including a semaphore's slot suffix; a longer key
+	// fails with fault.Invalid. It ranges from 1 through keyspace.MaxKeyBytes; DefaultConfig uses 1024.
+	//
 	MaxKeyBytes config.Key[CacheSettings, int]
 	// OperationTimeout selects leases.operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout is the deadline of each backend command and of a zero-wait acquisition. The wait for a
+	// MaxActive slot lasts at most this long, capped at five seconds. It must be positive; DefaultConfig uses 5s.
+	//
 	OperationTimeout config.Key[CacheSettings, time.Duration]
 	// MaxWait selects leases.max_wait. Set accepts time.Duration.
+	//
+	// MaxWait is the longest wait an acquisition may ask for; a longer or negative wait is refused with
+	// fault.Invalid. It must be positive; DefaultConfig uses 5 minutes.
+	//
 	MaxWait config.Key[CacheSettings, time.Duration]
 	// PollInterval selects leases.poll_interval. Set accepts time.Duration.
+	//
+	// PollInterval spaces the attempts of an acquisition that waits on a held lease: each delay is random, from
+	// half of it up to all of it. It must be positive and no greater than MaxWait; DefaultConfig uses 50ms.
+	//
 	PollInterval config.Key[CacheSettings, time.Duration]
 }
 
@@ -173,8 +315,17 @@ type CacheSettingsLeasesNamespaceConfigKeySet struct {
 // CacheSettingsCoordinationConfigKeySet exposes compiler-checked configuration overrides.
 type CacheSettingsCoordinationConfigKeySet struct {
 	// LeaseDuration selects coordination.lease_duration. Set accepts time.Duration.
+	//
+	// LeaseDuration is the TTL of the fill lease, renewed while the loader runs; it also limits how long a
+	// dead instance can block others. It must be 10ms to 24h; DefaultCoordinationConfig uses 30s.
+	//
 	LeaseDuration config.Key[CacheSettings, time.Duration]
 	// Wait selects coordination.wait. Set accepts time.Duration.
+	//
+	// Wait is the longest a miss waits while another instance fills the key, after which it returns
+	// fault.Timeout. Zero does not wait and returns fault.Conflict on contention. It may not be negative
+	// or exceed the lease manager's MaxWait; DefaultCoordinationConfig uses 2s.
+	//
 	Wait config.Key[CacheSettings, time.Duration]
 }
 

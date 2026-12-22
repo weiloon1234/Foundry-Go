@@ -9,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 )
 
-// arrayLiteral renders bound scalar values as one PostgreSQL array literal for
+// ArrayLiteral renders bound scalar values as one PostgreSQL array literal for
 // = ANY($n) / <> ALL($n). It is a bound parameter, never SQL text: the server
 // parses it using the element type inferred from the compared operand. Only
 // scalar kinds whose driver values have one unambiguous text form qualify;
@@ -53,7 +53,7 @@ func ArrayLiteral(kind codec.ParameterType, values []driver.Value) (string, bool
 	return literal.String(), true
 }
 
-// quoteArrayElement always quotes, so NULL, empty strings, braces, commas and
+// QuoteArrayElement always quotes, so NULL, empty strings, braces, commas and
 // whitespace remain ordinary element text. Backslash and quote are escaped.
 func QuoteArrayElement(literal *strings.Builder, text string) {
 	literal.WriteByte('"')

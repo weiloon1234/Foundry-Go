@@ -32,7 +32,7 @@ native libraries.
    plan reuse, independent consumers and real editor completion.
 2. Text and drawing: bounded font ownership, text layout/wrapping/alignment,
    shapes and paths, usable with the same immutable plans and attachments.
-3. Portable formats and animation: AVIF input, lossy WebP output, preserved
+3. Portable formats and animation: AVIF input and still output, lossy WebP output, preserved
    animations where codecs support them, format capabilities and encoding controls.
    Verify actual decode/encode/transform round trips and container limits.
 4. Optional native backend: additional formats (including HEIC/HEIF, JPEG 2000,
@@ -72,7 +72,7 @@ Typed collection usage, exercised by the independent consumer:
 result, err := Avatar.Replace(ctx, manager, ProfileIdentity.ReferenceOf(profile), upload)
 ```
 
-`UserAvatar` owns the validation/transformation policy. Upload endpoints do not duplicate it. The collection descriptor must reject a different model owner at compile time.
+`Avatar` owns the validation/transformation policy. Upload endpoints do not duplicate it. The collection descriptor must reject a different model owner at compile time.
 
 ## Implementation slices
 

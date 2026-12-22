@@ -12,7 +12,9 @@ func (n MailerName) Validate() error { return namedservice.Validate(string(n)) }
 
 // NamedMailer borrows one existing instance. Selection never creates another owner.
 type NamedMailer struct {
-	Name  MailerName
+	// Name selects this mailer in the registry; it must be a valid service name, unique among the entries.
+	Name MailerName
+	// Value is the mailer returned for Name. Nil is refused, and the registry never closes it.
 	Value *Mailer
 }
 

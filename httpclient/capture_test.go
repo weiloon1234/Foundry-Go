@@ -109,6 +109,34 @@ func capturedClient(t testing.TB, sink *captureSink, config httpclient.Config, t
 	return client
 }
 
+func TestAnotherCallsStatusErrorIsAConsumerFailure(t *testing.T) {
+	config := testConfig()
+	config.Retry = httpclient.NoRetries()
+	answer := func(status int) roundTripFunc {
+		return func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+		}
+	}
+	sink := newCaptureSink(t, string(config.Name))
+	outer := capturedClient(t, sink, config, answer(200))
+	t.Cleanup(func() { _ = outer.Close(context.Background()) })
+	inner := newClient(t, config, answer(500))
+	err := outer.Stream(t.Context(), outer.Get("relay"), func(ctx context.Context, _ *httpclient.StreamResponse) error {
+		response, err := inner.Do(ctx, inner.Get("upload"))
+		if err != nil {
+			return err
+		}
+		return response.EnsureSuccess()
+	})
+	if err == nil {
+		t.Fatal("consumer failure was lost")
+	}
+	exchanges := sink.Exchanges()
+	if len(exchanges) != 1 || exchanges[0].Result != httpcapture.ResultConsumerFailed {
+		t.Fatal("another call's status completed this exchange", len(exchanges))
+	}
+}
+
 func TestOnlyModuleClientsInsideAnAssemblyAreCaptured(t *testing.T) {
 	var flaky atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

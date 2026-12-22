@@ -12,17 +12,28 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// MaxFailures is the highest failure threshold a Policy accepts.
 const MaxFailures uint32 = 10000
+
+// MaxDuration is the longest Window or LockFor a Policy accepts (24 hours).
 const MaxDuration = ratelimit.MaxWindow
 
 // Policy counts completed failures in a window starting at the first admitted
 // attempt. Reaching MaxFailures locks until LockFor elapses. Denials never extend
-// that expiry. A successful attempt clears only failures observed at its start;
-// later failures are retained. Window expiry or an explicit Reset invalidates
-// outstanding attempts, which must be retried rather than granting authority.
+// that expiry. A successful attempt clears the window only when no other attempt
+// completed in it since its admission; otherwise it clears nothing. Window expiry
+// or an explicit Reset invalidates outstanding attempts, which must be retried
+// rather than granting authority.
 type Policy struct {
-	MaxFailures     uint32
-	Window, LockFor time.Duration
+	// MaxFailures is the number of completed failures in one window that starts a lock, from 1 to the
+	// MaxFailures constant. Zero is refused.
+	MaxFailures uint32
+	// Window is how long failures are counted, from the first admitted attempt: whole milliseconds from 1ms
+	// to MaxDuration.
+	Window time.Duration
+	// LockFor is how long a lock lasts once the threshold is reached: whole milliseconds from 1ms to
+	// MaxDuration.
+	LockFor time.Duration
 }
 
 // DefaultPolicy returns a five-failure threshold with a fifteen-minute window and lock
@@ -61,9 +72,13 @@ func (p Policy) Validate() error {
 // shared, and prefer HTTP request rate limits for spraying. Each enabled
 // ceiling must be at least the PerClient threshold.
 type Limits struct {
+	// PerClient counts one account's failures from one client address. The declaration's Policy reports it.
 	PerClient Policy
-	Account   Policy
-	Address   value.Optional[Policy]
+	// Account counts one account's failures from every client; its threshold must be at least PerClient's.
+	Account Policy
+	// Address, when set, counts one client address's failures across all accounts and is not cleared by a
+	// success. DefaultLimits leaves it unset; its threshold must be at least PerClient's.
+	Address value.Optional[Policy]
 }
 
 // DefaultLimits enables the pair and account windows; Address is off.

@@ -1,4 +1,5 @@
-// Package lifecore shares callback nesting across generated and declared models.
+// Package lifecore owns the nesting bound of model callbacks and the failure
+// wrapper that keeps application error text out of messages.
 package lifecore
 
 import (
@@ -8,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 )
 
-// MaxDepth bounds nested write and retrieval callbacks across both APIs.
+// MaxDepth bounds nested model write and retrieval callbacks.
 const MaxDepth = 32
 
 type depthKey struct{}

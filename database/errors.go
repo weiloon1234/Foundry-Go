@@ -23,49 +23,91 @@ import (
 type Code string
 
 const (
+	// QueryFailed is the fallback code of a database failure that no other code describes, including one the
+	// adapter cannot classify.
 	QueryFailed Code = "query_failed"
 	// NotFound is the code of a query that requires exactly one row and finds none, such as orm.RequireKey.
-	NotFound         Code = "not_found"
-	TooManyRows      Code = "too_many_rows"
-	Unavailable      Code = "unavailable"
-	Canceled         Code = "canceled"
+	NotFound Code = "not_found"
+	// TooManyRows is the code of a result with more rows than the operation allows, such as a second row in
+	// ScanOne or in a single-row relation.
+	TooManyRows Code = "too_many_rows"
+	// Unavailable is the code of a lost, refused or rejected connection, a server shutting down, or a server
+	// with no free connection slot.
+	Unavailable Code = "unavailable"
+	// Canceled is the code of a failure caused by context cancellation; a cancellation made by the server is
+	// QueryCanceled.
+	Canceled Code = "canceled"
+	// DeadlineExceeded is the code of an expired deadline: the caller's context, ConnectTimeout, AcquireTimeout
+	// or a network timeout. An AcquireTimeout expiry also matches fault.Overloaded.
 	DeadlineExceeded Code = "deadline_exceeded"
-	Closed           Code = "closed"
-	NotReady         Code = "not_ready"
-	Busy             Code = "busy"
+	// Closed is the code for using a pool after Close, or rows, a transaction or a session after it has ended.
+	Closed Code = "closed"
+	// NotReady is the code for using a pool that Start has not made ready, or a zero PrimaryExecutor. Start
+	// returns it for a Module pool started before the module has bound it.
+	NotReady Code = "not_ready"
+	// Busy is the code for overlapping operations on one Tx or Session, and for a scope callback that returns
+	// with rows open or work unfinished.
+	Busy Code = "busy"
 	// UniqueViolation is the code of a unique-constraint failure; the PostgreSQL adapter maps SQLSTATE 23505 to it.
 	UniqueViolation Code = "unique_violation"
 	// ForeignKeyViolation is the code of a foreign-key constraint failure; the PostgreSQL adapter maps SQLSTATE 23503 to it.
 	ForeignKeyViolation Code = "foreign_key_violation"
 	// CheckViolation is the code of a check-constraint failure; the PostgreSQL adapter maps SQLSTATE 23514 to it.
-	CheckViolation       Code = "check_violation"
-	NotNullViolation     Code = "not_null_violation"
+	CheckViolation Code = "check_violation"
+	// NotNullViolation is the code of a not-null constraint failure; the PostgreSQL adapter maps SQLSTATE 23502
+	// to it.
+	NotNullViolation Code = "not_null_violation"
+	// SerializationFailure is the code of a conflict with a concurrent transaction (SQLSTATE 40001). Retry runs
+	// a rolled back transaction again.
 	SerializationFailure Code = "serialization_failure"
-	Deadlock             Code = "deadlock"
-	CommitUnknown        Code = "commit_unknown"
-	AfterCommitFailed    Code = "after_commit_failed"
+	// Deadlock is the code of a transaction the server aborted to break a deadlock (SQLSTATE 40P01). Retry runs
+	// a rolled back transaction again.
+	Deadlock Code = "deadlock"
+	// CommitUnknown reports that a commit or a single-statement write may or may not have happened. Check the
+	// stored data before repeating it.
+	CommitUnknown Code = "commit_unknown"
+	// AfterCommitFailed reports a failure after a successful commit, from an AfterCommit callback or the
+	// connection release. The data is saved, so do not repeat the transaction.
+	AfterCommitFailed Code = "after_commit_failed"
 	// QueryCanceled is a server-side cancellation, such as statement_timeout or
 	// an administrator request. Caller context cancellation remains Canceled.
 	QueryCanceled Code = "query_canceled"
 	// LockNotAvailable reports NOWAIT or lock_timeout expiry. The statement did
 	// not acquire its lock; retry policy belongs to the caller.
-	LockNotAvailable   Code = "lock_not_available"
+	LockNotAvailable Code = "lock_not_available"
+	// ExclusionViolation is the code of an exclusion-constraint failure; the PostgreSQL adapter maps SQLSTATE
+	// 23P01 to it.
 	ExclusionViolation Code = "exclusion_violation"
 	// RestrictViolation is the code of a restrict-constraint failure; the PostgreSQL adapter maps SQLSTATE 23001 to it.
-	RestrictViolation         Code = "restrict_violation"
-	ReadOnlyTransaction       Code = "read_only_sql_transaction"
+	RestrictViolation Code = "restrict_violation"
+	// ReadOnlyTransaction is the code of a write refused because the transaction or the server is read-only
+	// (SQLSTATE 25006).
+	ReadOnlyTransaction Code = "read_only_sql_transaction"
+	// StringDataRightTruncation is the code of a value too long for its column type (SQLSTATE 22001).
 	StringDataRightTruncation Code = "string_data_right_truncation"
+	// InvalidTextRepresentation is the code of text the server cannot read as the target type, such as a
+	// malformed uuid (SQLSTATE 22P02).
 	InvalidTextRepresentation Code = "invalid_text_representation"
-	NumericValueOutOfRange    Code = "numeric_value_out_of_range"
-	InvalidDatetimeFormat     Code = "invalid_datetime_format"
-	DatetimeFieldOverflow     Code = "datetime_field_overflow"
-	DivisionByZero            Code = "division_by_zero"
+	// NumericValueOutOfRange is the code of a number outside the range or precision of its type (SQLSTATE
+	// 22003).
+	NumericValueOutOfRange Code = "numeric_value_out_of_range"
+	// InvalidDatetimeFormat is the code of text that is not in a readable date or time format (SQLSTATE 22007).
+	InvalidDatetimeFormat Code = "invalid_datetime_format"
+	// DatetimeFieldOverflow is the code of a date or time with a field out of range, such as month 13 (SQLSTATE
+	// 22008).
+	DatetimeFieldOverflow Code = "datetime_field_overflow"
+	// DivisionByZero is the code of a statement that divided by zero (SQLSTATE 22012).
+	DivisionByZero Code = "division_by_zero"
 	// DataException covers other invalid values rejected by the server.
 	DataException Code = "data_exception"
-	ObjectInUse   Code = "object_in_use"
+	// ObjectInUse is the code of a statement refused because its target is in use, such as dropping a database
+	// with open connections (SQLSTATE 55006).
+	ObjectInUse Code = "object_in_use"
 	// InsufficientResources covers server disk, memory and configured limits.
 	// Connection-slot exhaustion remains Unavailable.
-	InsufficientResources    Code = "insufficient_resources"
+	InsufficientResources Code = "insufficient_resources"
+	// IdleInTransactionTimeout is the code of a session the server ended because it sat idle in a transaction
+	// past idle_in_transaction_session_timeout (SQLSTATE 25P03).
 	IdleInTransactionTimeout Code = "idle_in_transaction_timeout"
 )
 
@@ -76,6 +118,7 @@ func (c Code) Error() string { return string(c) }
 type Outcome string
 
 const (
+	// Unspecified is the outcome of an ordinary operation error; it makes no claim about what was persisted.
 	Unspecified Outcome = "unspecified"
 	// NoCommit marks a failure known not to have committed anything, such as a statement that was never performed.
 	NoCommit Outcome = "no_commit"
@@ -96,12 +139,22 @@ const (
 // server rejected it before its implicit transaction could complete. Adapters
 // must leave it false for connection loss, cancellation or unknown completion.
 type Detail struct {
-	Code              Code
-	SQLState          string
-	Constraint        string
-	Schema            string
-	Table             string
-	CommitRejected    bool
+	// Code is the classification; empty means QueryFailed. An error that matches a context error,
+	// sql.ErrNoRows, a finished connection or transaction, or driver.ErrBadConn gets the code for that instead.
+	Code Code
+	// SQLState is the server's five-character SQLSTATE; empty when the failure did not come from the server.
+	SQLState string
+	// Constraint is the name of the constraint the server reports; empty when it names none.
+	Constraint string
+	// Schema is the schema of the relation the server reports; empty when it names none.
+	Schema string
+	// Table is the table the server reports; empty when it names none.
+	Table string
+	// CommitRejected set for a failed COMMIT makes the outcome RolledBack; otherwise the outcome is Unknown
+	// with CommitUnknown.
+	CommitRejected bool
+	// StatementRejected set for a failed framework single-statement write makes its outcome RolledBack; without
+	// it, a statement that may have been sent is Unknown.
 	StatementRejected bool
 }
 

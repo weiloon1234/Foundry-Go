@@ -138,8 +138,8 @@ func TestRunPendingRequiresAnInlineBackend(t *testing.T) {
 	}
 }
 
-// Guide (docs/guides/jobs.md:129,242): the sync driver uses the "same admission"
-// path as a worker, and "while maintenance is paused, reservations are held".
+// Guide (docs/guides/jobs.md): the sync driver uses the same admission path as a
+// worker, and while maintenance is paused both hold reservations at one gate.
 // An inline dispatch under a paused gate must not run its handler until resume.
 func TestSyncDriverHoldsReservationsWhileMaintenanceIsPaused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -235,7 +235,7 @@ func TestSyncDriverHoldsReservationsWhileMaintenanceIsPaused(t *testing.T) {
 	})
 }
 
-// Guide (docs/guides/jobs.md:129): the sync dispatcher "runs each accepted job
+// Guide (docs/guides/jobs.md): the sync dispatcher "runs each accepted job
 // synchronously in the dispatching caller". A context saved from a finished inline run
 // must not strand a later dispatch: the job runs before Dispatch returns.
 func TestSyncDriverRunsDispatchMadeWithContextSavedFromACompletedRun(t *testing.T) {

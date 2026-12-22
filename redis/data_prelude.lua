@@ -6,7 +6,8 @@ local capacity, field_bound = tonumber(ARGV[3]), tonumber(ARGV[4])
 local value_bound, reply_bound = tonumber(ARGV[5]), tonumber(ARGV[6])
 local kind = redis.call('TYPE',key).ok
 if kind ~= 'none' and kind ~= expected then return {-1} end
--- Integer replies carry codes only; payload and score values stay strings.
+-- Integers in replies are codes, flags, counts, lengths or ranks; payload and
+-- score values stay strings.
 local function numeric_error(result, overflow)
  if type(result) ~= 'table' or not result.err then return nil end
  for _,message in ipairs(overflow) do

@@ -69,6 +69,26 @@ func TestNamedTableRejectsNullTextFields(t *testing.T) {
 	}
 }
 
+func TestObjectRejectsNilTextFields(t *testing.T) {
+	type settings struct {
+		Password secret.String
+		Name     string
+	}
+	schema, err := config.New(
+		config.Secret("password", func(s *settings) *secret.String { return &s.Password }),
+		config.String("name", func(s *settings) *string { return &s.Name }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"password", "name"} {
+		values, err := config.DecodeObject(map[string]any{field: nil}, schema, "JSON file")
+		if !errors.Is(err, fault.Invalid) || values.Data != nil {
+			t.Errorf("expected a nil %s to be rejected, got %v", field, err)
+		}
+	}
+}
+
 func TestNamedTableNullReachesNewKeyDecoder(t *testing.T) {
 	type settings struct{ Labels []string }
 	labels := config.NewKey("labels", func(s *settings) *[]string { return &s.Labels }, func(raw string) ([]string, error) {

@@ -17,10 +17,14 @@ import (
 // Address binds persisted credentials to one application/environment, guard,
 // provider and stored model namespace. It is the explicit adapter boundary.
 type Address struct {
+	// Namespace is the application and environment, taken from Config.Namespace.
 	Namespace keyspace.Namespace
-	Guard     auth.GuardName
-	Provider  auth.ProviderName
-	Model     string
+	// Guard is the guard name given to New; a session of one guard does not authenticate another.
+	Guard auth.GuardName
+	// Provider is the name of the binding's model provider.
+	Provider auth.ProviderName
+	// Model is the stored model name of the provider; a subject identity of another model is refused.
+	Model string
 }
 
 // Validate checks the namespace, guard, provider and model address components.
@@ -45,25 +49,40 @@ func (a Address) SubjectKey(identity model.Identity) (string, error) {
 // Record is a bounded, immutable-value adapter result. Adapters never return a
 // raw secret. Public typed consumers receive Info or Issued, not these records.
 type Record struct {
-	ID            model.ID[Record]
-	Address       Address
-	Subject       model.Identity
-	Hash          Digest
-	Assurance     auth.Assurance
-	Remember      bool
-	Lifetime      Lifetime
-	CreatedAt     temporal.DateTime
-	LastSeenAt    temporal.DateTime
+	// ID identifies the session. It is not a secret and stays the same across rotation.
+	ID model.ID[Record]
+	// Address is the namespace, guard, provider and model the session belongs to.
+	Address Address
+	// Subject is the stored identity of the model the session authenticates.
+	Subject model.Identity
+	// Hash is the digest of the session's secret; rotation replaces it.
+	Hash Digest
+	// Assurance is auth.Authenticated for a full session, or auth.PendingMFA while a second factor is owed.
+	Assurance auth.Assurance
+	// Remember reports that the session was issued with IssueOptions.Remember.
+	Remember bool
+	// Lifetime is the policy fixed when the session was created; a later configuration change does not alter it.
+	Lifetime Lifetime
+	// CreatedAt is when the session was issued; rotation keeps it.
+	CreatedAt temporal.DateTime
+	// LastSeenAt is the recorded activity time, which may trail the last request by up to TouchInterval. It stays
+	// at CreatedAt for a session that does not slide.
+	LastSeenAt temporal.DateTime
+	// IdleExpiresAt is when the session ends unless activity moves it; it is never after ExpiresAt.
 	IdleExpiresAt temporal.DateTime
-	ExpiresAt     temporal.DateTime
-	Device        auth.Device
+	// ExpiresAt is the absolute expiry, CreatedAt plus Lifetime.Absolute.
+	ExpiresAt temporal.DateTime
+	// Device is the client IP and user agent captured at issuance, for display only; zero without request
+	// attribution.
+	Device auth.Device
 	// ConfirmedAt is when the holder last re-entered its password (see
 	// Sessions.ConfirmCurrent). It never outlives the session.
 	ConfirmedAt value.Optional[temporal.DateTime] `json:",omitzero"`
 	// Impersonator marks an impersonation session with its original actor.
 	Impersonator value.Optional[Impersonator] `json:",omitzero"`
 	// ImpersonatorHash binds an impersonation to the actor's credential at
-	// Start. A zero digest on an impersonation record denotes a legacy row.
+	// Start. A zero digest on an impersonation record means no binding was
+	// stored, and Impersonation.Resume refuses to return to the actor session.
 	ImpersonatorHash Digest `json:"-"`
 }
 
@@ -71,8 +90,11 @@ type Record struct {
 // identity, the guard that authenticated it and that actor's own session, which
 // Impersonation.Resume and Stop use to return. It is metadata, never authority.
 type Impersonator struct {
+	// Subject is the stored identity of the original actor.
 	Subject model.Identity
-	Guard   auth.GuardName
+	// Guard is the guard that authenticated the actor.
+	Guard auth.GuardName
+	// Session is the actor's own session; the impersonation ends when that session ends.
 	Session model.ID[Record]
 }
 
@@ -182,21 +204,33 @@ func (r Record) Touch(now time.Time) (Record, bool, error) {
 }
 
 // Creation contains verified identity metadata and a newly generated hash.
-// Maximum is the live full-session bound and PendingMaximum the live pending-MFA
-// bound, both enforced under the subject's write lock for the credential's own
-// kind. Limit selects eviction or rejection for full sessions; pending sessions
-// always evict their oldest. Expired rows never count.
+// Maximum is the live full-session bound and PendingMaximum the bound of the
+// pending-MFA and of the impersonation class, each enforced under the subject's
+// write lock for the credential's own class. Limit selects eviction or rejection
+// for full sessions; a full pending or impersonation class always evicts its
+// oldest. Expired rows never count.
 type Creation struct {
-	ID             model.ID[Record]
-	Subject        model.Identity
-	Hash           Digest
-	Assurance      auth.Assurance
-	Remember       bool
-	Lifetime       Lifetime
-	Maximum        int
+	// ID is the identifier the stored record must take.
+	ID model.ID[Record]
+	// Subject is the stored identity of the model the session authenticates.
+	Subject model.Identity
+	// Hash is the digest of the generated secret; the adapter never receives the secret itself.
+	Hash Digest
+	// Assurance is auth.Authenticated for a full session or auth.PendingMFA for one awaiting a second factor.
+	Assurance auth.Assurance
+	// Remember marks a remember-me session; it must be false for pending-MFA and impersonation sessions.
+	Remember bool
+	// Lifetime sets the record's idle and absolute expiry, counted from the adapter's clock.
+	Lifetime Lifetime
+	// Maximum is the most live full sessions the subject may hold, from Config.MaxPerSubject.
+	Maximum int
+	// PendingMaximum is the cap of the pending-MFA class and of the impersonation class, from
+	// Config.MaxPendingPerSubject.
 	PendingMaximum int
-	Limit          auth.LimitPolicy
-	Device         auth.Device
+	// Limit is what a full session at Maximum does: evict the oldest, or fail with auth.CredentialLimit.
+	Limit auth.LimitPolicy
+	// Device is the client metadata to store with the session.
+	Device auth.Device
 	// Impersonator marks an impersonation session. Impersonation sessions count
 	// only against PendingMaximum, like pending MFA, so they never evict or are
 	// rejected by the subject's own sessions.

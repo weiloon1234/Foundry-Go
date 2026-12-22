@@ -26,11 +26,12 @@ type routeBudget struct {
 	bodyBytes int64
 }
 
-// http.Timeout replaces the kernel RequestTimeout for this route. The deadline
-// starts when the kernel admitted the request, so time spent in global
-// middleware counts. A longer timeout also extends the native connection read
-// and write deadlines for this request. It must be positive and at most
-// MaxRouteTimeout. Client disconnect and forced shutdown still cancel the request.
+// routeWithTimeout applies the Timeout option, which replaces the kernel
+// RequestTimeout for this route. The deadline starts when the kernel admitted the
+// request, so time spent in global middleware counts. A longer timeout also
+// extends the native connection read and write deadlines for this request. It
+// must be positive and at most MaxRouteTimeout. Client disconnect and forced
+// shutdown still cancel the request.
 func routeWithTimeout[P any](r Route[P], timeout time.Duration) Route[P] {
 	if r.err == nil {
 		if timeout <= 0 || timeout > MaxRouteTimeout {
@@ -116,7 +117,7 @@ func (b *requestBudget) upgradeContext(ctx context.Context) (context.Context, fu
 	}
 }
 
-// routeContext applies a declared route timeout. Without the kernel, a route
+// context applies a declared route timeout. Without the kernel, a route
 // timeout can only shorten existing deadlines. Within the kernel, a longer
 // timeout replaces the kernel deadline while retaining request values and every
 // other cancellation source.

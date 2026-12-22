@@ -1,7 +1,12 @@
 package validation
 
 // Pair retains both values' concrete type for reusable comparison rules.
-type Pair[V any] struct{ Left, Right V }
+type Pair[V any] struct {
+	// Left is the first compared value. Compare fills it from its field argument, whose path carries failures.
+	Left V
+	// Right is the second compared value. Compare fills it from its other argument.
+	Right V
+}
 
 // Scalar includes ordinary and named numeric, text and boolean values.
 type Scalar interface {

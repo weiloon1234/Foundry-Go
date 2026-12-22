@@ -20,18 +20,56 @@ import (
 
 // SettingsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsConfigKeySet struct {
-	Namespace    SettingsNamespaceConfigKeySet
-	Database     SettingsDatabaseConfigKeySet
-	Redis        SettingsRedisConfigKeySet
-	Storage      SettingsStorageConfigKeySet
-	Cache        SettingsCacheConfigKeySet
-	Mail         SettingsMailConfigKeySet
-	Jobs         SettingsJobsConfigKeySet
-	HTTPClients  SettingsHTTPClientsConfigKeySet
-	PubSub       SettingsPubSubConfigKeySet
-	Realtime     SettingsRealtimeConfigKeySet
+	//
+	// Namespace is the application and environment (default app and development) from which backend namespaces are
+	// derived. Its environment also decides whether a job connection without its own namespace may use a
+	// process-local driver.
+	//
+	Namespace SettingsNamespaceConfigKeySet
+	//
+	// Database configures the named PostgreSQL connections.
+	//
+	Database SettingsDatabaseConfigKeySet
+	//
+	// Redis configures the named Redis connections, which the redis drivers of other families borrow.
+	//
+	Redis SettingsRedisConfigKeySet
+	//
+	// Storage configures the named disks.
+	//
+	Storage SettingsStorageConfigKeySet
+	//
+	// Cache configures the named cache stores.
+	//
+	Cache SettingsCacheConfigKeySet
+	//
+	// Mail configures the named mailers.
+	//
+	Mail SettingsMailConfigKeySet
+	//
+	// Jobs configures the named job connections.
+	//
+	Jobs SettingsJobsConfigKeySet
+	//
+	// HTTPClients configures the named outbound HTTP clients.
+	//
+	HTTPClients SettingsHTTPClientsConfigKeySet
+	//
+	// PubSub configures the named pub/sub brokers.
+	//
+	PubSub SettingsPubSubConfigKeySet
+	//
+	// Realtime configures the named realtime connections.
+	//
+	Realtime SettingsRealtimeConfigKeySet
+	//
+	// Coordination configures the optional lease manager.
+	//
 	Coordination SettingsCoordinationConfigKeySet
 	// Credentials selects credentials. Set accepts CredentialSources.
+	//
+	// Credentials holds the named cloud credential sources that cloud disks and SES mailers refer to.
+	//
 	Credentials config.Key[Settings, CredentialSources]
 	//
 	// RateLimits configures the store behind Services.RateLimits; off by default.
@@ -60,106 +98,223 @@ type SettingsNamespaceConfigKeySet struct {
 // SettingsDatabaseConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsDatabaseConfigKeySet struct {
 	// Default selects database.default. Set accepts database.ConnectionName.
+	//
+	// Default names the connection that Services.Database returns and that an empty database reference selects; it
+	// must be a key of a non-empty Connections.
+	//
 	Default config.Key[Settings, database.ConnectionName]
 	// MaxConnections selects database.max_connections. Set accepts int.
+	//
+	// MaxConnections is the budget for the MaxConnections of all connections together, from 1 to 65536 (default
+	// 128); assembly refuses to exceed it.
+	//
 	MaxConnections config.Key[Settings, int]
 	// Connections selects database.connections. Set accepts DatabaseConnections.
+	//
+	// Connections holds the named PostgreSQL connections; an empty map disables the database and leaves
+	// Services.Databases nil.
+	//
 	Connections config.Key[Settings, DatabaseConnections]
 }
 
 // SettingsRedisConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsRedisConfigKeySet struct {
 	// Default selects redis.default. Set accepts redis.ConnectionName.
+	//
+	// Default names the connection that Services.RedisConnection returns and that an empty Redis reference
+	// selects; it must be a key of a non-empty Connections.
+	//
 	Default config.Key[Settings, redis.ConnectionName]
 	// MaxConnections selects redis.max_connections. Set accepts int.
+	//
+	// MaxConnections is the budget for the MaxConnections plus MaxSubscriptions of all connections together, from
+	// 1 to 65536 (default 1024); assembly refuses to exceed it.
+	//
 	MaxConnections config.Key[Settings, int]
 	// Connections selects redis.connections. Set accepts RedisConnections.
+	//
+	// Connections holds the named Redis connections; an empty map disables Redis and leaves Services.Redis nil.
+	//
 	Connections config.Key[Settings, RedisConnections]
 }
 
 // SettingsStorageConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsStorageConfigKeySet struct {
 	// Default selects storage.default. Set accepts storage.DiskID.
+	//
+	// Default names the disk that Services.Disk returns; it must be a key of a non-empty Disks.
+	//
 	Default config.Key[Settings, storage.DiskID]
 	// Disks selects storage.disks. Set accepts Disks.
+	//
+	// Disks holds the named disks; an empty map disables storage and leaves Services.Storage nil.
+	//
 	Disks config.Key[Settings, Disks]
 }
 
 // SettingsCacheConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsCacheConfigKeySet struct {
 	// Default selects cache.default. Set accepts cache.StoreName.
+	//
+	// Default names the store that Services.Cache returns; it must be a key of a non-empty Stores.
+	//
 	Default config.Key[Settings, cache.StoreName]
 	// Stores selects cache.stores. Set accepts CacheStores.
+	//
+	// Stores holds the named cache stores; an empty map disables caching and leaves Services.Caches nil.
+	//
 	Stores config.Key[Settings, CacheStores]
 }
 
 // SettingsMailConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsMailConfigKeySet struct {
 	// Default selects mail.default. Set accepts email.MailerName.
+	//
+	// Default names the mailer that Services.Mailer returns; it must be a key of a non-empty Mailers.
+	//
 	Default config.Key[Settings, email.MailerName]
 	// Mailers selects mail.mailers. Set accepts Mailers.
+	//
+	// Mailers holds the named mailers; an empty map disables email and leaves Services.Mailers nil.
+	//
 	Mailers config.Key[Settings, Mailers]
 }
 
 // SettingsJobsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsJobsConfigKeySet struct {
 	// Default selects jobs.default. Set accepts jobs.ConnectionName.
+	//
+	// Default names the connection that Services.JobConnection returns; it must be a key of a non-empty
+	// Connections.
+	//
 	Default config.Key[Settings, jobs.ConnectionName]
 	// Connections selects jobs.connections. Set accepts JobConnections.
+	//
+	// Connections holds the named job connections; an empty map disables jobs and leaves Services.Jobs nil.
+	//
 	Connections config.Key[Settings, JobConnections]
 }
 
 // SettingsHTTPClientsConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsHTTPClientsConfigKeySet struct {
 	// Default selects http_clients.default. Set accepts httpclient.Name.
+	//
+	// Default names the client that Services.HTTPClient returns; it must be a key of a non-empty Clients.
+	//
 	Default config.Key[Settings, httpclient.Name]
 	// Clients selects http_clients.clients. Set accepts HTTPClients.
+	//
+	// Clients holds the named HTTP clients; an empty map disables them and leaves Services.HTTPClients nil.
+	//
 	Clients config.Key[Settings, HTTPClients]
 }
 
 // SettingsPubSubConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsPubSubConfigKeySet struct {
 	// Default selects pub_sub.default. Set accepts pubsub.ConnectionName.
+	//
+	// Default names the connection that Services.Broker returns; it must be a key of a non-empty Connections.
+	//
 	Default config.Key[Settings, pubsub.ConnectionName]
 	// Connections selects pub_sub.connections. Set accepts Brokers.
+	//
+	// Connections holds the named brokers; an empty map disables pub/sub and leaves Services.Brokers nil.
+	//
 	Connections config.Key[Settings, Brokers]
 }
 
 // SettingsRealtimeConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsRealtimeConfigKeySet struct {
 	// Default selects realtime.default. Set accepts websocket.ConnectionName.
+	//
+	// Default names the connection that Services.RealtimeConnection returns; it must be a key of a non-empty
+	// Connections.
+	//
 	Default config.Key[Settings, websocket.ConnectionName]
 	// Connections selects realtime.connections. Set accepts RealtimeConnections.
+	//
+	// Connections holds the named realtime connections; an empty map disables them and leaves Services.Realtime
+	// nil.
+	//
 	Connections config.Key[Settings, RealtimeConnections]
 }
 
 // SettingsCoordinationConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsCoordinationConfigKeySet struct {
 	// Enabled selects coordination.enabled. Set accepts bool.
+	//
+	// Enabled turns coordination on; when false the other fields are ignored and Services.Leases returns
+	// fault.Missing.
+	//
 	Enabled config.Key[Settings, bool]
 	// Driver selects coordination.driver. Set accepts CoordinationDriver.
+	//
+	// Driver selects MemoryCoordination (the default) or RedisCoordination.
+	//
 	Driver config.Key[Settings, CoordinationDriver]
 	// Redis selects coordination.redis. Set accepts redis.ConnectionName.
-	Redis  config.Key[Settings, redis.ConnectionName]
+	//
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. The memory
+	// driver ignores it.
+	//
+	Redis config.Key[Settings, redis.ConnectionName]
+	//
+	// Config holds the lease limits. An empty Config.Namespace becomes the application namespace with
+	// ".coordination" added to its application.
+	//
 	Config SettingsCoordinationConfigConfigKeySet
 	// MaxEntries selects coordination.max_entries. Set accepts int.
+	//
+	// MaxEntries caps the leases the memory driver holds at once, from 1 to 1048576 (default 4096); acquiring
+	// above it fails with fault.Conflict. The redis driver ignores it.
+	//
 	MaxEntries config.Key[Settings, int]
 }
 
 // SettingsCoordinationConfigConfigKeySet exposes compiler-checked configuration overrides.
 type SettingsCoordinationConfigConfigKeySet struct {
+	//
+	// Namespace is the application and environment in every lease key; managers that share a backend and namespace
+	// contend for the same leases. It is required, and infrastructure assembly derives a zero one from the
+	// application namespace.
+	//
 	Namespace SettingsCoordinationConfigNamespaceConfigKeySet
 	// MaxActive selects coordination.config.max_active. Set accepts int.
+	//
+	// MaxActive is the number of slots shared by acquisitions in progress, live guards, With callbacks and forced
+	// releases. A further operation queues briefly, then fails with fault.Overloaded. It must be positive;
+	// DefaultConfig uses 128.
+	//
 	MaxActive config.Key[Settings, int]
 	// MaxDeclarations selects coordination.config.max_declarations. Set accepts int.
+	//
+	// MaxDeclarations is the most family names the manager binds; binding a further name fails with fault.Invalid.
+	// It must be positive; DefaultConfig uses 256.
+	//
 	MaxDeclarations config.Key[Settings, int]
 	// MaxKeyBytes selects coordination.config.max_key_bytes. Set accepts int.
+	//
+	// MaxKeyBytes is the longest encoded resource key in bytes, including a semaphore's slot suffix; a longer key
+	// fails with fault.Invalid. It ranges from 1 through keyspace.MaxKeyBytes; DefaultConfig uses 1024.
+	//
 	MaxKeyBytes config.Key[Settings, int]
 	// OperationTimeout selects coordination.config.operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout is the deadline of each backend command and of a zero-wait acquisition. The wait for a
+	// MaxActive slot lasts at most this long, capped at five seconds. It must be positive; DefaultConfig uses 5s.
+	//
 	OperationTimeout config.Key[Settings, time.Duration]
 	// MaxWait selects coordination.config.max_wait. Set accepts time.Duration.
+	//
+	// MaxWait is the longest wait an acquisition may ask for; a longer or negative wait is refused with
+	// fault.Invalid. It must be positive; DefaultConfig uses 5 minutes.
+	//
 	MaxWait config.Key[Settings, time.Duration]
 	// PollInterval selects coordination.config.poll_interval. Set accepts time.Duration.
+	//
+	// PollInterval spaces the attempts of an acquisition that waits on a held lease: each delay is random, from
+	// half of it up to all of it. It must be positive and no greater than MaxWait; DefaultConfig uses 50ms.
+	//
 	PollInterval config.Key[Settings, time.Duration]
 }
 
@@ -187,7 +342,7 @@ type SettingsRateLimitsConfigKeySet struct {
 	// Connection selects rate_limits.connection. Set accepts redis.ConnectionName.
 	//
 	// Connection names the Redis connection of the redis driver; empty selects
-	// the default. Other drivers refuse it.
+	// the default. The memory driver refuses it, and none ignores it.
 	//
 	Connection config.Key[Settings, redis.ConnectionName]
 	// Capacity selects rate_limits.capacity. Set accepts int.
@@ -209,7 +364,7 @@ type SettingsLockoutsConfigKeySet struct {
 	// Connection selects lockouts.connection. Set accepts redis.ConnectionName.
 	//
 	// Connection names the Redis connection of the redis driver; empty selects
-	// the default. Other drivers refuse it.
+	// the default. The memory driver refuses it, and none ignores it.
 	//
 	Connection config.Key[Settings, redis.ConnectionName]
 	// Capacity selects lockouts.capacity. Set accepts int.

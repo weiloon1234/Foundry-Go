@@ -20,8 +20,12 @@ import (
 
 // Options configures a message's plural parameter and pluralization kind.
 type Options struct {
+	// Plural is the JSON name of the number argument that selects the plural
+	// form; empty means the message has a single text.
 	Plural string
-	Kind   i18n.PluralKind
+	// Kind is the plural rule set for Plural; empty means i18n.Cardinal. A Kind
+	// without Plural makes the message invalid.
+	Kind i18n.PluralKind
 }
 
 // Message binds a message definition to a concrete argument codec and resolved properties.

@@ -32,6 +32,9 @@ func classify(ctx context.Context, err error) error {
 	if callback.ErrorIs(err, driver.ErrClosed) {
 		return safeerror.WrapFault(fault.Closed, "Redis connection is closed", err)
 	}
+	if callback.ErrorIs(err, driver.ErrPoolTimeout) || callback.ErrorIs(err, driver.ErrPoolExhausted) {
+		return safeerror.WrapFault(fault.Overloaded, "every Redis connection is in use", err)
+	}
 	var timeout net.Error
 	timedOut := false
 	inspected := callback.Isolated("Redis timeout classification", func() error {

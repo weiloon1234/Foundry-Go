@@ -3,13 +3,23 @@ package attachments
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"unsafe"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/extensions"
 )
 
 type handleOwner struct{ ID int64 }
+
+// The application's declaration is a value, so it is not called.
+func TestUnboundSlotNamesHowToBindIt(t *testing.T) {
+	slot := slotDefinition[handleOwner, int64, One[handleOwner]]{binding: extensions.SlotBinding[handleOwner, int64, One[handleOwner]]{Field: "Cover"}}
+	if err := slot.unbound(); !strings.Contains(err.Error(), "<Model>Extensions.From(runtime)") {
+		t.Fatal("unbound slot names no existing declaration", err)
+	}
+}
 
 func TestHandlePublicationBoundaryKeepsOwnerPreparedAndUnknownResult(t *testing.T) {
 	sentinel := errors.New("publication acknowledgement lost")

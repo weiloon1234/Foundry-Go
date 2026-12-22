@@ -75,9 +75,10 @@ type slotDefinition[M any, K comparable, S any] struct {
 	err        error
 }
 
-// oneSlot binds one model's One field to its single-file collection.
-// Generated <Model>Extensions() constructs it; applications bind a manager once
-// with From. A bound slot is an eager-loading relation for With and Load.
+// oneSlot binds one model's One field to its single-file collection. A
+// OneHandle built by OneOf wraps it, usually in the application's
+// <Model>Extensions variable; applications bind a manager once with From. A
+// bound handle's Relation is an eager-loading relation for With and Load.
 type oneSlot[M any, K comparable] struct {
 	loader extensionslot.Slot[M]
 	slotDefinition[M, K, One[M]]
@@ -89,14 +90,14 @@ type manySlot[M any, K comparable] struct {
 	slotDefinition[M, K, Many[M]]
 }
 
-// defineOne is the generated declaration boundary for a One slot. The slot
-// type selects Single cardinality; a policy declaring Multiple is invalid.
+// defineOne builds the slot behind OneOf. The slot type selects Single
+// cardinality; a policy declaring Multiple is invalid.
 func defineOne[M any, K comparable](owner extensions.Owner[M, K], name Name, policy Policy, binding extensions.SlotBinding[M, K, One[M]]) oneSlot[M, K] {
 	return oneSlot[M, K]{slotDefinition: defineSlot(owner, name, policy, Single, binding)}.from(nil)
 }
 
-// defineMany is the generated declaration boundary for a Many slot. The slot
-// type selects Multiple cardinality; a policy declaring Single is invalid.
+// defineMany builds the slot behind ManyOf. The slot type selects Multiple
+// cardinality; a policy declaring Single is invalid.
 func defineMany[M any, K comparable](owner extensions.Owner[M, K], name Name, policy Policy, binding extensions.SlotBinding[M, K, Many[M]]) manySlot[M, K] {
 	return manySlot[M, K]{slotDefinition: defineSlot(owner, name, policy, Multiple, binding)}.from(nil)
 }
@@ -168,9 +169,10 @@ func relationOf[M any, K comparable, S any](s slotDefinition[M, K, S], m *Manage
 	return extensionslot.New(binding)
 }
 
-// files loads ready files for parents in owner parts that fit MaxBatchFiles;
-// a part beyond the property budget is halved. Owners that are soft-deleted
-// or no longer exist return an unset entry and keep an unloaded slot.
+// files loads ready files for parents in owner parts sized by Policy.MaxFiles
+// to fit MaxBatchFiles; a part beyond the row or property budget is halved.
+// Owners that are soft-deleted or no longer exist return an unset entry and
+// keep an unloaded slot.
 func (s slotDefinition[M, K, S]) files(ctx context.Context, executor database.Executor, parents []M) ([]value.Optional[[]File[M]], error) {
 	m, err := s.bound()
 	if err != nil {
@@ -234,7 +236,7 @@ func (s slotDefinition[M, K, S]) bound() (*Manager, error) {
 	return s.manager, nil
 }
 func (s slotDefinition[M, K, S]) unbound() error {
-	return attachmentFailure(fault.Missing, "attachment slot "+s.binding.Field+" is not bound to an attachments manager; bind it with <Model>Extensions().From(runtime)")
+	return attachmentFailure(fault.Missing, "attachment slot "+s.binding.Field+" is not bound to an attachments manager; bind it with <Model>Extensions.From(runtime)")
 }
 
 // attachment restores the typed owner of a loaded file for link derivation;

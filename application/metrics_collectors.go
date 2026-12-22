@@ -14,11 +14,15 @@ import (
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
+// MetricsProvider names the module that registers the framework's metric collectors on the recorder at boot.
+// It exists only when the application has an observability recorder.
 const MetricsProvider foundation.ProviderID = "foundry.application.metrics"
 
-// registerMetricsCollectors exposes pool and realtime statistics through the
-// application's recorder. Collectors read in-memory statistics only; labels
-// are configured connection names and pool roles, never request data.
+// registerMetricsCollectors exposes database, storage rehearsal, Redis,
+// logging, job queue depth and realtime statistics through the application's
+// recorder. Collectors read in-memory statistics only; labels name configured
+// resources (connections, pool roles, disks, channels, queues) and fixed states,
+// never request data.
 func registerMetricsCollectors(builder *foundation.Builder, recorder *observability.Recorder, logs *logging.ChannelSet, realtime bool) {
 	if recorder == nil {
 		return
@@ -182,7 +186,7 @@ func loggingCollector(logs *logging.ChannelSet) observability.Collector {
 				{"foundry_log_records_total", "Records written by a log channel sink.", channel.Sink.Records},
 				{"foundry_log_write_failures_total", "Failed log sink writes.", channel.Sink.Failures},
 				{"foundry_log_fallbacks_total", "Failed records rewritten to stderr.", channel.Sink.Fallbacks},
-				{"foundry_log_dropped_total", "Records dropped by a full asynchronous sink.", channel.Sink.Dropped},
+				{"foundry_log_dropped_total", "Records lost to a full asynchronous queue or to a write that failed without a fallback.", channel.Sink.Dropped},
 				{"foundry_log_rotation_failures_total", "Failed log file rollovers.", channel.Sink.RotationFailures},
 				{"foundry_log_retention_failures_total", "Failed log archive retention cleanups.", channel.Sink.PruneFailures},
 			} {

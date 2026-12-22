@@ -50,30 +50,51 @@ type CSPPolicy struct {
 	// FormAction lists the sources of the form-action directive; nil omits the directive and an empty slice emits 'none'.
 	FormAction []CSPSource
 	// FrameAncestors lists the sources of the frame-ancestors directive; nil omits the directive and an empty slice emits 'none'.
-	FrameAncestors          []CSPSource
-	Sandbox                 []CSPSandboxToken
+	FrameAncestors []CSPSource
+	// Sandbox emits the sandbox directive with the permissions given back; nil omits it and an empty slice
+	// keeps every restriction. Only an enforced policy may declare it.
+	Sandbox []CSPSandboxToken
+	// UpgradeInsecureRequests makes the browser fetch the page's http URLs over https.
+	// Only an enforced policy may set it.
 	UpgradeInsecureRequests bool
-	ReportTo                CSPReportGroup
-	ReportURI               []CSPReportURI
+	// ReportTo names the group that receives violation reports (report-to); empty omits it. The policy does
+	// not send the Reporting-Endpoints header that defines the group.
+	ReportTo CSPReportGroup
+	// ReportURI lists up to 16 destinations for the report-uri directive; empty omits it.
+	ReportURI []CSPReportURI
 }
 
 // CSPSandboxToken is one explicit permission granted back to a CSP sandbox.
 type CSPSandboxToken string
 
 const (
-	CSPSandboxDownloads                    CSPSandboxToken = "allow-downloads"
-	CSPSandboxForms                        CSPSandboxToken = "allow-forms"
-	CSPSandboxModals                       CSPSandboxToken = "allow-modals"
-	CSPSandboxOrientationLock              CSPSandboxToken = "allow-orientation-lock"
-	CSPSandboxPointerLock                  CSPSandboxToken = "allow-pointer-lock"
-	CSPSandboxPopups                       CSPSandboxToken = "allow-popups"
-	CSPSandboxPopupsEscape                 CSPSandboxToken = "allow-popups-to-escape-sandbox"
-	CSPSandboxPresentation                 CSPSandboxToken = "allow-presentation"
-	CSPSandboxSameOrigin                   CSPSandboxToken = "allow-same-origin"
-	CSPSandboxScripts                      CSPSandboxToken = "allow-scripts"
-	CSPSandboxStorageAccess                CSPSandboxToken = "allow-storage-access-by-user-activation"
-	CSPSandboxTopNavigation                CSPSandboxToken = "allow-top-navigation"
-	CSPSandboxTopNavigationActivation      CSPSandboxToken = "allow-top-navigation-by-user-activation"
+	// CSPSandboxDownloads lets the sandboxed document start file downloads.
+	CSPSandboxDownloads CSPSandboxToken = "allow-downloads"
+	// CSPSandboxForms lets the sandboxed document submit forms.
+	CSPSandboxForms CSPSandboxToken = "allow-forms"
+	// CSPSandboxModals lets the sandboxed document open modal dialogs, such as alert, confirm and print.
+	CSPSandboxModals CSPSandboxToken = "allow-modals"
+	// CSPSandboxOrientationLock lets the sandboxed document lock the screen orientation.
+	CSPSandboxOrientationLock CSPSandboxToken = "allow-orientation-lock"
+	// CSPSandboxPointerLock lets the sandboxed document use the Pointer Lock API.
+	CSPSandboxPointerLock CSPSandboxToken = "allow-pointer-lock"
+	// CSPSandboxPopups lets the sandboxed document open popups, for example with window.open or target=_blank.
+	CSPSandboxPopups CSPSandboxToken = "allow-popups"
+	// CSPSandboxPopupsEscape lets windows opened by the sandboxed document run without inheriting the sandbox.
+	CSPSandboxPopupsEscape CSPSandboxToken = "allow-popups-to-escape-sandbox"
+	// CSPSandboxPresentation lets the sandboxed document start a Presentation API session.
+	CSPSandboxPresentation CSPSandboxToken = "allow-presentation"
+	// CSPSandboxSameOrigin keeps the document's real origin, with its cookies and storage, instead of an opaque one.
+	CSPSandboxSameOrigin CSPSandboxToken = "allow-same-origin"
+	// CSPSandboxScripts lets the sandboxed document run scripts.
+	CSPSandboxScripts CSPSandboxToken = "allow-scripts"
+	// CSPSandboxStorageAccess lets the sandboxed document request storage access after a user gesture.
+	CSPSandboxStorageAccess CSPSandboxToken = "allow-storage-access-by-user-activation"
+	// CSPSandboxTopNavigation lets the sandboxed document navigate the top-level window.
+	CSPSandboxTopNavigation CSPSandboxToken = "allow-top-navigation"
+	// CSPSandboxTopNavigationActivation lets the document navigate the top-level window only after a user gesture.
+	CSPSandboxTopNavigationActivation CSPSandboxToken = "allow-top-navigation-by-user-activation"
+	// CSPSandboxTopNavigationCustomProtocols lets the document navigate to non-web protocols that other apps handle.
 	CSPSandboxTopNavigationCustomProtocols CSPSandboxToken = "allow-top-navigation-to-custom-protocols"
 )
 

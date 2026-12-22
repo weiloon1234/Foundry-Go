@@ -19,9 +19,17 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// ParentHeader is the W3C header name "traceparent", which carries the trace and parent span IDs.
 const ParentHeader = httpheader.TraceParent
+
+// StateHeader is the W3C header name "tracestate", which carries vendor data.
 const StateHeader = httpheader.TraceState
+
+// MaxParentBytes is the longest traceparent value that Parse accepts.
 const MaxParentBytes = 512
+
+// MaxStateBytes is the longest tracestate accepted. Parse drops a longer value and keeps the parent;
+// WithState and JSON decoding refuse it.
 const MaxStateBytes = 512
 
 // TraceID is a sixteen-byte trace identifier.

@@ -11,9 +11,12 @@ import (
 // A canonical value uses the shared compiler with local parameter numbering.
 // Bound values participate in identity; SQL text alone is insufficient.
 type PlannedValue struct {
-	Sql       string
+	// Sql is the value compiled by itself, with parameters numbered from $1.
+	Sql string
+	// Arguments are the values bound to those parameters, in order.
 	Arguments []any
-	Shape     string
+	// Shape is the statement-shape rendering of Sql; empty when the compiler tracks no shape.
+	Shape string
 }
 
 func (c *Compiler) PlanValue(v ValueExpression) (PlannedValue, error) {
@@ -28,9 +31,14 @@ func (c *Compiler) PlanValue(v ValueExpression) (PlannedValue, error) {
 }
 
 type ValueIndex struct {
-	Values                 []PlannedValue
-	Slots                  map[string][]int
-	Comparisons, Arguments int
+	// Values are the added values; Add and Find report positions in it.
+	Values []PlannedValue
+	// Slots lists, for each SQL text, the positions in Values that have it.
+	Slots map[string][]int
+	// Comparisons counts the candidates Find has compared; above MaxExpressionNodes it fails.
+	Comparisons int
+	// Arguments counts the bound values Find has compared; above MaxParameters it fails.
+	Arguments int
 }
 
 func (x *ValueIndex) Add(p PlannedValue) int {

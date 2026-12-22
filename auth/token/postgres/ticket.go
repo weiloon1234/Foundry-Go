@@ -18,8 +18,8 @@ var _ token.TicketBackend = (*Backend)(nil)
 
 func (b *Backend) ticketTable() string { return b.table("foundry_token_tickets") }
 
-// liveFamily joins family f with its current generation g and subject s for the
-// single-statement ticket paths.
+// liveFamily joins family f with its current generation g for the ticket
+// issuance and redemption statements.
 func (b *Backend) liveFamily() string {
 	return b.familyTable() + ` f JOIN ` + b.generationTable() + ` g ON g.family_id = f.id AND g.scope = f.scope AND g.generation = f.generation`
 }
@@ -31,11 +31,12 @@ func (b *Backend) ready(ctx context.Context) error {
 	return nil
 }
 
-// IssueTicket stores a ticket hash. It first locks the live family row, then,
-// in a later statement whose snapshot sees every ticket committed by earlier
-// lock holders, drops the family's expired tickets and the oldest beyond max-1
-// and inserts, so concurrent issuance for one family keeps the cap exact. A
-// family that is revoked, expired or another subject's inserts nothing.
+// IssueTicket stores a ticket hash. It first locks the family row, then, in a
+// later statement whose snapshot sees every ticket committed by earlier lock
+// holders, checks that the family is live, drops its expired tickets and the
+// oldest beyond max-1 and inserts, so concurrent issuance for one family keeps
+// the cap exact. A family that is revoked, expired or another subject's inserts
+// nothing.
 func (b *Backend) IssueTicket(ctx context.Context, address token.Address, identity model.Identity, family model.ID[token.Record], hash token.Digest, lifetime time.Duration, max int) (value.Optional[temporal.DateTime], error) {
 	if err := validateCredential(address, hash); err != nil {
 		return value.Optional[temporal.DateTime]{}, err
@@ -65,8 +66,10 @@ func (b *Backend) IssueTicket(ctx context.Context, address token.Address, identi
 	err = b.within(ctx, func(tx *database.Tx) error {
 		// A single statement's snapshot predates its lock wait and would miss a
 		// concurrent issuer's ticket; READ COMMITTED gives the next one a fresh view.
+		// The lock takes the family alone: after waiting for a refresh, a join on
+		// the generation read before it would find no row for a live family.
 		var locked string
-		if err := database.ScanOne(ctx, tx, `SELECT f.id::text FROM `+live, []any{family.String(), scope, key, now}, &locked); err != nil {
+		if err := database.ScanOne(ctx, tx, `SELECT f.id::text FROM `+b.familyTable()+` f WHERE f.id = $1 AND f.scope = $2 AND f.subject_key = $3 FOR NO KEY UPDATE`, []any{family.String(), scope, key}, &locked); err != nil {
 			if callback.ErrorIs(err, database.NotFound) {
 				return nil
 			}

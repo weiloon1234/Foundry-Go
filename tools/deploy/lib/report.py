@@ -509,7 +509,7 @@ def checked(problems, code, instance_id, function, *args,
 
 
 def backup_freshness(entry, problems, instance_id):
-    """Project only F3's recorded completion receipts; never probe a repository."""
+    """Project only the recorded backup state; never probe a repository."""
     value = entry.get("backup") if isinstance(entry.get("backup"), dict) else {}
     bundle = value.get("database") if isinstance(value.get("database"), dict) else {}
     point = bundle.get("database_point") if isinstance(bundle.get("database_point"), dict) else {}
@@ -648,7 +648,8 @@ def instance_report(host, entry, deadline, problems, *, payload_rows, host_claim
                 cert["effective_renewal"] = effective
             if effective["state"] != "verified":
                 problem(problems, "certificate_effective_renewal_unverified", instance_id)
-    if recorded_status in {"stopped", "degraded"}:
+    pending = entry.get("deployment_selection", {}).get("admission", {}).get("disposition") == "pending"
+    if recorded_status in {"stopped", "degraded"} and not pending:  # Pending admission starts nothing on reboot.
         enabled = checked(problems, "service_enablement_unavailable", instance_id,
                           enabled_roles, host, entry, remaining(deadline))
         if enabled is not None:
@@ -773,7 +774,8 @@ def instance_report(host, entry, deadline, problems, *, payload_rows, host_claim
             problem(problems, "admission_use_high", instance_id, detail=detail)
     copy_report_details(host, entry, topology, selected, result.get("network"), problems, deadline)
     result["services"] = services_document(topology)
-    if not rehearsal and result["status"] != "stopped" and any(
+    # Without a deployment selection there is no required set of copies.
+    if not rehearsal and result["status"] != "stopped" and "deployment_selection" in entry and any(
             "readiness" in item and not item.get("held") and
             (not item.get("enabled") or not (item.get("readiness") or {}).get("ready")) for item in topology.values()):
         result["status"] = "degraded"

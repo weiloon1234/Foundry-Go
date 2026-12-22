@@ -27,7 +27,8 @@ const randomBytes = 32
 // that binds the callback to this browser, the OpenID nonce bound into the ID
 // token and the PKCE code verifier. Keep it server-side or in an encrypted,
 // short-lived cookie (see Flow); never in a URL or plain cookie. Routine
-// formatting, logging and JSON redact it.
+// formatting, logging and JSON redact it. It has no exported encoding, so a
+// server-side store can only keep the value in process memory.
 type Pending struct {
 	provider ProviderName
 	state    string

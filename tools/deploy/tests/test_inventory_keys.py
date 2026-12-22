@@ -48,7 +48,7 @@ class InventoryKeySourceTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         findings = []
         for path in sorted((root / "tools").rglob("*.py")):
-            # These are frozen historical implementations, not callers of current UnitInventory.
+            # Skip captured network data and dependency folders: they are not callers of UnitInventory.
             if "network_fixtures" in path.parts or any(part in {".git", ".venv", "node_modules"} for part in path.parts):
                 continue
             findings.extend(f"{path.relative_to(root)}:{line}: {fix}"

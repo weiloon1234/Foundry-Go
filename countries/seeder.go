@@ -12,6 +12,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// SeederID is the ID of the definition Seeder returns, used to select it in a registry run or to list it in
+// another seeder's Requires.
 const SeederID seed.ID = "foundry.countries"
 
 // SeedResult reports the reference data version and seeded row count.

@@ -25,12 +25,12 @@ var ActorSessionEnded = safeerror.Sentinel(fault.Missing, "the impersonating act
 // Impersonation lets an authenticated actor of one session binding act as a
 // model of another (or the same) binding, for support and administration. The
 // impersonation session records the actor, its guard and its own session, so
-// the original actor stays accessible and the session is visibly marked:
-// Info.Impersonated, Sessions.RequireNotImpersonating and ConfirmCurrent refuse
-// sensitive operations and mint no other credential (CurrentProof,
-// RevokeOthers). Sessions are bounded by a maximum duration, never remembered,
-// counted apart from the subject's own sessions, and end when the actor's own
-// session is revoked or expires, so both bindings must share one store.
+// the original actor stays accessible and the session is visibly marked by
+// Info.Impersonated. Sessions.CurrentProof, RevokeOthers, ConfirmCurrent and
+// RequireNotImpersonating refuse such a session. Impersonation sessions are
+// bounded by a maximum duration, never remembered, counted apart from the
+// subject's own sessions, and end when the actor's own session is revoked or
+// expires, so both bindings must share one store.
 //
 // Authorize the actor (for example with a policy on the target model) before
 // Start: the binding does not decide who may impersonate whom. Observers
@@ -90,7 +90,7 @@ func (i *Impersonation[A, AK, M, K]) WithObserver(observer auth.Observer) (*Impe
 	return &next, nil
 }
 
-// Actors and Targets return the bound session bindings.
+// Actors returns the actor session binding.
 func (i *Impersonation[A, AK, M, K]) Actors() *Sessions[A, AK] { return i.actors }
 
 // Targets returns the target session binding.
@@ -105,8 +105,9 @@ func (i *Impersonation[A, AK, M, K]) sameBinding() bool {
 // Start issues an impersonation session for target, marked with the current
 // actor session of the actors guard, lasting at most duration (and the
 // configured maximum). The actor's own session is not revoked; Resume or Stop
-// returns to it. Nested impersonation and self-impersonation are refused; the
-// target must exist and be eligible through its provider.
+// returns to it. Nested impersonation, and impersonating yourself when actors
+// and targets are one binding, are refused; the target must exist and be
+// eligible through its provider.
 func (i *Impersonation[A, AK, M, K]) Start(ctx context.Context, target model.Reference[M, K], duration time.Duration) (Issued[M, K], error) {
 	if err := i.Validate(); err != nil {
 		return Issued[M, K]{}, err
@@ -248,9 +249,11 @@ func (i *Impersonation[A, AK, M, K]) Stop(ctx context.Context) error {
 // one cookie. The actor session recorded at Start is rotated in place: it keeps
 // its ID, creation time, absolute expiry and remember policy, so impersonation
 // can never extend an actor's session. When the actor's session was revoked,
-// rotated or expired meanwhile, or the actor is no longer eligible, the
-// impersonation still ends and Resume fails with auth.Unauthenticated caused by
-// ActorSessionEnded: the actor must log in again.
+// rotated or expired meanwhile, the actor is no longer eligible, or no actor
+// credential was bound, the impersonation still ends and Resume fails with
+// auth.Unauthenticated caused by ActorSessionEnded: the actor must log in again.
+// A request made after the actor's session was revoked or expired already fails
+// authentication.
 func (i *Impersonation[A, AK, M, K]) Resume(ctx context.Context) (Issued[A, AK], error) {
 	if err := i.Validate(); err != nil {
 		return Issued[A, AK]{}, err

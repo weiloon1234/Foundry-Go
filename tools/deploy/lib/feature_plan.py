@@ -165,6 +165,9 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
             if previous.profile.placement != candidate_profile.placement:
                 affected = lifecycle.changed_release_units(host, entry, previous, prior_launch, declaration,
                     target_path, roots, candidate_profile, paths)
+                # A copy that is not healthy now is restarted, so it needs this resolution's own inputs.
+                affected.update(name for name, unit in previous.units.items()
+                                if release.service(host, unit)["ActiveState"] not in ("active", "inactive"))
             else:
                 affected = set(previous.units)
             from contracts import AdmissionDisposition
@@ -196,8 +199,11 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         enabled, running, removed = lifecycle.transition_enablement(host, entry, inventory, restoring=restoring)
         holds, maintenance_running, _ = feature_maintenance.selection(host, entry, inventory, enabled, running, None)
         if previous:
-            changes.update(name for name in previous.units if name not in maintenance_running
-                           and observed["units"][name.record_key]["ActiveState"] != "inactive")
+            # Stop whatever the target does not run, and restart a unit it runs that is not healthy now.
+            states = {name: observed["units"][name.record_key]["ActiveState"] for name in previous.units}
+            changes.update(name for name, state in states.items() if state != "inactive" and name not in maintenance_running)
+            require(all(name in changes for name, state in states.items() if state not in ("active", "inactive")),
+                    "stale_plan", "A unit failed or restarted during the review. Review the release again.")
         # Values and credential-derived digests exist only in the private records.
         public = {"ok": True, "operation_id": operation_id, "archive_sha256": checksum,
                   "deployment_sha256": inventory.resolution.deployment_sha256,
@@ -228,11 +234,25 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         return public
 
 
+def _changes_by_itself(unit):
+    """A unit neither active nor inactive, or active after an automatic restart, can change by itself, so review cannot pin its runtime state."""
+    return unit["ActiveState"] != "inactive" and (unit["ActiveState"] != "active" or unit["NRestarts"] != "0")
+
+
 def _stable_observations(host, observed):
+    units = observed.get("units", {})
+    unsettled = {unit["unit"] for unit in units.values() if _changes_by_itself(unit)}
+    if unsettled:
+        observed = {**observed, "units": {key: {"unit": unit["unit"], "LoadState": unit["LoadState"]}
+                                          if unit["unit"] in unsettled else unit for key, unit in units.items()}}
     package_observation = observed.get("packages")
     if not isinstance(package_observation, dict):
         return observed
-    return {**observed, "packages": packages.stable_observation(host, package_observation)}
+    stable = packages.stable_observation(host, package_observation)
+    if unsettled and "activation" in stable:
+        stable["activation"] = {name: {k: v for k, v in record.items() if k not in packages.RUNTIME}
+                                if name in unsettled else record for name, record in stable["activation"].items()}
+    return {**observed, "packages": stable}
 
 
 def reviewed(host, registry, entry, request, *, pin=None):

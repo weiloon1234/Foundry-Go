@@ -253,6 +253,32 @@ func Run(t *testing.T, create func(*testing.T) *storage.Disk) {
 			t.Fatal("canceled list accepted", err)
 		}
 	})
+	t.Run("delimited-listing-below-a-prefix-without-a-slash", func(t *testing.T) {
+		disk := create(t)
+		if !disk.Capabilities().DelimitedList {
+			t.Skip("delimited listing is not supported")
+		}
+		for _, name := range []string{"level/a", "level-old/a"} {
+			if _, err := disk.PutBytes(t.Context(), key(t, name), []byte(name), storage.PutOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		prefix, err := storage.ParsePrefix("level")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := disk.List(t.Context(), storage.ListOptions{Prefix: prefix, Limit: 10, Delimited: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var directories []string
+		for _, directory := range page.Directories {
+			directories = append(directories, directory.String())
+		}
+		if len(page.Objects) != 0 || page.Skipped != 0 || strings.Join(directories, ",") != "level-old/,level/" {
+			t.Fatal("child prefixes of a slashless prefix were lost", directories, page.Skipped)
+		}
+	})
 }
 func key(t *testing.T, text string) storage.ObjectKey {
 	t.Helper()

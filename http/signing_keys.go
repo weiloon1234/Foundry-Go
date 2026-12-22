@@ -17,7 +17,10 @@ type SigningKeyID string
 // SigningKey pairs a public identifier with explicitly protected key material.
 // Use cryptographically random material. Length validation cannot prove entropy.
 type SigningKey struct {
-	ID     SigningKeyID
+	// ID is written into each signature to select the verifying key: 1 to 64 ASCII letters, digits,
+	// "_" or "-", distinct within a key set.
+	ID SigningKeyID
+	// Secret is the HMAC key: 32 to 1024 bytes of random material.
 	Secret secret.String
 }
 

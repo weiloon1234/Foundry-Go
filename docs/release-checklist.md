@@ -78,8 +78,8 @@ working tree.
 
 ## Declarations without a doc comment
 
-Report the line count of `internal/apicomment/uncommented.txt` (the first line of
-`go run ./internal/cmd/apicomments` output says it) in the release notes. The file only
+Report in the release notes how many declarations `internal/apicomment/uncommented.txt`
+lists (`go run ./internal/cmd/apicomments` prints the number). The file only
 shrinks and the target is an empty file. It may hold only lines of the copy recorded at the
 last release, so the release commit records the new copy: in the same commit that renames
 the `CHANGELOG.md` heading `Unreleased` to `vX.Y.Z`, and before tagging, run:

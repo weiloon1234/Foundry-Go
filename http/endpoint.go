@@ -16,9 +16,14 @@ import (
 // replace a path or query field with the same name. Alias this instantiated type
 // to give a domain handler a short request name.
 type Input[P, Q, B any] struct {
-	Path  P
+	// Path holds the decoded path parameters; it is NoPath for a static route.
+	Path P
+	// Query holds the decoded URL query and the request headers declared with HeaderParam. After a
+	// preparation hook it is the value the hook returned.
 	Query Q
-	Body  B
+	// Body holds the decoded request body, such as a JSON DTO, a RawBody or NoBody. After a
+	// preparation hook it is the value the hook returned.
+	Body B
 }
 
 // Handler receives decoded input and returns a declared response value. It owns
@@ -175,7 +180,9 @@ func (e Endpoint[P, Q, B, R]) URL(ctx context.Context, path P, query Q) (string,
 // A handler's outcome is authoritative. A returned error, including a declared
 // application error, is published as returned. A successful result is prepared
 // and written even if the request deadline expired after the handler returned;
-// only an actual write failure can then prevent delivery.
+// only an actual write failure can then prevent delivery. Credential responses
+// and browser session cookies are the exception: they need a live request
+// context, so a handler that returns after it ended gets 503 instead.
 func (e Endpoint[P, Q, B, R]) Handle(handler Handler[P, Q, B, R]) RouteRegistration {
 	if handler == nil {
 		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "endpoint requires a handler"))
@@ -203,7 +210,7 @@ func HandleBound[P, Q, B, R any](e Endpoint[P, Q, B, R], bind Binding[P, Q, B, R
 	})
 }
 
-// complete runs a typed handler and prepares its response.
+// endpointComplete runs a typed handler and prepares its response.
 func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P, Q, B, R]) preparedHandler[P, Q, B] {
 	return func(ctx context.Context, input Input[P, Q, B], strict *strictResponse) (preparedResponse, error) {
 		result, err := handler(ctx, input)
@@ -221,13 +228,13 @@ func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P,
 	}
 }
 
-// handlePrepared shares all decoding, lifecycle, callback ownership and response
+// endpointHandlePrepared shares all decoding, lifecycle, callback ownership and response
 // publication. Transaction adapters prepare their result before outer commit.
 func endpointHandlePrepared[P, Q, B, R any](e Endpoint[P, Q, B, R], handler preparedHandler[P, Q, B]) RouteRegistration {
 	return endpointRegister(e, nil, handler)
 }
 
-// handleStaged selects the completing handler at the binding stage.
+// endpointHandleStaged selects the completing handler at the binding stage.
 func endpointHandleStaged[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStage[P, Q, B]) RouteRegistration {
 	return endpointRegister(e, stage, nil)
 }
@@ -357,7 +364,9 @@ func endpointServe[P, Q, B any](e requestEndpoint[P, Q, B], w stdhttp.ResponseWr
 		input.Query, input.Body = preparedQuery, preparedBody
 	}
 	// Authorization precedes validation, as in a Laravel FormRequest: a denied
-	// caller never reaches rules that query the database (Unique, Exists).
+	// caller never reaches rules that query the database (Unique, Exists). The
+	// preflight above is the exception: it runs the When/Unless conditions and
+	// Provide callbacks that enclose a Prohibited or Absent rule.
 	if e.authorization != nil {
 		if err := requestHook(ctx, "HTTP request authorization", func() error { return (*e.authorization)(ctx, input) }); err != nil {
 			writeRoutingError(w, r, err)

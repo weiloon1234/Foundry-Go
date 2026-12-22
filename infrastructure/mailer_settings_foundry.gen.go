@@ -16,13 +16,33 @@ import (
 // MailerSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type MailerSettingsConfigKeySet struct {
 	// Driver selects driver. Set accepts MailDriver.
+	//
+	// Driver selects a built-in transport or one registered with WithMailDriver; DefaultMailerSettings uses
+	// LogMail.
+	//
 	Driver config.Key[MailerSettings, MailDriver]
+	//
+	// Config holds the sender and the message limits of the mailer.
+	//
 	Config MailerSettingsConfigConfigKeySet
-	SMTP   MailerSettingsSMTPConfigKeySet
-	API    MailerSettingsAPIConfigKeySet
+	//
+	// SMTP is read only by the smtp driver.
+	//
+	SMTP MailerSettingsSMTPConfigKeySet
+	//
+	// API is read by the ses, resend, cloudflare, postmark and mailgun drivers.
+	//
+	API MailerSettingsAPIConfigKeySet
 	// MemoryCapacity selects memory_capacity. Set accepts int.
+	//
+	// MemoryCapacity is how many messages the memory driver holds, from 1 to 10000 (default 128).
+	//
 	MemoryCapacity config.Key[MailerSettings, int]
 	// Transports selects transports. Set accepts []email.MailerName.
+	//
+	// Transports lists the other mailers that failover and roundrobin send through, all distinct; other drivers
+	// ignore it.
+	//
 	Transports config.Key[MailerSettings, []email.MailerName]
 }
 
@@ -34,12 +54,26 @@ type MailerSettingsConfigConfigKeySet struct {
 	//
 	From config.Key[MailerSettings, email.Address]
 	// MaxActive selects config.max_active. Set accepts int.
+	//
+	// MaxActive is how many sends run at once, from 1 to 1024. A further send waits up to 5 seconds (less if
+	// Timeout is shorter) and then fails as Transient with fault.Overloaded.
+	//
 	MaxActive config.Key[MailerSettings, int]
 	// MaxMessageBytes selects config.max_message_bytes. Set accepts int.
+	//
+	// MaxMessageBytes bounds the encoded message, attachments included, from 1024 bytes to 32 MiB.
+	//
 	MaxMessageBytes config.Key[MailerSettings, int]
 	// MaxAttachmentBytes selects config.max_attachment_bytes. Set accepts int.
+	//
+	// MaxAttachmentBytes bounds the raw bytes of each attachment, from 1 byte to MaxMessageBytes.
+	//
 	MaxAttachmentBytes config.Key[MailerSettings, int]
 	// Timeout selects config.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one admitted Send, including attachment reads and submission. It must be positive and at
+	// most 10 minutes.
+	//
 	Timeout config.Key[MailerSettings, time.Duration]
 	// MessageIDDomain selects config.message_id_domain. Set accepts string.
 	//
@@ -52,44 +86,104 @@ type MailerSettingsConfigConfigKeySet struct {
 // MailerSettingsSMTPConfigKeySet exposes compiler-checked configuration overrides.
 type MailerSettingsSMTPConfigKeySet struct {
 	// Address selects smtp.address. Set accepts string.
+	//
+	// Address is the relay as host:port, required by the smtp driver.
+	//
 	Address config.Key[MailerSettings, string]
 	// Security selects smtp.security. Set accepts smtp.Security.
+	//
+	// Security is smtp.STARTTLS (1, the default), smtp.TLS (2) or smtp.PlainLoopback (3); configuration input
+	// takes the number. PlainLoopback accepts only a loopback host and no Username.
+	//
 	Security config.Key[MailerSettings, smtp.Security]
 	// Username selects smtp.username. Set accepts string.
+	//
+	// Username enables authentication; set it together with Password or leave both empty.
+	//
 	Username config.Key[MailerSettings, string]
 	// Password selects smtp.password. Set accepts secret.String.
+	//
+	// Password authenticates Username; with the xoauth2 mechanism it is the access token.
+	//
 	Password config.Key[MailerSettings, secret.String]
 	// Auth selects smtp.auth. Set accepts smtp.Mechanism.
+	//
+	// Auth is the authentication mechanism; empty selects plain when Username is set, and any value without
+	// Username is refused.
+	//
 	Auth config.Key[MailerSettings, smtp.Mechanism]
 	// LocalName selects smtp.local_name. Set accepts string.
+	//
+	// LocalName is the EHLO identity; empty uses the host name of this machine.
+	//
 	LocalName config.Key[MailerSettings, string]
 	// Timeout selects smtp.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one send, positive and at most 10 minutes (default 30s).
+	//
 	Timeout config.Key[MailerSettings, time.Duration]
 	// MaxIdle selects smtp.max_idle. Set accepts int.
+	//
+	// MaxIdle is how many authenticated connections are kept for reuse, from 0 (one connection per message) to 64
+	// (default 2).
+	//
 	MaxIdle config.Key[MailerSettings, int]
 	// IdleTimeout selects smtp.idle_timeout. Set accepts time.Duration.
+	//
+	// IdleTimeout is how long an idle connection may be reused, at most one hour; zero means 30 seconds.
+	//
 	IdleTimeout config.Key[MailerSettings, time.Duration]
 }
 
 // MailerSettingsAPIConfigKeySet exposes compiler-checked configuration overrides.
 type MailerSettingsAPIConfigKeySet struct {
 	// Endpoint selects api.endpoint. Set accepts string.
+	//
+	// Endpoint replaces the base URL of the provider; empty uses the provider address. It must be https, or http
+	// on a loopback host.
+	//
 	Endpoint config.Key[MailerSettings, string]
 	// Timeout selects api.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one API request, positive and at most 10 minutes (default 30s).
+	//
 	Timeout config.Key[MailerSettings, time.Duration]
 	// Token selects api.token. Set accepts secret.String.
+	//
+	// Token is the API secret of resend, cloudflare, postmark (server token) and mailgun (API key); ses ignores
+	// it.
+	//
 	Token config.Key[MailerSettings, secret.String]
 	// AccountID selects api.account_id. Set accepts string.
+	//
+	// AccountID is the 32-character hexadecimal Cloudflare account ID, required by cloudflare.
+	//
 	AccountID config.Key[MailerSettings, string]
 	// Domain selects api.domain. Set accepts string.
+	//
+	// Domain is the Mailgun sending domain, required by mailgun.
+	//
 	Domain config.Key[MailerSettings, string]
 	// MessageStream selects api.message_stream. Set accepts string.
+	//
+	// MessageStream selects a Postmark message stream; empty sends none.
+	//
 	MessageStream config.Key[MailerSettings, string]
 	// Region selects api.region. Set accepts string.
+	//
+	// Region is the AWS region of SES, required by ses.
+	//
 	Region config.Key[MailerSettings, string]
 	// ConfigurationSet selects api.configuration_set. Set accepts string.
+	//
+	// ConfigurationSet names an SES configuration set; empty sends none.
+	//
 	ConfigurationSet config.Key[MailerSettings, string]
 	// Credentials selects api.credentials. Set accepts credentials.Name.
+	//
+	// Credentials names the credential source of ses, from Settings.Credentials or WithCredentials; empty means
+	// the source named "default".
+	//
 	Credentials config.Key[MailerSettings, credentials.Name]
 }
 

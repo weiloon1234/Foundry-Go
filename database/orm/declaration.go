@@ -1,5 +1,6 @@
-// Package orm declares typed tables without generated model adapters.
-// For example: orders := Define("orders", func(b Builder[Order], o *Order) OrderTable { ... }).
+// Package orm declares typed tables and runs their queries and writes.
+// Applications annotate models with //foundry:model, and the generated code
+// calls Define. For example: orders := Define("orders", func(b Builder[Order], o *Order) OrderTable { ... }).
 package orm
 
 import (

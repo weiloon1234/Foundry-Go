@@ -61,8 +61,10 @@ if err != nil {
 // The application owns outbound and closes it during shutdown.
 ```
 
-`NewClient` rejects an unrestricted client. The application owns the returned
-outbound client and closes it during shutdown.
+`NewClient` rejects an unrestricted client. Leave `config.BaseURL` empty:
+provider requests use absolute URLs, which a client with a base URL refuses when
+the request is made. The application owns the returned outbound client and closes
+it during shutdown.
 
 ## Redirect and callback
 
@@ -191,7 +193,9 @@ Applications that keep state server-side use `client.Begin(ctx)`, store
 `Authorization.Pending` (it redacts itself), and later call
 `client.Complete(ctx, pending, callback)` with the result of
 `oauth.ParseCallback(query)`. Consume the stored pending request once, even if
-`Complete` fails.
+`Complete` fails. `Pending` has no exported encoding (its JSON form is a
+redaction marker), so such a store can only keep the Go value in one process's
+memory. When the callback can reach another instance, use `Flow`.
 
 ## Verification and failures
 
@@ -214,7 +218,15 @@ that fails at its own deadline with a deadline error records a provider
 Every rejected callback (missing, expired or tampered pending cookie, state
 mismatch, a provider `error` such as `access_denied` (cause `oauth.Denied`), a
 rejected code or an invalid ID token) returns `auth.Unauthenticated`. Network and
-provider failures remain operational errors.
+provider failures remain operational errors. A JSON reply from the token endpoint
+that refuses the application rather than the code is one too: its `error` is
+`invalid_client`, `unauthorized_client`, `incorrect_client_credentials`,
+`redirect_uri_mismatch` or `unsupported_grant_type`, or its status is 401 and its
+`error` is neither `invalid_grant` nor `bad_verification_code`. Any other JSON
+reply with status 400 or 401, or a success status with an `error` field or other
+than 200, counts as a rejected code. So a wrong client secret can still appear as
+`auth.Unauthenticated` when a provider reports it with another code and without
+status 401.
 
 ## Profiles
 

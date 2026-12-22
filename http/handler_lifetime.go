@@ -294,9 +294,10 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 	})
 }
 
-// capacityError keeps every failed capacity wait a 503. Only an exhausted wait
-// (fault.Overloaded) carries a retry hint; a closing server or a request that
-// ended while queued does not.
+// capacityError keeps every failed capacity wait a 503. A wait that ends without
+// a slot, because it is exhausted or the request context ends during it, is
+// fault.Overloaded and carries a retry hint. A closing server, or a request that
+// had already ended before the wait, carries none.
 func capacityError(err error) error {
 	return Unavailable.WithCause(err)
 }

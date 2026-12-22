@@ -36,11 +36,17 @@ func (p CSPPreset) allowlist() (CSPAllowlist, error) {
 // credentials, queries, fragments, schemes alone or CSP keywords. Origin and
 // CSP host-source validation both apply, so IPv6 literals are not supported.
 type CSPAllowlist struct {
-	Presets        []CSPPreset
-	ScriptOrigins  []Origin
+	// Presets adds framework-owned origin sets, such as Cloudflare Web Analytics. An unknown preset is refused.
+	Presets []CSPPreset
+	// ScriptOrigins adds HTTPS origins to script-src, which the policy being extended must declare.
+	ScriptOrigins []Origin
+	// ConnectOrigins adds HTTPS origins to connect-src (fetch and XHR targets), which the policy must declare.
 	ConnectOrigins []Origin
-	ImageOrigins   []Origin
-	FrameOrigins   []Origin
+	// ImageOrigins adds HTTPS origins to img-src, which the policy being extended must declare.
+	ImageOrigins []Origin
+	// FrameOrigins adds HTTPS origins the page may embed (frame-src), which the policy must declare.
+	// It does not change who may frame the page.
+	FrameOrigins []Origin
 }
 
 // Validate checks presets, origins and the existing CSP source/header bounds.

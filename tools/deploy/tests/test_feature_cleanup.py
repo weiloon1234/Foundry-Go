@@ -5,8 +5,8 @@ import os
 import uuid
 from unittest.mock import Mock, patch
 
-from test_feature_wiring import (FeatureWiringFixture, admission, c, feature_runtime,
-                                 lifecycle, operations, services)
+from test_feature_wiring import (FeatureWiringFixture, admission, c, feature_network, feature_runtime,
+                                 lifecycle, operations, release, services)
 
 
 class FeatureCleanupTests(FeatureWiringFixture):
@@ -21,7 +21,7 @@ class FeatureCleanupTests(FeatureWiringFixture):
         self.build_archive(version="20261116T095532Z-abcdef12", independent=True,
                            public=True, application_content=b"frontend change")
 
-    def incident(self, *, stopped_role=None):
+    def incident(self, *, stopped_role=None, cleanup="closed"):
         self.prepared()
         if stopped_role:
             self.request("stop", role=stopped_role)
@@ -35,11 +35,11 @@ class FeatureCleanupTests(FeatureWiringFixture):
         self.store, _, self.inventory, _ = lifecycle.load(self.host, self.entry)
         self.root = operations.directory(self.host, operation)
         self.cleanup_path = self.store.durable / "cleanup" / (operation + ".json")
-        self.assertEqual(c.read_json(self.cleanup_path)["status"], "closed")
+        self.assertEqual(c.read_json(self.cleanup_path)["status"], cleanup)
         attempt = self.host.load_state(self.entry)["last_attempt"]
         self.assertEqual((attempt["outcome"], attempt["error"], attempt["phase"]),
                          ("needs_reconciliation", "operation_cleanup_pending", "health"))
-        for name in ("transition.json", "cleanup-closure.json", "validated.json", "result.json"):
+        for name in ("transition.json", "validated.json", "result.json", *(["cleanup-closure.json"] if cleanup == "closed" else [])):
             self.assertTrue((self.root / name).exists(), name)
         self.assertTrue((self.store.runtime / "active-permit").exists())
         self.assertFalse(self.host.running)
@@ -206,7 +206,6 @@ class FeatureCleanupTests(FeatureWiringFixture):
         transition = c.read_json(self.root / "transition.json")
         cases = (
             (self.cleanup_path, {**cleanup, "status": "armed"}, "operation_cleanup_pending"),
-            (self.cleanup_path, {**cleanup, "status": "pending"}, "operation_cleanup_pending"),
             (self.root / "cleanup-closure.json", {**closure, "operation_id": str(uuid.uuid4())}, "operation_cleanup_evidence"),
             (self.root / "cleanup-closure.json", {**closure, "stage": c.ClosureStage.INGRESS_WITHDRAWN.value}, "operation_cleanup_evidence"),
             (self.root / "cleanup-closure.json", {**closure, "backend_exit_sha256": None}, "invalid_contract"),
@@ -243,7 +242,7 @@ class FeatureCleanupTests(FeatureWiringFixture):
                 self.assertRaises(c.DeployError) as raised:
             self.request("reconcile", confirm=True)
         self.assertEqual(raised.exception.code, "network_backend_alive")
-        with patch("dns.load", return_value={"operations": {operation: {"results": {"record": "pending"}}}}), \
+        with patch("dns.load", return_value={"operations": {operation: {"changes": [], "results": {"record": "pending"}}}}), \
                 self.assertRaises(c.DeployError) as raised:
             self.request("reconcile", confirm=True)
         self.assertEqual(raised.exception.code, "dns_reconciliation")
@@ -252,6 +251,43 @@ class FeatureCleanupTests(FeatureWiringFixture):
             self.request("reconcile", confirm=True)
         self.assertEqual(raised.exception.code, "operation_cleanup_pending")
         self.assertEqual(c.read_json(self.cleanup_path), cleanup)
+
+    def test_reconcile_proves_a_closure_that_cleanup_could_not(self):
+        with patch.object(feature_network, "close", side_effect=self.unproven(feature_network.close)):
+            self.incident(cleanup="pending")
+        self.assertFalse((self.root / "cleanup-closure.json").exists())
+        with patch.object(feature_network, "close", side_effect=c.DeployError("network_old_workers", "Still draining")), \
+                self.assertRaises(c.DeployError) as refused:
+            self.request("reconcile", confirm=True)
+        self.assertEqual(refused.exception.code, "network_old_workers")
+        self.assertEqual(c.read_json(self.cleanup_path)["status"], "pending")
+        for unchanged in (False, True):
+            result = self.request("reconcile", confirm=True)
+            self.assertEqual((result["status"], result["unchanged"]), ("stopped", unchanged))
+        self.assertEqual(c.read_json(self.cleanup_path)["status"], "complete")
+        self.assertEqual(self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))["status"], "healthy")
+
+    @staticmethod
+    def unproven(close):
+        def cannot(*args, cleanup=False, **options):
+            c.require(not cleanup, "network_old_workers", "Still draining")
+            return close(*args, **options)
+        return cannot
+
+    def test_a_failure_before_the_start_says_that_reconcile_cannot_release_it(self):
+        self.prepared()
+        run = self.host.run
+        def migration(args, **kwargs):
+            c.require("migrate" not in args, "command_failed", "The migration failed.")
+            return run(args, **kwargs)
+        with patch.object(release, "migration_status", return_value=True), patch.object(release, "backup_database", return_value="dump"), \
+                patch.object(self.host, "run", side_effect=migration), self.assertRaises(c.DeployError) as failed:
+            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertEqual(failed.exception.code, "command_failed")
+        self.assertIn("not a failure in phase migration", failed.exception.detail)
+        with self.assertRaises(c.DeployError) as refused:
+            self.request("reconcile", confirm=True)
+        self.assertEqual(refused.exception.code, "operation_reconcile_unavailable")
 
     def test_reconcile_requires_the_incident_attempt(self):
         self.prepared()

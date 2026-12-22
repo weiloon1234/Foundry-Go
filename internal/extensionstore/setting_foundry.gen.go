@@ -13,16 +13,13 @@ import (
 
 // SettingTable binds the declared fields of Setting.
 type SettingTable struct {
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Settings.Query()).
+	// Table provides Setting queries and writes. Example: Settings.Query().Limit(10).
 	//
 	// Name binds Setting.Name.
 	// Example: orm.Set(Settings.Name, name).
 	//
 	// See [Setting.Name].
 	orm.Table[Setting, string]
-	//
-	// Table provides model queries and writes. Example: orm.First(ctx, tx, Settings.Query()).
 	//
 	// Name binds Setting.Name.
 	// Example: orm.Set(Settings.Name, name).

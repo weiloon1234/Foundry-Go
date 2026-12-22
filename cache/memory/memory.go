@@ -24,7 +24,7 @@ import (
 // (LRU with a second chance for entries read since they were last ordered)
 // applies after expired entries have been reclaimed. An oversized entry is rejected.
 type Config struct {
-	// MaxEntries is the most entries the cache holds before it evicts the least recently used; it must be positive (DefaultConfig uses 10000).
+	// MaxEntries is the most entries the cache holds before it evicts, approximately least recently used first; it must be positive (DefaultConfig uses 10000).
 	MaxEntries int
 	// MaxBytes is the most bytes of keys and payloads the cache holds, and must be positive (DefaultConfig uses 64 MiB). An entry larger than it is rejected.
 	MaxBytes int
@@ -103,8 +103,8 @@ func (h *expiryHeap) Pop() any {
 // New performs no I/O and starts no goroutines. Close rejects new operations and
 // releases this backend's memory; typed Store handles borrow this capability.
 // Reads share a read lock and never reorder storage: they mark entries
-// referenced, and expired or unusable entries they meet are reclaimed later by
-// writes, capacity pressure or Stats. Mutations take the exclusive lock.
+// referenced, and reclaim an expired or unusable entry they meet under the
+// exclusive lock, after releasing the read lock. Mutations take the exclusive lock.
 type Backend struct {
 	mu        sync.RWMutex
 	config    Config

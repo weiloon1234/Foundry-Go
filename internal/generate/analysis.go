@@ -25,7 +25,22 @@ type AnalysisPackage struct {
 
 // LoadAnalysis reuses the generator's Go listing, module selection and export
 // importer. Test variants use their own import remapping and type-check context.
-func LoadAnalysis(ctx context.Context, dir string, patterns []string) (result []*AnalysisPackage, resultErr error) {
+func LoadAnalysis(ctx context.Context, dir string, patterns []string) ([]*AnalysisPackage, error) {
+	return loadAnalysis(ctx, dir, patterns, true)
+}
+
+// LoadDependency loads one package the module in dir depends on, by import path
+// and without its tests, so that tooling can read declarations its own patterns
+// did not select. The tests of a dependency may need modules the consumer lacks.
+func LoadDependency(ctx context.Context, dir, path string) (*AnalysisPackage, error) {
+	packages, err := loadAnalysis(ctx, dir, []string{path}, false)
+	if err != nil {
+		return nil, err
+	}
+	return packages[0], nil
+}
+
+func loadAnalysis(ctx context.Context, dir string, patterns []string, tests bool) (result []*AnalysisPackage, resultErr error) {
 	defer func() {
 		if ctx.Err() != nil {
 			result = nil
@@ -57,7 +72,10 @@ func LoadAnalysis(ctx context.Context, dir string, patterns []string) (result []
 	}
 	g := &packageGraph{root: root, scope: scope, exports: make(map[string]string)}
 	args := append([]string{"list"}, scope.listFlags()...)
-	args = append(args, "-deps", "-test", "-compiled", "-export", "-json=Dir,ImportPath,Name,GoFiles,CompiledGoFiles,ImportMap,DepOnly,Deps,Export,Module,Error", "--")
+	if tests {
+		args = append(args, "-test")
+	}
+	args = append(args, "-deps", "-compiled", "-export", "-json=Dir,ImportPath,Name,GoFiles,CompiledGoFiles,ImportMap,DepOnly,Deps,Export,Module,Error", "--")
 	args = append(args, patterns...)
 	var selected []listedPackage
 	var own []listedPackage

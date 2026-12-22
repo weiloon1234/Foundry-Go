@@ -19,8 +19,8 @@ import (
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 )
 
-// Benchmarks use handwritten ORM declarations. Direct SQL is compiled by Foundry
-// before timing, then uses the same adapter and codecs as the ORM decoder.
+// Benchmarks use the generated ORM declarations. Direct SQL is compiled by
+// Foundry before timing, then uses the same adapter and codecs as the ORM decoder.
 // This isolates query compilation and runtime ownership from database/codec cost.
 // When comparing two trees, keep workloads and timed boundaries identical and run
 // each tree's own binary in alternating trials.

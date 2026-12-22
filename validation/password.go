@@ -13,10 +13,14 @@ type PasswordOptions struct {
 	MinLength int
 	// MaxLength is the most code points allowed; it must not be less than MinLength.
 	MaxLength int
-	Letters   bool
+	// Letters requires at least one Unicode letter, in any script.
+	Letters bool
+	// MixedCase requires at least one uppercase and at least one lowercase letter.
 	MixedCase bool
-	Numbers   bool
-	Symbols   bool
+	// Numbers requires at least one Unicode number character, not only the digits 0 to 9.
+	Numbers bool
+	// Symbols requires at least one punctuation or symbol character; a space does not count.
+	Symbols bool
 }
 
 // DefaultPasswordOptions returns password length bounds of 12 through 128.

@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// DefaultConcurrency is the number of branches Parallel runs at once; ParallelLimit chooses from 1 to 64.
 const DefaultConcurrency = 4
 const maxConcurrency = 64
 

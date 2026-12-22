@@ -60,9 +60,10 @@ func validate[M any, K comparable](owner extensions.Owner[M, K], row Identity, p
 // owner's current scope, and its stored identity must derive its subject key
 // and, with its parts such as a field and locale, its row key. A row whose
 // stored identity is the canonical identity of the owner its subject key
-// names needs no re-derivation, because that identity derived the key; any
-// other row, such as one recorded under a declared storage model, is
-// validated in full. Construction performs no I/O.
+// names, as Owner.Subject records it, needs no re-derivation, because that
+// identity derived the key; any other row, such as one recorded under a table
+// name that differs from the storage model, is validated in full. Construction
+// performs no I/O.
 type Rows[M any, K comparable] struct {
 	owner    extensions.Owner[M, K]
 	expected map[string]string
@@ -82,6 +83,12 @@ func For[M any, K comparable](owner extensions.Owner[M, K], references []model.R
 		identity, err := reference.Identity()
 		if err != nil {
 			return Rows[M, K]{}, err
+		}
+		// Subject records the storage model in a stored identity.
+		if storage := owner.StorageModel(); storage != identity.ModelName() {
+			if identity, err = identity.WithModelName(storage); err != nil {
+				return Rows[M, K]{}, err
+			}
 		}
 		// The canonical text a value.JSON[model.Identity] snapshot of the
 		// identity holds; a scanned row's identity is in the same form.

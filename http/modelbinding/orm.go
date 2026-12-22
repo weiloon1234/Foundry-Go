@@ -18,13 +18,13 @@ func ByColumn[P, M any, K comparable, I, Pr any, Kind orm.ColumnKind, Role orm.C
 }
 
 // ThroughRelation resolves a child through a direct ORM relationship.
-// Example: modelbinding.ThroughRelation(db,teams,TeamRelations.Projects,Projects.Slug,slugFromPath).
+// Example: modelbinding.ThroughRelation(db,teams,TeamLinks.Projects,Projects.Slug,slugFromPath).
 func ThroughRelation[P, A, B any, K comparable, R orm.DirectRelation[A, B], I, Pr any, Kind orm.ColumnKind, Role orm.ColumnRole](executor database.Executor, parent Resolver[P, A], relation R, field orm.ColumnHandle[B, K, I, Pr, Kind, Role], key func(P) K) Resolver[P, Models[A, B]] {
 	return ThroughSelectedRelation(executor, parent, func(a A) A { return a }, relation, field, key)
 }
 
 // ThroughSelectedRelation extends a nested ORM binding while retaining earlier models.
-// Example: modelbinding.ThroughSelectedRelation(db,projects,func(p Models[Team,Project])Project{return p.Child},ProjectRelations.Tasks,Tasks.Slug,slugFromPath).
+// Example: modelbinding.ThroughSelectedRelation(db,projects,func(p modelbinding.Models[Team,Project])Project{return p.Child},ProjectLinks.Tasks,Tasks.Slug,slugFromPath).
 func ThroughSelectedRelation[P, A, M, B any, K comparable, R orm.DirectRelation[M, B], I, Pr any, Kind orm.ColumnKind, Role orm.ColumnRole](executor database.Executor, parent Resolver[P, A], selectParent func(A) M, relation R, field orm.ColumnHandle[B, K, I, Pr, Kind, Role], key func(P) K) Resolver[P, Models[A, B]] {
 	if nilValue(executor) || selectParent == nil || key == nil {
 		return Resolver[P, Models[A, B]]{err: safeerror.NewFault(fault.Invalid, "nested binding requires an executor and typed selectors")}

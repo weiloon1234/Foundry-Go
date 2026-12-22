@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 
@@ -95,8 +96,9 @@ func (r *Runtime) State() State { return r.core.app.State() }
 // application was started without selecting a kernel.
 func (r *Runtime) SelectedKernels() []KernelKind { return r.core.app.selectedKernels() }
 
-// Go starts a tracked critical task. Any non-cancellation error initiates
-// application shutdown. Use jobs for durable work, not unmanaged goroutines.
+// Go starts a tracked critical task. Any error initiates application shutdown,
+// except a cancellation returned after the application context is canceled.
+// Use jobs for durable work, not unmanaged goroutines.
 func (r *Runtime) Go(name TaskID, run func(context.Context) error) error {
 	if !validName(string(name)) {
 		return safeerror.NewFault(fault.Invalid, "invalid task ID")
@@ -232,4 +234,13 @@ func (g *taskGroup) err() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return safeerror.Join("operation failed", g.failures...)
+}
+
+// without joins the recorded failures other than this exact one and reports
+// whether it was recorded.
+func (g *taskGroup) without(excluded error) (others error, recorded bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kept := slices.DeleteFunc(slices.Clone(g.failures), func(failure error) bool { return failure == excluded })
+	return safeerror.Join("operation failed", kept...), len(kept) < len(g.failures)
 }

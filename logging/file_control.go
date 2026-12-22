@@ -51,6 +51,7 @@ type FileChunk struct {
 	More         bool
 }
 
+// MaxFileReadBytes is the largest FileRead.Limit; ReadFile refuses a larger one with fault.Invalid.
 const MaxFileReadBytes = 1 << 20
 
 // FileSink borrows an existing rotating file sink. Stacks, streams, borrowed

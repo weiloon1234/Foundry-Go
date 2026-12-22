@@ -10,9 +10,10 @@ import (
 
 // Module registers the store factory and, at boot, its cleanup before any
 // work starts. The writer and retention loop run beside the HTTP kernel, where
-// captures originate, or after Start without a selected kernel; CLI and
-// worker processes resolve the store for reads and the prune command. Cleanup runs after the HTTP kernel has drained and waits
-// for Close to finish. Requires must name every borrowed resource owner.
+// captures originate, or after Start without a selected kernel. CLI and worker
+// processes can resolve the store but run neither. Cleanup runs after the HTTP
+// kernel has drained and waits for Close to finish. Requires must name every
+// borrowed resource owner.
 //
 // Example: capture.Module("app.webhook-captures", key, requires, construct)
 func Module(name foundation.ProviderID, key foundation.Key[*Store], requires []foundation.ProviderID, construct func(foundation.Resolver) (*Store, error)) foundation.Module {

@@ -12,7 +12,9 @@ type LookupDefault struct {
 	Value  driver.Value
 }
 
-// LookupDefaults resolves top-level equalities and scopes, excluding conflicts and mutators.
+// LookupDefaults collects equalities from the AND-ed predicates and scopes. It
+// drops a column with conflicting values. eligible chooses the columns that
+// qualify; the caller uses it to refuse columns with mutators.
 func LookupDefaults(ctx context.Context, q QueryCore, eligible func(string) bool) ([]LookupDefault, error) {
 	values := make(map[string]driver.Value)
 	conflicted := make(map[string]bool)

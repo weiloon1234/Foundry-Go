@@ -151,6 +151,33 @@ func TestDiscoverDefinitionsUsesSolePluralPlaceholderAcrossLocalesAndForms(t *te
 	}
 }
 
+func TestDiscoverDefinitionsRejectsPlainTextForAPluralKey(t *testing.T) {
+	for name, plain := range map[string]string{
+		"text":       `{"cart":"{{count}} barang"}`,
+		"empty text": `{"cart":""}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := fstest.MapFS{
+				"en/ui.json": {Data: []byte(`{"cart":{"$plural":{"one":"{{count}} item","other":"{{count}} items"}}}`)},
+				"ms/ui.json": {Data: []byte(plain)},
+			}
+			set, err := i18n.NewLocaleSet("en", "en", "ms")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defs, err := i18n.DiscoverDefinitions(t.Context(), files, set)
+			if !errors.Is(err, fault.Invalid) || defs != nil {
+				t.Fatalf("expected rejection of mixed plural shapes, got definitions %+v, error %v", defs, err)
+			}
+			for _, want := range []string{`"ms"`, "ms/ui.json", `"cart"`, "requires $plural forms"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("diagnostic %q does not contain %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
+
 func TestDiscoverDefinitionsRejectsMalformedPlaceholders(t *testing.T) {
 	for name, file := range map[string]string{
 		"unmatched right": `{"test": "hello }}"}`,

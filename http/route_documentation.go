@@ -16,20 +16,28 @@ import (
 // Documentation bounds. Summary and tags are single lines; a description may
 // contain line breaks and tabs.
 const (
-	MaxRouteSummaryBytes     = 256
+	// MaxRouteSummaryBytes is the longest RouteDocumentation.Summary accepted.
+	MaxRouteSummaryBytes = 256
+	// MaxRouteDescriptionBytes is the longest RouteDocumentation.Description accepted.
 	MaxRouteDescriptionBytes = 16 << 10
-	MaxRouteTags             = 16
-	MaxRouteTagBytes         = 64
+	// MaxRouteTags is the most RouteDocumentation.Tags one route may declare.
+	MaxRouteTags = 16
+	// MaxRouteTagBytes is the longest single route tag accepted.
+	MaxRouteTagBytes = 64
 )
 
 // RouteDocumentation is human-facing API documentation exported with client
 // contracts, OpenAPI and TypeScript comments. It never changes matching,
 // access, limits or runtime behavior; the route ID remains the operation ID.
 type RouteDocumentation struct {
-	Summary     string   `json:"summary,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
-	Deprecated  bool     `json:"deprecated,omitempty"`
+	// Summary is the one-line OpenAPI operation summary, at most MaxRouteSummaryBytes bytes.
+	Summary string `json:"summary,omitempty"`
+	// Description is the OpenAPI operation description; line breaks and tabs are allowed.
+	Description string `json:"description,omitempty"`
+	// Tags groups the operation in OpenAPI; each is a unique, trimmed, nonempty line.
+	Tags []string `json:"tags,omitempty"`
+	// Deprecated marks the operation as deprecated for clients; the route keeps serving.
+	Deprecated bool `json:"deprecated,omitempty"`
 }
 
 // Validate checks text bounds and rejects empty or duplicate tags.
@@ -97,7 +105,7 @@ type endpointExamples struct {
 	err            error
 }
 
-// BodyExample documents an example JSON request body. It is encoded now
+// BodyExample documents an example JSON request body. It is encoded at once
 // through the endpoint's own body contract, so it cannot disagree with the
 // declared schema; the endpoint retains only the encoded bytes.
 func BodyExample[P, Q, B, R any](e Endpoint[P, Q, B, R], body B) Endpoint[P, Q, B, R] {

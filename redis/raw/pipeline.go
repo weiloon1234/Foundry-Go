@@ -12,7 +12,11 @@ import (
 type Mode uint8
 
 const (
+	// Pipelined sends the commands as one batch. Other clients may run between them, and a failure may follow
+	// partial execution.
 	Pipelined Mode = iota + 1
+	// Transaction runs the commands in MULTI/EXEC, so no other client runs between them. A command that fails
+	// while running does not undo the others.
 	Transaction
 )
 

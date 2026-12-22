@@ -39,10 +39,11 @@ Test miss versus error, codec failures, expiry with a controlled clock, namespac
 
 ## Concrete Go boundary
 
-The cache package owns Namespace, Name, EntryKey, TTL, key/value codecs, reusable
-Declaration[K,V], the application Store and bound Cache[K,V]. The cache/memory
-adapter implements the focused byte Backend, atomic Add and bounded LRU/expiry.
-A store borrows its backend; the adapter owner controls closure.
+The cache package owns Name, EntryKey, TTL, value codecs, reusable
+Declaration[K,V], the application Store and bound Cache[K,V]; namespaces and key
+codecs come from `keyspace`. The cache/memory adapter implements the focused
+byte Backend, atomic Add and bounded approximate LRU/expiry. A store borrows its
+backend; the adapter owner controls closure.
 
 Get returns (V, bool, error), preserving misses separately from zero/nil payloads
 and failures. Put/Add require an explicit positive For duration or Forever. Cache
@@ -129,10 +130,10 @@ mutation; transport/server uncertainty remains explicit.
 ## Typed lease ownership
 
 The public lease package supplies reusable Declaration[K], bound Leases[K],
-Manager, Guard and a focused Backend. The keyspace package owns shared namespace
-syntax and typed key codecs; a private encoder preserves existing cache addresses
-and separates lease addresses. Cache consumers use `keyspace.Namespace` and typed
-`keyspace.Codec` constructors directly.
+Manager, Guard, Semaphore[K] and a focused Backend. The keyspace package owns
+shared namespace syntax and typed key codecs; a private encoder preserves
+existing cache addresses and separates lease addresses. Cache consumers use
+`keyspace.Namespace` and typed `keyspace.Codec` constructors directly.
 
 Acquisition distinguishes confirmed contention from failure. Finite validity
 subtracts command elapsed time and an explicit drift margin; late renewal cannot
@@ -222,9 +223,10 @@ API examples.
 
 ## Typed Redis data structures
 
-`redis/data` provides versioned hash/set declarations, model-owned resource
-keys, typed hash fields/values and typed set members. The existing Redis client
-implements focused entry, hash and set interfaces; the package graph stays acyclic.
+`redis/data` provides versioned hash, set, list and sorted-set declarations,
+model-owned resource keys, typed hash fields/values and typed members. The existing
+Redis client implements focused entry, hash, set, list and sorted-set interfaces;
+the package graph stays acyclic.
 [Consumer examples](../tests/fixtures/consumer/redisdata/members.go) and the
 [guide](../docs/guides/redis-data.md) define the concrete APIs, bounds and failure
 semantics. Foundry's existing canonical JSON and TTL primitives remain authoritative.

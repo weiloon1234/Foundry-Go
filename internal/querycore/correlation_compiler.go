@@ -6,8 +6,11 @@ import (
 )
 
 type OuterScope struct {
+	// Sources holds, by source name, the columns of the enclosing sources the subquery may read.
 	Sources map[string]map[string]Column
-	Field   func(FieldRef) error
+	// Field checks a reference to an enclosing column and refuses one that is undeclared, or ungrouped where the
+	// enclosing SELECT requires grouping.
+	Field func(FieldRef) error
 }
 
 // Capture enclosing maps and grouping rules by value: recursive compilation

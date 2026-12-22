@@ -1,5 +1,6 @@
 // Package command provides read-only inspection of orphaned model translations
-// and re-scoping of stale rows, which writes only with an explicit --apply.
+// and undeclared stored field names, and re-scoping of stale rows, which writes
+// only with an explicit --apply.
 package command
 
 import (

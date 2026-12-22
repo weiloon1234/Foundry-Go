@@ -112,6 +112,29 @@ func TestMatch(t *testing.T){
 	}
 }
 
+func TestUnionKindTypeCanBeDeclaredInTheUnionsPackage(t *testing.T) {
+	t.Parallel()
+	dir := fixture(t, `package sample
+//foundry:dto
+type Card struct{Token string `+"`json:\"token\"`"+`}
+//foundry:union name=PaymentMethod discriminator=kind
+type PaymentVariants struct{
+ Card Card `+"`union:\"card\"`"+`
+}
+//foundry:dto
+type Report struct{Method PaymentMethodKind `+"`json:\"method\"`"+`}
+`)
+	// Fresh, then again with the declaring output already on disk.
+	for range 2 {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const unionRuntime = `package sample
 import("encoding/json";"testing";"github.com/weiloon1234/Foundry-Go/contract")
 func TestRoundtrip(t *testing.T){

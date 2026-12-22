@@ -88,6 +88,12 @@ func (c Cache[K, V]) address(key K) (EntryKey, error) {
 // A stored value larger than the current MaxValueBytes (written under an
 // earlier, larger bound) is a miss that a later write replaces.
 func (c Cache[K, V]) Get(ctx context.Context, key K) (V, bool, error) {
+	return c.get(ctx, key, true)
+}
+
+// get is Get. Without memoized it reads the Store and drops the key from ctx's
+// memo instead of answering or recording it there.
+func (c Cache[K, V]) get(ctx context.Context, key K, memoized bool) (V, bool, error) {
 	started := c.startedAt()
 	var value V
 	var found bool
@@ -96,8 +102,10 @@ func (c Cache[K, V]) Get(ctx context.Context, key K) (V, bool, error) {
 		if err != nil {
 			return err
 		}
-		memo, err := c.memoView(ctx)
-		if err != nil {
+		var memo memoView
+		if !memoized {
+			forgetMemo(ctx, c.store, address)
+		} else if memo, err = c.memoView(ctx); err != nil {
 			return err
 		}
 		if entry, ok := memo.load(address); ok {
@@ -129,7 +137,8 @@ func (c Cache[K, V]) Get(ctx context.Context, key K) (V, bool, error) {
 	return value, found, nil
 }
 
-// read is shared by Remember fills; its caller owns isolation. Returned bytes
+// read is shared by pure reads, batch fallbacks and fill rechecks; its caller owns
+// isolation. Returned bytes
 // are owned by the caller. An over-bound value is a miss (see Get).
 func (c Cache[K, V]) read(ctx context.Context, access entryAccess) ([]byte, bool, error) {
 	data, present, err := access.backend.Get(ctx, access.key)

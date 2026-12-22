@@ -14,9 +14,22 @@ import (
 // a borrowing store. Timeout must fit the intended verification work. A callback
 // retaining control after cancellation also retains its concurrency slot.
 type Config struct {
-	Namespace                                   keyspace.Namespace
-	MaxKeyBytes, MaxDeclarations, MaxConcurrent int
-	Timeout                                     time.Duration
+	// Namespace separates this application's and environment's lockout keys in a shared backend. NewStore
+	// requires it.
+	Namespace keyspace.Namespace
+	// MaxKeyBytes bounds one encoded login key, from 1 to keyspace.MaxKeyBytes (DefaultConfig: 1024); a
+	// longer key is refused with fault.Invalid.
+	MaxKeyBytes int
+	// MaxDeclarations is how many family names Bind can register on the store, from 1 to 65536
+	// (DefaultConfig: 256).
+	MaxDeclarations int
+	// MaxConcurrent is how many throttle operations run at once, from 1 to 65536 (DefaultConfig: 128). Run
+	// holds its slot through the verify callback. Excess calls queue for at most min(Timeout, 5s), then
+	// fail with fault.Overloaded.
+	MaxConcurrent int
+	// Timeout bounds one admitted operation, including the verify callback (DefaultConfig: 10s), so it must
+	// fit password hashing. Zero or negative is refused.
+	Timeout time.Duration
 }
 
 // DefaultConfig returns default key, declaration, concurrency and timeout bounds for

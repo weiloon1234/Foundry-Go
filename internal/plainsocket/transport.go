@@ -2,7 +2,9 @@ package plainsocket
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net"
 	"time"
 	"unicode/utf8"
 
@@ -22,6 +24,19 @@ func (p *Peer) inputActive(since time.Time) bool {
 	p.listener.mu.Lock()
 	defer p.listener.mu.Unlock()
 	return p.paused || p.lastInput.After(since)
+}
+
+// leftToReader reports a write that failed because the library had already
+// closed the connection while the reader was running. The reader classifies that
+// end, so a peer's close frame is not recorded as a lost or dead peer, which
+// would drop the input received before it. A paused reader has seen no close.
+func (p *Peer) leftToReader(err error) bool {
+	if !errors.Is(err, net.ErrClosed) {
+		return false
+	}
+	p.listener.mu.Lock()
+	defer p.listener.mu.Unlock()
+	return !p.paused
 }
 
 func (p *Peer) heartbeat(ctx context.Context) {
@@ -47,6 +62,9 @@ func (p *Peer) heartbeat(ctx context.Context) {
 				}
 				if timedOut && p.limits.Backpressure && p.inputActive(began) {
 					continue
+				}
+				if !timedOut && p.leftToReader(err) {
+					return
 				}
 				p.listener.mu.Lock()
 				p.seal(heartbeatTimeout, code, "", false)
@@ -80,7 +98,9 @@ func (p *Peer) write(ctx context.Context) {
 			p.outCount--
 			p.listener.mu.Unlock()
 			if err != nil {
-				p.lost(transportLost)
+				if !p.leftToReader(err) {
+					p.lost(transportLost)
+				}
 				return
 			}
 			continue

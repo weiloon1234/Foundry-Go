@@ -12,10 +12,10 @@ import (
 
 // WithStickyReads makes routed reads read-your-writes within a request scope:
 // after a write through this DB in a context marked by StickyReads, reads that
-// would use the read pool use the primary for window. Writes are Exec,
-// transactions that are not read-only (including savepoints' outer
-// transaction) and framework autocommit statements. Without a marked context
-// or a read pool the option has no effect.
+// would use the read pool use the primary for window. Writes are Exec, primary
+// Query streams, Session Exec and Query, transactions that are not read-only
+// and framework autocommit statements. Without a marked context or a read pool
+// the option has no effect.
 func WithStickyReads(window time.Duration) Option {
 	return func(settings *poolSettings) error {
 		if window <= 0 {

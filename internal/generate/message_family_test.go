@@ -43,6 +43,20 @@ func TestGeneratedFamily(t *testing.T){
 	}
 }
 
+func TestMessageKeyTypeCanBeDeclaredInItsOwnPackage(t *testing.T) {
+	t.Parallel()
+	dir := fixture(t, messageFamilySource+"//foundry:dto\ntype Notice struct{ Key HubArgsKey `json:\"key\"` }\n")
+	// Fresh, then again with the declaring output already on disk.
+	for range 2 {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMessageFamilyGenerationRefusesWithFileAndLine(t *testing.T) {
 	t.Parallel()
 	fixtures := newRejectionFixtures(t)

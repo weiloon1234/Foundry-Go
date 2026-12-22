@@ -146,7 +146,7 @@ func readBatches(ex database.Executor, batches ...*retrievalBatch) *ormcore.Read
 				}
 			}
 			// Joined roles construct target then pivot factories; each stored row
-			// dispatches target then pivot, matching the generated API.
+			// dispatches target then pivot.
 			count := batches[0].count
 			for row := 0; row < count; row++ {
 				for i, b := range batches {

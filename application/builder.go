@@ -280,7 +280,14 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 		return nil, err
 	}
 	infrastructureOptions := append(slices.Clone(configured.infrastructure), infrastructure.WithClock(configured.clock), infrastructure.WithLogger(logger))
-	queryObserver, err := prepareStatementLog(s, logger, configured.queryObserver)
+	var logChannelsOpen atomic.Bool
+	appLogger := logger
+	if configured.logger == nil {
+		appLogger = lifecycleLogger(logger, &logChannelsOpen)
+	}
+	// A migrate or seed command opens no log channels, so without a supplied
+	// logger the statement log writes to standard error while they are closed.
+	queryObserver, err := prepareStatementLog(s, appLogger, configured.queryObserver)
 	if err != nil {
 		return nil, err
 	}
@@ -304,11 +311,6 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	var logChannelsOpen atomic.Bool
-	appLogger := logger
-	if configured.logger == nil {
-		appLogger = lifecycleLogger(logger, &logChannelsOpen)
-	}
 	options := []foundation.Option{foundation.WithClock(configured.clock), foundation.WithLogger(appLogger), foundation.WithShutdownTimeout(s.ShutdownTimeout), foundation.WithStopDelay(s.StopDelay), foundation.WithStartupTimeout(s.StartupTimeout)}
 	gate, err := prepareMaintenance(s, configured, keys)
 	if err != nil {
@@ -317,6 +319,9 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	options = append(options, foundation.WithMaintenance(gate))
 	var collector *telemetry.Collector
 	if s.Features.Telemetry.Enabled {
+		if configured.recorder != nil {
+			return nil, safeerror.NewFault(fault.Invalid, "telemetry reports through the application's own observability; it cannot use a supplied recorder")
+		}
 		collector, err = telemetry.NewCollector(s.Features.Telemetry.Collector, configured.clock)
 		if err != nil {
 			return nil, err
@@ -378,7 +383,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 		return nil, err
 	}
 	registerEventOutboxes(builder, eventOutboxes)
-	registerMaintenance(builder, s.Maintenance, gate, logger)
+	registerMaintenance(builder, s.Maintenance, s.Services.Cache.Stores[s.Maintenance.Store].Driver == infrastructure.MemoryCache, gate, logger)
 	if probes, err := registerProbes(builder, s); err != nil {
 		return nil, err
 	} else if probes != nil {

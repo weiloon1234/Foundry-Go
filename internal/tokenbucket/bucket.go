@@ -1,5 +1,6 @@
 // Package tokenbucket shares the monotonic refill arithmetic used by bounded
-// transport owners. The caller serializes access and selects the observation time.
+// owners (plain WebSocket messages and HTTP capture). The caller serializes access
+// and selects the observation time.
 package tokenbucket
 
 type Bucket struct{ tokens float64 }

@@ -18,7 +18,7 @@ var syslogFacilities = map[SyslogFacility]syslog.Priority{
 	FacilityLocal4: syslog.LOG_LOCAL4, FacilityLocal5: syslog.LOG_LOCAL5, FacilityLocal6: syslog.LOG_LOCAL6, FacilityLocal7: syslog.LOG_LOCAL7,
 }
 
-// syslogConnection borrows log/syslog's writer, which serializes its own
+// syslogConnection owns a log/syslog writer, which serializes its own
 // connection and reconnects once after a failed write.
 type syslogConnection struct{ writer *syslog.Writer }
 

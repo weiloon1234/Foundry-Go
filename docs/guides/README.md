@@ -1,7 +1,7 @@
 # Guides
 
 Read the sections in order when you are new; otherwise open the one line that matches your task.
-Each guide is listed once, as a list item that starts with its link; `make docs-check` refuses a guide that is missing, listed twice or absent.
+Each guide is listed once, as a list item that starts with its link; `make docs-check` refuses a guide the index leaves out or lists twice, and an entry whose guide does not exist.
 
 ## Start here
 
@@ -79,7 +79,7 @@ To get related data:
 - [HTTP middleware](http-middleware.md) - open when adding middleware to a router or route.
 - [HTTP kernel](http-kernel.md) - open when configuring the server, its limits and shutdown.
 - [Static assets and SPA routing](http-assets.md) - open when serving static files or single-page applications.
-- [Public URLs and HTTPS behind proxies](http-public-urls.md) - open when building absolute URLs outside a request.
+- [Public URLs and HTTPS behind proxies](http-public-urls.md) - open when building absolute URLs, inside a request or outside one.
 - [Typed temporary URLs](http-signed-urls.md) - open when issuing URLs that expire or cannot be altered.
 - [Typed cookies and cookie signing](http-cookies.md) - open when reading and writing signed or encrypted cookies.
 - [Browser response sharing](http-cors.md) - open when a browser on another origin calls your API.
@@ -187,7 +187,7 @@ To get related data:
 - [Transactional outbox](outbox.md) - open when a message must be stored with the business write.
 - [Jobs and the worker kernel](jobs.md) - open when running work later with retries.
 - [Worker operations and failed jobs](jobs-operations.md) - open when inspecting, retrying or cancelling jobs.
-- [Job trace envelopes](job-trace-rollout.md) - open when upgrading workers across job envelope formats.
+- [Job trace envelopes](job-trace-rollout.md) - open when checking the job envelope format workers accept, or carrying traces into jobs.
 - [Scheduler kernel](scheduler.md) - open when running work on a calendar.
 - [Typed caching](caching.md) - open when caching typed values.
 - [Distributed cache Remember](distributed-cache.md) - open when coordinating a cache between instances.

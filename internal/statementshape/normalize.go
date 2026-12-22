@@ -282,7 +282,8 @@ func shapeTokens(sql string) ([]string, bool) {
 		if i+2 < len(sql) && (c == 'u' || c == 'U') && sql[i+1] == '&' && sql[i+2] == '"' {
 			return nil, false
 		}
-		// Prefixes E/B/X/N and U& introduce literal strings, never identifiers.
+		// Before a single quote, the prefixes E/B/X/N and U& introduce literal
+		// strings. A U&"..." identifier was refused above.
 		prefix := 0
 		if i+1 < len(sql) && strings.ContainsRune("eEbBxXnN", rune(c)) && sql[i+1] == '\'' {
 			prefix = 1

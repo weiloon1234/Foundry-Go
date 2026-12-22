@@ -6,9 +6,12 @@ const (
 	// MigrationOrigin is the migration origin of every definition Migrations returns.
 	MigrationOrigin migrate.Origin = "foundry.settings"
 	// CreateSettings is the ID, under MigrationOrigin, of the migration that creates the settings table.
-	CreateSettings           migrate.ID      = "000001_create_settings"
-	AddPresentationOwnership migrate.ID      = "000002_add_presentation_ownership"
-	Introduced               migrate.Version = "v0.1.0"
+	CreateSettings migrate.ID = "000001_create_settings"
+	// AddPresentationOwnership is the ID, under MigrationOrigin, of the migration that adds the column recording
+	// whether a row's presentation still follows its declaration.
+	AddPresentationOwnership migrate.ID = "000002_add_presentation_ownership"
+	// Introduced is the framework release recorded as the Version of both definitions, not the installed release.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations returns the settings table history. Rows existing before

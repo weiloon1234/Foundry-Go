@@ -30,8 +30,8 @@ and status while omitting the body.
 All responses use `Cache-Control: no-store`. Dependency error payloads never enter
 readiness output. The runtime checks lifecycle and maintenance again after the
 dependency check. A ready result requires a running app and a serving gate at
-that point. No dependency checks start while prepared,
-starting, paused or stopping. `diagnostics.Route` never creates a public route.
+that point. Dependency checks start only while the application is running and the
+gate is serving. `diagnostics.Route` never creates a public route.
 
 ## Local failure text
 
@@ -80,8 +80,9 @@ for its duration, so keep `seconds` below the route's request timeout.
 Diagnostics callbacks borrow dependencies, so those dependencies must remain alive
 until native HTTP handler ownership drains. The readiness module additionally
 owns context-ignoring probe callbacks after a timed-out readiness request returns.
-The diagnostics HTTP adapter allows 8 simultaneous operations by default, with a
-configurable maximum of 64. Exhaustion returns 503 without blocking. Probe slots,
+The diagnostics HTTP adapter allows `Config.MaxConcurrent` simultaneous
+operations: 8 with `diagnostics.DefaultConfig()`, 64 at most. A zero `Config` is
+refused. Exhaustion returns 503 without blocking. Probe slots,
 recorder series/queues and HTTP connection/request ceilings have separate bounds.
 
 ## Access during maintenance

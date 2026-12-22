@@ -148,7 +148,9 @@ type Override[T any] struct {
 // Values is the text-value boundary implemented by file format adapters. Values
 // use declared setting names; unknown file entries are errors, never ignored.
 type Values struct {
+	// Name labels the layer in Report sources and load errors, so keep credentials out of it. Load refuses a blank name.
 	Name string
+	// Data maps declared setting names, such as http.port, to their text form. An undeclared name fails loading.
 	Data map[string]string
 }
 
@@ -168,24 +170,36 @@ type Lookup func(string) (string, bool)
 // file or the collection's own variable, or create entries in an empty one,
 // then decode through the same element schema. _FILE applies to them too.
 type Inputs[T any] struct {
+	// Files are layers applied over the defaults in order, so a later layer wins for the same setting.
 	Files []Values
 	// Environment looks up a declared setting's environment variable by name. A nil Lookup disables
 	// variable lookup, unless EnvFile supplies a path.
 	Environment Lookup
-	Environ     func() []string
-	Prefix      string
+	// Environ returns NAME=value pairs, usually os.Environ, read only for per-entry overrides of named
+	// collections; env file lines are not used for them. Nil disables them. It does not replace Environment.
+	Environ func() []string
+	// Prefix is put before every environment variable name, followed by __. It is used as written, without
+	// upper-casing; empty adds nothing.
+	Prefix string
 	// Overrides are typed values built with Key.Set. They apply after the files and environment and win
 	// over them. An override for an undeclared setting fails loading.
 	Overrides []Override[T]
-	Validate  func(T) error
+	// Validate checks the assembled settings after every field's own check. Its error fails Load with fault.Invalid;
+	// nil skips it.
+	Validate func(T) error
 	// EnvFile selects an optional bounded dotenv document. A zero Path disables it.
 	EnvFile EnvFile
 }
 
 // Entry records provenance without storing or formatting a setting's value.
 type Entry struct {
-	Name   string
+	// Name is the declared setting name, such as http.port.
+	Name string
+	// Source is the layer that supplied the value last: "defaults", a Values.Name, "environment:VAR",
+	// "environment-file:VAR" (read through VAR_FILE), "env-file:NAME:LINE:KEY", "environment:VAR__*" (per-entry
+	// overrides) or "override".
 	Source string
+	// Secret is true when the key is declared sensitive, so anything that shows its value must redact it.
 	Secret bool
 }
 

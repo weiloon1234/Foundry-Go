@@ -23,8 +23,9 @@ type Options struct {
 	Recursive bool
 	// Framework identifies the framework release rendering output, normally the
 	// running tool's build. A known version that differs from the consumer's
-	// selected framework fails before any file is written. Leave it empty in
-	// development builds, where no release version is available.
+	// selected framework fails before any output is published, though an
+	// interrupted publication is recovered first unless Check is set. Leave it
+	// empty in development builds, where no release version is available.
 	Framework   frameworkinfo.Build
 	listExports exportLister
 }

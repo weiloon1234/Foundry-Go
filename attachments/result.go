@@ -17,11 +17,11 @@ type FileOf[M any] struct{ _ [0]*M }
 // ID is an attachment identifier tied to its owner model type.
 type ID[M any] = model.ID[FileOf[M]]
 
-// OperationID is the administrative/job reference for one durable upload intent.
-// Application collection operations use model-owned ID[M] instead.
+// Operation is the identity marker of OperationID.
 type Operation struct{}
 
-// OperationID identifies one durable upload intent for administrative and job operations.
+// OperationID identifies one durable upload intent for administrative and job
+// operations. Application collection operations use model-owned ID[M] instead.
 type OperationID = model.ID[Operation]
 
 // Publication distinguishes unpublished, published and uncertain ownership transaction
@@ -42,7 +42,9 @@ const (
 // uncertain publication is never described as rolled back or automatically
 // retried. Inspect the durable Operation before deciding the next action.
 // PendingVariants reports that declared variants were queued, or that their
-// synchronous generation failed; the original is published either way.
+// synchronous generation failed; the original is published either way. AddIn and
+// ReplaceIn set it on every publication with declared variants, because unqueued
+// generation runs only after the caller's transaction commits.
 type Result[M any, K comparable] struct {
 	Operation       OperationID
 	Publication     Publication
@@ -118,6 +120,7 @@ func (File[M]) MarshalJSON() ([]byte, error) { return nil, invalid() }
 
 // Attachment is a ready File with its typed owner reference.
 type Attachment[M any, K comparable] struct {
+	// File is the loaded metadata without the owner, the form model slots hold. Its methods work on the Attachment.
 	File[M]
 	owner model.Reference[M, K]
 }

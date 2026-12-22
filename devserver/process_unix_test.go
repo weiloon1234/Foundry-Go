@@ -4,6 +4,7 @@ package devserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -59,7 +61,7 @@ func TestProcessGroupCleanup(t *testing.T) {
 			if err != nil || pid <= 0 {
 				t.Fatalf("invalid descendant PID %q", line)
 			}
-			// Always clean up the test-owned descendant, including before the fix.
+			// Always clean up the test-owned descendant, also when an assertion fails.
 			defer syscall.Kill(pid, syscall.SIGKILL)
 			if tc.cancel {
 				cancel()
@@ -148,5 +150,70 @@ func TestProcessGroupCleanupWithBlockedStdinReader(t *testing.T) {
 	}
 	if _, err := io.ReadAll(input); err != nil {
 		t.Fatalf("a descendant still holds the output pipe: %v", err)
+	}
+}
+
+func TestChildDoesNotReceiveTheTerminal(t *testing.T) {
+	// The null device is a character device, like a terminal.
+	device, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	wait, err := startChild(ctx, t.TempDir(), "sh", []string{
+		"-c", "if test -p /dev/stdin; then echo pipe; else echo other; fi; read line; echo ended",
+	}, nil, cli.Streams{In: device, Out: writer, Err: writer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	output := bufio.NewReader(reader)
+	line, err := output.ReadString('\n')
+	if err != nil || line != "pipe\n" {
+		t.Fatalf("child input = %q (%v), want a pipe", line, err)
+	}
+	// An input at its end would let the read return at once.
+	if err := reader.SetReadDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := output.ReadString('\n'); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("child input ended while the child ran: %q (%v)", line, err)
+	}
+	cancel()
+	if err := wait(); err == nil {
+		t.Fatal("canceled child reported success")
+	}
+}
+
+func TestChildExitWritesItsIncompleteLine(t *testing.T) {
+	var mu sync.Mutex
+	var out bytes.Buffer
+	writer := newPrefixWriter(&mu, &out, "[web] ")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		wait, err := startChild(ctx, t.TempDir(), "sh", []string{"-c", "printf 'port already in use'"}, nil, cli.Streams{Out: writer, Err: writer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := "[web] port already in use\n[web] port already in use\n"; out.String() != want {
+		t.Fatalf("output = %q, want %q", out.String(), want)
 	}
 }

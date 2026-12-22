@@ -97,6 +97,9 @@ func PhoneMessages() []i18n.MessageDefinition {
 
 Register `phonevalidation.MessageDefinitions()` alongside your ordinary
 `validation.MessageDefinitions()` when adding phone translations to your catalog.
+A configured application already registers the validation definitions, so add only
+`phonevalidation.MessageDefinitions()` to `FeatureDeclarations.Messages`;
+declaring a key twice fails startup.
 The `validation.phone_without_extension` key has the English fallback:
 
 > Enter a valid phone number for the selected country, without an extension.

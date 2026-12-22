@@ -171,47 +171,47 @@ func (q TransactionValue[S, V]) Offset(n int) TransactionValue[S, V] {
 	return q
 }
 
-// All collects complete results or discards the entire batch. Example: selected.All(ctx,executor).
+// All collects complete results or discards the entire batch. Example: selected.All(ctx,tx).
 func (q TransactionValue[S, V]) All(ctx context.Context, ex *database.Tx) ([]V, error) {
 	return readRecord[V](ctx, ex, q.core, true)
 }
 
-// First returns an omitted optional for an empty result. Example: selected.First(ctx,executor).
+// First returns an omitted optional for an empty result. Example: selected.First(ctx,tx).
 func (q TransactionValue[S, V]) First(ctx context.Context, ex *database.Tx) (value.Optional[V], error) {
 	return firstRecord[V](ctx, ex, q.core, true)
 }
 
-// RequireFirst reports database.NotFound for an empty result. Example: selected.RequireFirst(ctx,executor).
+// RequireFirst reports database.NotFound for an empty result. Example: selected.RequireFirst(ctx,tx).
 func (q TransactionValue[S, V]) RequireFirst(ctx context.Context, ex *database.Tx) (V, error) {
 	return requireRecord[V](ctx, ex, q.core, true)
 }
 
-// Count counts the selected window, preserving nested locks. Example: selected.Count(ctx,executor).
+// Count counts the selected window, preserving nested locks. Example: selected.Count(ctx,tx).
 func (q TransactionValue[S, V]) Count(ctx context.Context, ex *database.Tx) (int64, error) {
 	return ormcore.RecordCount(ctx, ex, q.core)
 }
 
-// Exists tests the selected window. Example: selected.Exists(ctx,executor).
+// Exists tests the selected window. Example: selected.Exists(ctx,tx).
 func (q TransactionValue[S, V]) Exists(ctx context.Context, ex *database.Tx) (bool, error) {
 	return ormcore.RecordExists(ctx, ex, q.core)
 }
 
-// First returns an omitted optional for an empty result. Example: selected.First(ctx,executor).
+// First returns an omitted optional for an empty result. Example: selected.First(ctx,tx).
 func (q TransactionRead[S, R]) First(ctx context.Context, ex *database.Tx) (value.Optional[R], error) {
 	return firstRecord[R](ctx, ex, q.core, true)
 }
 
-// RequireFirst reports database.NotFound for an empty result. Example: selected.RequireFirst(ctx,executor).
+// RequireFirst reports database.NotFound for an empty result. Example: selected.RequireFirst(ctx,tx).
 func (q TransactionRead[S, R]) RequireFirst(ctx context.Context, ex *database.Tx) (R, error) {
 	return requireRecord[R](ctx, ex, q.core, true)
 }
 
-// Count counts the selected window, preserving nested locks. Example: selected.Count(ctx,executor).
+// Count counts the selected window, preserving nested locks. Example: selected.Count(ctx,tx).
 func (q TransactionRead[S, R]) Count(ctx context.Context, ex *database.Tx) (int64, error) {
 	return ormcore.RecordCount(ctx, ex, q.core)
 }
 
-// Exists tests the selected window. Example: selected.Exists(ctx,executor).
+// Exists tests the selected window. Example: selected.Exists(ctx,tx).
 func (q TransactionRead[S, R]) Exists(ctx context.Context, ex *database.Tx) (bool, error) {
 	return ormcore.RecordExists(ctx, ex, q.core)
 }

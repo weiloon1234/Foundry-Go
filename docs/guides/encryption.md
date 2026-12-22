@@ -79,6 +79,10 @@ APP__ENCRYPTION__KEY_FILE=/run/secrets/app_2026
 APP__ENCRYPTION__PREVIOUS__APP_2025__KEY_FILE=/run/secrets/app_2025
 ```
 
+The `PREVIOUS__...` line is a [per-entry override](named-services.md#recipe-named-tables):
+the loader reads it only when `config.Inputs` also sets `Environ: os.Environ`.
+Without it the variable is ignored and the retired key is not loaded.
+
 Keys and the previous-key table are sensitive settings: provenance reports mark
 them secret and never include values. `application.New` parses every key before
 acquiring resources; malformed material, a key without an ID, or the active ID
@@ -194,6 +198,25 @@ with the previous key; a row is written with the active key whenever its field i
 assigned again, and the envelope prefix (`EnvelopePrefix`) shows which rows still
 use the previous key. Encrypted cookies stay readable while the previous key is
 retained. Setting a cookie encrypts it with the active key.
+
+No command re-encrypts [webhook signing secrets](webhooks.md#sending-webhooks) or
+[encrypted job envelopes](jobs.md#recipe-declare-job). Before you remove the
+previous key from `Encryption.Previous`, both of these must also be true:
+
+- Every webhook endpoint with a secret sealed by it has been rotated with
+  `RotateSecret` or `RotateSecretWithGrace` by a process whose active key is the
+  new one, the receiver has the new signing secret and the grace has passed. The
+  rows still in use are those in `foundry_webhook_secrets` that have not expired
+  (`expires_at` is null or in the future) and whose `ciphertext` starts with
+  `encryption.EnvelopePrefix(oldID)`. Delivery opens every unexpired secret of an
+  endpoint, so one that cannot be opened stops its deliveries with
+  `signing_unavailable`.
+- No encrypted job envelope sealed by it can still run. Check jobs that are
+  waiting, delayed or running in a queue or waiting in the outbox, the steps and
+  callbacks of unfinished workflows, and failed jobs that the queue or the
+  failed-job archive still keeps and that may be retried or replayed.
+
+If the key was removed too early, put it back in `Encryption.Previous`.
 
 Keys, contexts and ciphertext redact ordinary formatting, JSON and structured
 logging. `Key.Secret()`, `Ciphertext.Encoded()` and decrypted `secret.String.Reveal()`

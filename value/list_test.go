@@ -37,3 +37,39 @@ func TestListIsNeverNull(t *testing.T) {
 		t.Fatalf("empty list = %#v, %v", decoded.Items, err)
 	}
 }
+
+func TestParseJSONChecksListElementsLikeSliceElements(t *testing.T) {
+	type item struct {
+		Name string `json:"name"`
+	}
+	type payload struct {
+		Items value.List[item] `json:"items"`
+	}
+	for _, input := range []string{
+		`{"items":null}`,
+		`{"items":[null]}`,
+		`{"items":[{}]}`,
+		`{"items":[{"nmae":"x"}]}`,
+		`{"items":[{"NAME":"x"}]}`,
+		`{"items":[{"name":"a","NAME":"b"}]}`,
+	} {
+		if _, err := value.ParseJSON[payload](input); err == nil {
+			t.Errorf("accepted %s", input)
+		}
+	}
+	if _, err := value.ParseJSON[value.List[item]](`[null]`); err == nil {
+		t.Error("accepted a null element of a top-level list")
+	}
+	document, err := value.ParseJSON[payload](`{"items":[{"name":"x"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := document.Decode()
+	if err != nil || len(decoded.Items) != 1 || decoded.Items[0].Name != "x" {
+		t.Fatalf("decoded %#v, %v", decoded, err)
+	}
+	// A list of bytes keeps the base64 form of a byte slice.
+	if _, err := value.NewJSON(value.List[byte]{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+}

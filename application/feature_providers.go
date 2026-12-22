@@ -28,9 +28,21 @@ import (
 // ExtensionProvider names the module that registers the extension store under ExtensionKey. It exists
 // only when extensions are enabled; list it in Requires to start after the store.
 const ExtensionProvider foundation.ProviderID = "foundry.application.extensions"
+
+// NotificationProvider names the module that registers the notification manager under NotificationKey. It
+// exists only when notifications are enabled.
 const NotificationProvider foundation.ProviderID = "foundry.application.notifications"
+
+// AttachmentProvider names the module that registers the attachment manager under AttachmentKey. It exists
+// only when attachments are enabled.
 const AttachmentProvider foundation.ProviderID = "foundry.application.attachments"
+
+// ReportProvider names the module that registers the datatable report manager under ReportKey. It exists only
+// when reports are enabled.
 const ReportProvider foundation.ProviderID = "foundry.application.reports"
+
+// LocaleProvider names the module that registers the locale catalog under LocaleKey. It exists only when
+// locales are enabled.
 const LocaleProvider foundation.ProviderID = "foundry.application.locales"
 
 // HealthProvider names the module that registers the readiness registry under HealthKey. It exists only
@@ -41,18 +53,44 @@ const HealthProvider foundation.ProviderID = "foundry.application.health"
 // audit is enabled; list it in Requires to start after the recorder.
 const AuditProvider foundation.ProviderID = "foundry.application.audit"
 
+// ExtensionKey resolves the model extension store; it exists only when features.extensions is enabled.
+// Services.ExtensionStore resolves it.
 var ExtensionKey = foundation.NewKey[*extensions.Store](string(ExtensionProvider))
+
+// SettingsKey resolves the manager of the declared application settings; it exists only when
+// features.extensions is enabled. Services.Settings resolves it.
 var SettingsKey = foundation.NewKey[*settings.Manager]("foundry.application.settings")
+
+// MetadataKey resolves the manager of the declared model metadata; it exists only when features.extensions is
+// enabled. Services.Metadata resolves it.
 var MetadataKey = foundation.NewKey[*metadata.Manager]("foundry.application.metadata")
+
+// TranslationKey resolves the manager of translated model fields; it exists only when both
+// features.extensions and features.locales are enabled. Services.Translations resolves it.
 var TranslationKey = foundation.NewKey[*translations.Manager]("foundry.application.translations")
+
+// NotificationKey resolves the notification manager; it exists only when notifications are enabled.
+// Services.Notifications resolves it.
 var NotificationKey = foundation.NewKey[*notifications.Manager](string(NotificationProvider))
+
+// AttachmentKey resolves the attachment manager; it exists only when attachments are enabled.
+// Services.Attachments resolves it.
 var AttachmentKey = foundation.NewKey[*attachments.Manager](string(AttachmentProvider))
+
+// ReportKey resolves the datatable report manager; it exists only when reports are enabled. Services.Reports
+// resolves it.
 var ReportKey = foundation.NewKey[*datatable.Manager](string(ReportProvider))
+
+// LocaleKey resolves the locale catalog; it exists only when locales are enabled. Services.Locales resolves
+// it.
 var LocaleKey = foundation.NewKey[*i18n.Catalog](string(LocaleProvider))
 
 // HealthKey resolves the readiness registry registered by HealthProvider; it exists only when health is
 // enabled.
 var HealthKey = foundation.NewKey[*health.Registry](string(HealthProvider))
+
+// AuditKey resolves the audit recorder, for callers that manage their own transaction; it exists only when
+// audit is enabled. Services.Audit resolves it.
 var AuditKey = foundation.NewKey[*audit.Recorder](string(AuditProvider))
 
 func registerFeatures(ctx context.Context, builder *foundation.Builder, settings Settings, source clock.Clock, constructors []Features, models []slots.Declaration, keys *encryption.Keyring) error {
@@ -288,7 +326,7 @@ func (s Services) Audit() (*audit.Recorder, error) { return Resolve(s, AuditKey)
 
 // ModelExtensions returns the managers bound model extension slots use,
 // resolving only enabled features. Bind it once in a constructor with
-// models.<Model>Extensions().From(runtime).
+// models.<Model>Extensions.From(runtime).
 func (s Services) ModelExtensions() (slots.Runtime, error) {
 	if !s.features.Extensions.Enabled {
 		return slots.Runtime{}, safeerror.NewFault(fault.Missing, "model extensions require features.extensions")

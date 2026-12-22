@@ -15,16 +15,24 @@ import (
 )
 
 const (
-	AddressVariable  = "FOUNDRY_TEST_REDIS_ADDR"
+	// AddressVariable names the environment variable holding the isolated test Redis endpoint as
+	// host:port, reached without TLS. Config skips the test when it is empty, unless RequiredVariable is "1".
+	AddressVariable = "FOUNDRY_TEST_REDIS_ADDR"
+	// RequiredVariable names the environment variable that, set to "1", makes Config fail the test
+	// instead of skipping it when AddressVariable is empty.
 	RequiredVariable = "FOUNDRY_TEST_REDIS_REQUIRED"
-	UserVariable     = "FOUNDRY_TEST_REDIS_USER"
+	// UserVariable names the environment variable holding the optional Redis user of the test endpoint.
+	UserVariable = "FOUNDRY_TEST_REDIS_USER"
+	// PasswordVariable names the environment variable holding the optional password of the test
+	// endpoint. A password without a user authenticates Redis's default user.
 	PasswordVariable = "FOUNDRY_TEST_REDIS_PASSWORD"
 )
 
 // Config reads the explicitly opted-in plaintext endpoint (host:port) over the
 // default client limits, plus the optional UserVariable and PasswordVariable
 // credentials. Each is read independently: a password alone authenticates
-// Redis's default user. The password is kept in a secret-bearing field and is
+// Redis's default user, and the client refuses another user without a
+// password. The password is kept in a secret-bearing field and is
 // never logged. Ordinary test runs skip without the address; the required
 // acceptance command fails if it is missing.
 func Config(t testing.TB) redis.Config {

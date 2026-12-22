@@ -11,6 +11,7 @@ import (
 
 // WorkspaceTable binds the declared fields of Workspace.
 type WorkspaceTable struct {
+	// Table provides Workspace queries and writes. Example: Workspaces.Query().Limit(10).
 	//
 	// Table owns the primary key. Example: orm.Eq(Workspaces.Key(), id).
 	//
@@ -50,6 +51,7 @@ var _ = foundryWorkspaceFields(Workspace{}) // Struct changed: run foundry gener
 
 // OrderTable binds the declared fields of Order.
 type OrderTable struct {
+	// Table provides Order queries and writes. Example: Orders.Query().Limit(10).
 	//
 	// Table owns the primary key. Example: orm.Eq(Orders.Key(), id).
 	//

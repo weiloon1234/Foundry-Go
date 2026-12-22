@@ -12,7 +12,10 @@ func (n ConnectionName) Validate() error { return namedservice.Validate(string(n
 
 // NamedBroker borrows one existing instance. Selection never creates another owner.
 type NamedBroker struct {
-	Name  ConnectionName
+	// Name selects this broker in Brokers. It must be unique: lowercase letters, digits, dots, underscores or
+	// hyphens, starting with a letter or digit, at most 128 bytes.
+	Name ConnectionName
+	// Value is the broker returned for Name. It must not be nil; Brokers never closes it.
 	Value *Broker
 }
 

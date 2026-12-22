@@ -18,7 +18,9 @@ import (
 type Direction string
 
 const (
+	// ClientToServer marks an event that a subscribed client sends and the hub handles.
 	ClientToServer Direction = "client_to_server"
+	// ServerToClient marks an event that the server publishes to subscribers.
 	ServerToClient Direction = "server_to_client"
 )
 

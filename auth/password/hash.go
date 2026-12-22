@@ -15,8 +15,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Hash is a validated, bounded Argon2id PHC value. It is distinct from plaintext
-// and redacts ordinary formatting/JSON. Encoded is the explicit persistence or
+// Hash is a validated, bounded password hash: Argon2id PHC, or an imported form
+// listed below. It is distinct from plaintext and redacts ordinary
+// formatting/JSON. Encoded is the explicit persistence or
 // migration boundary. Hash has no JSONContract: it is not a public response field.
 // Imported Argon2i PHC and bcrypt ($2a$/$2b$/$2y$, for example from Laravel)
 // hashes are accepted for verification only; NeedsRehash reports them so a

@@ -26,7 +26,11 @@ func (m *LogChannels) UnmarshalText(data []byte) error {
 
 // LogSettings configures named logging channels and their default.
 type LogSettings struct {
-	Default  logging.ChannelName
+	// Default names the channel behind Services.Logger and the framework's records (default "default"); it
+	// must be a key of Channels.
+	Default logging.ChannelName
+	// Channels holds the named channels, read through Services.Logs. A sink without its own time zone uses
+	// Settings.TimeZone.
 	Channels LogChannels
 	// Statements logs every database statement for local diagnosis; off by default.
 	Statements StatementLogSettings

@@ -13,8 +13,8 @@ import (
 )
 
 // ValidateRangeOrder checks the representation required by a typed RANGE family.
-// Both query APIs use this declaration boundary; frame traversal validates the
-// resulting single ordering, bound values and positions separately.
+// The typed RANGE builder calls it at declaration time; frame validation checks
+// the single ordering, bound values and positions separately.
 func ValidateRangeOrder(kind codec.ParameterType, temporal bool) error {
 	if temporal {
 		if kind != codec.TypeDate && kind != codec.TypeTime && kind != codec.TypeDateTime && kind != codec.TypeLocalDateTime {

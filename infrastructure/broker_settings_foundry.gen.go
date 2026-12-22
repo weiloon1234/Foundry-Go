@@ -13,26 +13,64 @@ import (
 // BrokerSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type BrokerSettingsConfigKeySet struct {
 	// Driver selects driver. Set accepts BrokerDriver.
+	//
+	// Driver selects MemoryBroker (the default) or RedisBroker.
+	//
 	Driver config.Key[BrokerSettings, BrokerDriver]
 	// Redis selects redis. Set accepts redis.ConnectionName.
-	Redis  config.Key[BrokerSettings, redis.ConnectionName]
+	//
+	// Redis names the Redis connection of the redis driver; empty selects the default connection. The memory
+	// driver ignores it.
+	//
+	Redis config.Key[BrokerSettings, redis.ConnectionName]
+	//
+	// Config holds the broker limits. An empty Config.Namespace becomes the application namespace with
+	// ".pubsub.<connection>" added to its application.
+	//
 	Config BrokerSettingsConfigConfigKeySet
 }
 
 // BrokerSettingsConfigConfigKeySet exposes compiler-checked configuration overrides.
 type BrokerSettingsConfigConfigKeySet struct {
+	//
+	// Namespace is the application and environment written into every channel address. NewBroker requires a
+	// valid one; infrastructure settings replace an empty one with the application namespace, adding
+	// ".pubsub.<connection>" to its application.
+	//
 	Namespace BrokerSettingsConfigNamespaceConfigKeySet
 	// MaxDeclarations selects config.max_declarations. Set accepts int.
+	//
+	// MaxDeclarations is the most topic name and version pairs that can be bound (default 256). Bind fails
+	// beyond it.
+	//
 	MaxDeclarations config.Key[BrokerSettings, int]
 	// MaxKeyBytes selects config.max_key_bytes. Set accepts int.
+	//
+	// MaxKeyBytes is the longest encoded resource key, up to 4096 bytes (default 1024).
+	//
 	MaxKeyBytes config.Key[BrokerSettings, int]
 	// MaxConcurrent selects config.max_concurrent. Set accepts int.
+	//
+	// MaxConcurrent is the most publications and subscription setups running at once (default 128). A further
+	// call queues for at most Timeout, capped at five seconds, then fails with fault.Overloaded.
+	//
 	MaxConcurrent config.Key[BrokerSettings, int]
 	// MaxSubscriptions selects config.max_subscriptions. Set accepts int.
+	//
+	// MaxSubscriptions is the most live or closing subscriptions (default 64). Subscribe fails at once with
+	// fault.Overloaded beyond it.
+	//
 	MaxSubscriptions config.Key[BrokerSettings, int]
 	// Timeout selects config.timeout. Set accepts time.Duration.
+	//
+	// Timeout is the deadline of one publication or subscription setup after it is admitted (default 5s). It
+	// does not limit Receive.
+	//
 	Timeout config.Key[BrokerSettings, time.Duration]
-	Buffer  BrokerSettingsConfigBufferConfigKeySet
+	//
+	// Buffer bounds what each subscription holds; its PayloadBytes also limits Publish.
+	//
+	Buffer BrokerSettingsConfigBufferConfigKeySet
 }
 
 // BrokerSettingsConfigNamespaceConfigKeySet exposes compiler-checked configuration overrides.
@@ -52,12 +90,27 @@ type BrokerSettingsConfigNamespaceConfigKeySet struct {
 // BrokerSettingsConfigBufferConfigKeySet exposes compiler-checked configuration overrides.
 type BrokerSettingsConfigBufferConfigKeySet struct {
 	// Messages selects config.buffer.messages. Set accepts int.
+	//
+	// Messages is the most payloads one subscription holds unread, 1 to 65536 (default 64). One more ends it
+	// with ErrOverflow.
+	//
 	Messages config.Key[BrokerSettings, int]
 	// Bytes selects config.buffer.bytes. Set accepts int.
+	//
+	// Bytes is the most unread payload bytes one subscription holds, up to 64 MiB and not below PayloadBytes
+	// (default 4 MiB). Exceeding it ends the subscription with ErrOverflow.
+	//
 	Bytes config.Key[BrokerSettings, int]
 	// PayloadBytes selects config.buffer.payload_bytes. Set accepts int.
+	//
+	// PayloadBytes is the largest single payload, 1 byte to 1 MiB (default 64 KiB). Publish refuses a larger
+	// one, and a larger one arriving ends the subscription.
+	//
 	PayloadBytes config.Key[BrokerSettings, int]
 	// Channels selects config.buffer.channels. Set accepts int.
+	//
+	// Channels is the most channels (keys) one subscription may name, 1 to 1024 (default 64).
+	//
 	Channels config.Key[BrokerSettings, int]
 }
 

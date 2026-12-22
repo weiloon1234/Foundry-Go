@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -59,5 +61,26 @@ func TestJSONTimestampZoneIsSnapshottedAndDefaultsUTC(t *testing.T) {
 	}
 	if !strings.Contains(utc.String(), `"time":"2026-09-25T15:30:00Z"`) {
 		t.Fatal("default is not UTC", utc.String())
+	}
+}
+
+// time.Local loads once per process, so a child process selects it before
+// anything else has used local time.
+func TestJSONTimestampsUseTheLocalZoneBeforeItsFirstUse(t *testing.T) {
+	if os.Getenv("FOUNDRY_TEST_LOCAL_ZONE") == "" {
+		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestJSONTimestampsUseTheLocalZoneBeforeItsFirstUse$", "-test.count=1")
+		child.Env = append(os.Environ(), "TZ=Asia/Kuala_Lumpur", "FOUNDRY_TEST_LOCAL_ZONE=1")
+		if output, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("local zone process: %v\n%s", err, output)
+		}
+		return
+	}
+	var output bytes.Buffer
+	logger := logging.JSON(&output, logging.Options{Location: time.Local})
+	if err := logger.Handler().Handle(t.Context(), slog.NewRecord(nowForTest(), slog.LevelInfo, "entry", 0)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), `"time":"2026-09-28T20:00:00+08:00"`) {
+		t.Fatal("local zone ignored", output.String())
 	}
 }

@@ -25,7 +25,8 @@ type TemplateSource struct {
 	// Text is the plain-text body template. At least one of Text and HTML is required.
 	Text string
 	// HTML is the HTML body template, escaped by html/template. At least one of Text and HTML is required.
-	HTML   string
+	HTML string
+	// Layout wraps the Text and HTML bodies in shared trusted markup; the zero value wraps nothing.
 	Layout Layout
 	// MaxBytes bounds the combined size of all template sources, and separately the combined output of the subject, text and HTML parts of one render. It is required, from 1 to 32 MiB.
 	MaxBytes int
@@ -36,7 +37,10 @@ type TemplateSource struct {
 // {{template "content" .}}, with the same typed data. A layout part applies
 // only when the message defines that part. The subject is never wrapped.
 type Layout struct {
-	Text, HTML string
+	// Text wraps the plain-text body; when set it must call {{template "content" .}}. Empty leaves it unwrapped.
+	Text string
+	// HTML wraps the HTML body; when set it must call {{template "content" .}}. Empty leaves it unwrapped.
+	HTML string
 }
 type renderedTemplates struct {
 	subject, text *texttemplate.Template

@@ -604,22 +604,23 @@ def dump_env(values):
     lines = []
     for key, value in sorted(values.items()):
         require(re.fullmatch(r"[A-Z][A-Z0-9_]*", key) is not None and isinstance(value, str) and not any(c in value for c in "\x00\r\n"), "invalid_configuration", "Invalid configuration key or multiline value.")
-        # Go's explicit env loader decodes JSON-compatible double-quoted strings.
-        lines.append(key + "=" + json.dumps(value, ensure_ascii=False))
+        # Go's explicit env loader decodes only the \\ and \" escapes; a tab stays as it is.
+        lines.append(key + '="' + value.replace("\\", "\\\\").replace('"', '\\"') + '"')
     return "\n".join(lines) + "\n"
 
 
 def parse_env(data):
     result = {}
-    for line in data.splitlines():
-        line = line.strip()
+    # As in the Go loader, only LF ends a line: U+0085, U+2028 and U+2029 are value text.
+    for line in data.split("\n"):
+        line = line.strip(" \t\r")
         if not line or line.startswith("#"):
             continue
         key, separator, value = line.partition("=")
         require(separator and re.fullmatch(r"[A-Z][A-Z0-9_]*", key) is not None and key not in result, "invalid_configuration", "Runtime configuration has invalid or duplicate keys.")
         try:
             if value.startswith('"'):
-                value = json.loads(value)
+                value = json.loads(value, strict=False)
             elif value.startswith("'"):
                 require(value.endswith("'"), "invalid_configuration", "Invalid quoted runtime setting.")
                 value = value[1:-1]
@@ -924,7 +925,7 @@ class EffectiveEnvironment:
 class RuntimeResolution:
     """Private record. Environment digests must never enter public reports.
 
-    M3 projects this selection into runtime_config, readiness and edge; none may
+    Callers project this selection into runtime_config, readiness and edge; none may
     independently change the locked HTTP address or restore a historical keyring.
     """
     id: str
@@ -1111,7 +1112,7 @@ class HelperInvocation:
 
 @dataclass(frozen=True)
 class BundleReferences:
-    """Snapshot under the M3 lifetime lock; unknown observations retain the bundle."""
+    """Snapshot under the caller's lifetime lock; unknown observations retain the bundle."""
     bundle_sha256: str
     selected: bool
     unit_generations: tuple[str, ...]
@@ -1197,10 +1198,11 @@ class RecoveryListenerBinding:
         require(isinstance(value["name"], str) and len(value["name"].split(".")) == 2,
                 "invalid_contract", "Recovery requires a qualified listener name.")
         name = ".".join(contract_name(n) for n in value["name"].split("."))
-        ports = contract_list(value["ports"], lambda p: contract_int(p, 1, 65535), maximum=1, minimum=1)
+        # One port per placed copy, as in the public listener binding this preserves.
+        ports = contract_list(value["ports"], lambda p: contract_int(p, 1, 65535), maximum=MAX_ROLE_COPIES, minimum=1)
         old = contract_list(value["old_addresses"], public_address, maximum=16, minimum=1)
         new = contract_list(value["replacement_addresses"], public_address, maximum=16, minimum=1)
-        require(len(set(old)) == len(old) and len(set(new)) == len(new)
+        require(len(set(ports)) == len(ports) and len(set(old)) == len(old) and len(set(new)) == len(new)
                 and {ipaddress.ip_address(a).version for a in old} == {ipaddress.ip_address(a).version for a in new},
                 "invalid_contract", "Recovery must preserve address families without duplicate addresses.")
         from dns import Change
@@ -1497,7 +1499,7 @@ class ArtifactPayload:
 class ReleaseDeclaration:
     """Schema-2 archive extension, alongside the existing manifest provenance.
 
-    M2's builder/host envelope must carry this as `deployment`; legacy schema-1
+    A schema-2 release manifest must carry this as `deployment`; legacy schema-1
     manifests omit it. This parser checks declarations, not file bytes or ABI.
     """
     topology_json: str

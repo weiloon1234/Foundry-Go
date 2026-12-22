@@ -34,7 +34,8 @@ const (
 	DELETE Method = stdhttp.MethodDelete
 	// OPTIONS selects OPTIONS requests.
 	OPTIONS Method = stdhttp.MethodOptions
-	TRACE   Method = stdhttp.MethodTrace
+	// TRACE selects TRACE requests.
+	TRACE Method = stdhttp.MethodTrace
 )
 
 func (m Method) valid() bool {
@@ -172,27 +173,49 @@ func routeHandle[P any](r Route[P], handler RawHandler[P], raw bool) RouteRegist
 // come from the same declaration used for runtime matching and URL generation.
 // Raw marks a payload boundary without generated request/response guarantees.
 type RouteInfo struct {
-	plainSocket     *plainDeclaration
-	ID              RouteID  `json:"id"`
-	Method          Method   `json:"method"`
-	Path            string   `json:"path"`
-	Parameters      []string `json:"parameters"`
-	Access          Access   `json:"access"`
+	plainSocket *plainDeclaration
+	// ID is the route's semantic identity, including its scope's name.
+	ID RouteID `json:"id"`
+	// Method is the declared method; GET also serves HEAD, except on ticket routes.
+	// A fallback answers only the methods in FallbackDetails and reports the first.
+	Method Method `json:"method"`
+	// Path is the URL pattern including any scope prefix, with parameters written
+	// {name} or {name...}. Asset mounts, SPAs and asset fallbacks end in
+	// /{asset...}; handler fallbacks end in /{path...}.
+	Path string `json:"path"`
+	// Parameters holds the path parameter names in Path order. It is empty for a
+	// static path and for a handler fallback.
+	Parameters []string `json:"parameters"`
+	// Access is Public or Guarded as declared; SPAs and fallbacks are Public.
+	Access          Access `json:"access"`
 	uploadAdmission bool
-	Raw             bool                `json:"raw"`
-	Middlewares     []MiddlewareID      `json:"middlewares,omitempty"`
-	Assets          *AssetRouteInfo     `json:"assets,omitempty"`
-	SignedURL       *SignedURLInfo      `json:"signed_url,omitempty"`
-	Authentication  *AuthenticationInfo `json:"authentication,omitempty"`
+	// Raw is true when no generated request and response types describe the route,
+	// as for HandleRaw, asset mounts, SPAs and fallbacks.
+	Raw bool `json:"raw"`
+	// Middlewares lists the route's own and scope middleware, authentication
+	// included, outermost first. Middleware around the router is not listed.
+	Middlewares []MiddlewareID `json:"middlewares,omitempty"`
+	// Assets describes the files of an asset mount, SPA or asset fallback; nil for
+	// other routes.
+	Assets *AssetRouteInfo `json:"assets,omitempty"`
+	// SignedURL describes the URL signature the route verifies; nil if unsigned.
+	SignedURL *SignedURLInfo `json:"signed_url,omitempty"`
+	// Authentication describes the guard, credential and requirements of a
+	// required or optional authentication adapter; nil without one.
+	Authentication *AuthenticationInfo `json:"authentication,omitempty"`
 	// Documentation is exported API documentation; see Documentation.
 	Documentation *RouteDocumentation `json:"documentation,omitempty"`
-	// Timeout and MaxBodyBytes report a route's own replacement for the kernel
-	// RequestTimeout and MaxBodyBytes. Zero inherits the kernel configuration.
-	// They are server policy, not client contract metadata.
-	Timeout      time.Duration `json:"-"`
-	MaxBodyBytes int64         `json:"-"`
-	// Fallback marks an unmatched-request declaration; details are inspection only.
-	Fallback        bool          `json:"-"`
+	// Timeout is the route's Timeout option, which replaces the kernel
+	// RequestTimeout; zero inherits it. It is not client contract metadata.
+	Timeout time.Duration `json:"-"`
+	// MaxBodyBytes is the route's BodyLimit option, which replaces the kernel
+	// MaxBodyBytes; zero inherits it. It is not client contract metadata.
+	MaxBodyBytes int64 `json:"-"`
+	// Fallback is true for a declaration added with Router.WithFallbacks. A SPA
+	// added with WithSPA reports false here and true in Assets.Fallback.
+	Fallback bool `json:"-"`
+	// FallbackDetails holds the prefix, methods and exclusions when Fallback is
+	// true; nil otherwise. It is inspection only.
 	FallbackDetails *FallbackInfo `json:"-"`
 }
 

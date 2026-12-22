@@ -8,19 +8,26 @@ import (
 // Capabilities are immutable adapter guarantees. Unsupported options must fail
 // before consuming a source or mutating data; no option may be silently ignored.
 // Individual flags describe single options; the combination flags below make
-// provider limits on combined selectors explicit. ValidatePut, ValidateRead and
-// ValidateDelete are the shared checks used by Disk and adapters alike.
+// provider limits on combined selectors explicit. ValidatePut, ValidateRead,
+// ValidateDelete and ValidateList are the shared checks for Disk and adapters.
 type Capabilities struct {
 	// RequiresNFCKeys restricts object keys, namespaces and listing prefixes to
 	// Unicode NFC. Adapters reject other spellings; they never normalize input
 	// into another object's identity. Local storage and AWS do not require NFC.
-	RequiresNFCKeys    bool
-	Ranges             bool
-	ConditionalRead    bool
-	ConditionalCreate  bool
+	RequiresNFCKeys bool
+	// Ranges reports that reads accept ReadOptions.Range.
+	Ranges bool
+	// ConditionalRead reports that reads accept ReadOptions.IfMatch.
+	ConditionalRead bool
+	// ConditionalCreate reports that writes accept the IfAbsent condition.
+	ConditionalCreate bool
+	// ConditionalReplace reports that writes accept an IfMatch condition.
 	ConditionalReplace bool
-	ConditionalDelete  bool
-	Versions           bool
+	// ConditionalDelete reports that deletes accept DeleteOptions.IfMatch; Disk.MoveTo needs it on
+	// the source disk.
+	ConditionalDelete bool
+	// Versions reports that reads, deletes and signed read links accept an explicit VersionID.
+	Versions bool
 	// ConditionalVersionDelete permits IfMatch together with an explicit Version
 	// on Delete. Providers that evaluate a delete condition against the current
 	// object (AWS) leave it false: an explicit immutable Version already selects

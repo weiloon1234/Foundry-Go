@@ -172,7 +172,8 @@ class OperationTests(unittest.TestCase):
         self.state["last_attempt"] = attempt("succeeded")
         self.store.cleanup_status(OPERATION, INVOCATION, "armed")
         events = []
-        def withdraw(*args):
+        def withdraw(*args, cleanup):
+            self.assertTrue(cleanup)
             with self.assertRaises(c.DeployError) as raised:
                 admission.AdmissionStore(self.host, INSTANCE).require_cleanup_clear(OPERATION)
             self.assertEqual(raised.exception.code, "operation_cleanup_pending")
@@ -181,7 +182,7 @@ class OperationTests(unittest.TestCase):
             self.cleanup_dependencies(stack)
             stack.enter_context(patch.object(network, "withdraw", side_effect=withdraw))
             stack.enter_context(patch.object(lifecycle, "stop_units", side_effect=lambda h, inv, names: events.extend(name.role for name in names)))
-            stack.enter_context(patch.object(network, "close", side_effect=lambda *a: (events.append("prove-closed"), c.ClosureEvidence.parse(closure()))[1]))
+            stack.enter_context(patch.object(network, "close", side_effect=lambda *a, cleanup: (events.append("prove-closed"), c.ClosureEvidence.parse(closure()))[1]))
             self.assertEqual(operations.cleanup(self.host, self.request, self.pin), 0)
         self.assertEqual(events, ["withdraw", "worker", "relay", "http", "prove-closed"])
         self.assertEqual(self.state["last_attempt"]["outcome"], "needs_reconciliation")
@@ -243,7 +244,7 @@ class OperationTests(unittest.TestCase):
                 self.context()
                 self.cleanup_dependencies(stack)
                 stack.enter_context(patch.object(network, "withdraw"))
-                def prove_closed(*args):
+                def prove_closed(*args, cleanup):
                     self.assertFalse(running)
                     return c.ClosureEvidence.parse(closure())
                 stack.enter_context(patch.object(network, "close", side_effect=prove_closed))

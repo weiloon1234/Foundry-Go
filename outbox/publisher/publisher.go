@@ -69,9 +69,14 @@ func (Message) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("outbox publi
 // duplicate of this stable ID. It must honor cancellation and never log payloads.
 // Failed attempts retain the row. No network operation is implicitly replayed.
 type Route struct {
-	Kind        string
+	// Kind is the producer family of the rows this route takes, "job" or "event".
+	Kind string
+	// Destination selects, with Kind, the rows this route takes. Two routes with the same pair are refused.
 	Destination outbox.Destination
-	Publish     func(context.Context, Message) error
+	// Publish delivers one message and is required. It can run concurrently, up to Config.MaxInFlight calls.
+	// An error wrapping fault.Invalid fails the message for good, except the Redis job queue's own refusal;
+	// that and other errors are retried until Config.MaxAttempts is spent.
+	Publish func(context.Context, Message) error
 }
 
 // Config bounds publication. A failed attempt retries after RetryDelay doubled
@@ -85,16 +90,36 @@ type Route struct {
 // MaxPollInterval (zero keeps a fixed interval). Logger receives redacted
 // failure diagnostics; Module supplies the application logger when it is nil.
 type Config struct {
-	MaxAttempts      uint32
-	RetryDelay       time.Duration
-	MaxRetryDelay    time.Duration
-	Jitter           time.Duration
+	// MaxAttempts is the publication attempts per row before it becomes outbox.PublicationFailed;
+	// 1 to 1,000,000, DefaultConfig uses 1000.
+	MaxAttempts uint32
+	// RetryDelay is the wait after the first failed attempt of a row, before jitter. It must be above zero
+	// and at most 24 hours; DefaultConfig uses 1 second.
+	RetryDelay time.Duration
+	// MaxRetryDelay caps the doubling retry delay. Zero keeps RetryDelay fixed; otherwise it is from RetryDelay
+	// to 24 hours. DefaultConfig uses 5 minutes.
+	MaxRetryDelay time.Duration
+	// Jitter adds a random extra retry wait of up to the larger of Jitter and a fifth of the delay.
+	// Zero adds none; at most 1 hour. DefaultConfig uses 1 second.
+	Jitter time.Duration
+	// OperationTimeout is the time shared by the Route.Publish calls of one claimed batch. It must be above
+	// zero and at most 1 hour; DefaultConfig uses 10 seconds.
 	OperationTimeout time.Duration
-	PollInterval     time.Duration
-	MaxPollInterval  time.Duration
-	MaxInFlight      int
-	Clock            clock.Clock
-	Logger           *slog.Logger
+	// PollInterval is Run's first wait after finding no due row, and its wait after a batch in which a publication
+	// did not succeed. It must be above zero and at most 1 minute; DefaultConfig uses 100 milliseconds.
+	PollInterval time.Duration
+	// MaxPollInterval is the limit of the doubling idle wait. Zero keeps PollInterval; otherwise it is from
+	// PollInterval to 1 minute. DefaultConfig uses 1 second.
+	MaxPollInterval time.Duration
+	// MaxInFlight is the rows claimed per transaction and the concurrent publications, 1 to 1024;
+	// DefaultConfig uses 16.
+	MaxInFlight int
+	// Clock decides which rows are due and stamps publication and retry times. It is required;
+	// DefaultConfig uses clock.System.
+	Clock clock.Clock
+	// Logger receives redacted publication and observer failures. When nil, Module uses the application logger
+	// and a Publisher used directly logs nothing.
+	Logger *slog.Logger
 	// Observe receives actual delivery errors in process, after SQL commit. It
 	// runs as an owned callback; its failure is logged and never stops Run. No
 	// errors enter row payloads.
@@ -147,12 +172,21 @@ func (c Config) retryDelay(attempts uint32) time.Duration {
 // by its delivery authority, not handler success. Failure is private in-process
 // diagnostic data and is deliberately omitted by default formatting.
 type Result struct {
+	// Committed reports that the outcome was stored. When false, the message can be published again even if
+	// the route accepted it.
 	Committed bool
-	ID        MessageID
-	Found     bool
-	State     outbox.PublicationState
-	Attempts  uint32
-	Failure   error
+	// ID identifies the claimed message; it has the same bytes as the typed ID returned by its enqueue.
+	ID MessageID
+	// Found reports that a due row was claimed. PublishOne returns a zero Result when there is none.
+	Found bool
+	// State is the outcome decided for the row: published, pending a retry or failed. It can be empty when the
+	// batch returned an error.
+	State outbox.PublicationState
+	// Attempts is the publication attempts counted for the row, including one made by this batch.
+	Attempts uint32
+	// Failure is the error Route.Publish returned, or its recovered panic. It is nil on success, and when the row
+	// was failed without an attempt because its budget was already spent.
+	Failure error
 }
 
 // Format writes a fixed label without exposing publication results.
@@ -452,7 +486,8 @@ func (p *Publisher) run(ctx context.Context, logger *slog.Logger) error {
 }
 
 // failureDelay backs off after whole-batch failures (for example an unavailable
-// database), from PollInterval up to MaxRetryDelay, selecting from the upper half.
+// database), from PollInterval up to the largest of MaxRetryDelay, RetryDelay and
+// PollInterval, selecting from the upper half.
 func (p *Publisher) failureDelay(failures int) time.Duration {
 	ceiling := max(p.config.MaxRetryDelay, p.config.RetryDelay, p.config.PollInterval)
 	delay := p.config.PollInterval

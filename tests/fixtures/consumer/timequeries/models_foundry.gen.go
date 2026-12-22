@@ -13,6 +13,7 @@ import (
 
 // MemberTable binds the declared fields of Member.
 type MemberTable struct {
+	// Table provides Member queries and writes. Example: Members.Query().Limit(10).
 	// See [Member.ID].
 	orm.Table[Member, model.ID[Member]]
 	// See [Member.Name].
@@ -53,6 +54,7 @@ var _ func(Member, string) (string, error) = (Member).MutateName
 
 // ManualTable binds the declared fields of Manual.
 type ManualTable struct {
+	// Table provides Manual queries and writes. Example: Manuals.Query().Limit(10).
 	// See [Manual.ID].
 	orm.Table[Manual, model.ID[Manual]]
 	// See [Manual.CreatedAt].

@@ -38,8 +38,9 @@ Assemble the same registries the application uses, then call
 `manifest.Build(ctx, manifest.Sources{HTTP: router, Realtime: &realtime, ...})`.
 Obtain `realtime` with `websocket.DescribeClient(channels, websocketConfig)` so
 the protocol, replay and resource limits describe the running configuration.
-The other optional sources are `Notifications`, `Tables`, `Catalog`, `Enums`,
-`Permissions` and explicitly public `Schemas`. Metadata discovery does not run
+The other optional sources are `Notifications`, `Tables`, `Catalog`, `Locales`,
+`Frontend`, `PublicConfig`, `Enums`, `Permissions` and explicitly public
+`Schemas`. Metadata discovery does not run
 endpoint handlers, notification renderers, permission checks or table queries.
 
 `Build` validates schema identities, references, wire shapes, access descriptors,
@@ -128,7 +129,7 @@ func ExportClient(ctx context.Context, source *manifest.Manifest, dir string) (t
 }
 ```
 
-Inputs: `ctx context.Context`, `router *foundryhttp.Router`, `realtime websocket.ClientDescription`, `notices *notifications.Registry`, `tables *datatable.Registry`, `catalog *i18n.Catalog`, `frontend fs.FS`, `publicConfig []manifest.PublicSetting`, `enumeration enum.Definition`, `permission auth.PermissionDescription`, `dynamic`, `labelSchema` and `ownerIndex` (each a `contract.Schema`).
+Inputs: `ctx context.Context`, `router *foundryhttp.Router`, `realtime websocket.ClientDescription`, `notices *notifications.Registry`, `tables *datatable.Registry`, `catalog *i18n.Catalog`, `frontend fs.FS`, `publicConfig []manifest.PublicSetting`, `enumeration enum.Definition`, `permission auth.PermissionDescription`, `dynamic`, `labelSchema`, `ownerIndex` and `quotedFloats` (each a `contract.Schema`).
 
 Pass every registered contract input to one build:
 
@@ -286,7 +287,8 @@ The embedded manifest is a projection (`manifest.Manifest.Project`) containing:
 - notifications' inbox deliveries, and realtime deliveries on selected channels;
 - built-in errors plus the application definitions referenced by selected
   operations, and their reachable details schemas;
-- the application-wide locales, enums, permissions and explicit schemas.
+- the application-wide locales, enums, permissions, public browser settings and
+  explicit schemas.
 
 Metadata-only tables remain available in the full manifest; a selected surface
 retains a table only through an explicit operation binding.
@@ -357,8 +359,9 @@ Description, Tags, Deprecated})` as a route option. Documentation is
 bounded (`MaxRouteSummaryBytes`, `MaxRouteDescriptionBytes`, `MaxRouteTags`),
 never changes routing or access, and is exported with the manifest. OpenAPI
 receives `summary`, `description`, `tags` (plus a sorted top-level tag list) and
-`deprecated`; the TypeScript `API` interface receives the same text as TSDoc with
-`@deprecated`. The route ID remains the OpenAPI `operationId`.
+`deprecated`; the TypeScript `API` interface receives the summary and description
+as TSDoc, with `@deprecated` for a deprecated route. The route ID remains the
+OpenAPI `operationId`.
 
 `http.BodyExample(endpoint, value)` and `http.ResponseExample(endpoint, value)` take values of the
 endpoint's own request and response types and encode them immediately through
@@ -402,10 +405,12 @@ own name, including generic arguments (`Page_Invoice` for `Page[Invoice]`,
 keeps its names. When two types share a name, both are qualified with trailing
 package path elements (`Billing_Invoice`, `Archive_Invoice`); names that would
 shadow a declaration of the generated TypeScript module, such as `Map` or
-`Payload`, are qualified the same way, and only a remaining collision receives a
-stable digest suffix. Adding a same-named type can therefore rename an existing
-symbol; clients that must be immune to that select types by identity, for
-example `ContractTypes["example.com/app/billing.Invoice"]`.
+`Payload`, are qualified the same way. A type for which no readable name can be
+used gets a stable digest name (see
+[Readable, deterministic names](#readable-deterministic-names)). Adding a
+same-named type can therefore rename an existing symbol; clients that must be
+immune to that select types by identity, for example
+`ContractTypes["example.com/app/billing.Invoice"]`.
 
 | Go contract | TypeScript value | JSON wire |
 | --- | --- | --- |
@@ -510,8 +515,9 @@ export function receivedValues(item: sdk.Operations["itemsEcho"]["response"]) {
 Set `strictResponses: true` in `ClientOptions` (or `strictEvents: true` in
 `RealtimeOptions`) to reject unknown properties and enum values instead.
 `decodeReceived(type, input)` applies tolerant decoding to a standalone value;
-`decodeContract` stays strict. The embedded manifest is parsed once, on first
-use rather than at import.
+`decodeContract` stays strict. Calls and realtime parse the embedded manifest
+once, on first use rather than at import. Descriptor inspection parses its own
+copy once, and each `contractMetadata()` call parses it again.
 
 ## Enums, schemas and error codes
 
@@ -661,7 +667,7 @@ export function download<Id extends sdk.DownloadTableId>(api: sdk.API, id: Id, i
 Each descriptor in `tables` carries:
 
 - `id`: unique table identifier string.
-- `columns`: readonly array of `TableColumn<Row>` with `name` typed strictly as `keyof Row & string`, `kind` derived from Go `datatable.ColumnKind`, `nullable`, `sortable`, `searchable`, `exportable`, and declared filter `operators`. Enum columns carry `kind: "enum"` and reference the S1 enum value object through `enum`. Read allowed values from `column.enum.cases` and optional label keys from `column.enum.labels`. Integer enums use numbers up to 32 bits and decimal strings for wider integers. Without registered enum metadata, the value object carries schema-owned cases without labels.
+- `columns`: readonly array of `TableColumn<Row>` with `name` typed strictly as `keyof Row & string`, the `label` message key, `kind` derived from Go `datatable.ColumnKind`, `nullable`, `sortable`, `searchable`, `exportable`, and declared filter `operators`. Enum columns carry `kind: "enum"` and reference the enum's value object through `enum`. Read allowed values from `column.enum.cases` and optional label keys from `column.enum.labels`. Integer enums use numbers up to 32 bits and decimal strings for wider integers. Without registered enum metadata, the value object carries schema-owned cases without labels.
 - `defaultSort`: readonly array of `TableSort<keyof Row & string>`.
 - `exports`: boolean flag indicating whether the table supports export operations.
 
@@ -791,10 +797,10 @@ Surfaces without tables omit the `tables` constant. The framework runtime remain
 
 ### Readable, deterministic names
 
-TypeScript contract generation names types with human-readable, deterministic identifiers (never `Go_<hash>`, `String_<hash>` or `ID_<hash>`):
+TypeScript contract generation names types with human-readable, deterministic identifiers:
 
 - **Entity IDs**: `model.ID[T]` produces `<Entity>ID` (e.g., `OrderID`, `UserID`). When cross-package type name collisions occur, names qualify with package elements (e.g., `Reporting_MemberID`, `Consumer_MemberID`, `Models_UserID`).
-- **Anonymous Structs**: Anonymous nested structs produce `<Owner><Field>` or `<Owner>Item` for repeated elements (e.g., `ReportItem` for `report.items []struct{...}`).
+- **Anonymous Structs**: An anonymous struct held by a field produces `<Owner><Field>`, from the field's JSON name. An element of a `[]struct{...}` or `[N]struct{...}` field takes that name without its trailing `s`, or with `Item` added when it does not end in `s` (e.g., `ReportItem` for `report.items []struct{...}`). The element and its slice or array get digest names instead when the package path of the holding struct sorts after `go:`, as `myapp/report` does, and can get them when the holding struct is anonymous.
 - **Collections**: Generic slice and map kinds produce deterministic identifiers:
   - `[]T` → `List_<T>` (e.g., `List_Filter`, `List_String`)
   - `[N]T` → `Array_<N>_<T>` (e.g., `Array_2_String`)
@@ -802,7 +808,7 @@ TypeScript contract generation names types with human-readable, deterministic id
   - `i18n.LocaleMap[V]` → `LocaleMap_<V>` (e.g., `LocaleMap_String`)
   - `value.Nullable[T]` → `Nullable_<T>`
 - **Reserved Primitives**: When Go primitive wrappers clash with reserved global types, deterministic names apply (e.g., `GoString` for Go `string`, `GoError` for Go `error`).
-- **Hashing as Last Resort**: Type hashing is reserved strictly as an insurmountable collision fallback and is accompanied by a code reason.
+- **Digest names as last resort**: A type gets a digest name when no readable name can be used: each candidate collides, is reserved or is over 64 bytes, or the type is unnamed and none can be derived from its shape or holder, as for a `[]byte` or `any` field or an anonymous struct that a field holds through a pointer, `value.Optional`, `value.Nullable`, an unnamed map or a nested slice.
 
 <a id="recipe-request-headers"></a>
 ## Typed request headers
@@ -950,9 +956,11 @@ path/query codecs validate width, enum cases, room identity, cardinality and
 escaping. Signed operations require `signedURL` obtained from the server; the
 SDK checks the declared origin/path/domain query and preserves the signed URL's
 bytes. Following the exported link policy it accepts absolute links on the
-client's origin, origin-relative links (sent to `baseURL`), permanent links when
-the route permits them, and declared ignored parameters such as `utm_source`.
-It never creates signatures or exports signing keys.
+origin of `baseURL` (none without a `baseURL`), origin-relative links (sent
+below `baseURL`), permanent links when the route permits them, and declared
+ignored parameters such as `utm_source`. With a path in `baseURL`, an absolute
+link must carry that path and a relative link must not. It never creates
+signatures or exports signing keys.
 
 `APIError` carries the status, code and decoded error body, if present. The body
 uses the framework envelope or the operation's declared strict error shape.
@@ -1404,7 +1412,9 @@ surface supplies these route identities and the `login_id` identifier.
 exactly match a non-secret manifest property; generation performs no case folding
 or Go-field-name conversion. The emitted `signInIdentifier` and
 `authDescriptor.identifier` use that same name, typed as `keyof PasswordCredentials`.
-The login body must declare exactly one password field with `client:"kind=password"`.
+The login body must declare exactly one password field. A property counts when it is
+declared with `client:"kind=password"` or its JSON name ends in `password` in any
+case. The identifier cannot be such a field.
 
 Session helpers supply the login body and empty requests for refresh, logout,
 and profile. Generation rejects path inputs, required query parameters, required headers, signed
@@ -1506,8 +1516,9 @@ Access tokens stay in memory. The browser alone stores the HttpOnly refresh
 cookie. A session coalesces concurrent renewals in a tab, uses Web Locks to
 serialize renewal and login/logout cookie writes across tabs of its guard, and
 shares access-token transitions over BroadcastChannel. Without Web Locks,
-serialization covers only the current tab. An unknown refresh outcome signs that
-tab out and is never resent.
+serialization covers only the current tab, so a tab that loads while another tab
+is renewing reports signed-out until that tab shares the new token. An unknown
+refresh outcome signs out every tab of the guard and is never resent.
 
 Renewal's `refreshTimeoutMs` includes lock acquisition. An aborted queued wait
 sends nothing and leaves no uncertain transition; a later call can renew again.
@@ -1563,15 +1574,16 @@ messages. Outside a browser, default coordination is session-owned memory.
 ## Public browser configuration
 
 Mark browser-visible scalar or enum fields in a `//foundry:config` declaration
-with `config:",public"` and a full environment key. Existing configuration paths
+with `config:",public"` and a full environment key, which must be a JavaScript
+identifier. Existing configuration paths
 can precede `,public`. See the [public configuration declaration](generated-configuration.md#public-browser-configuration)
 for the compiled Go tags and generated metadata owner.
 
 Pass the generated `SettingsPublicConfig()` to `manifest.Sources.PublicConfig`.
 This exports declaration metadata and public fallbacks, without reading runtime
 settings. Secret fields cannot be public. Treat descriptions and fallbacks as
-browser-visible data. Setting names must be valid unquoted TypeScript identifiers.
-Unicode identifiers such as `displayCafé` are valid.
+browser-visible data. Setting names and environment keys must be valid unquoted
+TypeScript identifiers; Unicode ones such as `displayCafé` are valid.
 
 The generated entry exports `PublicEnv`, `publicEnvSchema`, `decodePublicEnv`,
 and `findPublicEnvProblems`. Boolean and numeric settings decode to their
@@ -1580,9 +1592,10 @@ enums read those cases from their enum descriptor, including its alias and
 ignored-constant rules. Enum fields infer `kind=enum` without an explicit tag.
 A locale setting uses the catalog's `Locale` union when locale metadata is available. The supported
 kinds are `string`, `boolean`, `number`, `enum`, `locale`, `format_locale`, `currency`, and
-`time_zone`; `max` limits string length.
+`time_zone`; `max` limits string length and is refused on other kinds.
 
-`locale` requires exact catalog membership. Use `format_locale` for Intl date,
+`locale` requires exact catalog membership; without an exported catalog it accepts
+any well-formed locale. Use `format_locale` for Intl date,
 number and money formatting independently of that catalog: `en-MY` can be a
 formatting locale even when messages only support `en` and `ms`. It requires a
 string field and emits TypeScript `string` (`string | undefined` with `optional`).
@@ -1716,6 +1729,8 @@ The manifest stores definitions in `Locales.FrontendMessages`; translation text
 stays in application catalogs. Plural messages use the existing `$plural` form
 map. The map requires `other` and accepts `zero`, `one`, `two`, `few`, and
 `many`. Export reports unknown forms with the locale, file, and key.
+A key with `$plural` forms in one locale needs them in every locale that defines
+it: export refuses a plain string there, naming the locale, file and key.
 Across all plural forms and locales for a key, discovery requires exactly
 one distinct placeholder and types that argument as numeric. Forms can omit or
 repeat that placeholder. Multiple placeholders are ambiguous, including when one

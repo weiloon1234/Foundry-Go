@@ -14,9 +14,14 @@ import (
 // `replay: N` and a client's resume by the id of its last processed event; TTL
 // is a duration in nanoseconds in Go/JSON metadata, not a reconnect cursor.
 type ReplayConfig struct {
-	Messages int           `json:"messages"`
-	Bytes    int           `json:"bytes"`
-	TTL      time.Duration `json:"ttl"`
+	// Messages is the most events each scope keeps: 1 to MaxReplayMessages. A hub also needs it below
+	// Config.OutboundQueue and at most Config.DeduplicationEntries.
+	Messages int `json:"messages"`
+	// Bytes is the most encoded frame bytes each scope keeps: 1 to 4 MiB. A publication whose frame is
+	// larger is refused.
+	Bytes int `json:"bytes"`
+	// TTL is how long an event is kept: 1ms to 24h in whole milliseconds.
+	TTL time.Duration `json:"ttl"`
 }
 
 // Validate checks replay count, byte and whole-millisecond retention bounds. A zero
@@ -32,8 +37,9 @@ func (c ReplayConfig) Validate() error {
 }
 
 // historyFrame is a retained event. rev is a hub-local counter that orders
-// events across scopes; it is never sent. A pending frame carries the position
-// its envelope named instead.
+// events across scopes; it is never sent. A pending frame of a local hub carries
+// its event's rev; one of a distributed hub carries the position its envelope
+// named instead.
 type historyFrame struct {
 	response Response
 	data     []byte

@@ -117,49 +117,60 @@ func TestWithoutOverlappingSerializesSameKeyAndReleasesOnExit(t *testing.T) {
 }
 
 func TestThrottleExceptionsReleasesWithoutConsumingAttempts(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		clock := testkit.NewClock(time.Unix(0, 0))
-		backend, err := limitmemory.New(10, clock)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer backend.Close()
-		store, err := ratelimit.NewStore(backend, ratelimit.DefaultConfig(keyspace.Namespace{Application: "jobs", Environment: "test"}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		limiter, err := ratelimit.Define("jobs.exceptions", keyspace.StringKeys[string](), ratelimit.PerHour(1)).Bind(store)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var calls atomic.Int32
-		policy := jobs.DefaultPolicy("default")
-		policy.Attempts, policy.Backoff, policy.Jitter = 5, []time.Duration{time.Millisecond}, 0
-		f := newWorkerFixture(t, policy, nil)
-		f = withOptions(t, f, func(context.Context, payload) error { calls.Add(1); return errors.New("provider down") }, jobs.HandlerOptions[payload]{
-			Throttle: jobs.ThrottleExceptions(limiter, func(payload) string { return "provider" }, 10*time.Millisecond),
-		}, 1)
-		id := f.enqueue(t)
-		runWorker(t, f)
-		// After one exception the budget is exhausted: later reservations are
-		// released as rate limited while the attempt count stays at one.
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			found, err := f.definition.Inspect(t.Context(), f.dispatcher, id, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			record, _ := found.Get()
-			if len(record.History) > 0 && record.History[len(record.History)-1].Reason == jobs.RateLimited {
-				if record.Attempts != 1 || calls.Load() != 1 {
-					t.Fatal("throttled job consumed attempts", record.Attempts, calls.Load())
+	for name, handler := range map[string]jobs.Handler[payload]{
+		"handler error": func(context.Context, payload) error { return errors.New("provider down") },
+		"attempt timeout": func(ctx context.Context, _ payload) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				clock := testkit.NewClock(time.Unix(0, 0))
+				backend, err := limitmemory.New(10, clock)
+				if err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-		t.Fatal("exception throttle did not release the job")
-	})
+				defer backend.Close()
+				store, err := ratelimit.NewStore(backend, ratelimit.DefaultConfig(keyspace.Namespace{Application: "jobs", Environment: "test"}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				limiter, err := ratelimit.Define("jobs.exceptions", keyspace.StringKeys[string](), ratelimit.PerHour(1)).Bind(store)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var calls atomic.Int32
+				policy := jobs.DefaultPolicy("default")
+				policy.Attempts, policy.Backoff, policy.Jitter = 5, []time.Duration{time.Millisecond}, 0
+				policy.Timeout = 20 * time.Millisecond
+				f := newWorkerFixture(t, policy, nil)
+				f = withOptions(t, f, func(ctx context.Context, input payload) error { calls.Add(1); return handler(ctx, input) }, jobs.HandlerOptions[payload]{
+					Throttle: jobs.ThrottleExceptions(limiter, func(payload) string { return "provider" }, 10*time.Millisecond),
+				}, 1)
+				id := f.enqueue(t)
+				runWorker(t, f)
+				// After one exception the budget is exhausted: later reservations are
+				// released as rate limited while the attempt count stays at one.
+				deadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(deadline) {
+					found, err := f.definition.Inspect(t.Context(), f.dispatcher, id, "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					record, _ := found.Get()
+					if len(record.History) > 0 && record.History[len(record.History)-1].Reason == jobs.RateLimited {
+						if record.Attempts != 1 || calls.Load() != 1 {
+							t.Fatal("throttled job consumed attempts", record.Attempts, calls.Load())
+						}
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+				t.Fatal("exception throttle did not release the job")
+			})
+		})
+	}
 }
 
 func TestMaxExceptionsAndRetryUntilEndRetries(t *testing.T) {
@@ -253,8 +264,8 @@ func TestCurrentEnvelopeVersionSupportsExecutionPolicies(t *testing.T) {
 	}
 }
 
-// Policy guarantee (jobs/policy.go:31): "RetryUntil is an absolute deadline: once
-// it passes the job is not started again". A retry whose admission was entered
+// Policy guarantee (jobs.Policy): "RetryUntil is an absolute deadline for
+// invoking the handler". A retry whose admission was entered
 // before the deadline but finished after it must not start its handler.
 func TestRetryUntilPassingDuringAdmissionDoesNotStartTheAttempt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -281,7 +292,7 @@ func TestRetryUntilPassingDuringAdmissionDoesNotStartTheAttempt(t *testing.T) {
 	})
 }
 
-// Policy guarantee (jobs/policy.go:31): "RetryUntil is an absolute deadline for
+// Policy guarantee (jobs.Policy): "RetryUntil is an absolute deadline for
 // invoking the handler". A retry whose Before middleware returns after the deadline
 // must not invoke the handler. The attempt itself may be counted (known, accepted).
 func TestRetryUntilPassingDuringBeforeMiddlewareDoesNotInvokeTheHandler(t *testing.T) {

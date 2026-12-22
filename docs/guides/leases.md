@@ -60,13 +60,15 @@ caller stops waiting; `guard.Done()` still waits for cleanup completion.
 
 ## Validity and failure
 
-Durations are finite, from 10ms through 24h. The client measures elapsed time with
-Go's monotonic clock, starts its validity window before the command, and subtracts
-one percent plus 2ms for drift/expiry margin. Commands are additionally bounded by
-`OperationTimeout`. Heartbeats run at one third of the requested TTL. A renewal
-must return before both the previous and proposed validity deadlines; a late
-success cannot revive lost ownership. This is deliberately independent of the
-application's injected business clock.
+Durations are finite, from 10ms through 24h. A `wait` is from zero through
+`Config.MaxWait` (5 minutes by default); a value outside these bounds returns
+`fault.Invalid`. The client measures elapsed time with Go's monotonic clock,
+starts its validity window before the command, and subtracts one percent plus 2ms
+for drift/expiry margin. Commands are additionally bounded by `OperationTimeout`.
+Heartbeats run at one third of the requested TTL. A renewal must return before
+both the previous and proposed validity deadlines; a late success cannot revive
+lost ownership. This is deliberately independent of the application's injected
+business clock.
 
 An uncertain acquisition gets one owner-conditional cleanup attempt. An uncertain
 renewal cancels the work context and starts cleanup. There is no automatic retry
@@ -82,17 +84,26 @@ use fencing or transactions where they require stale-process exclusion.
 
 ## Backend and application ownership
 
+With `application.New`, `services.coordination.enabled = true` builds one manager
+(driver `memory` by default, or `redis`); read it with `services.Leases()`. It is
+off by default, and then `Leases()` returns `fault.Missing`.
+
 `lease.NewManager(backend, lease.DefaultConfig(namespace))` borrows a focused
 `lease.Backend`. Config bounds active acquisitions, waiters, guards and callback
 scopes together, plus declarations, key bytes, command timeouts and waiting.
 When `MaxActive` is exhausted a new operation queues in FIFO order for at most the
 operation timeout (capped at five seconds) and its own deadline, then returns
 retryable `fault.Overloaded` (HTTP 503); `Close` ends queued waits with
-`fault.Closed`, including semaphore contenders waiting between probes. Backend failures keep their framework classification through the
-lease wrapper (for example `Overloaded` or `Timeout` rather than `Internal`).
-Contention polling uses bounded jitter; `Manager.PollInterval` exposes the
-configured interval to integrations. Each live guard has at most one renewal
-in flight; concurrent manual renewal fails instead of accumulating a queue.
+`fault.Closed`, including semaphore contenders waiting between probes. An
+acquisition that it cuts off during a backend command, or between the polls of a
+single-lease wait, returns `fault.Closed` too, and that error still matches
+`context.Canceled`. A call whose own context `Close` cancels, such as the context
+of another guard from the same manager, can report `context.Canceled` alone.
+Backend failures keep their framework classification through the lease wrapper
+(for example `Overloaded` or `Timeout` rather than `Internal`). Contention polling
+uses bounded jitter; `Manager.PollInterval` exposes the configured interval to
+integrations. Each live guard has at most one renewal in flight; concurrent manual
+renewal fails instead of accumulating a queue.
 
 `lease.Module` resolves a backend and installs shutdown ownership. List the backend
 provider in its dependencies. The [consumer assembly](../../tests/fixtures/consumer/coordination/redis.go)
@@ -102,9 +113,10 @@ and cleanup. A canceled caller only stops waiting. `Done` signals actual drainin
 calling Close synchronously from its own callback would wait on that callback.
 
 The explicit `lease/memory` adapter uses a bounded map and never evicts a live
-owner to admit another. Operations check only their own key; a new key reclaims
-expired owners from an expiry heap in deadline order before checking capacity, so
-no operation scans the whole table. It provides single-process behavior, with no
+owner to admit another. Operations check only their own key; a new key that finds
+the table full first reclaims expired owners from an expiry heap in deadline
+order, so no operation scans the whole table. A table full of live owners returns
+`fault.Conflict`. It provides single-process behavior, with no
 background server or automatic fallback from Redis. Close managers before their
 adapter.
 
@@ -131,7 +143,7 @@ late/uncertain responses, heartbeat loss, callback panic/Goexit, reverse shutdow
 corrupt Redis metadata and lost replies. Consumer tests, compiler rejections
 and actual gopls completion/hover/definition scenarios exercise typed usage.
 
-[Rate limiting](rate-limiting.md) and [pub/sub](pubsub.md) reuse the same named Redis and coordination owners.
+[Rate limiting](rate-limiting.md) and [pub/sub](pubsub.md) reuse the same named Redis connections and `keyspace` namespaces.
 
 ## Administration, hand-off and concurrency limits
 
@@ -141,11 +153,15 @@ corrupt (for example a Redis lease key without expiry, left by manual interventi
 or to break ownership after confirming the owning process is gone. It removes
 ownership immediately. The holder learns of the loss when a renewal or
 authority-checked write fails.
-Backends opt in through `lease.ForceBackend`; memory and Redis implement it.
+Backends opt in through `lease.ForceBackend`; without it `ForceRelease` returns
+`fault.Invalid`. Memory and Redis implement it.
 
 `locks.Export(guard)` hands a live explicit guard to another process as a typed
 `lease.Token[K]`. The guard stops renewing and ends with `lease.ErrExported`
-**without** releasing the authority key. `MarshalText`/`UnmarshalText` transfer the
+**without** releasing the authority key. Only one of `Export` and `Release` takes
+effect, also when they run concurrently: an export after the release of a live
+guard returns `lease.ErrReleased` and the guard removes its key, and a release
+after an export returns nil and leaves the key to the token. `MarshalText`/`UnmarshalText` transfer the
 token; it contains the owner secret, so formatting redacts it and it must be
 treated as a credential. Tokens are **single-use**: `locks.Restore(ctx, token)`
 atomically replaces the token's owner secret with a fresh one at the authority and
@@ -155,21 +171,24 @@ same token again (an at-least-once job retry or a redelivered message) returns
 or replaced lease. If the restore's reply is lost, Foundry makes one conditional
 cleanup attempt for the fresh owner. If the transfer applied, the token is spent.
 A token cannot be restored into another family. Backends opt in through
-`lease.TransferBackend`. Memory and Redis
+`lease.TransferBackend`; without it `Export` and `Restore` return `fault.Invalid`,
+and a refused export leaves the guard holding its lease. Memory and Redis
 implement it.
 
-`lease.DefineSemaphore(name, codec, slots)` bounds concurrent holders of each
-typed resource key across every process sharing the authority. Each holder owns one
-ordinary lease (`name` plus a slot number), so expiry, renewal, loss and cleanup
-follow the lease contract. `Acquire` and `With` start with a pass in random
-slot order. A zero wait allows one full pass and contention returns `false`. A waiting
-call then polls with jitter, trying at most eight random slots per poll (so a busy
-semaphore costs a few authority commands per interval), until the wait expires
-(`context.DeadlineExceeded`). The wait deadline bounds calls to the authority.
-Key encoding runs until the codec returns, and the semaphore returns any codec
-error as it is. An acquired slot follows the original caller context and its
-lease lifetime.
-For a blocking acquisition of a single lease, use `Acquire(ctx, id, ttl, wait)`.
+`lease.DefineSemaphore(name, codec, slots)` bounds concurrent holders of each typed
+resource key across every process sharing the authority; `slots` is from 1 through
+`lease.MaxSemaphoreSlots` (1024). Each holder owns one ordinary lease in family
+`name`, addressed by the encoded key plus a slot number, so expiry, renewal, loss
+and cleanup follow the lease contract. An empty encoded key returns
+`fault.Invalid`. `Acquire` and `With` start with a pass in random slot order. A
+zero wait allows one full pass and contention returns `false`.
+A waiting call then polls with jitter, trying at most eight random slots per poll
+(so a busy semaphore costs a few authority commands per interval), until the wait
+expires (`context.DeadlineExceeded`). Between polls a waiting call holds no
+`MaxActive` slot. The wait deadline bounds calls to the authority. Key encoding runs
+until the codec returns, and the semaphore returns any codec error as it is. An
+acquired slot follows the original caller context and its lease lifetime. For a
+blocking acquisition of a single lease, use `Acquire(ctx, id, ttl, wait)`.
 
 ## Conditional feature writes
 

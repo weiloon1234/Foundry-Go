@@ -955,7 +955,7 @@ class DeploymentProfile:
 
 
 def parse_placement(value):
-    """Parse schema-3 counts independently of the temporary execution gate."""
+    """Parse schema-3 role counts within the copy and unit bounds."""
     placement = contract_map(value, lambda v: contract_int(v, 0, MAX_ROLE_COPIES), maximum=MAX_ROLES)
     require(sum(count for _, count in placement) <= MAX_UNITS,
             "invalid_profile", "An instance permits at most 256 concrete units.")
@@ -1021,7 +1021,7 @@ def validate_feature_profile(value, project=None):
 
 
 def public_listener_policies(topology, placement, listeners):
-    """Validate public port ownership independently of the temporary count gate."""
+    """Validate public port ownership for the placed copies."""
     counts = dict(placement)
     expected = {role.common.name + "." + name: listener for role in topology.roles
                 if isinstance(role, ExecutableRole) and counts[role.common.name]

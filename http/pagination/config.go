@@ -33,12 +33,22 @@ const (
 // (at most MaximumPageWindow); simple pages have no count and ignore it. Both
 // are off by default and absent from the wire when disabled.
 type Config struct {
-	NumberParam, SizeParam   string
-	DefaultSize, MaximumSize int
-	MaximumPage              int
-	Links                    LinkMode
-	EdgeLinks                bool
-	PageWindow               int
+	// NumberParam is the query parameter that carries the page number; it must be a valid name other than SizeParam.
+	NumberParam string
+	// SizeParam is the query parameter that carries the page size.
+	SizeParam string
+	// DefaultSize is the page size of a request that omits SizeParam, from 1 to MaximumSize.
+	DefaultSize int
+	// MaximumSize is the largest page size a request may ask for, from 1 to orm.MaxPageSize.
+	MaximumSize int
+	// MaximumPage is the highest page number accepted; zero selects DefaultMaximumPage and negative is refused.
+	MaximumPage int
+	// Links selects RelativeLinks or PublicLinks for navigation URLs; zero is refused.
+	Links LinkMode
+	// EdgeLinks turns on the links.first and links.last properties.
+	EdgeLinks bool
+	// PageWindow is the number of pages listed in links.window on each side of the current one; zero turns it off.
+	PageWindow int
 }
 
 // DefaultMaximumPage bounds offset scans at MaximumPage*MaximumSize rows.

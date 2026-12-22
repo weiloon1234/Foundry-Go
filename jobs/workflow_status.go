@@ -15,17 +15,28 @@ import (
 // terminal ones. Failed reports that a member failed or was cancelled.
 // FinishedAt is set once every job, callbacks included, is terminal.
 type WorkflowStatus struct {
-	ID         WorkflowID   `json:"id"`
-	Kind       WorkflowKind `json:"kind"`
-	Total      int          `json:"total"`
-	Pending    int          `json:"pending"`
-	Processed  int          `json:"processed"`
-	Succeeded  int          `json:"succeeded"`
-	FailedJobs int          `json:"failed_jobs"`
-	Cancelled  int          `json:"cancelled"`
-	Failed     bool         `json:"failed"`
-	Cancelling bool         `json:"cancelling"`
-	FinishedAt time.Time    `json:"finished_at,omitzero"`
+	// ID is the WorkflowID of the inspected workflow, as returned in its WorkflowReceipt.
+	ID WorkflowID `json:"id"`
+	// Kind says whether the workflow is a chain or a batch.
+	Kind WorkflowKind `json:"kind"`
+	// Total counts the steps and the completion job; catch and finally are never counted.
+	Total int `json:"total"`
+	// Pending counts the counted jobs that are not terminal.
+	Pending int `json:"pending"`
+	// Processed counts terminal jobs: Succeeded, FailedJobs and Cancelled together.
+	Processed int `json:"processed"`
+	// Succeeded counts the jobs that ended in the Succeeded state.
+	Succeeded int `json:"succeeded"`
+	// FailedJobs counts the jobs that ended in the Failed state.
+	FailedJobs int `json:"failed_jobs"`
+	// Cancelled counts the jobs that ended in the Cancelled state.
+	Cancelled int `json:"cancelled"`
+	// Failed is true once a step or the completion ended failed or cancelled.
+	Failed bool `json:"failed"`
+	// Cancelling is true once cancellation of the whole workflow was requested, and it stays true.
+	Cancelling bool `json:"cancelling"`
+	// FinishedAt is zero until every job, catch and finally included, is terminal.
+	FinishedAt time.Time `json:"finished_at,omitzero"`
 }
 
 // Count adds one member's state; backends use it to build a status.

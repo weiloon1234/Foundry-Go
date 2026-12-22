@@ -31,8 +31,8 @@ A bundle's `status: complete` means its supported backup components succeeded.
   state restoration contract exists. Acknowledging the state policy is not proof
   of restoration.
 - `external` records its declared `recovery_owner`. Naming the owner delegates
-  recovery of that state; it does not claim Foundry copied or restored it. Older
-  declarations without an owner retain `service_state_external_owner_required`
+  recovery of that state; it does not claim Foundry copied or restored it. A
+  declaration without an owner reports `service_state_external_owner_required`
   and cannot claim complete coverage.
 
 Configuration-only receipts never claim complete instance coverage. Database
@@ -54,10 +54,11 @@ closed. The systemd policy follows the
 
 The recovery owner accepts the existing typed `RecoveryPublicBinding` through its
 `recovery_public_binding` argument. It requires every source public listener,
-unchanged hostname, port, transport and address families, explicit new addresses,
-the source binding digest, source and target identities, deployment digest and
-operation UUID. Rehearsal rejects this argument. The source descriptor remains
-immutable; the effective replacement profile is separate, token-bound evidence.
+unchanged hostname, ports (one per placed copy), transport and address families,
+explicit new addresses, the source binding digest, source and target identities,
+deployment digest and operation UUID. Rehearsal rejects this argument. The
+source descriptor remains immutable; the effective replacement profile is
+separate, token-bound evidence.
 For external DNS, after confirmed old-server stop and private takeover health, recovery emits exact
 DNS-only A/AAAA instructions. `external_pending` and `external_observed` are
 separate from host readiness. Recursive answers never prove provider ownership or

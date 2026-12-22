@@ -23,7 +23,11 @@ type Catalog struct {
 
 // CatalogOptions selects the UI fallback, independently of model-content
 // LocaleSet.Fallbacks. Empty Fallback selects the configured default locale.
-type CatalogOptions struct{ Fallback LocaleID }
+type CatalogOptions struct {
+	// Fallback is the last locale a UI lookup tries, after the requested locale
+	// and its supported parents. NewCatalog refuses an unsupported one with fault.Invalid.
+	Fallback LocaleID
+}
 
 // NewCatalog creates a message catalog from locale configuration, definitions, and templates.
 func NewCatalog(ctx context.Context, locales LocaleCatalog, options CatalogOptions, definitions []MessageDefinition, messages map[LocaleID]map[MessageKey]Template) (*Catalog, error) {

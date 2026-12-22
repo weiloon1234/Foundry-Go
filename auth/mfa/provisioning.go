@@ -26,7 +26,9 @@ func ProvisioningURI(key TOTPSecret, issuer, account string) (secret.String, err
 	label := issuer + ":" + account
 	uri := url.URL{Scheme: "otpauth", Host: "totp", Path: "/" + label, RawPath: "/" + url.PathEscape(label)}
 	query := url.Values{"secret": {key.Secret().Reveal()}, "issuer": {issuer}, "algorithm": {"SHA1"}, "digits": {strconv.Itoa(totpDigits)}, "period": {strconv.FormatInt(totpPeriodSeconds, 10)}}
-	uri.RawQuery = query.Encode()
+	// The key URI is read by RFC 3986, where '+' is literal: a space is %20. A
+	// literal '+' is already %2B, so only spaces are replaced.
+	uri.RawQuery = strings.ReplaceAll(query.Encode(), "+", "%20")
 	return secret.New(uri.String()), nil
 }
 func validLabel(text string) bool {

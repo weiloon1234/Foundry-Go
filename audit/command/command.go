@@ -23,6 +23,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// DefaultBatch is the number of entries audit prune removes per transaction when
+// --batch is not given. A dry run counts all matching entries and ignores it.
 const DefaultBatch = 500
 
 // Command is a validated immutable prune operation. Without --before it uses

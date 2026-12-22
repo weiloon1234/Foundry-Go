@@ -536,7 +536,7 @@ func validatePage(options ListOptions, page Page) error {
 	previous = ""
 	for _, directory := range page.Directories {
 		text := directory.String()
-		if directory.Validate() != nil || !strings.HasPrefix(text, prefix) || len(text) <= len(prefix)+1 || !strings.HasSuffix(text, "/") || strings.Contains(text[len(prefix):len(text)-1], "/") || text <= previous {
+		if directory.Validate() != nil || !strings.HasPrefix(text, prefix) || len(text) <= len(prefix) || !strings.HasSuffix(text, "/") || strings.Contains(text[len(prefix):len(text)-1], "/") || text <= previous {
 			return integrity(nil)
 		}
 		previous = text

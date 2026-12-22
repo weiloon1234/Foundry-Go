@@ -14,6 +14,9 @@ import (
 // MaxTags bounds application tag references per operation. One additional reserved
 // namespace stamp is permitted. Config.MaxTags may impose a smaller application limit.
 const MaxTags = 64
+
+// TagVersionBytes is the length of a TagVersion in bytes; ParseTagVersion refuses any other length
+// with fault.Invalid.
 const TagVersionBytes = 16
 
 // TagVersion is an opaque random identity. Missing metadata must get a fresh
@@ -55,7 +58,10 @@ func (v TagVersion) Bytes() []byte { return slices.Clone(v.value[:]) }
 
 // TagStamp is the adapter boundary for a resolved tag identity and version.
 type TagStamp struct {
-	Key     EntryKey
+	// Key is the address of the tag's version record: an application tag, or the namespace version from
+	// NewNamespaceTagKey.
+	Key EntryKey
+	// Version is the version read for Key; NewTaggedKey refuses a zero one.
 	Version TagVersion
 }
 type taggedKeyData struct {

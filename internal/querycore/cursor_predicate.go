@@ -8,8 +8,9 @@ import (
 // CursorPredicate expands lexicographic comparison with explicit SQL NULL
 // semantics. DESC defaults NULLS FIRST, ASC NULLS LAST, including reversed pages.
 // nullable reports whether an order key can be NULL; NOT NULL keys never add an
-// IS NULL alternative. When every key is NOT NULL and all keys share one
-// direction, the equivalent row comparison (a, id) > ($1, $2) is emitted so
+// IS NULL alternative. When two or more plain keys are all NOT NULL, have
+// non-NULL boundary values, share one direction and keep default NULL placement,
+// the equivalent row comparison, such as (a, id) > ($1, $2), is emitted so
 // PostgreSQL can use one composite index range.
 func CursorPredicate(orders []QueryOrder, keys []driver.Value, nullable func(QueryOrder) bool) Expression {
 	if rowKeyset(orders, keys, nullable) {

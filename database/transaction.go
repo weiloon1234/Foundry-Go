@@ -19,10 +19,14 @@ import (
 type Isolation uint8
 
 const (
+	// DefaultIsolation leaves the level to the server's default, which PostgreSQL ships as read committed.
 	DefaultIsolation Isolation = iota
+	// ReadCommitted lets each statement see the rows committed before that statement began.
 	ReadCommitted
 	// RepeatableRead runs the transaction at PostgreSQL's repeatable read isolation level.
 	RepeatableRead
+	// Serializable makes committed transactions behave as if they ran one at a time; a conflict fails with
+	// SerializationFailure, so run it through Retry.
 	Serializable
 )
 
@@ -58,12 +62,21 @@ func transactionOptions(fn func(*Tx) error, options []TxOptions) (*sql.TxOptions
 type TxState string
 
 const (
-	TxActive     TxState = "active"
-	TxFinishing  TxState = "finishing"
-	TxCommitted  TxState = "committed"
+	// TxActive is the state while the callback of the transaction or savepoint runs.
+	TxActive TxState = "active"
+	// TxFinishing is the state after the callback returned, while the scope is committed, released or rolled
+	// back.
+	TxFinishing TxState = "finishing"
+	// TxCommitted reports a confirmed COMMIT; only the outer transaction reaches it.
+	TxCommitted TxState = "committed"
+	// TxRolledBack reports a confirmed rollback of the transaction or savepoint, or a COMMIT the server
+	// rejected.
 	TxRolledBack TxState = "rolled_back"
-	TxUnknown    TxState = "unknown"
-	TxReleased   TxState = "savepoint_released"
+	// TxUnknown reports that a commit, rollback or savepoint release could not be confirmed.
+	TxUnknown TxState = "unknown"
+	// TxReleased reports a savepoint merged into its parent; the outer transaction can still roll its writes
+	// back.
+	TxReleased TxState = "savepoint_released"
 )
 
 // Tx is a callback-scoped transaction or savepoint. Use it sequentially and

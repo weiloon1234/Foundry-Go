@@ -95,8 +95,9 @@ func CurrentCredential[M, C any](ctx context.Context, guard Guard[M], slot Crede
 // CurrentProof returns a proof for the model that authenticated guard in this
 // scope, retaining the verified credential's access-scope grants. Issuing a new
 // token from it therefore inherits, and can only narrow, the request's grants,
-// instead of minting an unrestricted proof with NewProof. The provider must be
-// the guard's own declaration. The proof carries no issuance check or metadata.
+// instead of minting an unrestricted proof with NewProof. A session guard has no
+// grants, so its proof is unscoped. The provider must be the guard's own
+// declaration. The proof carries no issuance check or metadata.
 // A scope authenticated by an impersonation credential is refused with
 // ImpersonationForbidden.
 func CurrentProof[M model.Identifiable, K any](ctx context.Context, provider Provider[M, K], guard Guard[M]) (Proof[M, K], error) {

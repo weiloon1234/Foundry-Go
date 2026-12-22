@@ -116,7 +116,8 @@ func (b Batch[M, K]) get(subject string) (Values, error) {
 // rows per page) in the same read-only repeatable-read snapshot, so batches of
 // owners × locales beyond one page load without partial data. Total rows are
 // bounded by owners × supported locales; text is bounded by MaxBatchBytes.
-// No per-model lazy queries or global cache.
+// One call takes at most 1,000 owner references. No per-model lazy queries or
+// global cache.
 func (f Field[M, K]) Load(ctx context.Context, m *Manager, owners []model.Reference[M, K]) (Batch[M, K], error) {
 	if err := f.check(m); err != nil {
 		return Batch[M, K]{}, err
@@ -136,7 +137,7 @@ func (f Field[M, K]) Load(ctx context.Context, m *Manager, owners []model.Refere
 	return result, nil
 }
 
-// errBatchLimit reports a batch beyond MaxBatchRows pages' row bound or
+// errBatchLimit reports a batch beyond its owners × locales row bound or
 // MaxBatchBytes; slot loading retries such a batch in smaller parts.
 var errBatchLimit = safeerror.NewFault(fault.Conflict, "translation batch exceeds its row or byte limit")
 
@@ -185,7 +186,9 @@ func (f Field[M, K]) loadIn(ctx context.Context, tx *database.Tx, m *Manager, ow
 			if rows > limit || bytes > MaxBatchBytes {
 				return errBatchLimit
 			}
-			if row.Field != string(f.Name()) || !validText(row.Value, f.definition.options.MaxBytes) {
+			// Options.MaxBytes does not bound loaded text: text stored under a larger
+			// limit stays readable, and validateOwnerRow bounds it by MaxValueBytes.
+			if row.Field != string(f.Name()) {
 				return invalid()
 			}
 			if err := validateOwnerRow(checked, row); err != nil {

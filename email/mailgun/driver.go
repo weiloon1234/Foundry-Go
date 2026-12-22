@@ -21,8 +21,13 @@ import (
 
 // Config configures Mailgun HTTP transport, API credentials, and sending domain.
 type Config struct {
-	HTTP   email.HTTPConfig
+	// HTTP sets the endpoint, request timeout and transport. The default endpoint is the US region; set
+	// https://api.eu.mailgun.net for an EU domain.
+	HTTP email.HTTPConfig
+	// APIKey is the Mailgun API key, sent as the basic authentication password; New requires visible ASCII
+	// without spaces.
 	APIKey secret.String
+	// Domain is the Mailgun sending domain: at most 253 ASCII letters, digits, hyphens and dots.
 	Domain string
 }
 

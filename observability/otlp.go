@@ -20,7 +20,10 @@ import (
 // OTLPHeader is one explicitly configured export header, typically collector
 // authentication. Values stay redacted in formatting and logs.
 type OTLPHeader struct {
-	Name  string
+	// Name is a valid HTTP header name of at most 256 bytes, unique ignoring case. Host, Content-Type, Content-Length,
+	// Transfer-Encoding and Connection are refused.
+	Name string
+	// Value is the header value: at most 8,192 bytes, without CR, LF or NUL.
 	Value secret.String
 }
 
@@ -31,11 +34,20 @@ type OTLPHeader struct {
 // A nil Client uses an owned client that never follows redirects, so
 // configured headers are sent only to Endpoint.
 type OTLPConfig struct {
-	Endpoint    string
+	// Endpoint is an absolute http or https URL of at most 2,048 bytes, without user info or fragment. No path is
+	// added.
+	Endpoint string
+	// ServiceName is sent as the service.name resource attribute. It is required: at most 256 bytes, without CR, LF or
+	// NUL.
 	ServiceName string
-	Headers     []OTLPHeader
-	Timeout     time.Duration
-	Client      *http.Client
+	// Headers are set on every export request; at most 32.
+	Headers []OTLPHeader
+	// Timeout is 0 to one minute, where 0 means 10 seconds. A shorter recorder TraceTimeout wins, and its default is 3
+	// seconds.
+	Timeout time.Duration
+	// Client sends the requests. A supplied client keeps its own redirect policy, which can send Headers to a URL other
+	// than Endpoint; leave it nil to prevent that.
+	Client *http.Client
 }
 
 const otlpScope = "github.com/weiloon1234/Foundry-Go/observability"

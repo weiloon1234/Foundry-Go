@@ -10,10 +10,12 @@ import (
 
 // progress is process-local per-schedule state that is not part of Snapshot.
 // completed is the latest handled catch-up occurrence; deferred records when a
-// due occurrence first waited for execution capacity.
+// due occurrence first waited for execution capacity; admitted is the
+// leadership epoch of the latest admitted execution.
 type progress struct {
 	completed time.Time
 	deferred  time.Time
+	admitted  uint64
 }
 
 // CursorBackend is optional on the scheduler's lease backend. It persists, per

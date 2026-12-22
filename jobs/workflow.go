@@ -16,11 +16,16 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// MaxWorkflowSteps is the most steps of a chain or batch; the completion, catch and finally jobs do
+// not count.
 const MaxWorkflowSteps = 256
 
 // MaxWorkflowMembers bounds all jobs of one workflow: its steps plus the
 // optional completion, catch and finally jobs.
 const MaxWorkflowMembers = MaxWorkflowSteps + 3
+
+// MaxWorkflowBytes bounds the encoded envelopes of all members together, 8 MiB; a larger workflow is
+// refused.
 const MaxWorkflowBytes = 8 << 20
 
 // WorkflowID identifies an atomic workflow across submission retries.
@@ -33,7 +38,10 @@ type WorkflowExecution struct{}
 type WorkflowKind string
 
 const (
+	// ChainKind runs the steps one after another; a failed or cancelled step cancels the steps after
+	// it.
 	ChainKind WorkflowKind = "chain"
+	// BatchKind makes every step eligible at once; one failure does not stop the others.
 	BatchKind WorkflowKind = "batch"
 )
 

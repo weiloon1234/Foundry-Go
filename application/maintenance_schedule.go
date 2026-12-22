@@ -29,16 +29,19 @@ import (
 )
 
 // MaintenanceTaskSettings tune one housekeeping task. Zero fields inherit
-// MaintenanceScheduleSettings.Defaults.
+// MaintenanceScheduleSettings.Defaults. Disabled is not inherited: Build
+// refuses Defaults.Disabled while features.maintenance is enabled.
 type MaintenanceTaskSettings struct {
 	// Disabled turns this task off.
 	Disabled bool
 	// Interval separates runs. Each task keeps a stable offset within its
 	// interval, so housekeeping does not pile onto the top of every hour.
 	Interval time.Duration
-	// Batch bounds the rows one statement or transaction removes; MaxBatches
-	// bounds the batches of one run, so a backlog continues at the next run.
-	Batch      int
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
+	Batch int
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
 	MaxBatches int
 	// Timeout bounds one run.
 	Timeout time.Duration
@@ -48,12 +51,18 @@ type MaintenanceTaskSettings struct {
 }
 
 // MaintenanceScheduleSettings (features.maintenance) register leader-only
-// housekeeping schedules in processes that run the scheduler kernel. Each
-// enabled framework store with a prune API gets one schedule; application
-// stores join through FeatureDeclarations.Pruning. Processes without the
-// scheduler register nothing, and declarations are ignored while disabled.
+// housekeeping schedules in processes with scheduler.enabled; the scheduler
+// kernel runs them when due. The
+// enabled outbox, idempotency, audit, job archive and notification inbox stores
+// get one schedule each; session, token, model and other stores join through
+// FeatureDeclarations.Pruning. Processes without the scheduler register
+// nothing, and declarations are ignored while disabled.
 type MaintenanceScheduleSettings struct {
-	Enabled  bool
+	// Enabled turns the schedules on; off by default. Every process validates the settings, but only a process
+	// with scheduler.enabled registers the schedules.
+	Enabled bool
+	// Defaults supplies what a task leaves at zero: Interval (1 hour), Batch (500), MaxBatches (20), Timeout
+	// (5 minutes) and Retention.
 	Defaults MaintenanceTaskSettings
 	// Outbox removes published outbox rows completed before Retention; pending
 	// and failed rows are never pruned.
@@ -69,13 +78,17 @@ type MaintenanceScheduleSettings struct {
 	JobArchive MaintenanceTaskSettings
 	// Notifications removes inbox records older than Retention. Unread records
 	// are kept unless NotificationsUnread is set.
-	Notifications       MaintenanceTaskSettings
+	Notifications MaintenanceTaskSettings
+	// NotificationsUnread also removes unread inbox records older than the Notifications retention.
 	NotificationsUnread bool
 	// Sessions, Tokens, Models and Custom tune declared Pruning of each kind.
 	Sessions MaintenanceTaskSettings
-	Tokens   MaintenanceTaskSettings
-	Models   MaintenanceTaskSettings
-	Custom   MaintenanceTaskSettings
+	// Tokens tunes the PruneTokens tasks; their Batch is at most 1024.
+	Tokens MaintenanceTaskSettings
+	// Models tunes the PruneModels tasks, each named models.<connection>.
+	Models MaintenanceTaskSettings
+	// Custom tunes the PruneWith and PruneService tasks; Batch must fit the maxBatch of every one of them.
+	Custom MaintenanceTaskSettings
 }
 
 // DefaultMaintenanceScheduleSettings returns default housekeeping intervals, batch limits,
@@ -318,6 +331,9 @@ type maintenanceTask struct {
 // Build, so invalid settings fail before any resource is acquired.
 func frameworkMaintenanceTasks(s Settings, source clock.Clock) ([]maintenanceTask, error) {
 	m, f := s.Features.Maintenance, s.Features
+	if m.Defaults.Disabled {
+		return nil, safeerror.NewFault(fault.Invalid, "features.maintenance.defaults.disabled turns no task off; set disabled on a task, or features.maintenance.enabled to false")
+	}
 	var tasks []maintenanceTask
 	add := func(enabled bool, name string, overrides MaintenanceTaskSettings, limit int, byAge bool, bind func(Services) (pruneRun, error)) error {
 		if !enabled || overrides.Disabled {

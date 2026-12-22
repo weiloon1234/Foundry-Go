@@ -32,6 +32,7 @@ func (c *Client) Download(ctx context.Context, request Request, destination io.W
 	}
 	var result DownloadResult
 	var statusErr error
+	request.successOnly = true
 	err := c.execute(ctx, request, maximum, func(op context.Context, info responseInfo, body *ownedstream.Body) error {
 		if statusErr = info.ensureSuccess(); statusErr != nil {
 			return statusErr

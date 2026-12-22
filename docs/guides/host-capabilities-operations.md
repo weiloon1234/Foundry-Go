@@ -19,7 +19,7 @@ following are limitations; unsupported lifecycle operations return
 | Changed reprovisioning of a selected instance | Changes to its profile, package requirements or owned network/boot files refuse. Unchanged re-bootstrap is supported. |
 | Newly required packages at activation | Bootstrap installs packages; deployment cannot silently add missing packages. |
 | Role and copy scope | Only `restart`, `stop` and `logs` take a `ROLE`/`COPY` scope; dependency and maintenance checks still apply. |
-| Automatic reconciliation of interrupted lifecycle operations | Unresolved cleanup blocks later starts. Explicit `reconcile` can release a proven closed full-instance health failure to stopped; other interruptions still require investigation. |
+| Automatic reconciliation of interrupted lifecycle operations | Unresolved cleanup blocks later starts. Explicit `reconcile` can release a failed start (phase `health`). [No action releases a failure in an earlier phase](host-capabilities-troubleshooting.md#recover-a-closed-health-failure), such as a failed migration. |
 | Bundle ABI without package-version evidence | Bundle consumers must use package executables with one matching observed service package version. An artifact executable cannot supply this ABI proof. |
 | Feature release, artifact and helper retention | A fresh successful deploy can remove up to four eligible release directories and up to eight eligible copied source-map keys. Artifacts, helper bundles and upgrade journals stay on the host. See [feature release retention](deployment-releases.md#feature-release-retention) and [start receipt cleanup](host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup). |
 | Host capacity changes involving features | Capacity changes are unsupported for feature instances. Standard instances keep their supported operations. |
@@ -50,9 +50,9 @@ instance. `hello` returns before the client capability gate.
 | `tools-plan`, `tools-apply`, `upgrade-resume` | Prepare first | Supported by upgrade protocol | `test_feature_wiring.py` |
 | `capacity-plan`, `capacity-apply` | Refused | No feature admission transition for resizing; retain allocation, inspect `status` | `test_operator_feature_path.py` |
 | `keys-rotate` | Refused | No feature keyring transition; retain keyring, use `config` for service secrets only | `test_operator_feature_path.py` |
-| `backup-keys-rotate`, `backup-recipients-rotate` | Refused | No reviewed feature recovery-archive rotation; retain credentials/recipients, use `backup-run` with current settings | `test_operator_feature_path.py` |
-| `dns-token-rotate` | Refused | No coordinated managed-record credential rotation; retain token, inspect DNS evidence in `status` | `test_operator_feature_path.py` |
-| `reconcile` | Requires a selected failed deployment | [Closed full-instance health cleanup only](host-capabilities-troubleshooting.md#recover-a-closed-health-failure); completes cleanup and leaves the instance stopped | `test_feature_cleanup.py`, `test_operator_feature_path.py` |
+| `backup-keys-rotate`, `backup-recipients-rotate` | Refused | No reviewed feature recovery-archive rotation; retain recipients, use `backup-run` with current settings. Run on a standard instance of the same host, `backup-keys-rotate` replaces the shared backup access keys for feature instances too | `test_operator_feature_path.py` |
+| `dns-token-rotate` | Refused | No coordinated managed-record credential rotation; inspect DNS evidence in `status`. Run on a standard instance in the same zone, it replaces the shared token for feature instances too | `test_operator_feature_path.py` |
+| `reconcile` | Requires a selected failed deployment | [A failed start only](host-capabilities-troubleshooting.md#recover-a-closed-health-failure); completes cleanup and starts nothing. The instance ends `stopped`, or `degraded` after a partial operation | `test_feature_cleanup.py`, `test_feature_copies.py`, `test_operator_feature_path.py` |
 
 Deliberate refusals return `capability_unavailable` before mutation. The exhaustive
 server-action regression checks both fresh and registered feature gates; the VM
@@ -112,8 +112,8 @@ retry. An administrator must restore a publication that failed content verificat
 Application configuration changes use the application's `config:inspect` and
 `config:check`, including private file aliases, storage validation and Redis grant
 reconciliation. A known published revision whose startup fails is `failed_applied`.
-After independent cleanup proves closure, a corrective revision can proceed;
-ordinary starts remain held meanwhile. Unknown publication or cleanup outcomes
+After independent cleanup proves closure, a corrective revision or a reviewed
+deploy or rollback can proceed; ordinary starts remain held meanwhile. Unknown publication or cleanup outcomes
 still require reconciliation. Rollback to a standard release uses its schema-1 runtime
 descriptor and current credentials while retaining sticky feature admission.
 Service secrets remain private for later roll-forward.
@@ -203,15 +203,17 @@ has the new pin. Application registry writes refuse a stale coordinator. Tools-u
 precede the advance only while application state remains unchanged.
 
 On hosts with selected feature instances, run `tools-plan` and `tools-apply`
-with the updated tools. Apply rewrites the coordinator and opener for ready
-instances and reloads systemd. A later activation with a launch also rewrites
-the units using the selected tools. The updated boot behavior takes effect once the host selects the bundle and loads
-its unit definitions. A helper already dispatched continues with its invocation pin.
+with the updated tools. Apply rewrites the workload units, coordinator and opener
+of ready instances and reloads systemd. A later activation also rewrites the
+units using the selected tools. The updated boot behavior takes effect once the
+host selects the bundle and loads its unit definitions. A helper already
+dispatched continues with its invocation pin.
 
 Before bootstrap, [prepare the new server](deployment.md#prepare-a-new-server)
-and supply the PostgreSQL/Redis and HTTP certificate inputs. Bootstrap plans
-the nginx stream module and declared packages. Review any firewall or ownership
-refusal before applying the plan.
+and have the [bootstrap secret inputs](deployment-credentials.md#bootstrap-prompts-and-secrets)
+ready, including the certificate's DNS token. The host generates the PostgreSQL
+and Redis passwords. Bootstrap plans the nginx stream module and declared
+packages. Review any firewall or ownership refusal before applying the plan.
 
 <a id="runtime-listener-rules"></a>
 Do **not** add a persistent `ufw allow 8554/tcp` rule: Foundry owns the listener's
@@ -236,7 +238,9 @@ ENVIRONMENT=production ACTION=stop make deploy
 Bootstrap runs `bootstrap-plan`, presents findings and confirmation, then runs
 `bootstrap-apply`. It installs declared packages and reserves closed exposure.
 Deployment builds/downloads/verifies artifact payloads, prepares the instance,
-starts enabled roles in dependency order and opens ingress last. The public port
+starts enabled roles in dependency order and opens ingress last. A later
+deploy or rollback starts an enabled role that is failed or restarting. It does
+not start one that an operator stopped (inactive), or the roles that require it. The public port
 must be closed before first activation and after stop. Plain restart re-enables every
 declared role and placed copy, including after stop, and resumes the selected
 instance through admission and readiness in dependency order. Maintenance holds
@@ -266,8 +270,10 @@ or open their listeners as a reconciliation side effect. After an external
 `artisan up`, use deploy `up` or `status` to restore those copies separately.
 
 Each copy has its own root-owned persistent hold marker beneath the instance
-control directory. A hold preserves systemd enablement. `up` restores only copies
-that remain enabled and declared; stopping one copy during maintenance keeps that
+control directory. A hold preserves systemd enablement. `up` releases every
+hold and restores only copies that remain enabled and declared (it does not start
+a copy that was not running before `down`, unless that copy was added or enabled
+during maintenance); stopping one copy during maintenance keeps that
 copy disabled after `up`, without changing its siblings.
 
 Held copies are reported separately from failed or unexpectedly inactive services.
@@ -279,7 +285,9 @@ services; it does not claim the application pause was restored. After cleanup
 proves closure, an explicit `up` can retry the held selection.
 
 Release and rollback plans expect public exposure only for enabled copies without
-active holds. Changing a held role to `maintenance: "continue"` restores it if it
+active holds. A copy that is not running and has no published route is expected
+to be closed.
+Changing a held role to `maintenance: "continue"` restores it if it
 was running before maintenance and remains enabled; the transition must pass its
 readiness checks. Failed startup reinstates the hold through independent cleanup.
 If the shared store cannot be observed, a declaration change cannot remove an

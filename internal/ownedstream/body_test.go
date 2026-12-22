@@ -81,6 +81,41 @@ func TestCancellationClosesOnceAndWaitsForActualReadReturn(t *testing.T) {
 	}
 }
 
+func TestCloseDuringAPendingReadIsNotAStreamFailure(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		expected int64
+		end      error
+	}{
+		{"source error", -1, io.ErrClosedPipe},
+		{"end short of the declared length", 4, io.EOF},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entered, closed := make(chan struct{}), make(chan struct{})
+			raw := body{
+				read:  func([]byte) (int, error) { close(entered); <-closed; return 0, test.end },
+				close: func() error { close(closed); return nil },
+			}
+			stream, err := ownedstream.New(t.Context(), raw, 4, test.expected, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			go func() {
+				_, err := stream.Read(make([]byte, 4))
+				result <- err
+			}()
+			receive(t, entered)
+			if err := stream.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-result; !errors.Is(err, fault.Closed) || stream.Err() != nil {
+				t.Fatal("closure was recorded as a read failure", err, stream.Err())
+			}
+		})
+	}
+}
+
 func TestReadBoundsAndFailuresRemainSticky(t *testing.T) {
 	for _, test := range []struct {
 		name, text        string

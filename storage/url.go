@@ -102,12 +102,21 @@ type SignedURLProvider interface {
 // example to force a download filename); use RFC 8187 encoding for non-ASCII
 // filenames. They never change stored object metadata.
 type LinkOptions struct {
-	ExpiresIn                  time.Duration
-	Version                    VersionID
-	ResponseContentType        MediaType
+	// ExpiresIn is the required lifetime, from one second to MaxLinkLifetime; S3 shortens it to the
+	// expiry of temporary credentials.
+	ExpiresIn time.Duration
+	// Version links to that retained version; empty links to the object that is current when
+	// fetched. It needs Capabilities.Versions.
+	Version VersionID
+	// ResponseContentType overrides the Content-Type of the download response; empty keeps the
+	// stored one.
+	ResponseContentType MediaType
+	// ResponseContentDisposition overrides Content-Disposition in printable ASCII of at most 1024
+	// bytes; empty keeps the stored one.
 	ResponseContentDisposition string
 }
 
+// MaxLinkLifetime is the longest ExpiresIn of a signed read link, upload link or upload form.
 const MaxLinkLifetime = 7 * 24 * time.Hour
 
 // Validate checks link lifetime, response overrides and version syntax.
@@ -137,11 +146,18 @@ type SignedUploadProvider interface {
 // metadata; the provider does not verify it, but complete framework reads do.
 // Condition supports IfAbsent only where the disk supports conditional create.
 type UploadLinkOptions struct {
-	ExpiresIn   time.Duration
+	// ExpiresIn is the required lifetime, from one second to MaxLinkLifetime.
+	ExpiresIn time.Duration
+	// ContentType is required and signed; the client must send exactly this Content-Type.
 	ContentType MediaType
-	Size        int64
-	Checksum    value.Optional[SHA256]
-	Condition   WriteCondition
+	// Size is the required exact byte count, at least 1 and within the disk's MaxObjectBytes; S3
+	// also caps it at 5 GiB.
+	Size int64
+	// Checksum is recorded as the object's SHA-256. The provider does not verify it; a complete
+	// framework read does.
+	Checksum value.Optional[SHA256]
+	// Condition is zero or IfAbsent; an IfMatch condition is refused.
+	Condition WriteCondition
 }
 
 // Validate checks lifetime, media type and a positive size within maximum, rejecting
@@ -232,10 +248,18 @@ type SignedFormProvider interface {
 // recorded as the object's full SHA-256 metadata; the provider does not verify
 // it, but complete framework reads do. Form uploads take no write condition.
 type UploadFormOptions struct {
-	ExpiresIn        time.Duration
-	ContentType      MediaType
-	MinSize, MaxSize int64
-	Checksum         value.Optional[SHA256]
+	// ExpiresIn is the required lifetime, from one second to MaxLinkLifetime.
+	ExpiresIn time.Duration
+	// ContentType is required and signed into the form; the upload must use exactly this type.
+	ContentType MediaType
+	// MinSize is the smallest accepted upload in bytes, from zero to MaxSize.
+	MinSize int64
+	// MaxSize is the required largest upload in bytes, at least 1 and within the disk's
+	// MaxObjectBytes; S3 also caps it at 5 GiB.
+	MaxSize int64
+	// Checksum is recorded as the object's SHA-256. The provider does not verify it; a complete
+	// framework read does.
+	Checksum value.Optional[SHA256]
 }
 
 // Validate checks lifetime, media type and upload size bounds against maximum.
@@ -254,7 +278,12 @@ func (o UploadFormOptions) Validate(maximum int64) error {
 
 // FormField is one signed form value. Submit every field unchanged, then the
 // file content last in the field named by UploadForm.FileField.
-type FormField struct{ Name, Value string }
+type FormField struct {
+	// Name is the form field to send; names in one form are unique ignoring case and never "file".
+	Name string
+	// Value is the field's signed value, to be sent unchanged.
+	Value string
+}
 
 const (
 	maxFormFields     = 32
@@ -438,7 +467,8 @@ func (d *Disk) TemporaryURL(ctx context.Context, key ObjectKey, options LinkOpti
 
 // TemporaryUploadURL signs a direct client upload for an application-selected
 // key. Authorize the caller first: the link is a bearer write credential until
-// it expires. It is available on private disks; Visibility governs reads only.
+// it expires. It is available on private disks; Visibility governs only
+// PublicURL.
 func (d *Disk) TemporaryUploadURL(ctx context.Context, key ObjectKey, options UploadLinkOptions) (UploadLink, error) {
 	if err := d.Validate(); err != nil {
 		return UploadLink{}, err

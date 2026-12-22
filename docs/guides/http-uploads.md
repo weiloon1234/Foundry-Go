@@ -409,9 +409,9 @@ including reads awakened before the reset finishes.
 The server retains that evidence before HTTP framing can replace the read error,
 including while waiting for the final blank line of chunked trailers. Trailer error
 text alone never grants the timeout-response exception.
-For multipart routes without `MultipartAdmission`, a standard `net/http.Server`,
-including direct TLS hosting, retains the timeout response for ordinary body reads
-through native socket-error detection. This fallback is used only without
+Under a standard `net/http.Server`, including direct TLS hosting, an admitted
+upload keeps the timeout response for ordinary body reads through native
+socket-error detection. This fallback is used only without
 connection-level evidence; it cannot recover a socket cause that HTTP framing
 has discarded.
 

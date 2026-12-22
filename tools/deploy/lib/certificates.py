@@ -1,7 +1,8 @@
 """Owned Cloudflare DNS-01 lineages; no HTTP fallback or global Certbot edits.
 
-Bootstrap stages private intake before provision. Existing credentials are immutable:
-rotation needs an explicit operator procedure, never a speculative overwrite.
+Bootstrap stages private intake before provision. Provision replaces a stored token
+only while no instance of the zone has completed the certificate step; after that,
+rotation needs ACTION=dns-token-rotate, never a speculative overwrite.
 """
 from __future__ import annotations
 
@@ -311,6 +312,14 @@ def _renewal_path(host, entry):
     return check_path(host.paths.p(f"{CONFIG_DIR}/renewal/{_lineage(entry)}.conf"), "file")
 
 
+def _recorded_hook(host, entry):
+    parser = configparser.ConfigParser(interpolation=None, strict=True)
+    path = _renewal_path(host, entry)
+    if path.exists():
+        parser.read_string("[lineage]\n" + path.read_text())
+    return parser.get("renewalparams", "renew_hook", fallback=None)
+
+
 def _options():
     return ["--config-dir", CONFIG_DIR, "--work-dir", WORK_DIR, "--logs-dir", LOGS_DIR,
             "--no-directory-hooks", "--config", CONFIG_DIR + "/cli.ini"]
@@ -450,7 +459,7 @@ def inspect(host: Host, entry: dict) -> dict:
 
 
 def provision(host: Host, registry: dict, entry: dict) -> None:
-    """Reconcile only owned DNS lineages; A03 applies on every reuse."""
+    """Reconcile only owned DNS lineages."""
     _stage_credentials(host, registry, entry)
     synthetic = _synthetic(host, entry)
     credentials = None if synthetic else _credentials(host, entry)
@@ -676,7 +685,9 @@ def ensure_hostnames(host, registry, entry, profiles, *, topologies):
                      "--dns-cloudflare-credentials", str(_credentials(host, entry)), "--dns-cloudflare-propagation-seconds", "60",
                      "--cert-name", _lineage(entry), "--email", entry["profile"]["certbot_email"],
                      "--renew-with-new-domains", "--deploy-hook", NETWORK_RELOAD_HOOK]
-        if prior is None:
+        # Certbot saves a deploy hook only when it issues, and an identical certificate that
+        # is not due is not issued: force until the lineage records the network hook.
+        if _recorded_hook(host, entry) != NETWORK_RELOAD_HOOK:
             arguments.append("--force-renewal")
         for name in sorted(names):
             arguments.extend(("--domain", name))
@@ -712,11 +723,13 @@ def verify_network_consumers(host, entry):
         targets.add((entry["profile"]["domain"], "127.0.0.1", 443))
     for key, raw in claim["listeners"].items():
         name = key.split(":", 1)[0]
-        path = check_path(runtime / ("stream-" + name + ".conf"), "file")
-        if not path.exists():
+        # Copies 2 and up have their own file and port (stream-<name>@<ordinal>.conf).
+        leaves = (runtime / ("stream-" + name + ".conf"), *sorted(runtime.glob("stream-" + name + "@*.conf")))
+        paths = [path for path in (check_path(leaf, "file") for leaf in leaves) if path.exists()]
+        if not paths:
             continue
         binding = PublicListenerBinding.parse(raw)
-        selected = path.read_text()
+        selected = "".join(path.read_text() for path in paths)
         for address in binding.public_addresses:
             for port in binding.ports:
                 literal = ("[" + address + "]" if ":" in address else address) + ":" + str(port)

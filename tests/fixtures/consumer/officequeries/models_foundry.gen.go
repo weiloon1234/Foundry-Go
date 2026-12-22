@@ -14,6 +14,7 @@ import (
 
 // RegionTable binds the declared fields of Region.
 type RegionTable struct {
+	// Table provides Region queries and writes. Example: Regions.Query().Limit(10).
 	// See [Region.ID].
 	orm.Table[Region, model.ID[Region]]
 	// See [Region.ID].
@@ -66,6 +67,7 @@ var _ = foundryRegionFields(Region{}) // Struct changed: run foundry generate.
 
 // OfficeTable binds the declared fields of Office.
 type OfficeTable struct {
+	// Table provides Office queries and writes. Example: Offices.Query().Limit(10).
 	// See [Office.ID].
 	orm.Table[Office, model.ID[Office]]
 	// See [Office.ID].
@@ -158,6 +160,7 @@ var _ = foundryOfficeFields(Office{}) // Struct changed: run foundry generate.
 
 // EmployeeTable binds the declared fields of Employee.
 type EmployeeTable struct {
+	// Table provides Employee queries and writes. Example: Employees.Query().Limit(10).
 	// See [Employee.ID].
 	orm.Table[Employee, model.ID[Employee]]
 	// See [Employee.ID].
@@ -207,6 +210,7 @@ var _ = foundryEmployeeFields(Employee{}) // Struct changed: run foundry generat
 
 // NoteTable binds the declared fields of Note.
 type NoteTable struct {
+	// Table provides Note queries and writes. Example: Notes.Query().Limit(10).
 	// See [Note.ID].
 	orm.Table[Note, model.ID[Note]]
 	// See [Note.ID].
@@ -256,6 +260,7 @@ var _ = foundryNoteFields(Note{}) // Struct changed: run foundry generate.
 
 // LabelTable binds the declared fields of Label.
 type LabelTable struct {
+	// Table provides Label queries and writes. Example: Labels.Query().Limit(10).
 	// See [Label.ID].
 	orm.Table[Label, model.ID[Label]]
 	// See [Label.ID].
@@ -290,6 +295,7 @@ var _ = foundryLabelFields(Label{}) // Struct changed: run foundry generate.
 
 // LabelingTable binds the declared fields of Labeling.
 type LabelingTable struct {
+	// Table provides Labeling queries and writes. Example: Labelings.Query().Limit(10).
 	// See [Labeling.ID].
 	orm.Table[Labeling, model.ID[Labeling]]
 	// See [Labeling.ID].
@@ -329,6 +335,7 @@ var _ = foundryLabelingFields(Labeling{}) // Struct changed: run foundry generat
 
 // DeskTable binds the declared fields of Desk.
 type DeskTable struct {
+	// Table provides Desk queries and writes. Example: Desks.Query().Limit(10).
 	// See [Desk.ID].
 	orm.Table[Desk, model.ID[Desk]]
 	// See [Desk.ID].

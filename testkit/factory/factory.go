@@ -16,7 +16,12 @@ import (
 // Sequence is a factory sequence number.
 type Sequence uint64
 
+// MaxStates bounds the states of one factory, counting inherited ones and the per-call states of
+// DraftWith, CreateWith, CreateFor and CreateHas. Going over it is refused with fault.Invalid.
 const MaxStates = 64
+
+// MaxCount is the most models one CreateMany or CreateHas batch creates. A larger or negative count
+// is refused with fault.Invalid.
 const MaxCount = querycore.MaxPerModelWriteRows
 
 // Build constructs factory data using a context and sequence number.

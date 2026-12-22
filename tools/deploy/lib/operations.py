@@ -128,28 +128,33 @@ def cleanup_reconciled(attempt):
             and attempt.get("error") == "operation_cleanup_reconciled")
 
 
+def reconcilable(attempt):
+    """Only a failed start: the release is switched, its data is ready and the reviewed selection is complete."""
+    return (attempt.get("phase") == "health" and attempt.get("action") in ("deploy", "rollback", "restart")
+            and "maintenance_action" not in attempt and "recovery_mode" not in attempt)
+
+
 def reconcile_closed(host, entry):
-    """Release only a proven closed health failure, under host and instance locks."""
+    """Release only a health failure whose closure is proven here, under host and instance locks."""
     import feature_lifecycle
     import feature_network
     import release
-    from contracts import ClosureEvidence, ClosureStage, unit_selection_identities
+    from contracts import ClosureEvidence, ClosureStage, UnitIdentity, unit_selection_identities
     state = host.load_state(entry)
     attempt = state.get("last_attempt") or {}
     recovered = cleanup_reconciled(attempt)
     require((recovered or attempt.get("outcome") == "needs_reconciliation"
-             and attempt.get("error") == "operation_cleanup_pending")
-            and attempt.get("phase") == "health" and attempt.get("action") in ("deploy", "rollback", "restart")
-            and "maintenance_action" not in attempt and "recovery_mode" not in attempt,
-            "operation_reconcile_unavailable", "Only closed feature health failures can be reconciled to stopped; inspect status/report.")
+             and attempt.get("error") == "operation_cleanup_pending") and reconcilable(attempt),
+            "operation_reconcile_unavailable", "ACTION=reconcile releases only a failed start of a feature instance (phase health); "
+            "inspect ACTION=status and ACTION=report.")
     operation = contract_uuid(attempt.get("operation_id"))
     root = directory(host, operation)
     store, selected, inventory, _ = feature_lifecycle.load(host, entry)
     cleanup = store.cleanup_records()
     owner = cleanup.get(operation)
-    require(owner is not None and (owner["status"] == "closed" or recovered and owner["status"] == "complete")
+    require(owner is not None and (owner["status"] in ("pending", "closed") or recovered and owner["status"] == "complete")
             and all(value["status"] == "complete" for key, value in cleanup.items() if key != operation),
-            "operation_cleanup_pending", "Cleanup must be closed, with no other unresolved cleanup owner.")
+            "operation_cleanup_pending", "Cleanup must have run, with no other unresolved cleanup owner.")
     attempts = store._operations()
     recorded = attempts.get(operation, {})
     require(all(recorded.get(key) == attempt.get(key) for key in
@@ -159,15 +164,24 @@ def reconcile_closed(host, entry):
             and all(value["outcome"] in admission.TERMINAL_OUTCOMES for key, value in attempts.items() if key != operation),
             "operation_cleanup_evidence", "Operation journals do not identify one closed health failure.")
     import dns
-    require(not any({"pending", "conflict"}.intersection(item["results"].values())
-                    or item.get("public_admission") == dns.PublicAdmission.PENDING.value
-                    for item in dns.load(host, entry)["operations"].values()),
-            "dns_reconciliation", "Resolve uncertain DNS writes or public admission before cleanup reconciliation.")
+    managed = dns.load(host, entry)
+    for previous, item in managed["operations"].items():
+        # Reads the provider only: a write whose acknowledgment was lost can be visible by now.
+        if "pending" in item["results"].values():
+            dns.reconcile(host, entry, managed, previous)
+    require(not any({"pending", "conflict"}.intersection(item["results"].values()) for item in managed["operations"].values()),
+            "dns_reconciliation", "Resolve uncertain DNS writes before cleanup reconciliation.")
     value = admission.read_owned(host, root / "transition.json", lambda v: v)
     transition = HostTransition.parse(value["transition"])
-    evidence = admission.read_owned(host, root / "cleanup-closure.json", ClosureEvidence.parse)
+    receipt = root / "cleanup-closure.json"
+    # Cleanup that could not prove closure leaves no receipt. The proof below is the same one.
+    evidence = (admission.read_owned(host, receipt, ClosureEvidence.parse)
+                if owner["status"] != "pending" or receipt.exists() else None)
     old = feature_lifecycle.load_resolution(host, entry, transition.old_resolution_id)[0]
     units = {**old.units, **inventory.units}
+    # A named restart, or a release that only changes copies, leaves the other units running.
+    affected = set(transition.affected_units)
+    status = "degraded" if units.keys() - affected else "stopped"
     require(selected.admission.disposition is AdmissionDisposition.PENDING
             and selected.admission.operation_id == operation
             and entry.get("deployment_selection") == record_document(selected)
@@ -176,38 +190,45 @@ def reconcile_closed(host, entry):
             and value["deployment"] == record_document(inventory.deployment)
             and value["resolution"] == record_document(inventory.resolution)
             and value["topology"] == inventory.topology.projection() and value["profile"] == inventory.profile.projection()
-            and set(transition.affected_units) == set(units)
-            and evidence.stage is ClosureStage.APPLICATION_CLOSED and evidence.operation_id == operation
-            and evidence.old_resolution_id == transition.old_resolution_id
-            and evidence.candidate_resolution_id == transition.candidate_resolution_id
-            and set(evidence.units) == set(units) and set(inventory.resolution.endpoints) <= set(evidence.endpoints)
+            and affected and affected <= units.keys()
+            and (evidence is None or evidence.stage is ClosureStage.APPLICATION_CLOSED and evidence.operation_id == operation
+                 and evidence.old_resolution_id == transition.old_resolution_id
+                 and evidence.candidate_resolution_id == transition.candidate_resolution_id
+                 and set(evidence.units) == affected
+                 and {e for e in inventory.resolution.endpoints
+                      if UnitIdentity(store.instance_id, e.role, e.ordinal) in affected} <= set(evidence.endpoints))
             and attempt["release"] == inventory.deployment.release == release.current_version(host, entry)
             and (state.get("current") or {}).get("version") == attempt["release"]
             and inventory.resolution.private_revision == entry["configuration_revision"]
-            and "running_roles" in attempt and (not recovered or state["status"] == "stopped")
+            and "running_roles" in attempt and (not recovered or state["status"] == status)
             and set(unit_selection_identities(store.instance_id, attempt["running_roles"])) <= inventory.units.keys(),
-            "operation_cleanup_evidence", "Reconciliation requires matching full-instance selection, release and complete closure evidence.")
+            "operation_cleanup_evidence", "Reconciliation requires matching selection, release and complete closure evidence.")
     # Include the independent cleanup process and queued jobs, not just MainPIDs.
     services.stopped_unit(host, "foundry-operation-" + operation + ".service")
-    for unit in units.values():
-        services.stopped_unit(host, unit)
+    for name in affected:
+        services.stopped_unit(host, units[name])
     # Reobserve through the network owner; old receipt hashes alone cannot prove
     # that no socket/route has appeared since cleanup (or across a reboot).
-    closure = feature_network.close(host, entry, transition, inventory.resolution, units)
+    closure = feature_network.close(host, entry, transition, inventory.resolution, units, cleanup=True)
+    if evidence is None:
+        atomic_json(receipt, record_document(closure), mode=0o600)
     store.record_boot_closure(closure)
     active = admission.protected_path(host, store.runtime / "active-permit", "file")
     if active.exists():
         store.revoke_permit(contract_uuid(active.read_text()))
         active.unlink()
     unchanged = recovered and owner["status"] == "complete"
-    state["status"] = "stopped"
+    # Closure is proven, so an unfinished public admission ends here instead of blocking
+    # every later reviewed activation or rollback.
+    dns.abandon_public_admission(host, entry, operation)
+    state["status"] = status
     if not recovered:
         release.finish(host, entry, state, "failed", "operation_cleanup_reconciled")
     store.record_operation(state["last_attempt"])
     # Admission stays pending: completion is closure, never deployment success.
     # Last write releases the blocker; every earlier crash is safely repeatable.
     store.cleanup_status(operation, owner["invocation_id"], "complete")
-    return {"ok": True, "status": "stopped", "cleanup_reconciled": True, "unchanged": unchanged,
+    return {"ok": True, "status": status, "cleanup_reconciled": True, "unchanged": unchanged,
             "operation_id": operation, "version": inventory.deployment.release}
 
 
@@ -271,7 +292,7 @@ def cleanup(host, request, pin):
         units = {**old.units, **inventory.units}
         require(affected <= units.keys(), "operation_cleanup", "Unknown affected cleanup unit.")
         try:
-            feature_network.withdraw(host, entry, transition, inventory.resolution, units)
+            feature_network.withdraw(host, entry, transition, inventory.resolution, units, cleanup=True)
         except Exception:
             pass  # Still stop every workload; only the final close can prove closure.
         stopped = True
@@ -283,7 +304,7 @@ def cleanup(host, request, pin):
             except Exception:
                 stopped = False
         try:
-            evidence = feature_network.close(host, entry, transition, inventory.resolution, units)
+            evidence = feature_network.close(host, entry, transition, inventory.resolution, units, cleanup=True)
             closed = True
             atomic_json(directory(host, operation) / "cleanup-closure.json", record_document(evidence), mode=0o600)
         except Exception:
@@ -371,7 +392,14 @@ def launch(host, request, owner):
         require(same_owner, "operation_identity", "The live receipt for this operation is no longer available. "
                 "Use ACTION=status to see the current state and recent attempts.")
     if "error" in receipt:
-        raise DeployError(receipt["error"]["code"], receipt["error"]["detail"])
+        detail = receipt["error"]["detail"]
+        if store.cleanup_records().get(operation_id, {}).get("status", "complete") != "complete":
+            attempt = store._operations().get(operation_id, {})
+            detail += (" The instance refuses other operations until ACTION=reconcile proves that the services of this operation are "
+                       "stopped. Inspect ACTION=status and ACTION=logs first." if reconcilable(attempt) else
+                       " Cleanup stopped the services of this operation, and the instance refuses others. ACTION=reconcile releases only a "
+                       f"failed start, not a failure in phase {attempt.get('phase', 'unknown')}. Inspect ACTION=status and ACTION=report.")
+        raise DeployError(receipt["error"]["code"], detail)
     store.require_cleanup_clear()
     require(result.returncode == 0, "feature_operation_failed", "Operation exit differs from its receipt; inspect the journal.")
     return receipt

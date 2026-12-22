@@ -8,8 +8,8 @@ translations and localized attachments. Translated model fields declared as
 [model extension slots](model-extension-slots.md) follow the same catalog, and
 `validation.Locales` checks locale-keyed request input against it. `i18n.Catalog` implements that same
 `LocaleCatalog` interface. It is immutable, creates no background work and can be
-injected with an ordinary foundation factory. Each operation receives an explicit
-locale; there is no process-wide current locale.
+injected with an ordinary foundation factory. Each operation receives its locale as
+an argument or on the context; there is no process-wide current locale.
 
 With `application.LocaleSettings` enabled, `Default` drives both content
 resolution and message catalog fallback. Configure it as a member of `Locales`.
@@ -70,10 +70,10 @@ still checks the catalog's complete parameter and plural signature.
 The message signature and per-parameter wire metadata are resolved once when the
 generated message is defined. `Format` encodes arguments through the generated
 JSON descriptor, which remains the single source of wire names, custom codecs and
-quoting. For repeated rendering of the same arguments, `Bind` once and call
-`PreparedMessage.Format`: it checks the catalog signature without copying and
-renders already validated arguments. Plural rules use language tags parsed once
-per catalog locale.
+quoting. For repeated rendering of the same arguments, `Bind` them once with an
+English fallback template and call `PreparedMessage.Format`: it checks the catalog
+signature without copying and renders already validated arguments. Plural rules use
+language tags parsed once per catalog locale.
 
 <a id="recipe-message-family"></a>
 ### A family of keys
@@ -198,9 +198,9 @@ templates by locale and key. An application can then declare keys of its own,
 for example a parameter-free definition for each label its JSON catalog
 defines, and compile both with `i18n.NewCatalog`, or pass the templates as
 `application.FeatureDeclarations.Catalog` with the definitions in `Messages`.
-A catalog built with `i18n.NewCatalog` also needs the framework's own messages:
-`application.MessageDefinitions()` returns the set a configured application
-registers.
+A catalog built with `i18n.NewCatalog` translates the framework's own messages only
+when it declares them too; otherwise they stay English.
+`application.MessageDefinitions()` returns the set a configured application registers.
 Compilation still rejects a placeholder the declaration lacks and plural forms on
 a key declared without a plural parameter, naming the locale and key. Templates
 from `ReadTemplates` carry no file names into those later errors.
@@ -282,10 +282,10 @@ func WelcomeRequest(ctx context.Context, catalog *i18n.Catalog, name string) (i1
 Use the request selection already installed by the HTTP locale middleware.
 `message.FormatRequest(ctx, catalog, message, args)` and
 `catalog.RequestLabel(ctx, key)` do that selection: they use the locale on the
-context, else the catalog default. Argument typing, escaping, template fallback
-and refusals are those of `Format` and `Label`, so a selected locale that
-this catalog does not support is refused. Use `WelcomeRequest` above only where a missing
-selection must be an error:
+context, else the catalog default. Argument typing, template fallback and refusals
+are those of `Format` and `Label`, so a selected locale that this catalog does not
+support is refused. The text is plain and is not escaped. Use `WelcomeRequest` above
+only where a missing selection must be an error:
 
 <!-- compiled-source: tests/fixtures/consumer/localization/request_recipes.go#request-locale-format -->
 ```go
@@ -406,9 +406,10 @@ return resolver.WithResolvedLocale(ctx, recipient)
 explicit or stored preference under an application source name (a semantic
 identifier; `context`, `accept_language` and `default` are reserved). An unsupported
 stored locale falls back to its nearest supported parent or
-defers to the next step. A malformed stored ID such as `en_US` is treated as no
-preference: the step defers and `Resolution.Ignored` names the first such step,
-so one bad profile value never breaks that user's requests. Normalize input with
+defers to the next step. A stored ID that is malformed or not canonical, such as
+`en_US` or `en-us`, is treated as no preference: the step defers and
+`Resolution.Ignored` names the first such step, so one bad profile value never breaks
+that user's requests. Normalize input with
 `ParseLocale` before storing it. `AcceptLanguage` reads a header value from
 the subject with the bounds and quality rules above. Mail and notification
 delivery typically use a recipient preference without a header step.
@@ -467,4 +468,5 @@ keys; catalog placement and which locales an application enables remain app poli
   `Labels`. Exports keep their explicitly recorded locale.
 
 The independent [localization consumer](../../tests/fixtures/consumer/localization/messages.go)
-contains generated-message, enum, validation, permission and concurrent HTTP usage.
+and its [tests](../../tests/fixtures/consumer/localization/localization_test.go)
+contain generated-message, enum, validation, permission and concurrent HTTP usage.

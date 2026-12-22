@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -131,5 +132,23 @@ func TestLocalDownloadUsesConfinedRegularFilesAndOwnedRoot(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("outside symlink accepted")
+	}
+}
+
+func TestLocalDownloadReportsUnopenableNamesAsMissing(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "source.bin"), []byte("file contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, path := range []string{"source.bin/child", strings.Repeat("a", 256)} {
+		content, err := LocalDownload(root, path).source(t.Context())
+		if content.Body != nil || !errors.Is(err, NotFound) {
+			t.Fatal("unopenable name was not reported as missing", len(path), err)
+		}
 	}
 }

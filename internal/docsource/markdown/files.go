@@ -14,7 +14,8 @@ import (
 // Limits apply before parsing and to streams as well as filesystem inputs.
 const (
 	// MaxDocumentBytes bounds every Markdown document a documentation command
-	// reads or parses. The repository's largest current guide is under 140 KB.
+	// reads or parses, except CHANGELOG.md. The repository's largest current guide
+	// is under 140 KB.
 	MaxDocumentBytes = 512 << 10
 	// MaxRecordBytes bounds the dated historical record (the changelog).
 	// The changelog is about 0.6 MB; see DocumentLimit.

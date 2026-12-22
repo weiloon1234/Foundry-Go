@@ -124,11 +124,11 @@ func (l Leases[K]) acquire(ctx, lifetime context.Context, key K, ttl, wait time.
 	defer cancel()
 	address, err := l.address(attempt, key)
 	if err != nil {
-		return nil, false, err
+		return nil, false, l.closedWait(ctx, err)
 	}
 	for {
 		if err := attempt.Err(); err != nil {
-			return nil, false, err
+			return nil, false, l.closedWait(ctx, err)
 		}
 		owner, err := NewOwner()
 		if err != nil {
@@ -146,7 +146,7 @@ func (l Leases[K]) acquire(ctx, lifetime context.Context, key K, ttl, wait time.
 		if err != nil {
 			// The authority may have applied a command whose response was lost. Make one
 			// owner-conditional cleanup attempt; expiry bounds any unknown remaining key.
-			return nil, false, safeerror.Join("operation failed", err, l.manager.releaseOwner(address, owner))
+			return nil, false, safeerror.Join("operation failed", l.closedWait(ctx, err), l.manager.releaseOwner(address, owner))
 		}
 		if ok {
 			if lifetime != nil {
@@ -167,10 +167,20 @@ func (l Leases[K]) acquire(ctx, lifetime context.Context, key K, ttl, wait time.
 		select {
 		case <-attempt.Done():
 			timer.Stop()
-			return nil, false, attempt.Err()
+			return nil, false, l.closedWait(ctx, attempt.Err())
 		case <-timer.C:
 		}
 	}
+}
+
+// closedWait reports an acquisition that manager shutdown cut off as
+// fault.Closed and keeps the cancellation in the chain. The caller's own
+// cancellation or deadline and other failures keep their class.
+func (l Leases[K]) closedWait(ctx context.Context, err error) error {
+	if l.manager.ctx.Err() == nil || ctx.Err() != nil || !callback.ErrorIs(err, context.Canceled) {
+		return err
+	}
+	return safeerror.WrapFault(fault.Closed, "lease manager is closed", err)
 }
 
 // address runs the application key codec under isolation and bounds its result.

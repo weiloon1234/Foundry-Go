@@ -20,6 +20,7 @@ import (
 
 // WithdrawalTable binds the declared fields of Withdrawal.
 type WithdrawalTable struct {
+	// Table provides Withdrawal queries and writes. Example: Withdrawals.Query().Limit(10).
 	// See [Withdrawal.ID].
 	orm.Table[Withdrawal, model.ID[Withdrawal]]
 	// See [Withdrawal.AmountUSD].
@@ -74,6 +75,7 @@ var _ = foundryWithdrawalFields(Withdrawal{}) // Struct changed: run foundry gen
 
 // EntityLifecycleEventTable binds the declared fields of EntityLifecycleEvent.
 type EntityLifecycleEventTable struct {
+	// Table provides EntityLifecycleEvent queries and writes. Example: EntityLifecycleEvents.Query().Limit(10).
 	// See [EntityLifecycleEvent.ID].
 	orm.Table[EntityLifecycleEvent, model.ID[EntityLifecycleEvent]]
 	// See [EntityLifecycleEvent.ReopensOn].
@@ -130,6 +132,7 @@ var _ = foundryEntityLifecycleEventFields(EntityLifecycleEvent{}) // Struct chan
 
 // ExperimentUnitTable binds the declared fields of ExperimentUnit.
 type ExperimentUnitTable struct {
+	// Table provides ExperimentUnit queries and writes. Example: ExperimentUnits.Query().Limit(10).
 	// See [ExperimentUnit.ID].
 	orm.Table[ExperimentUnit, model.ID[ExperimentUnit]]
 	// See [ExperimentUnit.CreatedAt].
@@ -155,6 +158,7 @@ var _ = foundryExperimentUnitFields(ExperimentUnit{}) // Struct changed: run fou
 
 // EntityTable binds the declared fields of Entity.
 type EntityTable struct {
+	// Table provides Entity queries and writes. Example: Entities.Query().Limit(10).
 	// See [Entity.ID].
 	orm.Table[Entity, model.ID[Entity]]
 	// See [Entity.RegistryID].
@@ -203,6 +207,7 @@ var _ func(Entity, string) (string, error) = (Entity).MutateRegistryID
 
 // ProjectTable binds the declared fields of Project.
 type ProjectTable struct {
+	// Table provides Project queries and writes. Example: Projects.Query().Limit(10).
 	// See [Project.ID].
 	orm.Table[Project, model.ID[Project]]
 	// See [Project.Summary].
@@ -287,6 +292,7 @@ var _ = foundryProjectFields(Project{}) // Struct changed: run foundry generate.
 
 // NameTable binds the declared fields of Name.
 type NameTable struct {
+	// Table provides Name queries and writes. Example: Names.Query().Limit(10).
 	// See [Name.Code].
 	orm.Table[Name, string]
 	// See [Name.Code].

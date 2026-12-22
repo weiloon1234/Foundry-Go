@@ -17,6 +17,7 @@ func TestNormalizeDisplayName(t *testing.T) {
 		{"note\r\n\x00.txt", "note.txt"},
 		{"invalid\xff.txt", "invalid.txt"},
 		{"archive.v2.tar.gz", "archive.v2.tar.gz"},
+		{".." + strings.Repeat(" ", 260) + "x", "upload"}, // Truncation leaves only the dots.
 	} {
 		t.Run(test.want, func(t *testing.T) {
 			if got := Normalize(test.name, "upload"); got != test.want {
@@ -51,7 +52,7 @@ func TestLongNamesPreserveCompleteBaseAndSafeExtension(t *testing.T) {
 }
 
 func FuzzNormalizeDisplayName(f *testing.F) {
-	for _, input := range []string{"../file.txt", `C:\fakepath\file.txt`, "résumé.pdf", "\xff\x00\n", strings.Repeat("界", 100) + ".jpg"} {
+	for _, input := range []string{"../file.txt", `C:\fakepath\file.txt`, "résumé.pdf", "\xff\x00\n", strings.Repeat("界", 100) + ".jpg", ".." + strings.Repeat(" ", 260) + "x"} {
 		f.Add(input)
 	}
 	f.Fuzz(func(t *testing.T, input string) {

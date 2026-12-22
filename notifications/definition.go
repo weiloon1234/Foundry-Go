@@ -160,8 +160,9 @@ func (b Binding[M, K, P]) Validate() error {
 	return b.registration.definition.validate()
 }
 
-// Registry is immutable and owns no resources. Duplicate recipient or payload
-// names require reusing the original declaration, including across versions.
+// Registry is immutable and owns no resources. Bindings that share a recipient
+// name must reuse one recipient declaration, and bindings that share a
+// notification name and version must reuse one Definition.
 type Registry struct {
 	entries map[registrationKey]*registration
 }

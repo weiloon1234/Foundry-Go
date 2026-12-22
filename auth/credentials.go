@@ -14,14 +14,25 @@ import (
 // It is not a guard name, permission, cookie name or credential value.
 type CredentialName string
 
+// MaxCredentials is the most sources one Credentials set holds, counting secrets and bound credentials,
+// and the most sources an HTTP authentication adapter declares. More are refused with fault.Invalid.
 const MaxCredentials = 32
+
+// MaxCredentialBytes is the longest credential secret accepted, in bytes. NewCredentials refuses a longer
+// one as Unauthenticated, not as an invalid declaration.
 const MaxCredentialBytes = 16 << 10
+
+// MaxCredentialsBytes is the most secret bytes NewCredentials accepts across all sources of one set;
+// exceeding the total is refused as Unauthenticated.
 const MaxCredentialsBytes = 64 << 10
 
 // Credential is a transport adapter's input. Omit missing sources entirely;
 // a present empty secret is invalid and must not become anonymous access.
 type Credential struct {
-	Name   CredentialName
+	// Name is the input source the secret was read from, matched against a guard strategy's source. It must
+	// match ^[a-z0-9][a-z0-9_.-]*$, hold at most 128 bytes and appear only once in a set.
+	Name CredentialName
+	// Secret is the raw value presented by the client. An empty one is refused as Unauthenticated.
 	Secret secret.String
 }
 

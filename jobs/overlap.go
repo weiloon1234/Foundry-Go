@@ -27,9 +27,15 @@ const (
 // renewed at a third of it while the handler runs; Delay is the release delay
 // in ReleaseOnOverlap mode.
 type OverlapOptions struct {
-	TTL   time.Duration
+	// TTL is the lease duration, from 10ms to 24h. The lease is renewed every TTL/3 while the handler
+	// runs.
+	TTL time.Duration
+	// Delay is how long ReleaseOnOverlap releases a job whose key is held: above zero and at most
+	// MaxDelay. SkipOnOverlap ignores it.
 	Delay time.Duration
-	Mode  OverlapMode
+	// Mode selects what happens when the key is held: ReleaseOnOverlap (the zero value) or
+	// SkipOnOverlap.
+	Mode OverlapMode
 }
 
 // Validate checks the lease duration, overlap mode, and release delay bounds.
@@ -116,12 +122,15 @@ type Throttle[P any] struct {
 func (t Throttle[P]) enabled() bool { return t.peek != nil }
 
 // ThrottleExceptions delays a job while recent handler exceptions for its key
-// exhausted limiter: the limiter's Limit is the exception budget (for example
+// have exhausted the limiter: its Limit is the exception budget (for example
 // ratelimit.PerMinute(10) allows ten exceptions per minute). While exhausted,
 // the job is released for max(backoff, the limiter's retry-after) without
-// consuming an attempt. Each attempt that returns a non-cancellation error
-// records one exception; recording is best effort and never changes the
-// attempt's outcome. The limiter's backend must support Peek (memory and Redis).
+// consuming an attempt. An attempt records one exception when its handler or
+// middleware returns an error while its context is live or after its
+// Policy.Timeout expired. One ended by a worker stop, a cancel request or a lost
+// reservation or lease records none. Recording is best effort and never changes
+// the attempt's outcome. The limiter's backend must support Peek (memory and
+// Redis).
 func ThrottleExceptions[P, K any](limiter ratelimit.Limiter[K], key func(P) K, backoff time.Duration) Throttle[P] {
 	if key == nil {
 		return Throttle[P]{backoff: backoff, peek: func(context.Context, P) (ratelimit.Decision, error) {

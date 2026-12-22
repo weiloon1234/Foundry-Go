@@ -6,10 +6,14 @@ import "github.com/weiloon1234/Foundry-Go/contract"
 // codec-owned scalar description. Nil Scalar identifies an undescribed custom
 // codec; exporters must report that gap instead of inferring a string schema.
 type PathParameterInfo struct {
+	// Presentation holds the public display hints set with WithPresentation; zero without.
 	Presentation contract.Presentation `json:"presentation,omitzero"`
-	Name         string                `json:"name"`
-	CatchAll     bool                  `json:"catch_all"`
-	Scalar       *URLScalarInfo        `json:"scalar,omitempty"`
+	// Name is the parameter name as written in the path pattern.
+	Name string `json:"name"`
+	// CatchAll reports a final {name...} parameter, which takes the rest of the path, slashes included.
+	CatchAll bool `json:"catch_all"`
+	// Scalar describes the value and its URL syntax; nil for an undescribed custom codec.
+	Scalar *URLScalarInfo `json:"scalar,omitempty"`
 }
 
 // PathParameters returns an owned description from the same path and field bindings

@@ -24,10 +24,15 @@ const MaxOperationBatch = 10000
 
 // Selection addresses failed rows for requeue or inspection. A zero ID and empty
 // Kind select every failed row; ID selects exactly one; Kind selects one
-// producer family such as "job" or "event".
+// producer family such as "job" or "event". A zero Limit means 1000 for Requeue
+// and RequeueAll and 100 for Failed.
 type Selection struct {
-	ID    MessageID
-	Kind  string
+	// ID restricts the selection to one failed message; zero matches any. A set Kind must also match.
+	ID MessageID
+	// Kind restricts the selection to one producer family, "job" or "event"; empty matches any.
+	Kind string
+	// Limit is the most rows per transaction: 1 to MaxOperationBatch for Requeue and RequeueAll, where zero
+	// means 1000, and 1 to 100 for Failed, where zero means 100.
 	Limit int
 }
 
@@ -55,7 +60,8 @@ func (s Selection) predicates() []orm.Predicate[outboxstore.Message] {
 // Requeue makes up to Limit failed rows pending again with a fresh attempt
 // budget and immediate eligibility. Delivery remains at least once: the stable
 // destination identity still deduplicates a row that was accepted before it
-// failed. It returns the number of rows changed in this committed batch.
+// failed. It returns the number of rows changed in this committed batch. With
+// an error, the count is 0 unless the error confirms the commit.
 func (p *Publisher) Requeue(ctx context.Context, selection Selection) (int, error) {
 	return p.requeue(ctx, selection, nil)
 }
@@ -141,6 +147,7 @@ func (p *Publisher) requeue(ctx context.Context, selection Selection, cursor *re
 // Prune deletes up to limit published rows whose publication completed before
 // cutoff. Pending and failed rows are never pruned. Keep the retention longer
 // than any window in which a consumer may reload a message by its outbox ID.
+// With an error, the count is 0 unless the error confirms the commit.
 func (p *Publisher) Prune(ctx context.Context, cutoff time.Time, limit int) (int, error) {
 	if limit == 0 {
 		limit = 1000
@@ -186,6 +193,9 @@ type Failure struct {
 // selection. Requeue or narrow by kind/ID to see further failures; Stats reports
 // the total count.
 func (p *Publisher) Failed(ctx context.Context, selection Selection) ([]Failure, error) {
+	if selection.Limit == 0 {
+		selection.Limit = 100
+	}
 	selection, err := selection.validate()
 	if err != nil {
 		return nil, err

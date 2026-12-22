@@ -24,7 +24,11 @@ import (
 // Limits apply to the whole instance. Clock belongs to the authority; a shared
 // test clock makes expiry deterministic.
 type Config struct {
+	// QueueConfig bounds retained work. In this backend the limits cover the whole instance, not each
+	// queue.
 	jobs.QueueConfig
+	// Clock supplies the time for availability, leases and retention. It is required, and must be safe
+	// for concurrent use and must not call back into the Backend.
 	Clock clock.Clock
 }
 

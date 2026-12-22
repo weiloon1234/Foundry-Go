@@ -252,6 +252,11 @@ def provider_rejected(item):
             and results <= {"applied", "rejected", "not_attempted"})
 
 
+def provider_resolved(item):
+    """Every change has a proven outcome: none is pending or in conflict."""
+    return len(item["results"]) == len(item["changes"]) and not {"pending", "conflict"}.intersection(item["results"].values())
+
+
 def rejected_operation(host, entry, operation_id):
     item = load(host, entry)["operations"].get(operation_id)
     return item is not None and item.get("public_admission") == PublicAdmission.FAILED.value and provider_rejected(item)
@@ -283,7 +288,7 @@ def parse_state(value, instance_id):
                 and all(isinstance(codes, list) and 0 < len(codes) <= 3
                         and all(type(code) is int and code in VALIDATION_REJECTIONS for code in codes) for codes in rejections.values()),
                 "dns_state", "Invalid DNS provider rejection.")
-        require(item.get("public_admission") != PublicAdmission.FAILED.value or provider_rejected(item),
+        require(item.get("public_admission") != PublicAdmission.FAILED.value or provider_resolved(item),
                 "dns_state", "Failed DNS admission requires resolved provider outcomes.")
         require(item.get("public_admission") != PublicAdmission.COMMITTED.value or provider_applied(item),
                 "dns_state", "Committed DNS admission requires complete provider outcomes.")
@@ -518,6 +523,16 @@ def commit_public_admission(host, entry, operation_id):
     require(provider_applied(item),
             "dns_reconciliation", "Public admission cannot complete with unresolved DNS writes.")
     item["public_admission"] = PublicAdmission.COMMITTED.value
+    save(host, entry, state)
+
+
+def abandon_public_admission(host, entry, operation_id):
+    """Called by the lifecycle owner only after it proved the operation closed; only a new review admits again."""
+    state = load(host, entry)
+    item = state["operations"].get(contract_uuid(operation_id))
+    if item is None or item.get("public_admission") != PublicAdmission.PENDING.value:
+        return
+    item["public_admission"] = PublicAdmission.FAILED.value
     save(host, entry, state)
 
 

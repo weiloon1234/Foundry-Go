@@ -83,7 +83,7 @@ func InNullableQuery[S, I, V any](left expr.RowValue[S, V], inner Scalar[I, valu
 	return expr.FoundryPredicateValue[S](ormcore.MembershipPredicate(expr.FoundryRowValue(left, sqlowner.Expressions()), inner.source), sqlowner.Expressions())
 }
 
-// ScalarRowQuery evaluates an independent scalar in row comparisons or arithmetic. Example: expr.GreaterNullable(age,rows.ScalarRowQuery(outer,inner)).
+// ScalarRowQuery evaluates an independent scalar in row comparisons or arithmetic. Example: expr.GreaterNullable(expr.NullableRow(age),rows.ScalarRowQuery(outer,inner)).
 func ScalarRowQuery[S, I, V any](outer SelectionSource[S], inner Scalar[I, V]) expr.RowExpression[S, value.Nullable[V]] {
 	core := ormcore.ScalarExpression(sourceOf(outer), inner.source)
 	v := expr.Nullable(expr.FoundrySelectedValue[S](core, inner.column, sqlowner.Expressions()))

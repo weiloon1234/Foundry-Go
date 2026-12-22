@@ -18,7 +18,9 @@ const cspNonceSourceBytes = len("'nonce-'") + 44 // 32 random bytes in padded ba
 // neither. Declarations are copied during middleware construction.
 type CSPConfig struct {
 	// Enforce is the policy sent in the Content-Security-Policy header; unset sends none.
-	Enforce    value.Optional[CSPPolicy]
+	Enforce value.Optional[CSPPolicy]
+	// ReportOnly is the policy sent in Content-Security-Policy-Report-Only, which browsers report without
+	// blocking; unset sends none. It cannot declare Sandbox or UpgradeInsecureRequests.
 	ReportOnly value.Optional[CSPPolicy]
 }
 

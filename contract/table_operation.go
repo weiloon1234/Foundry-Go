@@ -20,7 +20,11 @@ const (
 // TableOperationBinding explicitly associates an HTTP operation with a table.
 // RequestField is the top-level JSON property containing Request for ticket exports.
 type TableOperationBinding struct {
-	Table        TableID            `json:"table"`
-	Kind         TableOperationKind `json:"kind"`
-	RequestField string             `json:"request_field,omitempty"`
+	// Table is the ID of the registered datatable the operation serves.
+	Table TableID `json:"table"`
+	// Kind is the operation's role. A table takes at most one query, one export (ticket or file) and one download.
+	Kind TableOperationKind `json:"kind"`
+	// RequestField names the body property that carries the table request. A ticket export requires it; the other
+	// kinds must leave it empty.
+	RequestField string `json:"request_field,omitempty"`
 }

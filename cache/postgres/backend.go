@@ -26,21 +26,34 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 )
 
+// MaxPrune is the most expired rows one Prune or Sweep call deletes; a limit below 1 or above it is
+// refused with fault.Invalid.
 const MaxPrune = cacheatomic.MaxPrune
 
 // PruneResult reports one bounded prune pass and the recounted usage.
 type PruneResult = cacheatomic.PruneResult
 
-// Config bounds one shared table. Rows count until removed, but a write never
-// fails because of expired rows: at capacity the backend first deletes up to
-// MaxPrune expired rows, then rejects only if still full. Usage is an estimate
+// Config bounds one shared table. Rows count until removed. At capacity a write
+// first deletes up to MaxPrune expired rows and is rejected if it still does not
+// fit. A write can also be rejected while expired rows still occupy the space:
+// while another caller is still removing them, or within one second of a
+// reclaiming pass that failed or removed nothing. Usage is an estimate
 // maintained by this process and recounted by every prune pass, so processes
 // sharing a schema can briefly overshoot between passes. Processes sharing a
 // schema must use the same bounds and the same Foundry version.
 type Config struct {
-	Schema        string
-	MaxEntries    int
-	MaxBytes      int64
+	// Schema holds the foundry_cache_entries table that Migrations creates. It must be a plain SQL
+	// identifier; DefaultConfig uses public.
+	Schema string
+	// MaxEntries is the most rows in the table, over all namespaces and with expired rows not yet deleted:
+	// 1 to 1,000,000 (DefaultConfig uses 10,000). A write that would exceed it is refused with
+	// fault.Invalid.
+	MaxEntries int
+	// MaxBytes is the most address and payload bytes over all rows, without row or index overhead: 1 byte
+	// to 1 TiB (DefaultConfig uses 64 MiB). A write that does not fit is refused with fault.Invalid.
+	MaxBytes int64
+	// MaxValueBytes is the largest payload of one row: 20 bytes to 64 MiB (DefaultConfig uses 1 MiB). A
+	// larger write is refused, and a larger stored row reads as a miss.
 	MaxValueBytes int
 	// Clock, when set, replaces PostgreSQL's clock_timestamp() for expiry. Leave
 	// it nil in production so every application server shares the database's
@@ -316,8 +329,8 @@ func (b *Backend) storedSize(ctx context.Context, id string) (int64, error) {
 }
 
 // admit checks the usage estimate for a single-statement write. A replacement
-// only needs byte room. At capacity it reclaims expired rows (at most once per
-// second per backend) and rejects only if the cache is still full.
+// only needs byte room. At capacity it reclaims expired rows (after a pass that
+// removes nothing, no other runs for one second) and rejects if still full.
 func (b *Backend) admit(ctx context.Context, id string, size int64) error {
 	limits := b.config.limits()
 	if err := b.seed(ctx); err != nil {

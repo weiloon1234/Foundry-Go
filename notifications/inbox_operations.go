@@ -109,12 +109,12 @@ func (i Inbox[M, K]) Delete(ctx context.Context, id ID[M]) (bool, error) {
 const MaxPruneBatch = 10000
 
 // PruneInbox deletes up to limit inbox records created before cutoff across
-// every recipient, oldest first; readOnly keeps unread records. It returns the
-// number deleted; with an error the number is 0 unless the error confirms the
-// commit. Stop on an error, otherwise repeat until fewer than limit are
-// deleted. The notifications and their delivery
-// states are kept, so retries never recreate a pruned record. It is an operator
-// operation: authorize its callers.
+// every recipient, oldest first; readOnly keeps unread records. A zero limit
+// means 1000; the maximum is MaxPruneBatch. It returns the number deleted;
+// with an error the number is 0 unless the error confirms the commit. Stop on
+// an error, otherwise repeat until fewer than limit are deleted. The
+// notifications and their delivery states are kept, so retries never recreate a
+// pruned record. It is an operator operation: authorize its callers.
 func (m *Manager) PruneInbox(ctx context.Context, cutoff time.Time, readOnly bool, limit int) (int, error) {
 	if limit == 0 {
 		limit = 1000

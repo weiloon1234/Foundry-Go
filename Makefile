@@ -5,7 +5,7 @@ TEST_POSTGRES_BATCH_SIZE ?= 6
 TEST_TIMEOUT ?= 20m
 TEST_POSTGRES_SHARD ?= 1/1
 FUZZTIME ?= 30s
-# Keep these four tool packages on one line; testpostgres guards all non-test source for concurrency.
+# Keep these four tool packages on one line; a testpostgres test refuses goroutines in their non-test source.
 # The Markdown reader is exempt because it is single-threaded, so the race detector has nothing
 # to find, and its worst-case parse tests (inputs at the size limit) run several times slower under it.
 RACE_EXEMPT_PACKAGES := ./internal/retirement ./internal/noraw ./cmd/foundry ./internal/docsource/markdown
@@ -48,7 +48,7 @@ endef
 
 # Framework-owned DTO and configuration outputs precede consumer generation so
 # a fresh checkout can bootstrap metadata without relying on existing output.
-# Imaging declarations use its portable build; generation cannot load cgo packages.
+# Imaging declarations use its portable build; generation refuses declarations in a package with cgo files.
 define generate_packages
 set -eu; task_generate_default_cgo=$$($(GO) env CGO_ENABLED); \
 for task_generate_dir in $(GENERATION_DIRS); do \

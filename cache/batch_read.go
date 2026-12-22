@@ -19,8 +19,8 @@ type Lookup[V any] struct {
 
 // GetMany reads up to Config.MaxBatchEntries keys under one tag snapshot and
 // returns results in input order (a repeated key repeats its result). Adapters
-// implementing BatchReadBackend/TaggedBatchReadBackend (memory and Redis) read the
-// whole batch in one operation; others read each distinct key in turn. Like Get,
+// implementing BatchReadBackend/TaggedBatchReadBackend (memory, Redis and null) read
+// the whole batch in one operation; others read each distinct key in turn. Like Get,
 // a snapshot replaced by a concurrent invalidation is re-resolved (bounded) and
 // otherwise every key is a miss. Each value is decoded independently.
 func (c Cache[K, V]) GetMany(ctx context.Context, keys ...K) ([]Lookup[V], error) {
@@ -211,9 +211,11 @@ func (c Cache[K, V]) readSnapshotBatch(ctx context.Context, snapshot accessSnaps
 
 // Pull reads and removes one entry. It is not atomic: a concurrent writer can
 // replace the value between the read and the removal, which then removes the
-// replacement. Use it for single-consumer values such as one-time notices.
+// replacement. Use it for single-consumer values such as one-time notices. It
+// always reads the Store, never a WithMemo result, and leaves ctx's memo without
+// the key.
 func (c Cache[K, V]) Pull(ctx context.Context, key K) (V, bool, error) {
-	value, found, err := c.Get(ctx, key)
+	value, found, err := c.get(ctx, key, false)
 	if err != nil || !found {
 		return value, found, err
 	}

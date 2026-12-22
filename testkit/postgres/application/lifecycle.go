@@ -37,10 +37,10 @@ type Application interface {
 // attempt also shuts down immediately. HTTP/worker lifetimes remain app-owned;
 // register test clients afterward so their cleanup precedes app shutdown.
 //
-// Concurrency is bounded to DefaultConcurrency (8) per test process. All apps
-// started within a single top-level test (including subtests) share that test's
-// single concurrency slot. The slot is released after the application has
-// completely shut down.
+// Concurrency is bounded to DefaultConcurrency (8) per test process, or to
+// FOUNDRY_TEST_APP_CONCURRENCY when set. All apps started within a single
+// top-level test (including subtests) share that test's single concurrency
+// slot. The slot is released after the application has completely shut down.
 func (e *Environment) Start(t testing.TB, app Application, domain ...infrastructure.MigrationTarget) error {
 	t.Helper()
 	if app == nil || (reflect.ValueOf(app).Kind() == reflect.Pointer && reflect.ValueOf(app).IsNil()) || app.ShutdownTimeout() <= 0 {
@@ -112,8 +112,9 @@ func (e *Environment) Start(t testing.TB, app Application, domain ...infrastruct
 	return nil
 }
 
-// applicationTargets uses complete history for configured apps, including a
-// disabled-only namespace that an explicit domain target may later extend.
+// applicationTargets uses complete history for configured apps, including
+// disabled-only history in the connection's scoped schema, which an explicit
+// domain target may extend. Disabled-only history in another schema is skipped.
 // Custom Application implementations can still supply ordinary targets alone.
 func (e *Environment) applicationTargets(app Application) ([]infrastructure.MigrationTarget, error) {
 	history, ok := app.(interface {

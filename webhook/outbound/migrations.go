@@ -3,9 +3,15 @@ package outbound
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
 const (
-	MigrationOrigin migrate.Origin  = "foundry.webhooks.outbound"
-	CreateTables    migrate.ID      = "000001_create_outbound_webhooks"
-	Introduced      migrate.Version = "v0.1.0"
+	// MigrationOrigin is the owner of the outbound webhook migrations in the
+	// migration history.
+	MigrationOrigin migrate.Origin = "foundry.webhooks.outbound"
+	// CreateTables is the migration that creates the endpoint, signing-secret and
+	// delivery-log tables.
+	CreateTables migrate.ID = "000001_create_outbound_webhooks"
+	// Introduced is the release recorded as the version of CreateTables. It is part
+	// of the migration's identity, not the installed framework version.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations returns the owned endpoint, secret and delivery-log tables. Run

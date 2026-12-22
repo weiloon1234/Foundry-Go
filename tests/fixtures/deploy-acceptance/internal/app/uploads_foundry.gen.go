@@ -10,6 +10,7 @@ import (
 
 // uploadOwnerTable binds the declared fields of uploadOwner.
 type uploadOwnerTable struct {
+	// Table provides uploadOwner queries and writes. Example: uploadOwners.Query().Limit(10).
 	// See [uploadOwner.Name].
 	orm.Table[uploadOwner, string]
 }

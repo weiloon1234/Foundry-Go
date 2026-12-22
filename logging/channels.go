@@ -24,7 +24,7 @@ const Stack SinkDriver = "stack"
 // Deployment settings choose only its minimum Level.
 const Custom SinkDriver = "custom"
 
-// ChannelSettings composes existing JSON sinks. Stack children are named channels;
+// ChannelSettings composes sinks. Stack children are named channels;
 // repeated leaves are written once per record, in declaration order.
 //
 //foundry:config

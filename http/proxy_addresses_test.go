@@ -30,7 +30,7 @@ func TestForwardedAddressGrammar(t *testing.T) {
 		{`for="192.0.2.1:1234",for="[::ffff:198.51.100.2]"`, []string{"198.51.100.2", "192.0.2.1"}},
 		{`for="192.0.2.1:_port"`, []string{"192.0.2.1"}},
 		{`for=unknown,for=_hidden,for="unknown:1234",for="_hidden:_port"`, []string{"", "", "", ""}},
-		// A quoted comma no longer hides an element boundary: the halves are
+		// A quoted comma does not hide an element boundary: the halves are
 		// malformed, so the walk stops there (no standard value has commas).
 		{`for=192.0.2.1;ext="comma,semicolon;escaped\"quote"`, []string{"0.0.0.0", "0.0.0.0"}},
 		{`for=192.0.2.1;;proto=https,;by=_private;`, []string{"", "192.0.2.1"}},

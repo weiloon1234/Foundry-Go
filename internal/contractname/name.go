@@ -13,16 +13,21 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// maxReadableBytes bounds a readable name. A longer name is truncated and
-// receives the identity digest, because a shortened name could mislead.
+// maxReadableBytes bounds a readable name. A longer one is not used, because a
+// shortened name could mislead; a type left without a name gets Symbol's digest
+// name. The unqualified name of a model identifier is not checked against it.
 const maxReadableBytes = 64
 
 // Schemas names every schema of one document readably and deterministically.
 // A type's own Go name, including generic arguments (Page_Item for
 // Page[Item]), is used when it is unique in the document and not reserved by
-// the target language. Colliding names are qualified with trailing package
-// path elements (billing.Invoice becomes Billing_Invoice); only a remaining
-// collision uses Symbol's identity digest. Names contain no package path unless
+// the target language. A model identifier, model.ID[User], is UserID, and an
+// anonymous type is named from its shape or from the field that holds it where
+// either yields a name; []byte, any and a struct held only behind a pointer get
+// none.
+// Colliding or reserved names are qualified with trailing package path elements
+// (billing.Invoice becomes Billing_Invoice); only a type left without a usable
+// readable name uses Symbol's identity digest. Names contain no package path unless
 // they need one, so moving a package keeps its names. A new declaration whose
 // name collides qualifies both names; clients that must be immune to that can
 // select types by identity through the generated ContractTypes index.
@@ -98,8 +103,9 @@ func Schemas(types []contract.Type, reserved func(string) bool) (map[contract.Ty
 		pending = slices.DeleteFunc(pending, func(id contract.TypeID) bool { _, named := result[id]; return named })
 	}
 	for _, id := range pending {
-		// Hashing stays only as the absolute last resort when a type
-		// is anonymous with no structural provenance or all qualification levels collide.
+		// The digest name is the last resort: the type is anonymous and neither its
+		// shape nor a holding field yields a name, or each of its readable names
+		// collides, is reserved or is too long.
 		name := Symbol(string(id))
 		if !available(name) {
 			return nil, safeerror.NewFault(fault.Conflict, "generated schema names collide")
@@ -145,7 +151,7 @@ func (r *resolver) readable(id contract.TypeID, level int, depth int) (string, b
 		return "", false
 	}
 	if modelType, outerPkg, ok := parseModelID(string(id)); ok {
-		return r.readableModelID(modelType, outerPkg, level, depth)
+		return r.readableModelID(modelType, outerPkg, level)
 	}
 	if strings.HasPrefix(string(id), "go:") {
 		typ, hasTyp := r.typesByID[id]
@@ -272,7 +278,7 @@ func parseModelID(id string) (modelType, outerPkg string, ok bool) {
 	return modelType, pkg, true
 }
 
-func (r *resolver) readableModelID(modelType, outerPkg string, level int, depth int) (string, bool) {
+func (r *resolver) readableModelID(modelType, outerPkg string, level int) (string, bool) {
 	words := typeWords(modelType)
 	if len(words) == 0 {
 		return "", false
@@ -437,7 +443,7 @@ func typeWords(text string) []string {
 }
 
 // packageElements are the package path elements of the first qualified type in
-// a spelling, for example billing and invoices for
+// a spelling, for example example_com, billing and invoices for
 // []example.com/billing/invoices.Invoice.
 func packageElements(text string) []string {
 	for i := 0; i < len(text); {

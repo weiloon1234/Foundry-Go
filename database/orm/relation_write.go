@@ -27,7 +27,9 @@ type PivotChanges[P any] struct {
 }
 
 // WithRelationWriteLimit lowers the atomic row bound without changing read limits.
-// Example: links := orm.WithRelationWriteLimit(UserRelations.Groups,100).
+// Sync and DetachAll count all of the source's links within the pivot filters,
+// not only the targets passed; no other call counts links to other targets.
+// Example: links := orm.WithRelationWriteLimit(UserLinks.Groups,100).
 func WithRelationWriteLimit[M, N, P any](r ThroughRelation[M, N, P], limit int) ThroughRelation[M, N, P] {
 	r.plan = copyRelationPlan(r.plan)
 	r.plan.writeLimit = limit
@@ -38,25 +40,25 @@ func WithRelationWriteLimit[M, N, P any](r ThroughRelation[M, N, P], limit int) 
 }
 
 // Attach creates one pivot with endpoint keys supplied from locked models.
-// Example: orm.Attach(ctx,db,UserRelations.Groups,user,group,orm.Set(Memberships.Role, "member")).
+// Example: orm.Attach(ctx,db,UserLinks.Groups,user,group,orm.Set(Memberships.Role, "member")).
 func Attach[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, target N, create ...Assignment[P]) (P, error) {
 	return relationMutation(ctx, writer, r, source, []N{target}, create, nil, pivotAttachOne, func(out pivotWriteResult) P { return *(*P)(out.attached[0]) })
 }
 
 // AttachMany creates one pivot per distinct refreshed target key, retaining duplicate existing links.
-// Example: orm.AttachMany(ctx,db,UserRelations.Groups,user,groups,orm.Set(Memberships.Role, "member")).
+// Example: orm.AttachMany(ctx,db,UserLinks.Groups,user,groups,orm.Set(Memberships.Role, "member")).
 func AttachMany[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, targets []N, create ...Assignment[P]) ([]P, error) {
 	return relationMutation(ctx, writer, r, source, targets, create, nil, pivotAttach, func(out pivotWriteResult) []P { return pivotModels[P](out.attached) })
 }
 
 // Detach removes matching active pivots, retaining soft-delete behavior and lifecycle.
-// Example: orm.Detach(ctx,db,UserRelations.Groups,user,group).
+// Example: orm.Detach(ctx,db,UserLinks.Groups,user,group).
 func Detach[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, target N) ([]P, error) {
 	return relationMutation(ctx, writer, r, source, []N{target}, nil, nil, pivotDetachOne, func(out pivotWriteResult) []P { return pivotModels[P](out.detached) })
 }
 
 // ForceDetach physically removes matching soft-delete pivots in the selected visibility.
-// Example: orm.ForceDetach(ctx,db,UserRelations.Groups.WithTrashedPivot(),Memberships.Soft,user,group).
+// Example: orm.ForceDetach(ctx,db,UserLinks.Groups.WithTrashedPivot(),Memberships.Soft,user,group).
 func ForceDetach[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], soft SoftDeletable[P], source M, target N) ([]P, error) {
 	if r.plan == nil || r.plan.join == nil {
 		return nil, invalid("force detachment requires a pivot declaration")
@@ -68,24 +70,28 @@ func ForceDetach[M, N, P any](ctx context.Context, writer database.Transactor, r
 }
 
 // DetachMany removes all links to the requested targets within pivot filters.
-// Example: orm.DetachMany(ctx,db,UserRelations.Groups,user,groups).
+// Example: orm.DetachMany(ctx,db,UserLinks.Groups,user,groups).
 func DetachMany[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, targets []N) ([]P, error) {
 	return relationMutation(ctx, writer, r, source, targets, nil, nil, pivotDetach, func(out pivotWriteResult) []P { return pivotModels[P](out.detached) })
 }
 
 // DetachAll removes the source's links selected by pivot filters.
-// Example: orm.DetachAll(ctx,db,UserRelations.Groups,user).
+// Example: orm.DetachAll(ctx,db,UserLinks.Groups,user).
 func DetachAll[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M) ([]P, error) {
 	return relationMutation(ctx, writer, r, source, []N(nil), nil, nil, pivotDetachAll, func(out pivotWriteResult) []P { return pivotModels[P](out.detached) })
 }
 
 // Sync creates missing links, removes others and optionally updates retained links.
-// A nil update leaves retained links unchanged. Example: orm.Sync(ctx,db,links,user,groups,create,nil).
+// A nil update leaves retained links unchanged. A link that a bounded Increment
+// or Decrement in update rejects stays unchanged and is absent from Updated,
+// without an error. Example: orm.Sync(ctx,db,links,user,groups,create,nil).
 func Sync[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, targets []N, create, update []Assignment[P]) (PivotChanges[P], error) {
 	return relationMutation(ctx, writer, r, source, targets, create, update, pivotSync, pivotChanges[P])
 }
 
 // SyncWithoutDetaching creates missing links and optionally updates retained links.
+// A link that a bounded Increment or Decrement in update rejects stays unchanged
+// and is absent from Updated, without an error.
 // Example: orm.SyncWithoutDetaching(ctx,db,links,user,groups,create,nil).
 func SyncWithoutDetaching[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, targets []N, create, update []Assignment[P]) (PivotChanges[P], error) {
 	return relationMutation(ctx, writer, r, source, targets, create, update, pivotSyncKeep, pivotChanges[P])
@@ -98,6 +104,8 @@ func Toggle[M, N, P any](ctx context.Context, writer database.Transactor, r Thro
 }
 
 // UpdatePivot patches every matching pivot to one target, including duplicate links.
+// A link that a bounded Increment or Decrement rejects stays unchanged and is not
+// returned, without an error.
 // Example: orm.UpdatePivot(ctx,db,links,user,group,orm.Set(Memberships.Role, "admin")).
 func UpdatePivot[M, N, P any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, target N, update ...Assignment[P]) ([]P, error) {
 	return relationMutation(ctx, writer, r, source, []N{target}, nil, update, pivotUpdate, func(out pivotWriteResult) []P { return pivotModels[P](out.updated) })

@@ -13,9 +13,7 @@ import (
 
 // SubjectTable binds the declared fields of Subject.
 type SubjectTable struct {
-	//
 	// Table provides Subject queries and writes. Example: Subjects.Query().Limit(10).
-	//
 	// See [Subject.Key].
 	orm.Table[Subject, string]
 	//
@@ -54,7 +52,6 @@ var _ = foundrySubjectFields(Subject{}) // Struct changed: run foundry generate.
 
 // EntryTable binds the declared fields of Entry.
 type EntryTable struct {
-	//
 	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
 	//
 	// ID binds the persisted Entry.ID column.
@@ -62,8 +59,6 @@ type EntryTable struct {
 	//
 	// See [Entry.ID].
 	orm.Table[Entry, model.ID[Entry]]
-	//
-	// Table provides Entry queries and writes. Example: Entries.Query().Limit(10).
 	//
 	// ID binds the persisted Entry.ID column.
 	// Example: orm.Eq(Entries.ID, id).

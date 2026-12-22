@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"reflect"
 	"slices"
@@ -29,6 +30,9 @@ const (
 	pivotDetachAll
 	pivotUpdate
 )
+
+// errPivotRows reports that an ordered pivot read passed the write limit.
+var errPivotRows = invalid("relation write exceeds its row limit")
 
 type pivotWriteResult struct{ attached, detached, updated []unsafe.Pointer }
 type pivotWriteKey struct {
@@ -124,7 +128,7 @@ func pivotRead(ctx context.Context, tx *database.Tx, q queryState, lock querycor
 	err = consume(ctx, rows, func(row database.Row) error {
 		if len(result) >= limit {
 			if ordered {
-				return invalid("relation write exceeds its row limit")
+				return errPivotRows
 			}
 			return querycore.DatabaseFailure("relation write rows", database.TooManyRows)
 		}
@@ -228,8 +232,20 @@ func pivotLinks(p *relationPlan, source pivotWriteKey, targets []pivotWriteKey, 
 	}
 	return q
 }
-func currentPivotKeys(ctx context.Context, tx *database.Tx, p *relationPlan, source pivotWriteKey, limit int) ([]pivotWriteKey, error) {
+
+// currentPivotKeys locks the source's links and returns their distinct target
+// keys. Sync and DetachAll (all) need every link, so the write limit covers them
+// all. Other writes change only links to the requested targets: when the source
+// holds more links than the limit, they are read again restricted to those
+// targets, and the limit covers only their links.
+func currentPivotKeys(ctx context.Context, tx *database.Tx, p *relationPlan, source pivotWriteKey, targets []pivotWriteKey, all bool, limit int) ([]pivotWriteKey, error) {
 	rows, err := pivotRead(ctx, tx, pivotLinks(p, source, nil, true), querycore.LockUpdate, limit, true)
+	if !all && errors.Is(err, errPivotRows) {
+		if len(targets) == 0 {
+			return nil, nil
+		}
+		rows, err = pivotRead(ctx, tx, pivotLinks(p, source, targets, false), querycore.LockUpdate, limit, true)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +298,7 @@ func writePivots(ctx context.Context, tx *database.Tx, p *relationPlan, source u
 		out.detached, err = changePivots(ctx, tx, selected, kind, nil, limit, hooked)
 		return out, err
 	}
-	current, err := currentPivotKeys(ctx, tx, p, sourceKey, limit)
+	current, err := currentPivotKeys(ctx, tx, p, sourceKey, desired, mode == pivotSync || mode == pivotDetachAll, limit)
 	if err != nil {
 		return out, err
 	}

@@ -14,34 +14,87 @@ import (
 // RedisConnectionSettingsConfigKeySet exposes compiler-checked configuration overrides.
 type RedisConnectionSettingsConfigKeySet struct {
 	// Host selects host. Set accepts string.
+	//
+	// Host is the server host name or IP address without a port or IPv6 brackets, required.
+	//
 	Host config.Key[RedisConnectionSettings, string]
 	// Port selects port. Set accepts uint16.
+	//
+	// Port is the server TCP port; zero is refused and the default is 6379.
+	//
 	Port config.Key[RedisConnectionSettings, uint16]
 	// Database selects database. Set accepts int.
+	//
+	// Database is the logical database number; negative values are refused. It does not separate pub/sub channels.
+	//
 	Database config.Key[RedisConnectionSettings, int]
 	// User selects user. Set accepts string.
+	//
+	// User is the ACL user name, sent only together with a non-empty Password; a user other than "default"
+	// without one is refused.
+	//
 	User config.Key[RedisConnectionSettings, string]
 	// Password selects password. Set accepts secret.String.
+	//
+	// Password authenticates each connection; empty sends no credentials.
+	//
 	Password config.Key[RedisConnectionSettings, secret.String]
 	// TLS selects tls. Set accepts redis.TLSMode.
+	//
+	// TLS is verify-full (the default) or disable; an empty value is refused.
+	//
 	TLS config.Key[RedisConnectionSettings, redis.TLSMode]
 	// MaxConnections selects max_connections. Set accepts int.
+	//
+	// MaxConnections caps the pooled command connections, from 1 to 65536 (default 64).
+	//
 	MaxConnections config.Key[RedisConnectionSettings, int]
 	// MaxOperations selects max_operations. Set accepts int.
+	//
+	// MaxOperations caps the commands admitted at once, from MaxConnections to 1048576 (default 1024); a command
+	// over it waits briefly, then fails with fault.Overloaded.
+	//
 	MaxOperations config.Key[RedisConnectionSettings, int]
 	// MaxSubscriptions selects max_subscriptions. Set accepts int.
+	//
+	// MaxSubscriptions caps live pub/sub subscriptions, from 1 to 65536 (default 64). It counts against
+	// RedisSettings.MaxConnections.
+	//
 	MaxSubscriptions config.Key[RedisConnectionSettings, int]
 	// ConnectTimeout selects connect_timeout. Set accepts time.Duration.
+	//
+	// ConnectTimeout bounds each dial and the connectivity check at startup; it must be positive (default 5s).
+	//
 	ConnectTimeout config.Key[RedisConnectionSettings, time.Duration]
 	// OperationTimeout selects operation_timeout. Set accepts time.Duration.
+	//
+	// OperationTimeout bounds each admitted command and is the pub/sub heartbeat interval; it must be positive
+	// (default 5s).
+	//
 	OperationTimeout config.Key[RedisConnectionSettings, time.Duration]
 	// PoolTimeout selects pool_timeout. Set accepts time.Duration.
+	//
+	// PoolTimeout bounds the wait for a free pooled connection, within OperationTimeout; it must be positive
+	// (default 5s).
+	//
 	PoolTimeout config.Key[RedisConnectionSettings, time.Duration]
 	// MaxIdleTime selects max_idle_time. Set accepts time.Duration.
+	//
+	// MaxIdleTime replaces a connection that sat idle this long instead of reusing it; it must be positive
+	// (default 5 minutes).
+	//
 	MaxIdleTime config.Key[RedisConnectionSettings, time.Duration]
 	// MaxLifetime selects max_lifetime. Set accepts time.Duration.
+	//
+	// MaxLifetime replaces a connection of this age instead of reusing it; it must be positive (default 30
+	// minutes).
+	//
 	MaxLifetime config.Key[RedisConnectionSettings, time.Duration]
 	// MaxValueBytes selects max_value_bytes. Set accepts int.
+	//
+	// MaxValueBytes caps one cached value or publication payload, up to 512 MiB (default 1 MiB). A redis cache
+	// store may not allow larger values than this.
+	//
 	MaxValueBytes config.Key[RedisConnectionSettings, int]
 }
 

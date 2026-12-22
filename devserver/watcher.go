@@ -3,6 +3,7 @@ package devserver
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,8 +42,8 @@ func (w *watcher) snapshot() map[string]fileStamp {
 				return nil
 			}
 			if entry.IsDir() {
-				name := entry.Name()
-				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor" {
+				// The walk root was asked for by path, so its name never skips it.
+				if path != rootPath && ignoredDirectory(entry.Name()) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -92,6 +93,12 @@ func (w *watcher) snapshot() map[string]fileStamp {
 				return
 			}
 			if info.IsDir() {
+				// WalkDir does not descend into a root that is a symlink.
+				if link, err := os.Lstat(target); err == nil && link.Mode()&fs.ModeSymlink != 0 {
+					if resolved, err := filepath.EvalSymlinks(target); err == nil {
+						target = resolved
+					}
+				}
 				walkDirectory(target, nil)
 				return
 			}
@@ -105,30 +112,25 @@ func (w *watcher) snapshot() map[string]fileStamp {
 					rel = r
 				}
 			}
-			if !filepath.IsAbs(rel) {
-				// Use fs.Glob with os.DirFS so root directory path metacharacters do not break matching.
-				slashPattern := filepath.ToSlash(rel)
-				if matches, err := fs.Glob(os.DirFS(w.root), slashPattern); err == nil {
-					for _, match := range matches {
-						matchedPath := filepath.Join(w.root, filepath.FromSlash(match))
-						if info, err := os.Stat(matchedPath); err == nil {
-							if info.Mode().IsRegular() {
-								stamps[matchedPath] = fileStamp{modTime: info.ModTime(), size: info.Size()}
-							} else if info.IsDir() {
-								walkDirectory(matchedPath, nil)
-							}
-						}
-					}
-				}
-			} else {
-				if matches, err := filepath.Glob(pattern); err == nil {
-					for _, match := range matches {
-						if info, err := os.Stat(match); err == nil {
-							if info.Mode().IsRegular() {
-								stamps[match] = fileStamp{modTime: info.ModTime(), size: info.Size()}
-							} else if info.IsDir() {
-								walkDirectory(match, nil)
-							}
+			// fs.Glob starts below the leading elements without metacharacters:
+			// it matches nothing through "." or ".." elements, and the path of the
+			// root may itself hold metacharacters. A Windows volume name is literal.
+			base, rest := filepath.Clean(rel), ""
+			for strings.ContainsAny(base[len(filepath.VolumeName(base)):], "*?[") {
+				dir, name := filepath.Split(base)
+				base, rest = filepath.Clean(dir), path.Join(name, rest)
+			}
+			if !filepath.IsAbs(base) {
+				base = filepath.Join(w.root, base)
+			}
+			if matches, err := fs.Glob(os.DirFS(base), rest); err == nil {
+				for _, match := range matches {
+					matchedPath := filepath.Join(base, filepath.FromSlash(match))
+					if info, err := os.Stat(matchedPath); err == nil {
+						if info.Mode().IsRegular() {
+							stamps[matchedPath] = fileStamp{modTime: info.ModTime(), size: info.Size()}
+						} else if info.IsDir() && !ignoredDirectory(info.Name()) {
+							walkDirectory(matchedPath, nil)
 						}
 					}
 				}
@@ -141,6 +143,11 @@ func (w *watcher) snapshot() map[string]fileStamp {
 	}
 
 	return stamps
+}
+
+// ignoredDirectory reports a directory that is not watched unless named literally.
+func ignoredDirectory(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor"
 }
 
 func isGoSource(name string) bool {

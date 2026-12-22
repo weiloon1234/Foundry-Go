@@ -14,15 +14,20 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
+// MaxTableEntries is the most entries one named collection may hold; DecodeTable fails above it.
 const MaxTableEntries = namedservice.MaxEntries
+
+// MaxTableBytes limits the JSON text DecodeTable accepts for one named collection, and the size of a file read
+// through a NAME_FILE variable. Larger input fails.
 const MaxTableBytes = 1 << 20
 const maxObjectDepth = 64
 
 // DecodeObject converts a normalized object into a schema-owned layer. It is
 // shared by TOML and nested named tables; field decoding remains owned by Schema.
 // Supported scalars are strings, booleans, int64, float64 and json.Number.
-// Collections at declared keys become JSON for that key's codec. Dotted object
-// keys are rejected rather than ambiguously reinterpreted as namespace paths.
+// Collections at declared keys become JSON for that key's codec. Built-in string
+// and secret fields reject nil; other fields receive JSON null. Dotted object keys
+// are rejected rather than ambiguously reinterpreted as namespace paths.
 func DecodeObject[T any](object map[string]any, schema *Schema[T], source string) (Values, error) {
 	return decodeObject(object, schema, source, false)
 }
@@ -50,8 +55,11 @@ func decodeObject[T any](object map[string]any, schema *Schema[T], source string
 			}
 			name, value := prefix+key, table[key]
 			if field, exists := schema.byName[name]; exists {
-				if namedTable && value == nil && field.rejectsTableNull() {
-					return invalidNamedTable()
+				if value == nil && field.rejectsTableNull() {
+					if namedTable {
+						return invalidNamedTable()
+					}
+					return safeerror.NewFault(fault.Invalid, "configuration object sets a text setting to nil: "+name)
 				}
 				text, err := objectText(value)
 				if err != nil {

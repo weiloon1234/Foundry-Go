@@ -473,6 +473,14 @@ class BackupTests(unittest.TestCase):
             backup.restore_drill(self.host, self.entry, operation, target_time="now; rm")
         self.assertEqual(self.commands, [])
 
+    def test_drill_connection_limit_covers_every_capacity_allocation(self):
+        current = {"max_connections": "48", "max_worker_processes": "8", "max_wal_senders": "10",
+                   "max_prepared_transactions": "0", "max_locks_per_transaction": "64"}
+        with patch.object(backup, "_admin", return_value=subprocess.CompletedProcess([], 0, json.dumps(current), "")):
+            limits = backup._recovery_limits(self.host, {})
+        self.assertIn("max_connections = 200\n", limits)
+        self.assertIn("max_worker_processes = 8\n", limits)
+
     def cluster(self):
         cluster = {"owner": "foundry", "cluster": "foundry", "state": "ready", "major": 16, "port": 55432,
                    "unit": "postgresql@16-foundry.service", "ownership_token": "owned-cluster",

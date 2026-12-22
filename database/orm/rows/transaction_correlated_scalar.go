@@ -53,7 +53,7 @@ func (s TransactionCorrelatedScalar[O, I, V]) Exists() expr.Predicate[O] {
 	return expr.FoundryPredicateValue[O](ormcore.CorrelatedExists(s.core), sqlowner.Expressions())
 }
 
-// TransactionCorrelatedScalarRowQuery exposes a correlated scalar in row expressions. Example: expr.GreaterNullable(age,rows.TransactionCorrelatedScalarRowQuery(selected)).
+// TransactionCorrelatedScalarRowQuery exposes a correlated scalar in row expressions. Example: expr.GreaterNullable(expr.NullableRow(age),rows.TransactionCorrelatedScalarRowQuery(selected)).
 func TransactionCorrelatedScalarRowQuery[O, I TransactionScopeType, V any](s TransactionCorrelatedScalar[O, I, V]) expr.RowExpression[O, value.Nullable[V]] {
 	v := expr.Nullable(expr.FoundrySelectedValue[O](ormcore.CorrelatedScalarExpression(s.core), s.column, sqlowner.Expressions()))
 	return expr.FoundryRowExpression[O](expr.FoundrySelected(v, sqlowner.Expressions()), expr.FoundrySelectedColumn(v, sqlowner.Expressions()), sqlowner.Expressions())

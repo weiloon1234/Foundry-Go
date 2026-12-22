@@ -20,17 +20,20 @@ Its migrations join `app.Migrations()` and the existing explicit migration runne
 The build waits for transactions older than itself, so the migration raises its
 session `lock_timeout` to 300 seconds for these statements and then restores the
 runner's value. It first runs `DROP INDEX CONCURRENTLY IF EXISTS
-foundry_idempotency_retained`, so a leftover from an earlier failed run is
-rebuilt, and drops the old caller index only `IF EXISTS`. If the build itself
+foundry_idempotency_retained`, so an index that already has that name is dropped
+and rebuilt, and it drops the old caller index only `IF EXISTS`. If the build itself
 fails (for example a lock timeout behind a long transaction), PostgreSQL can leave
 an INVALID `foundry_idempotency_retained` and the runner records an uncertain
 statement: drop the index with `DROP INDEX CONCURRENTLY IF EXISTS
 <schema>.foundry_idempotency_retained`, reconcile that statement as
-`migrate.StatementNotApplied`, then run `Up` again.
+`migrate.StatementNotApplied`, then run `Up` again. That run starts at the failed
+statement and repeats neither the drop nor the raised `lock_timeout`: the build
+waits at most the runner's `StatementLockTimeout` (10 seconds with the
+application's database commands), so end long transactions before running it.
 `Settings.WithDatabaseScopes` also scopes this feature for complete HTTP tests.
 A store never migrates automatically. The application module starts its expiry
 pruner (see [Atomicity and bounds](#atomicity-and-bounds)); a standalone
-`idempotency.New` store prunes only after an explicit `Start`.
+`idempotency.New` store prunes automatically only after an explicit `Start`.
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `auth`, `database`, `database/orm`, `events`, `idempotency`, `http/modelbinding`, `value`; the framework's `http` package is imported as `foundryhttp`.
 
@@ -112,9 +115,10 @@ The complete
 uses these functions with required authentication, a bound workspace, its current resource policy,
 typed ORM assignments, typed DTOs and the existing outbox. The authenticated adapter
 passes the concrete actor to both callbacks. The model-binding adapter additionally
-passes its concrete bound request. `Prepare` is the lower-level composition point
-for resolving current resources and returning a transaction callback; it runs on
-every request, even when the stored success will be replayed.
+passes its concrete bound request. `foundryhttp.PrepareIdempotent` (and
+`foundryhttp.PrepareAuthenticatedIdempotent`) is the lower-level composition point
+for resolving current resources and returning a transaction callback; its
+preparation runs on every request, even when the stored success will be replayed.
 
 Use the supplied transaction for **all** business writes and durable dispatch.
 The callback never owns outer commit. Captured pools, external provider calls and
@@ -133,8 +137,19 @@ client header. Use [webhook verification](webhooks.md) to authenticate provider 
 account/delivery identity before every claim or replay; the
 [webhook test](../../tests/fixtures/consumer/idempotenthttp/publication_test.go)
 uses the reusable production adapter. A signed URL by itself does not authenticate a
-webhook body. Authentication, request policy and bound-resource policy run again
-before a stored protected result can be returned. Their decisions are not cached.
+webhook body. The `foundryhttp.VerifyWebhook` middleware sets the key itself: it
+replaces any caller-supplied `Idempotency-Key` with a digest of the verified
+provider and delivery ID. That key is 64 characters, so a store that serves webhook
+routes needs `MaxKeyBytes` of at least 64. Authentication, request policy and
+bound-resource policy run again before a stored protected result can be returned.
+Their decisions are not cached.
+
+Request validation also runs on every attempt, before the replay lookup. On an
+idempotent endpoint, do not declare a rule, such as `Unique` or `Exists`, whose
+answer the successful execution changes: the retry of a committed submission
+would be refused with 422 and the stored success would never be replayed. Enforce
+such a rule with a database constraint or a check inside the transaction
+callback, and map its error to a declared one.
 
 The fingerprint covers prepared path, query, declared headers and body values through the same
 runtime codecs. Object order, whitespace and exact decimal spellings normalize;
@@ -186,16 +201,16 @@ outside Foundry's assembly remain the caller's responsibility.
 | Outcome | Behavior |
 | --- | --- |
 | Missing/invalid key | Declared 400; no callback or claim |
-| Same retained scope/key/input | Original success representation; no second callback/outbox |
+| Same retained scope/key/input that still passes authorization, binding and validation | Original success representation; no second callback/outbox |
 | Different meaningful input | Declared 409 mismatch; stored content stays private |
 | Same scoped key still uncommitted after `DuplicateWait` | Declared 409 in progress, bounded `Retry-After`; same key on retry |
 | Caller retention quota exhausted | Declared 429; no committed new claim |
 | Local admission saturated (`fault.Overloaded`) | Declared 503 unavailable, bounded `Retry-After`; nothing started |
-| Callback's own lock timeout | Declared 503 unavailable; everything rolled back; same key on retry |
+| Callback's own lock timeout | Declared 503 unavailable; everything rolled back; same key on retry. On a route with a [strict error policy](http-application-errors.md#recipe-strict-error-policy) it is the mapped internal 500, unless the callback returns a declared error or an [error translation](http-application-errors.md#recipe-translate-errors) matches |
 | Business/encoding/storage failure before commit | Claim, business and outbox roll back together |
 | Commit acknowledgment unknown | Reconcile on primary or declared 503; never rerun immediately |
 | Known commit with later operational failure | Preserve/publish committed result and report the failure |
-| Current authentication, binding or authorization denies replay | Current safe error, such as 401, 403 or a bound-resource 404. The stored response stays private. |
+| Current authentication, authorization, binding or validation denies replay | Current safe error, such as 401, 403, a bound-resource 404 or a validation 422. The stored response stays private. |
 | Changed result contract accepts stored bytes | Original success representation (compatible evolution) |
 | Stored hash/representation invalid or incompatible | Declared 503; no automatic re-execution |
 
@@ -229,10 +244,11 @@ returns a retryable 503 without starting the operation.
 
 `DuplicateWait` bounds only the claim's wait for an uncommitted winner of the same
 scoped key. The runner restores the caller's `lock_timeout` before the callback
-runs, so application lock waits are bounded by the transaction's statement timeout
-and context instead; a lock timeout the callback configures itself rolls back and
-returns 503, never 409 in progress. Nothing serializes one caller's operations with
-each other, across keys or instances.
+runs, so application lock waits are bounded by that setting (if the connection has
+one), the transaction's statement timeout and the context instead; a lock timeout
+inside the callback rolls back and returns `Unavailable` (over HTTP, as in the
+table above), never 409 in progress. Nothing serializes one caller's operations
+with each other, across keys or instances.
 
 The caller quota counts **unexpired** committed outcomes after the new claim, using
 a bounded indexed read of at most `MaxRetainedPerCaller` rows. It takes no lock:
@@ -245,8 +261,9 @@ Go cannot forcibly stop application code while safely releasing resources it sti
 Infrastructure statements run inside the runner-owned transaction with
 transaction-local settings rather than savepoint scopes: one statement captures
 the caller's `search_path`/`lock_timeout` and applies the store schema and bounds,
-one restores them before the callback, and completion selects the schema as the
-transaction's last statement. Any failure rolls the whole transaction back.
+one restores them before the callback, and completion selects the store schema
+and writes the result as the transaction's last statements. Any failure rolls the
+whole transaction back.
 
 The result envelope contains the exact body as bytes, so its storage budget includes
 base64/envelope overhead in HTTP mode. Large-response workloads should choose
@@ -259,7 +276,8 @@ skips locked rows. It never removes a live uncommitted claim. `Config.PruneInter
 (default ten minutes) schedules the store-owned pruner that `Start` and the
 application module run: each sweep deletes up to `PruneBatch` (default 500) rows
 per statement, at most 16 statements, using an ordinary admission slot. A failure
-is logged once with a redacted diagnostic and retried at the next interval; it never
+is logged once with a redacted diagnostic (a standalone store logs only when built
+with `idempotency.WithLogger`) and retried at the next interval; it never
 stops the application. `Close` stops the pruner and waits for a running sweep. Set
 `PruneInterval` to zero to disable automatic pruning and schedule `Prune` yourself,
 for example through the configured [housekeeping schedule](production-operations.md#housekeeping-schedule), which prunes on the scheduler
@@ -268,6 +286,15 @@ Expired records still replay until pruned, but no longer count toward the caller
 quota. Repository tests use isolated schemas and namespaces.
 After removal, the same key can execute again; this is one committed local outcome
 per **retained scoped key**, not exactly-once network delivery or external effects.
+
+The request identity covers the declared request contract, not only its wire
+shape: the path, query, header and body declarations with their presentation
+hints (kind, label and help), the Go names and package paths of JSON body types
+and enum types, the `BodyExample`, and whether the endpoint declares request
+preparation. A deployment that changes one of them and keeps the operation
+version answers an unchanged retry of a retained key with the 409 mismatch. A
+retained key means a submission committed, so the client must not send it again
+under a new key: it reads the affected resource instead.
 
 Changing normalization or wire schemas requires an operation-version decision.
 A changed input schema/fingerprint conflicts with an old key. A changed **result**

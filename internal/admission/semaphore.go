@@ -30,7 +30,7 @@ type Semaphore struct {
 	slots chan struct{}
 }
 
-// New returns a semaphore with maximum slots. maximum must be positive.
+// New returns a semaphore with maximum slots. A maximum below one gives one slot.
 func New(maximum int) *Semaphore {
 	if maximum < 1 {
 		maximum = 1
@@ -49,8 +49,9 @@ func (s *Semaphore) TryAcquire() bool {
 }
 
 // Acquire waits for a slot until ctx ends, stop closes or wait elapses. An
-// expired wait reports fault.Overloaded; a closed stop reports fault.Closed.
-// The caller's context cause remains visible through errors.Is.
+// expired wait, or ctx ending during the wait, reports fault.Overloaded; a closed
+// stop reports fault.Closed; an already ended ctx returns its own error. The
+// context error remains visible through errors.Is.
 func (s *Semaphore) Acquire(ctx context.Context, wait time.Duration, stop <-chan struct{}) error {
 	if err := ctx.Err(); err != nil {
 		return err

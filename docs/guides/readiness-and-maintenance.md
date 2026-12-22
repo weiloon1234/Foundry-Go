@@ -50,7 +50,7 @@ closes only after all callbacks have exited.
 `health.Module` resolves probes through the normal service graph. Declare the
 probed providers in `requires` so readiness callbacks drain before those shared
 resources close. It creates no separate server. Database
-`ReadinessProbes(primaryID, readID)` supplies checks for the primary and configured
+`ReadinessProbes(primary, read)` supplies checks for the primary and configured
 read endpoint. See the [consumer composition](../../tests/fixtures/consumer/tooling/routing.go).
 
 `health/checks` adapts other services using only their public APIs:
@@ -58,13 +58,15 @@ read endpoint. See the [consumer composition](../../tests/fixtures/consumer/tool
 key through the disk's read path and never writes or lists. A missing key or a
 403 counts as answered: without `s3:ListBucket`, S3 answers 403 for a missing
 key, and a HEAD response carries no error code to tell that apart from rejected
-credentials, so the probe proves the endpoint and bucket answer (a missing bucket
-or network failure is Down) while credential failures surface through ordinary
-operations. Grant `s3:GetObject` on the probe key plus `s3:ListBucket` (it may be
-limited to the key's prefix) to receive 404s instead. `checks.Mailer(id,
-mailer)` reports whether a mailer still admits submissions without contacting its
-transport, because mail drivers expose submission only. The realtime hub's
-`Hub.Probe` reports its local serving/cluster-stream state. Configured assembly
+credentials, so the probe proves only that the endpoint answers (a network
+failure is Down) while credential failures surface through ordinary operations.
+A HEAD of a missing S3 bucket returns the same plain 404 as a missing key, so the
+probe reports Up for a wrong bucket name; `deploy:storage-probe` writes, reads
+and deletes, and finds it. Grant `s3:GetObject` on the probe key plus
+`s3:ListBucket` (it may be limited to the key's prefix) to receive 404s instead.
+`checks.Mailer(id, mailer)` reports whether a mailer still admits submissions
+without contacting its transport, because mail drivers expose submission only.
+The realtime hub's `Hub.Probe` reports its local serving/cluster-stream state. Configured assembly
 adds database/Redis probes and, when realtime is enabled, the `realtime` hub probe
 with `features.health.configured_connections`; `configured_storage` and
 `configured_mail` add disk and mailer probes.
@@ -84,6 +86,10 @@ Pause or resume new work:
 ```go
 app.Maintenance().Set(paused)
 ```
+
+`Set` changes only this process. With a shared maintenance store that holds a
+record, a later poll replaces it with that record; use `maintenance.Publish` or
+the `down` and `up` commands for a change that lasts across the fleet.
 
 `maintenance.Gate` controls new work admission. Its zero value serves normally.
 `Set(true)` pauses, `Set(false)` resumes, and `Drain()` permanently closes
@@ -121,16 +127,21 @@ A callback or transport write can outlast that wait.
 
 Workers wait before reserving jobs; schedules stop admitting occurrences
 without advancing their pending time, then apply their existing catch-up policy
-on resume. CLI rejects execution before constructing a command handler unless the
+on resume. A schedule declared with `EvenInMaintenanceMode` is still admitted.
+The CLI kernel rejects execution before constructing a command handler unless the
 command is declared with `AllowDuringMaintenance()` or invoked with the leading
-`--during-maintenance` flag (never while draining). WebSockets
+`--during-maintenance` flag (never while draining). `console.Standalone` and
+`console.Configured` commands run outside an application, so maintenance does not
+stop them. WebSockets
 reject new upgrades and domain messages while allowing existing peers to
 unsubscribe and release resources. These checks preserve admitted work and do not
 retroactively revoke a reservation or active callback.
 
 A `maintenance.Store` shares one State across a fleet. `maintenance/cachestore`
 stores it in any configured cache store (Redis or PostgreSQL for several hosts;
-the `null` driver is rejected because it retains nothing);
+a configured `maintenance.store` cannot use the `null` driver, which retains
+nothing, and the `down`, `up` and `maintenance:status` commands refuse a `memory`
+store, which only one process can read);
 `maintenance.Watch` polls it into the local gate, which remains the only thing
 admission reads. An absent record leaves the local gate unchanged, and a store
 outage keeps the last applied state. `maintenance.Publish` saves and applies a

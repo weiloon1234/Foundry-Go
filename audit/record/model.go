@@ -15,6 +15,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// MaxFields is the most columns one model audit can name, counting columns that
+// an update or a policy leaves out. Capture or a stored payload beyond it is
+// refused with fault.Invalid.
 const MaxFields = 1024
 
 // The snapshot document version equals the Redaction policy that captured it.
@@ -33,7 +36,8 @@ type entryData struct {
 }
 
 // Entry is the immutable heterogeneous storage boundary of a model audit. Normal
-// application code receives the model-owned Model wrapper and generated fields.
+// application code receives the model-owned Model wrapper and reads its fields
+// with orm.AuditRead and orm.AuditReadNullable.
 // Entry is attribution/history, never authentication or authorization evidence.
 // Constructors validate the complete document once; copies share that result.
 type Entry struct {
@@ -145,8 +149,9 @@ func parseData(identity model.Identity, operation lifecycle.Operation, wire data
 }
 
 // Compact returns an entry whose disclosed values above limit bytes are stored
-// as Oversized digests. It never fails because values are large; it is used by
-// recorders to apply their configured per-value threshold before storage.
+// as Oversized digests; the subject key is kept whole. It never fails because
+// values are large; recorders use it to apply their configured per-value
+// threshold before storage.
 func (e Entry) Compact(limit int) (Entry, error) {
 	if err := e.Validate(); err != nil {
 		return Entry{}, err
@@ -304,7 +309,7 @@ func RestoreModel[M, K any](template model.Reference[M, K], entry Entry) (Model[
 	return Model[M, K]{template: template, entry: entry}, nil
 }
 
-// Builder is a generated, operation-local capture boundary. It is not safe for
+// Builder is the operation-local capture boundary used by orm.Audit. It is not safe for
 // concurrent use; the completed Model is immutable. Add errors remain sticky so
 // ignoring one cannot publish a partial record. No database work occurs here.
 // Updates, soft deletes and restorations keep only assigned or changed fields
@@ -326,7 +331,7 @@ func (Builder[M, K]) Format(state fmt.State, _ rune) {
 	_, _ = state.Write([]byte("audit capture builder"))
 }
 
-// NewBuilder is emitted from the model's existing primary metadata. A subject
+// NewBuilder takes the model's primary column, which orm.Audit supplies. A subject
 // key is necessarily present in audit identity; excluding/redacting that field
 // would misleadingly retain its value elsewhere. Such policies, including a
 // conventionally sensitive primary column, fail before binding the subject key.

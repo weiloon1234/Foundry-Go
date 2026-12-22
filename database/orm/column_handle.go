@@ -57,7 +57,7 @@ type NullableIntervalKind struct{ nullableIntervalKindMarker [0]byte }
 // RequiredEncryptedKind marks a non-null encrypted column (orm.Encrypted); only Set, SetIfPresent, AuditField, AuditRead, and ChangeOf are legal because ciphertext is non-queryable.
 type RequiredEncryptedKind struct{ requiredEncryptedKindMarker [0]byte }
 
-// NullableEncryptedKind marks a nullable encrypted column (orm.NullableEncrypted); only Set, SetIfPresent, SetNull, IsNull, IsNotNull, AuditField, AuditReadNullable, and NullableChangeOf are legal.
+// NullableEncryptedKind marks a nullable encrypted column (orm.NullableEncrypted); only Set, SetIfPresent, SetNull, SetNullable, SetNullableIfPresent, IsNull, IsNotNull, AuditField, AuditReadNullable, and NullableChangeOf are legal.
 type NullableEncryptedKind struct{ nullableEncryptedKindMarker [0]byte }
 
 // InputRole marks a mutator-transformed column (orm.Input*); Set takes input I, predicates compare stored V, and rows.MapInsert/MapUpdate/Increment reject it.
@@ -77,7 +77,7 @@ type RequiredAnyColumnKind interface {
 	requiredAnyColumnKind()
 }
 
-// NullableColumnKind admits nullable columns including NullableEncrypted (used by IsNull, IsNotNull, SetNull, AuditReadNullable, and NullableChangeOf); required columns must not call null operations.
+// NullableColumnKind admits nullable columns including NullableEncrypted (used by IsNull, IsNotNull, SetNull, SetNullable, SetNullableIfPresent, AuditReadNullable, and NullableChangeOf); required columns must not call null operations.
 type NullableColumnKind interface {
 	AnyColumnKind
 	nullableColumnKind()

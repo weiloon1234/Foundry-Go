@@ -275,8 +275,8 @@ func (b *pausedForgetBackend) JobForgetFailed(ctx context.Context, key jobs.Key,
 	return b.Backend.JobForgetFailed(ctx, key, observed)
 }
 
-// Guide (jobs/operations.go:118, docs/guides/jobs-operations.md:210): flush-failed
-// forgets "each independent failed job". A job another operator retried, and a
+// Guide (docs/guides/jobs-operations.md): flush-failed removes independent
+// failures only while each matches the failure that was listed. A job another operator retried, and a
 // worker then completed successfully, between the page read and the forget is no
 // longer a failed job: it must stay inspectable and keep deduplicating.
 func TestFlushFailedDoesNotForgetAJobRetriedAndSucceededMeanwhile(t *testing.T) {

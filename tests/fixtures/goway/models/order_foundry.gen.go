@@ -12,6 +12,7 @@ import (
 
 // OrderTable binds the declared fields of Order.
 type OrderTable struct {
+	// Table provides Order queries and writes. Example: Orders.Query().Limit(10).
 	// See [Order.ID].
 	orm.Table[Order, model.ID[Order]]
 	// See [Order.ID].

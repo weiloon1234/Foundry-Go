@@ -9,9 +9,9 @@ import (
 // scaffoldWithContracts creates the DTOs a component uses, generates their
 // codecs through the ordinary generator and then creates the component file
 // that references them. Every target and option is checked before the first
-// write, so an existing file stops the sequence early. Each step publishes
-// through the guarded single-file path; if a later step fails, the earlier
-// files remain valid, consumer-owned declarations.
+// write, so an existing file stops the sequence early. Each scaffolded file is
+// published through the guarded single-file path; if a later step fails, the
+// earlier files remain valid, consumer-owned declarations.
 func scaffoldWithContracts(ctx context.Context, options ScaffoldOptions) (string, error) {
 	var contracts []string
 	switch options.Kind {
@@ -51,7 +51,7 @@ func scaffoldWithContracts(ctx context.Context, options ScaffoldOptions) (string
 	// Each scaffold requires current generated output, so each DTO's codec is
 	// generated before the next file is created.
 	for _, name := range contracts {
-		dto := ScaffoldOptions{Dir: options.Dir, Kind: DTOScaffold, Name: name, listExports: options.listExports}
+		dto := ScaffoldOptions{Dir: options.Dir, Kind: DTOScaffold, Name: name, Framework: options.Framework, listExports: options.listExports}
 		if options.Kind == EndpointScaffold {
 			request, _ := endpointContracts(options)
 			if name == request {

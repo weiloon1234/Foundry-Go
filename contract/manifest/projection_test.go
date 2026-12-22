@@ -323,3 +323,18 @@ func TestProjectionSelectsTheChannelsOfAGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectionKeepsPublicSettings(t *testing.T) {
+	router, err := foundryhttp.NewRouter(endpoint(t, "admin", "/admin"), endpoint(t, "web.profile", "/profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := manifest.Build(t.Context(), manifest.Sources{HTTP: router, PublicConfig: []manifest.PublicSetting{{Name: "appName", Env: "VITE_APP_NAME", Fallback: "Portal"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := project(t, source, manifest.Selection{Routes: []foundryhttp.RouteID{"admin"}})
+	if len(admin.PublicConfig) != 1 || admin.PublicConfig[0].Env != "VITE_APP_NAME" || admin.PublicConfig[0].Fallback != "Portal" {
+		t.Fatalf("public settings of a projection: %+v", admin.PublicConfig)
+	}
+}

@@ -7,7 +7,21 @@ import (
 
 // Requirements declares capabilities an application's cache declarations need.
 // Assembly checks them before boot instead of failing at the first request.
-type Requirements struct{ Tags, Counters, Entries, Batches, DistributedFills bool }
+type Requirements struct {
+	// Tags requires tag support, for WithTags views and InvalidateTags. The file and PostgreSQL adapters
+	// do not have it.
+	Tags bool
+	// Counters requires atomic increments for counter families, tagged ones included on an adapter with
+	// tags.
+	Counters bool
+	// Entries requires Exists and Expire, their tagged forms included on an adapter with tags.
+	Entries bool
+	// Batches requires atomic batch removal with ForgetMany. GetMany and PutMany work without it.
+	Batches bool
+	// DistributedFills requires fills coordinated across instances by a lease, as NewCoordinatedStore
+	// provides. Configured assembly builds such a store when this is set, and only for the Redis driver.
+	DistributedFills bool
+}
 
 // Require returns fault.Invalid if the store lacks any requested capability.
 func (s *Store) Require(required Requirements) error {

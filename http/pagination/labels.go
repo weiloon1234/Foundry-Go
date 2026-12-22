@@ -9,8 +9,10 @@ import (
 // and exported parameter metadata carry them; their English labels are built
 // in, and an application translates them, English included, in its catalog.
 const (
+	// NumberLabelKey labels the page number parameter; the built-in English label is "Page".
 	NumberLabelKey i18n.MessageKey = "http.pagination.page"
-	SizeLabelKey   i18n.MessageKey = "http.pagination.size"
+	// SizeLabelKey labels the page size parameter; the built-in English label is "Page size".
+	SizeLabelKey i18n.MessageKey = "http.pagination.size"
 )
 
 const (

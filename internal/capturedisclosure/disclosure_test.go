@@ -161,6 +161,28 @@ func TestMultipartValuePartsWithoutAFormNameAreMasked(t *testing.T) {
 	}
 }
 
+func TestMultipartFilePartsNeverStoreContent(t *testing.T) {
+	media, _ := Inspectable("multipart/form-data; boundary=b", "")
+	p := Policy{ValueBytes: 4096, BodyBytes: 1 << 20}
+	file := func(name string) string {
+		return `[{"name":"metadata","filename":"` + name + `","content_type":"application/json","bytes":23}]`
+	}
+	for parameters, want := range map[string]string{
+		`filename=""`:                    file(""),
+		`filename*=iso-8859-1''key.json`: file(""),
+		// The repeated parameter makes the header unreadable as a whole, while the
+		// part itself still reports its filename.
+		`filename="key.json"; x=1; x=2`: file("key.json"),
+		`filename=""; x=1; x=2`:         `[{"name":"metadata","content_type":"application/json","bytes":23,"value":"` + Masked + `"}]`,
+	} {
+		body := "--b\r\nContent-Disposition: form-data; name=\"metadata\"; " + parameters + "\r\nContent-Type: application/json\r\n\r\n" +
+			`{"api_key":"sk_live_x"}` + "\r\n--b--\r\n"
+		if out, reason := Redact([]byte(body), media, p); reason != NoReason || string(out) != want {
+			t.Errorf("%s: got %s (%v), want %s", parameters, out, reason, want)
+		}
+	}
+}
+
 func FuzzRedactJSON(f *testing.F) {
 	for _, seed := range []string{`{"a":1}`, `[{"token":{"x":[1,2]}},"s"]`, `{"a":"é\ud800"}`, `"x"`, `{`, `{"a":1}{}`} {
 		f.Add([]byte(seed))

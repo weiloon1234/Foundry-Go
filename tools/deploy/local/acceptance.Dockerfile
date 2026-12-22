@@ -1,4 +1,4 @@
-# Keep F0's systemd image as the single owner of base host setup. Install probe
+# Keep host.Dockerfile as the single owner of base host setup. Install probe
 # clients before any foreign baseline, so acceptance itself cannot restart a
 # foreign service while preparing backup tools. No database server is installed.
 ARG BASE_IMAGE

@@ -29,7 +29,10 @@ type Sequence int64
 // TimelineRequest selects at most Size rows, newest first, strictly older than
 // Before when it is set. Pass a returned Timeline.Next as Before to continue.
 type TimelineRequest struct {
-	Size   int
+	// Size is the most rows one read returns, from 1 to 1000; zero is refused.
+	Size int
+	// Before restricts the read to rows with a smaller Sequence, which must be
+	// positive; unset applies no bound.
 	Before value.Optional[Sequence]
 }
 
@@ -126,6 +129,8 @@ func decodeMetadata(sequence int64, area string, source value.JSON[attribution.O
 // using ModelActivityID or ActionActivityID. Its embedded Metadata supplies
 // Sequence, Area, Origin, Correlation, Route and CreatedAt.
 type Activity struct {
+	// Metadata is the provenance of the summarized row, read through its promoted
+	// methods.
 	Metadata
 	id        [16]byte
 	operation lifecycle.Operation

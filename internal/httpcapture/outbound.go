@@ -186,20 +186,28 @@ type ClientLane struct {
 
 // RequestFacts are the immutable request pieces httpclient hands over.
 type RequestFacts struct {
-	Method  string
-	URL     *url.URL
+	// Method is the request's HTTP method.
+	Method string
+	// URL is the full request URL; Begin never captures a nil one.
+	URL *url.URL
+	// Headers are the request headers before trace propagation, referenced without copying.
 	Headers http.Header
 	// Data is a Bytes body's private, immutable copy; nil for no body or a stream.
-	Data     []byte
-	Stream   bool
-	Length   int64
+	Data []byte
+	// Stream means the body comes from an opener, so its bytes are observed through a tap.
+	Stream bool
+	// Length is the declared body length: zero for no body, -1 when a stream does not know it.
+	Length int64
+	// Declined means the caller used WithoutBodyCapture, so neither body's bytes are kept.
 	Declined bool
 }
 
 // Cause links a call to the request that made it.
 type Cause struct {
+	// RequestID is the inbound request ID from the context, or empty.
 	RequestID attribution.RequestID
-	Trace     tracing.TraceID
+	// Trace is the context's trace ID, or zero when it carried no trace.
+	Trace tracing.TraceID
 	// Route is the matched inbound route's declared name.
 	Route string
 }
@@ -302,39 +310,75 @@ type BodyCapture struct {
 	// so it is the whole body even when the transport consumed less.
 	Offered bool
 	// Over means more than the capture limit passed.
-	Over            bool
-	Skip            Skip
-	ContentType     string
+	Over bool
+	// Skip says why the bytes were not kept; Kept when nothing refused them.
+	Skip Skip
+	// ContentType is the Content-Type header, cut to 256 bytes.
+	ContentType string
+	// ContentEncoding is the Content-Encoding header, cut to 256 bytes.
 	ContentEncoding string
 }
 
 // Exchange is one attempt's raw, bounded snapshot. Disclosure happens later
 // in the writer; formatting never prints it.
 type Exchange struct {
-	ID, Operation      [16]byte
-	Client             string
-	Attempt            uint8
-	Retried, Full      bool
-	StartedAt          time.Time
-	HeadersAfter       value.Nullable[time.Duration]
-	Duration           time.Duration
-	Cause              Cause
-	Method             string
-	Scheme, Host       string
-	EscapedPath        string
-	RawQuery           string
-	PathCut, QueryCut  bool
-	RequestHeaders     []Field
-	RequestHeadersCut  bool
-	Request            BodyCapture
-	Status             value.Nullable[uint16]
-	Protocol           string
-	RemoteIP           netip.Addr
-	Reused             value.Nullable[bool]
-	ResponseHeaders    []Field
+	// ID is the UUIDv7 of this attempt's row.
+	ID [16]byte
+	// Operation is the ID shared by all attempts of one call.
+	Operation [16]byte
+	// Client is the name of the lane's client.
+	Client string
+	// Attempt counts from 1; 0 marks a call that never reached the wire.
+	Attempt uint8
+	// Retried means the client decided to retry after this attempt; a deadline or
+	// cancellation during the backoff can leave no later attempt.
+	Retried bool
+	// Full means the client's bodies are kept exactly instead of redacted.
+	Full bool
+	// StartedAt is when the attempt began.
+	StartedAt time.Time
+	// HeadersAfter is the time from StartedAt to the response head; null without a response.
+	HeadersAfter value.Nullable[time.Duration]
+	// Duration runs from StartedAt to Finish; zero for attempt 0.
+	Duration time.Duration
+	// Cause links the attempt to the inbound request behind it.
+	Cause Cause
+	// Method is the request method, cut to 32 bytes.
+	Method string
+	// Scheme is the URL scheme.
+	Scheme string
+	// Host is the URL host with any port, cut to 300 bytes.
+	Host string
+	// EscapedPath is the escaped URL path, cut to 4 KiB.
+	EscapedPath string
+	// RawQuery is the URL query, still unmasked, cut to 16 KiB.
+	RawQuery string
+	// PathCut means EscapedPath was cut.
+	PathCut bool
+	// QueryCut means RawQuery was cut.
+	QueryCut bool
+	// RequestHeaders is the bounded header snapshot, still unmasked.
+	RequestHeaders []Field
+	// RequestHeadersCut means the header bounds dropped or shortened a request header.
+	RequestHeadersCut bool
+	// Request holds the request body facts.
+	Request BodyCapture
+	// Status is the response status from 100 to 599; null without a valid response head.
+	Status value.Nullable[uint16]
+	// Protocol is the response protocol, cut to 16 bytes; empty without a response.
+	Protocol string
+	// RemoteIP is the connection's peer address; invalid when no connection was observed.
+	RemoteIP netip.Addr
+	// Reused reports connection reuse; null when no connection was observed.
+	Reused value.Nullable[bool]
+	// ResponseHeaders is the bounded response header snapshot, still unmasked.
+	ResponseHeaders []Field
+	// ResponseHeadersCut means the header bounds dropped or shortened a response header.
 	ResponseHeadersCut bool
-	Response           BodyCapture
-	Result             Result
+	// Response holds the response body facts.
+	Response BodyCapture
+	// Result is how the attempt ended.
+	Result Result
 }
 
 // NotSent stores an attempt-0 row: the client's admission was full or the

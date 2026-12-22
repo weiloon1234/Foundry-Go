@@ -11,11 +11,14 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
+// DefaultLifetime is the suggested verification-link lifetime (24 hours). New does not apply it by itself:
+// pass it as the lifetime argument.
 const DefaultLifetime = 24 * time.Hour
 
 // Token is an email-verification secret retaining its model type.
@@ -45,7 +48,10 @@ type Model[M model.Identifiable, K any] struct {
 	Verified func(M) bool
 	// MarkVerified stores the verified state on the given transaction and returns the updated model. Complete fails when the result is not verified or its email or revision differs. It is required.
 	MarkVerified func(context.Context, *database.Tx, M) (M, error)
-	Eligible     func(context.Context, M) (bool, error)
+	// Eligible, when set, replaces the provider's login eligibility for verification links, so an account
+	// the provider refuses until verified can still verify. False refuses with auth.Unauthenticated; nil
+	// keeps the provider's rule.
+	Eligible func(context.Context, M) (bool, error)
 }
 
 // Verification owns the typed single-use email-verification flow and its model
@@ -57,7 +63,8 @@ type Verification[M model.Identifiable, K any] struct {
 	observer auth.Observer
 }
 
-// WithObserver reports EventVerified after each committed verification.
+// WithObserver reports EventVerified after each Complete whose commit is
+// confirmed, including a Complete that also returns an error.
 func (v *Verification[M, K]) WithObserver(observer auth.Observer) (*Verification[M, K], error) {
 	if err := v.Validate(); err != nil {
 		return nil, err
@@ -99,7 +106,7 @@ func (v *Verification[M, K]) Validate() error {
 	return v.flow.Validate()
 }
 
-// Issue uses the model's currently locked email for binding. Applications deliver
+// Issue binds the challenge to the email of the locked model. Applications deliver
 // only to the issued Subject's stored email and use a uniform public response.
 func (v *Verification[M, K]) Issue(ctx context.Context, reference model.Reference[M, K]) (Issued[M], error) {
 	if err := v.Validate(); err != nil {
@@ -109,11 +116,13 @@ func (v *Verification[M, K]) Issue(ctx context.Context, reference model.Referenc
 }
 
 // Complete consumes the token and marks the unchanged email verified in one
-// transaction, then notifies the observer after success.
+// transaction, then notifies the observer after the commit. With an error, it
+// returns the model only when the error confirms the commit.
 func (v *Verification[M, K]) Complete(ctx context.Context, token Token[M]) (M, error) {
 	if err := v.Validate(); err != nil {
 		return *new(M), err
 	}
+	applied := false
 	verified, err := v.flow.Consume(ctx, token, func(op context.Context, tx *database.Tx, subject M) (M, error) {
 		updated, err := v.model.MarkVerified(op, tx, subject)
 		if err != nil {
@@ -122,9 +131,10 @@ func (v *Verification[M, K]) Complete(ctx context.Context, token Token[M]) (M, e
 		if !v.model.Verified(updated) || v.model.Email(updated) != v.model.Email(subject) || v.model.EmailRevision(updated) != v.model.EmailRevision(subject) {
 			return *new(M), safeerror.NewFault(fault.Invalid, "email verification changed email state or returned an unverified model")
 		}
+		applied = true
 		return updated, nil
 	})
-	if err != nil {
+	if !applied || !sqloutcome.ConfirmedOuterCommit(err) {
 		return *new(M), err
 	}
 	if v.observer != nil {
@@ -132,7 +142,7 @@ func (v *Verification[M, K]) Complete(ctx context.Context, token Token[M]) (M, e
 			auth.Notify(ctx, v.observer, auth.Event{Kind: auth.EventVerified, Provider: v.provider, Subject: value.Set(identity)})
 		}
 	}
-	return verified, nil
+	return verified, err
 }
 
 // Revoke removes the subject's verification challenge and reports whether one existed.

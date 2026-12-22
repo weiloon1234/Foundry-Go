@@ -19,7 +19,9 @@ import (
 type Format string
 
 const (
-	CSV  Format = "csv"
+	// CSV marks a Source made by CSVSource: delimited UTF-8 text, read record by record.
+	CSV Format = "csv"
+	// XLSX marks a Source made by XLSXSource: an Office Open XML workbook, of which one sheet is read.
 	XLSX Format = "xlsx"
 )
 
@@ -227,12 +229,15 @@ func (g *csvGuard) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// convert produces the codec text of one cell for a column kind. A number
-// reaches a floating-point column exactly as stored. Other columns, including
-// text, accept only numbers a spreadsheet shows without rounding (at most 15
-// significant digits); anything else, such as a 16-digit identifier stored as a
-// number, is a type issue instead of a silently rounded value. Numbers in date
-// columns are serial dates, interpreted in location.
+// convert produces the codec text of one cell for a column kind. A text cell,
+// which every CSV cell is, reaches the codec as written, except that a date-time
+// without an offset is resolved in location. A boolean cell becomes true or false.
+// A number in a boolean column must be 1 or 0. A number reaches a floating-point
+// column exactly as stored. In date, date-time and local date-time columns it is
+// a serial date, and a date-time serial is a wall time in location. Other columns,
+// including text, accept only numbers a spreadsheet shows without rounding (at
+// most 15 significant digits); anything else, such as a 16-digit identifier
+// stored as a number, is a type issue instead of a silently rounded value.
 func convert(cell rawCell, kind spreadsheet.Kind, location *time.Location) (string, bool) {
 	switch cell.kind {
 	case rawText:

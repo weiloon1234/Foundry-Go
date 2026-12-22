@@ -20,10 +20,17 @@ import (
 
 // Config configures notification persistence, clock, capacity, and timeout.
 type Config struct {
-	Schema    string
-	Clock     clock.Clock
+	// Schema is the PostgreSQL schema holding the notification tables, a plain identifier; DefaultConfig uses
+	// "public". Empty is refused.
+	Schema string
+	// Clock supplies the stored timestamps; nil is refused.
+	Clock clock.Clock
+	// MaxActive is how many manager and inbox operations run at once, from 1 to 1024 (default 128). A further
+	// one waits briefly and then fails with fault.Overloaded.
 	MaxActive int
-	Timeout   time.Duration
+	// Timeout bounds one operation, delivery of all its channels included. It must be positive and at most 10
+	// minutes (default 1 minute).
+	Timeout time.Duration
 }
 
 // DefaultConfig returns default notification schema, clock, capacity, and timeout settings.

@@ -248,7 +248,7 @@ func TestWebSocketResumeContinuesFromTheLastProcessedEvent(t *testing.T) {
 	if refusal, err := both.Receive(ctx); err != nil || refusal.Type != websocket.ErrorResponse || refusal.Code != websocket.Malformed {
 		t.Fatalf("resume with replay was not refused as malformed: %+v %v", refusal, err)
 	}
-	// Protocol version 1 is no longer spoken.
+	// The server refuses protocol version 1.
 	old := kernel.connect(t)
 	if err := old.Send(ctx, websocket.Request{Version: 1, Action: websocket.Subscribe, ID: "old", Channel: realtime.Orders.ID(), Room: &room}); err != nil {
 		t.Fatal(err)

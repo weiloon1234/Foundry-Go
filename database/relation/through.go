@@ -9,7 +9,9 @@ import (
 // Link keeps each related model beside the concrete pivot model for that edge.
 // A target shared by several parents never acquires another parent's pivot data.
 type Link[M, P any] struct {
+	// Model is the related model that this link points at.
 	Model M
+	// Pivot is the pivot row that joins the parent to Model.
 	Pivot P
 }
 

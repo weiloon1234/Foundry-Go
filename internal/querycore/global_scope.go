@@ -16,16 +16,21 @@ import (
 // identifier grammar so diagnostics never echo arbitrary text.
 type GlobalScopeName string
 
-// lazyScopes evaluates a scope source once. Until it has run, queries lower
+// LazyScopes evaluates a scope source once. Until it has run, queries lower
 // the model's scopes as one deferred node that the compiler expands, so
 // declaring the scopes (which may lower relation predicates of this same model)
 // never re-enters an evaluation in progress.
 type LazyScopes struct {
+	// Source returns the model's scope declarations. Get calls it once; a nil Source is refused.
 	Source func() []ScopeDefinition
-	Once   sync.Once
-	Ready  atomic.Bool
+	// Once makes all callers of Get share one evaluation of Source.
+	Once sync.Once
+	// Ready is set when the evaluation has ended; until then queries leave the scopes to the compiler.
+	Ready atomic.Bool
+	// Scopes is a copy of what Source returned; use it only when Err is nil.
 	Scopes []ScopeDefinition
-	Err    error
+	// Err is the failure of the evaluation; every later Get returns it.
+	Err error
 }
 
 func (l *LazyScopes) Get(table string) ([]ScopeDefinition, error) {
@@ -91,7 +96,7 @@ func CheckRemovals(scopes []ScopeDefinition, removed []GlobalScopeName) error {
 	return nil
 }
 
-// scopePredicates returns the active scopes' predicates. Context scopes become
+// ScopePredicates returns the active scopes' predicates. Context scopes become
 // placeholders that the compiler resolves with the bound execution context.
 // A model whose scope source has not run yet contributes one deferred node.
 func (q QueryCore) ScopePredicates() []Expression {
@@ -133,7 +138,7 @@ func (q QueryCore) ActiveScopePredicates(scopes []ScopeDefinition) []Expression 
 	return result
 }
 
-// deferredScopes expands the model's scopes at compilation: it runs the
+// DeferredScopes expands the model's scopes at compilation: it runs the
 // source once, checks removals, and resolves context scopes with the
 // compiler's context (an absent context fails only if a context scope exists).
 func (q QueryCore) DeferredScopes(lazy *LazyScopes) ScopeNode {
@@ -169,7 +174,7 @@ func (q QueryCore) DeferredScopes(lazy *LazyScopes) ScopeNode {
 	}}
 }
 
-// contextScopeResolver contains application panics and validates the resolved
+// ContextScopeResolver contains application panics and validates the resolved
 // predicate against the model table before any requalification wraps it.
 func ContextScopeResolver(scope ScopeDefinition, table string) func(context.Context) (Expression, error) {
 	return func(ctx context.Context) (Expression, error) {
@@ -193,15 +198,16 @@ func ContextScopeResolver(scope ScopeDefinition, table string) func(context.Cont
 	}
 }
 
-// scopeNode is a context scope resolved when compiled. The executing call's
+// ScopeNode is a context scope resolved when compiled. The executing call's
 // context, supplied to the compiler, always wins, so a query value lowered into
 // another statement never keeps an earlier request's scope; the context
-// captured from WithScopeContext serves only Compile and plan inspection.
-// Rewrites such as alias requalification compose onto resolve.
+// captured from WithScopeContext serves only compilation without an executing
+// call, such as Compile. Explain and ExplainAnalyze use their own context.
+// Rewrites such as alias requalification compose onto Resolve.
 type ScopeNode struct {
 	Name    GlobalScopeName
 	Context context.Context
-	// needsContext marks a context scope; a deferred scope expansion resolves
+	// NeedsContext marks a context scope; a deferred scope expansion resolves
 	// its own context scopes and may run without a context.
 	NeedsContext bool
 	Resolve      func(context.Context) (Expression, error)
@@ -223,7 +229,7 @@ func (n ScopeNode) Resolved(executing context.Context) (Expression, error) {
 	return n.Resolve(ctx)
 }
 
-// rewrite composes an expression rewrite onto the deferred resolution.
+// Rewrite composes an expression rewrite onto the deferred resolution.
 func (n ScopeNode) Rewrite(fn func(Expression) (Expression, error)) ScopeNode {
 	resolve := n.Resolve
 	n.Resolve = func(ctx context.Context) (Expression, error) {
@@ -236,9 +242,13 @@ func (n ScopeNode) Rewrite(fn func(Expression) (Expression, error)) ScopeNode {
 	return n
 }
 
-// scopeDefinition is private SQL data; only its declaration adapter knows M.
+// ScopeDefinition is private SQL data; only its declaration adapter knows M.
 type ScopeDefinition struct {
-	Name      GlobalScopeName
+	// Name identifies the scope for removal; it must be a SQL identifier and unique within the model.
+	Name GlobalScopeName
+	// Predicate is a fixed condition on the model's table. Set exactly one of Predicate and Resolve.
 	Predicate Expression
-	Resolve   func(context.Context) (Expression, error)
+	// Resolve builds the condition from the executing context while a statement compiles. An error or a nil
+	// predicate fails the statement; a panic is contained and fails it too.
+	Resolve func(context.Context) (Expression, error)
 }

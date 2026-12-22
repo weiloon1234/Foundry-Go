@@ -22,18 +22,19 @@ type Writer interface {
 }
 
 // ResolveWriter binds the writer during ordinary application construction,
-// before the database starts. Generated callbacks retain it without a runtime
-// service lookup or second application container.
+// before the database starts. The observer callbacks retain the writer without a
+// runtime service lookup or second application container.
 type ResolveWriter func(foundation.Resolver) (Writer, error)
 
-// Declaration wraps a handwritten model's existing observer registration. It is
+// Declaration wraps a model's audit observer registration. It is
 // opaque outside this explicit declaration boundary and owns no global state.
 type Declaration struct {
 	install func(*foundation.Registrar, foundation.Key[*database.DB], ResolveWriter) error
 }
 
-// Declare is called by handwritten model adapters. Application providers pass the
-// resulting declaration to audit.Register with their typed database/writer keys.
+// Declare is called by model adapters such as orm.Auditing. Application
+// providers pass the resulting declaration to audit.Register with their typed
+// database/writer keys.
 func Declare(install func(*foundation.Registrar, foundation.Key[*database.DB], ResolveWriter) error) Declaration {
 	return Declaration{install: install}
 }

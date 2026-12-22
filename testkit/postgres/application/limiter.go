@@ -11,10 +11,11 @@ import (
 )
 
 // DefaultConcurrency is the default maximum number of concurrently booted
-// applications per test process. At 4 connections per booted app (2 primary +
-// 2 read), 8 concurrent applications use 32 connections, leaving 68 connections
-// headroom below PostgreSQL's default max_connections ceiling of 100 for
-// schema creation, migrations, and assertion pools.
+// applications per test process. An application with one database connection and
+// WithReads holds 4 connections (2 primary + 2 read), so 8 of them use 32,
+// leaving 68 below PostgreSQL's default max_connections ceiling of 100 for
+// schema creation, migrations, and assertion pools. Each further named
+// connection adds its own pools.
 //
 // The limit may be overridden via the FOUNDRY_TEST_APP_CONCURRENCY environment
 // variable with a positive integer.

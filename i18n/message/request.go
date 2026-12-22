@@ -8,7 +8,8 @@ import (
 
 // FormatRequest formats m in the request's locale, i18n.RequestLocale, or in the
 // catalog's default locale when the context carries none. Argument typing,
-// escaping, fallback and refusals are those of Message.Format.
+// fallback and refusals are those of Message.Format. The text is plain and is
+// not escaped.
 // Example: result, err := message.FormatRequest(ctx, catalog, WelcomeArgsMessage(), WelcomeArgs{Name: "Ada"})
 func FormatRequest[A any](ctx context.Context, catalog *i18n.Catalog, m Message[A], args A) (i18n.Result, error) {
 	locale, ok := i18n.RequestLocale(ctx)

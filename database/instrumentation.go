@@ -22,22 +22,34 @@ import (
 // Duration runs from sending until Exec returned or the Rows stream closed, so
 // a streamed query includes the caller's iteration. PoolWait is connection
 // acquisition for pool-level statements and zero inside transactions and
-// sessions. Rows counts affected (Exec) or returned (Query) rows, -1 when the
-// driver could not report it. Code and SQLState are empty on success.
+// sessions. Rows counts affected (Exec) or returned (Query) rows, -1 when an
+// Exec fails, a Query fails to start or the driver could not report the count.
+// Code and SQLState are empty on success.
 type QueryEvent struct {
-	Role      PoolRole
+	// Role is the endpoint that ran the statement; transactions and sessions run on PrimaryPool.
+	Role PoolRole
+	// Operation is "exec" for a statement run with Exec and "query" for one that returns a Rows stream.
 	Operation string
+	// Statement can contain literals written into raw SQL, so treat it as private when you log or export it.
 	Statement string
-	Duration  time.Duration
-	PoolWait  time.Duration
-	Rows      int64
-	Code      Code
-	SQLState  string
+	// Duration does not include PoolWait; for a query it includes the time the caller spent reading rows.
+	Duration time.Duration
+	// PoolWait is the time spent getting a connection; it is zero inside transactions and sessions.
+	PoolWait time.Duration
+	// Rows is the affected count of an exec, or the rows read from a query before its stream closed; -1 when an
+	// exec fails, a query fails to start or the count is not reported.
+	Rows int64
+	// Code is the classification of a failed statement, including a failure while reading its rows; empty on
+	// success.
+	Code Code
+	// SQLState is the server's SQLSTATE of a failure; empty on success or when the server reported none.
+	SQLState string
 }
 
-// QueryObserver receives completed statements synchronously on the executing
-// goroutine. It must be fast, must not use the database and must not retain
-// the context. A panic is contained and never changes the statement result.
+// QueryObserver receives completed statements synchronously: it runs on an
+// owned goroutine while the executing one waits. It must be fast, must not use
+// the database and must not retain the context. A panic or runtime.Goexit is
+// contained and never changes the statement result.
 type QueryObserver func(context.Context, QueryEvent)
 
 // WithQueryObserver installs one statement observer for metrics or tracing.

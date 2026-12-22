@@ -27,8 +27,8 @@ func RelationExistence(node SelectNode, source string, columns []Column) Subquer
 }
 
 // DirectRelationExists lowers a validated direct relation without model boxing.
-// Aliasing and correlation are shared by both public query APIs, including self
-// links, nested EXISTS and lazy context/soft-delete scopes.
+// RelationExistsSelect handles the alias, so self links, nested EXISTS and lazy
+// context/soft-delete scopes work the same way.
 func DirectRelationExists(node SelectNode, local, foreign FieldRef, columns []Column) Subquery {
 	node, alias, err := RelationExistsSelect(node, local.Table)
 	if err != nil {

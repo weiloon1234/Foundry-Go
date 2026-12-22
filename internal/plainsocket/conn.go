@@ -36,6 +36,8 @@ func Serve[In, Out any](p *Peer, in contract.JSON[In], out contract.JSON[Out], i
 	} else {
 		p.seal(normal, ws.StatusNormalClosure, "", true)
 	}
+	// Input the handler left behind has no reader.
+	p.discardInput()
 	p.listener.mu.Unlock()
 	p.work.Wait()
 }
@@ -51,7 +53,7 @@ func (c *connection[In, Out]) Read() (In, error) {
 	l := p.listener
 	l.mu.Lock()
 	p.checkDeadline()
-	if p.sealed {
+	if p.inputEnded() || p.sealed && len(p.input) == 0 {
 		l.mu.Unlock()
 		return zero, closed()
 	}
@@ -72,24 +74,31 @@ func (c *connection[In, Out]) Read() (In, error) {
 		l.mu.Lock()
 		p.checkDeadline()
 	}
-	if p.sealed {
+	if p.inputEnded() || len(p.input) == 0 {
 		return zero, closed()
 	}
 	data := pop(&p.input)
+	// A peer's close cancels the handler context but not the decoding of what
+	// arrived before it, so seal stops this context for every other end.
+	ctx, stop := context.WithCancel(context.WithoutCancel(p.domain))
+	defer stop()
+	p.stopDecode = stop
 	l.mu.Unlock()
-	value, err := c.in.Decode(p.domain, data, c.codecLimits)
+	value, err := c.in.Decode(ctx, data, c.codecLimits)
 	l.mu.Lock()
+	p.stopDecode = nil
 	p.inCount--
 	p.releaseData(data)
 	p.checkDeadline()
-	if p.sealed {
+	if p.inputEnded() {
 		return zero, closed()
 	}
 	if err != nil {
+		// A rejected message ends the input, also after the peer closed.
+		p.discardInput()
 		if safeerror.HasCode(err, fault.Internal) || safeerror.IsPanic(err) {
 			p.seal(internalFailure, ws.StatusInternalError, "", false)
-		} else {
-			p.seal(descriptorRejected, ws.StatusInvalidFramePayloadData, "", true)
+		} else if p.seal(descriptorRejected, ws.StatusInvalidFramePayloadData, "", true) {
 			p.terminal = c.invalid
 		}
 		return zero, err
@@ -171,6 +180,8 @@ func (c *connection[In, Out]) Close(code plain.CloseCode, reason string) error {
 	defer p.listener.mu.Unlock()
 	p.checkDeadline()
 	p.seal(applicationClose, ws.StatusCode(code), reason, false)
+	// The application ends the input too, also after the peer closed.
+	p.discardInput()
 	return nil
 }
 
@@ -183,6 +194,7 @@ func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 	l.mu.Lock()
 	p.checkDeadline()
 	if !p.seal(applicationClose, ws.StatusCode(code), "", true) {
+		p.discardInput()
 		l.mu.Unlock()
 		return closed()
 	}
@@ -282,7 +294,8 @@ func internalEncodeFailure(err error) bool {
 	return safeerror.HasCode(err, fault.Internal)
 }
 
-// installDeadline replaces the cutoff, code, final and timer under the listener lock.
+// installDeadline replaces the expiry deadline, close code, final message and
+// timer. The caller holds the listener lock.
 func (p *Peer) installDeadline(at time.Time, final []byte, code ws.StatusCode) {
 	p.expiryTimer.stop()
 	p.expires, p.expiryFinal, p.expiryCode = at, final, code

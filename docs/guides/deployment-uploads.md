@@ -87,6 +87,9 @@ and operator-supplied regular expressions are not route syntax. Routes cannot
 overlap `/.well-known/`, including templates whose first parameter could match
 that reserved prefix.
 
+A route without parameters uses only ASCII letters, digits, `_`, `-` and `/`, and
+cannot be `/` alone.
+
 Literal declarations keep `location =` rendering. A template produces one
 case-sensitive `location ~` with an anchored expression. Literal segments are
 regex-escaped, then the whole expression is quoted for nginx. Only the tool's
@@ -144,9 +147,10 @@ its own capacity beyond the disposable staging budget.
 
 Mount parents remain root-controlled. Bootstrap creates a mode-0700 `data` child
 on every volume. The proxy child belongs to `www-data`; other children belong to
-the isolated instance account. All application service roles receive explicit
-`ReadWritePaths` under `ProtectSystem=strict`. Runtime validation checks mount
-identity, size, permissions, and service-identity writability before activation.
+the isolated instance account. The HTTP, worker and scheduler units receive
+`ReadWritePaths` for those instance-owned children under `ProtectSystem=strict`;
+custom services do not. Runtime validation checks mount identity, size,
+permissions, and service-identity writability before activation.
 A full large volume cannot borrow space from the small volume. Nothing sweeps
 retained files to make an unhealthy deployment pass.
 
@@ -243,6 +247,7 @@ Runtime configuration comes from one derivation in
 | Runtime setting | Owner and use |
 | --- | --- |
 | `TRANSPORT__UPLOAD_DIRECTORY` | Small-upload root, the small volume's `data` child |
+| `APP__HTTP__UPLOADS__ENABLED` | `true` when the profile declares `uploads` |
 | `APP__HTTP__UPLOADS__SMALL_DIRECTORY` | Typed small-request directory for `MultipartDirectory` |
 | `APP__HTTP__UPLOADS__REQUEST__DIRECTORY`, `MAX_ACTIVE`, `MAX_BYTES` | `http.UploadSettings.Request` passed to `NewUploadPool`; `MultipartAdmission` binds its directory |
 | `APP__HTTP__UPLOADS__BODY_BYTES`, `FILE_BYTES`, `TIMEOUT` | Encoded/file ceilings and total route deadline |

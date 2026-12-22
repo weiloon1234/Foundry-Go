@@ -15,9 +15,26 @@ import (
 // limits; HeaderBytes bounds accepted normalized part headers after parsing,
 // not the native parser's allocation before that check.
 type MultipartLimits struct {
-	Bytes, FileBytes                             int64
-	Parts, Files, Readers                        int
-	HeaderBytes, FieldBytes, FieldsBytes, Issues int
+	// Bytes is the largest encoded request body, MIME framing included; a larger one is 413. The
+	// route's body limit, 2 MiB by default, applies as well.
+	Bytes int64
+	// FileBytes is the largest single file, at most Bytes; a larger one is 413.
+	FileBytes int64
+	// Parts is the most parts one request may send; more is 413. The default is 128.
+	Parts int
+	// Files is the most files one request may send, at most Parts; more is 413. The default is 16.
+	Files int
+	// Readers is the most readers of one request's uploaded files open at once; Open fails above it.
+	Readers int
+	// HeaderBytes is the most header bytes of one part; more is 413. The default is 32 KiB.
+	HeaderBytes int
+	// FieldBytes is the largest text or JSON part; a larger one is 413. The default is 64 KiB.
+	FieldBytes int
+	// FieldsBytes is the most bytes of all text and JSON parts together; more is 413. It must be
+	// from FieldBytes to Bytes. The default is 256 KiB.
+	FieldsBytes int
+	// Issues is the most field diagnostics one failure returns.
+	Issues int
 }
 
 // DefaultMultipartLimits returns upload, part, reader, header, field and issue bounds

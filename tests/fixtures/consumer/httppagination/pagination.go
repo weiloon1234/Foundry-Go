@@ -33,7 +33,7 @@ type MemberResponse struct {
 
 // doc-example:end pagination-filters-and-response
 
-// Member is the application's model; Query is its generated table.
+// Member is the application's model; mutatorqueries.Members is its generated table.
 type Member = mutatorqueries.Member
 
 // doc-example:begin paginated-list-endpoint
@@ -58,7 +58,7 @@ func Router(service Service) (*foundryhttp.Router, error) {
 }
 
 // doc-example:begin paginated-list-service
-// DatabaseService reads pages with the handwritten ORM declarations and the framework's
+// DatabaseService reads pages through the generated member table and the framework's
 // parsed page request. The endpoint owns page metadata, JSON contracts and links.
 type DatabaseService struct{ DB database.Executor }
 

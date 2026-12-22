@@ -22,10 +22,19 @@ import (
 type State uint8
 
 const (
+	// Absent, the zero value, means that side has no model snapshot, as before a
+	// create or after a physical delete. FieldValue.Get returns an unset value.
 	Absent State = iota
+	// Disclosed holds the stored value itself; SQL NULL is a disclosed value.
 	Disclosed
+	// Redacted holds no value because the policy, codec or column name hid it;
+	// FieldValue.Get returns fault.Missing.
 	Redacted
+	// RedactedJSON holds a JSON document whose sensitive keys were masked;
+	// FieldValue.Get returns fault.Missing and Snapshot export keeps the rest.
 	RedactedJSON
+	// Oversized holds only a Digest because the value exceeded the audit value
+	// bound; FieldValue.Get returns fault.Missing.
 	Oversized
 )
 

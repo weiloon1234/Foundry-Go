@@ -44,11 +44,12 @@ Enrollment IDs retain their model type, including across explicit conversion.
 
 ## Transaction behavior
 
-Each factor-management operation rechecks the password and locks the current model first. It then
-locks the factor row. The model lock also serializes first enrollment when no
-factor row exists. Credential revocations run afterward in their registered
-order. Callbacks must use the supplied transaction and preserve model identity.
-No Actor hydration or second provider lookup occurs.
+Each factor-management operation rechecks the password and locks the current
+model first. It then locks the factor row. The model lock also serializes first
+enrollment when no factor row exists. Credential revocations run afterward;
+`auth.Revocations` applies its targets in name order, not argument order.
+Callbacks must use the supplied transaction and preserve model identity. No
+Actor hydration or second provider lookup occurs.
 
 `Enroll` replaces only an unconfirmed enrollment, creating a new ID, secret and
 expiry. Its default lifetime is ten minutes, configurable up to one hour. An
@@ -76,6 +77,8 @@ on failure. After-commit callback errors can instead retain a `database.Committe
 outcome: do not retry blindly or assume the action was undone. For example, if
 confirmation committed but delivery failed, authenticate the password again and
 use a new TOTP step to regenerate recovery codes.
+A deadline or cancellation that arrives after the commit does not fail the
+operation.
 
 `Disable` verifies an existing factor and enforces `CanDisable` before clearing
 MFA and revoking credentials. `RegenerateRecovery` consumes its submitted factor,
@@ -84,11 +87,12 @@ replaces every recovery hash and revokes credentials in the same transaction.
 used to authorize it; it does not change policy or issue credentials. Retain old
 encryption keys until every factor has migrated.
 
-`Prune` removes at most 128 expired pending records, skipping locked rows. With
-an error, it returns the count only when the error confirms the commit. It never
-locks application models or deletes confirmed factors. Model deletion/orphan
-maintenance and protected operational orchestration remain separate integration
-work.
+`Prune(ctx, limit)` removes at most `limit` expired pending records, skipping
+locked rows; a limit outside 1 to 128 is refused. With an error, it returns the
+count only when the error confirms the commit. It never locks application models
+or deletes confirmed factors. It is not account cleanup: remove a retired
+account's factor with `RetireIn` (below). No operation sweeps factors whose model
+was deleted without it.
 
 ## Complete a pending login
 
@@ -123,14 +127,15 @@ still applies. `Verifier` performs no I/O and is not a proof; no reusable full
 proof escapes completion. See the actual [consumer functions](../../tests/fixtures/consumer/multifactor/completion.go).
 
 Completion locates the pending credential, then locks the current model once,
-checks current eligibility and the enabled factor, consumes the pending credential
-provisionally, and verifies/consumes the second factor in the full credential's
-creation transaction. It returns a fresh secret for the same guard/provider.
-There is no Actor and no second model-provider lookup. Concurrent attempts can
-consume a pending credential only once. A losing or failed transaction retains
-its unconsumed recovery code/TOTP state. Credential expiry is rechecked after
-insertion, before returning to commit; this is not a guarantee about the wall-clock
-instant at which a remote commit completes.
+checks current eligibility and the enabled factor, consumes the pending
+credential provisionally, and verifies/consumes the second factor in the full
+credential's creation transaction. It returns a fresh secret for the same
+guard/provider. There is no Actor and no second model-provider lookup.
+Concurrent attempts can consume a pending credential only once. A losing or
+failed transaction retains its unconsumed recovery code/TOTP state. The pending
+credential's expiry is rechecked after the full credential is inserted, before
+returning to commit; this is not a guarantee about the wall-clock instant at
+which a remote commit completes.
 
 The provider must be the exact declaration used by the credential guard. The
 PostgreSQL factor and credential adapters must borrow the same `*database.DB`;
@@ -287,7 +292,8 @@ application's factor bindings, as in the [multifactor consumer](../../tests/fixt
 `mfa reencrypt [--batch 128] [--max-batches 10000] [--format text|json]` after
 making a new key active. It reports `reencrypted`, `changed`, `failed` and
 `complete`, and fails when a factor uses a key that is no longer retained.
-Remove the previous key only after a run reports complete with no failures.
+Remove the previous key only after a run reports complete with no failures and
+[nothing else uses it](encryption.md#rotation-and-disclosure).
 
 ## Security observations and account retirement
 

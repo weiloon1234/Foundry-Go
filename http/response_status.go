@@ -52,7 +52,7 @@ func validateResponseStatuses(statuses []int, primary int) error {
 	return nil
 }
 
-// selectedStatus returns the declared status a handler chose for its result.
+// responseSelectedStatus returns the declared status a handler chose for its result.
 func responseSelectedStatus[R any](r Response[R], result R) (int, error) {
 	if r.selectStatus == nil {
 		return r.status, nil

@@ -17,8 +17,12 @@ import (
 
 // Config configures Postmark HTTP transport, server token, and message stream.
 type Config struct {
-	HTTP          email.HTTPConfig
-	ServerToken   secret.String
+	// HTTP sets the endpoint, request timeout and transport; start from email.DefaultHTTPConfig.
+	HTTP email.HTTPConfig
+	// ServerToken is the Postmark server API token; New requires visible ASCII without spaces.
+	ServerToken secret.String
+	// MessageStream selects a Postmark message stream, at most 128 visible ASCII bytes. Empty omits it, so
+	// Postmark applies its default stream.
 	MessageStream string
 }
 

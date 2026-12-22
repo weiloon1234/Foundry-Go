@@ -17,11 +17,9 @@ The client-contract exports are ready for dependent consumers:
 
 `numeric_levels.go` owns the separate `reports.numeric_levels` report. Its
 `AgentLevel` and `WideLevel` columns cover numeric enum cases and labels in the
-TypeScript client, including integers above 2^53. The members report retains its
-frozen SQL and columns.
+TypeScript client, including integers above 2^53.
 
-The `ExportMembers` job DTO and the DTO JSON/validation descriptors retain their
-existing package paths and wire fields. Reporting queries, exports and authority
+Reporting queries, exports and authority
 reloads use ORM declarations. Schema setup and deliberately corrupt driver inputs
 remain explicit SQL in integration fixtures.
 

@@ -82,7 +82,9 @@ PIPELINE_KEYS = frozenset(_FIELDS) - {"PROJECT__NAME"} | {"DEVELOPER__RELEASE"} 
 
 
 # Settings that validate only together (a key ring's ID and material) change in
-# one validated revision; each change set stays small and explicit.
+# one validated revision. The limit keeps a configuration edit small and
+# explicit. At bootstrap it counts application keys only. A release review takes
+# service secrets only, so the limit does not bound it.
 MAX_CONFIGURATION_CHANGES = 16
 
 
@@ -199,18 +201,24 @@ def pipeline_keys(entry=None):
     return PIPELINE_KEYS | scheduler | (uploads.RUNTIME_KEYS if entry and "uploads" in entry["profile"] else frozenset())
 
 
-def validate_configuration_changes(changes, entry=None):
-    require(isinstance(changes, dict) and 0 < len(changes) <= MAX_CONFIGURATION_CHANGES,
-            "invalid_configuration", "Name between one and sixteen configuration keys to change together.")
+def validate_configuration_changes(changes, entry=None, *, intake=False):
+    """The change limit covers every key of a configuration edit. Bootstrap and
+    release review (intake) take each required service secret at once, so there it
+    covers application keys only and the declarations bound the service secrets.
+    """
+    limit_message = "Name between one and sixteen configuration keys to change together."
+    require(isinstance(changes, dict) and changes and (intake or len(changes) <= MAX_CONFIGURATION_CHANGES),
+            "invalid_configuration", limit_message)
     rehearsal_storage.reject_marker(changes)
     application, _ = configuration_parts(changes, entry)
+    require(len(application) <= MAX_CONFIGURATION_CHANGES, "invalid_configuration", limit_message)
     for key in application:
         require(isinstance(key, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", key),
                 "invalid_configuration", "Configuration key name is invalid.")
         logical = key.removesuffix("_FILE")
         require(not any(logical == owned or logical.startswith(owned + "__") for owned in pipeline_keys(entry))
                 and not key.startswith(("DEPLOY_", "FOUNDRY_", "VITE_")),
-                "owned_configuration", "Identity, infrastructure and seed credentials cannot be edited by generic configuration commands.")
+                "owned_configuration", "Identity and infrastructure settings cannot be edited by generic configuration commands.")
     dump_env({key: value for key, value in changes.items() if value is not None})
 
 
@@ -310,7 +318,7 @@ def unit_secret_paths(host, entry, topology, *, paths=None, profile=None):
 
 
 def resolve_copies_bindings(host, entry, topology, profile, role, resolution, *, paths=None):
-    """Freeze granted lists from placed identities; A1 supplies the candidate snapshot."""
+    """Freeze granted lists from placed identities; `paths`, when given, is used instead of the current secret snapshot."""
     from contracts import ResolvedCopy, ResolvedCopiesBinding
     from topology import CopiesBinding, expand_placement
     private = service_secret_snapshot(host, entry) if paths is None else paths
@@ -447,7 +455,7 @@ def review_intent_inputs(host, entry, topology, profile, changes):
     if missing:
         return requirements, None
     if paths != existing:
-        validate_configuration_changes(changes, {**entry, "topology": topology.projection()})
+        validate_configuration_changes(changes, {**entry, "topology": topology.projection()}, intake=True)
     return requirements, (paths, writes, paths != existing)
 
 
@@ -640,7 +648,7 @@ def initialize_bootstrap_secrets(host, entry, private_secrets=None):
         supplied["app_storage"] = storage
     if "configuration" in supplied:
         configuration = supplied["configuration"]
-        validate_configuration_changes(configuration, entry)
+        validate_configuration_changes(configuration, entry, intake=True)
         require(all(isinstance(value, str) for value in configuration.values())
                 and not any(key.removesuffix("_FILE") in BOOTSTRAP_OWNED_KEYS for key in configuration),
                 "owned_configuration", "Encryption and storage are supplied through their own bootstrap inputs.")

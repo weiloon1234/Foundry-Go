@@ -3,10 +3,15 @@ package notifications
 import "github.com/weiloon1234/Foundry-Go/database/migrate"
 
 const (
-	MigrationOrigin     migrate.Origin  = "foundry.notifications"
-	CreateNotifications migrate.ID      = "000001_create_notifications"
-	AddInboxPruneIndex  migrate.ID      = "000002_add_inbox_prune_index"
-	Introduced          migrate.Version = "v0.1.0"
+	// MigrationOrigin is the migration origin of every definition Migrations returns.
+	MigrationOrigin migrate.Origin = "foundry.notifications"
+	// CreateNotifications is the ID of the migration that creates the notification, delivery and inbox tables.
+	CreateNotifications migrate.ID = "000001_create_notifications"
+	// AddInboxPruneIndex is the ID of the migration that adds the inbox index used by Manager.PruneInbox.
+	AddInboxPruneIndex migrate.ID = "000002_add_inbox_prune_index"
+	// Introduced is the Version of every definition Migrations returns. Migration history records it, so it
+	// never changes.
+	Introduced migrate.Version = "v0.1.0"
 )
 
 // Migrations are explicit ordinary migrations. Use the same schema as Config;

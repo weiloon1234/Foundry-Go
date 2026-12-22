@@ -41,6 +41,9 @@ const (
 	// BypassCookie names the signed cookie that admits a browser holding the secret.
 	BypassCookie = "foundry_maintenance"
 	stateVersion = 1
+	// why: the largest record that Validate accepts, with every byte of its
+	// paths and message escaped to six bytes, is about 400 KiB.
+	maxRecordBytes = 512 << 10
 )
 
 // Rule exempts matching requests from a paused gate. Method is an uppercase
@@ -48,9 +51,15 @@ const (
 // Prefix also matches every descendant segment ("/status" matches
 // "/status/db", never "/statuses"). Exemptions never bypass Draining.
 type Rule struct {
+	// Method is compared exactly, so a GET rule does not cover HEAD. It holds at
+	// most 16 uppercase letters.
 	Method string `json:"method,omitempty"`
-	Path   string `json:"path"`
-	Prefix bool   `json:"prefix,omitempty"`
+	// Path is required, at most 1024 bytes, without a trailing slash (except "/"),
+	// empty or dot segments, control characters or any of ?#%\.
+	Path string `json:"path"`
+	// Prefix matches by whole segments below Path; with Path "/" it matches every
+	// request path.
+	Prefix bool `json:"prefix,omitempty"`
 }
 
 // Validate validates the optional uppercase method and canonical absolute path.
@@ -93,8 +102,16 @@ func validPath(path string) bool {
 // Policy is deployment configuration retained by one Gate. It never changes
 // after construction; shared operator State adds its own rules and networks.
 type Policy struct {
-	Exempt    []Rule
-	Allow     []netip.Prefix
+	// Exempt admits matching HTTP requests while paused: at most MaxRules, without
+	// duplicates. Configured applications add GET and HEAD rules for their enabled
+	// public probe paths, and those count toward MaxRules.
+	Exempt []Rule
+	// Allow admits HTTP requests from these client networks while paused: at most
+	// MaxAllowedPrefixes canonical CIDR prefixes. Behind a proxy, resolving the
+	// client address needs http.WithAdmissionProxy.
+	Allow []netip.Prefix
+	// BypassTTL is the bypass cookie lifetime in whole seconds, at most
+	// MaxBypassTTL (7 days). Zero uses DefaultBypassTTL (12 hours).
 	BypassTTL time.Duration
 	// Keys seal bypass cookies so every instance sharing them accepts one;
 	// typically the application key ring. Without keys a cookie is valid only
@@ -211,13 +228,26 @@ func DigestSecret(secret string) (SecretDigest, error) {
 // pauses admission. RetryAfter is advertised in whole seconds; Message is an
 // operator-supplied public text. Allow and Exempt add to the configured Policy.
 type State struct {
-	Down       bool
+	// Down pauses admission when applied and false resumes it. A false Down
+	// requires RetryAfter, Message, Secret, Allow and Exempt to be empty.
+	Down bool
+	// RetryAfter is sent as the Retry-After header on requests refused while
+	// paused: whole seconds up to MaxRetryAfter (24 hours). Zero omits the header.
 	RetryAfter time.Duration
-	Message    string
-	Secret     SecretDigest
-	Allow      []netip.Prefix
-	Exempt     []Rule
-	Since      time.Time
+	// Message replaces the default text of the maintenance page and JSON error: at
+	// most MaxMessageBytes without control characters. Strict operations omit it.
+	Message string
+	// Secret is the DigestSecret of the bypass secret: a GET or HEAD of /<secret>
+	// then sets a bypass cookie. Zero disables the bypass.
+	Secret SecretDigest
+	// Allow adds client networks to Policy.Allow: at most MaxAllowedPrefixes of
+	// its own, in canonical CIDR form.
+	Allow []netip.Prefix
+	// Exempt adds rules to Policy.Exempt: at most MaxRules, without duplicates.
+	Exempt []Rule
+	// Since records when the pause began. The down command sets it and
+	// maintenance:status reports it; admission does not depend on it.
+	Since time.Time
 }
 
 // Validate checks retry duration, message text, rules, and the absence of maintenance options when
@@ -270,7 +300,7 @@ func (s *State) UnmarshalJSON(data []byte) error {
 	var wire wireState
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
-	if len(data) > 64<<10 || decoder.Decode(&wire) != nil || decoder.More() {
+	if len(data) > maxRecordBytes || decoder.Decode(&wire) != nil || decoder.More() {
 		return safeerror.NewFault(fault.Invalid, "invalid maintenance state record")
 	}
 	if wire.Version != stateVersion || wire.RetryAfter < 0 || wire.RetryAfter > int64(MaxRetryAfter/time.Second) {

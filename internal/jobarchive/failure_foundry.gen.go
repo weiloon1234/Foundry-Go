@@ -14,7 +14,6 @@ import (
 
 // FailureTable binds the declared fields of Failure.
 type FailureTable struct {
-	//
 	// Table provides Failure queries and writes. Example: Failures.Query().Limit(10).
 	//
 	// ID binds the persisted Failure.ID column.
@@ -22,8 +21,6 @@ type FailureTable struct {
 	//
 	// See [Failure.ID].
 	orm.Table[Failure, model.ID[Failure]]
-	//
-	// Table provides Failure queries and writes. Example: Failures.Query().Limit(10).
 	//
 	// ID binds the persisted Failure.ID column.
 	// Example: orm.Eq(Failures.ID, id).

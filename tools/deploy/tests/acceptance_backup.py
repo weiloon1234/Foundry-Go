@@ -41,7 +41,7 @@ def rclone(settings, *args, timeout=600):
 
 
 def admin(shared, sql):
-    # F2 registers the dedicated Unix socket; administrative access uses peer auth.
+    # The Foundry cluster has its own Unix socket; administrative access uses peer auth.
     socket = run(["pg_conftool", str(shared["major"]), "foundry", "show", "unix_socket_directories"]).stdout
     socket = socket.split("=", 1)[-1].strip().strip("'").split(",")[0].strip()
     assert socket.startswith("/") and socket != "/var/run/postgresql", "Expected Foundry-specific socket"

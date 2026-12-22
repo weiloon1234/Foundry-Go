@@ -126,8 +126,9 @@ type caused struct {
 
 func (c caused) Unwrap() error { return c.cause }
 
-// Findings returns every Diagnostic in err in order, and the text of every other
-// owned failure it joins as a Diagnostic-free line. Traversal is bounded by depth.
+// Findings returns, in order, every Diagnostic that err is or joins, and the text
+// of every other failure it joins as a Diagnostic-free line, "check failed" for
+// one without owned text. Traversal is bounded by depth.
 func Findings(err error) (found []Diagnostic, other []string) {
 	var walk func(error, int)
 	walk = func(err error, depth int) {

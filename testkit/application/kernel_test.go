@@ -127,6 +127,23 @@ func TestRunHTTPReadyAndCleanup(t *testing.T) {
 	}
 }
 
+func TestRunHTTPRefusesASecondRunOfAnApplication(t *testing.T) {
+	app := buildHTTP(t)
+	RunHTTP(t, app)
+	recorded := &recordingTB{TB: t}
+	func() {
+		defer func() {
+			if p := recover(); p != "recorded fatal" {
+				t.Fatalf("second run was not refused at the call: %v", p)
+			}
+		}()
+		RunHTTP(recorded, app)
+	}()
+	if len(recorded.messages) != 1 || !strings.Contains(recorded.messages[0], "already serves or has served HTTP") || len(recorded.cleanups) != 0 {
+		t.Fatal(recorded.messages)
+	}
+}
+
 func TestRunHTTPReportsBootFailure(t *testing.T) {
 	failure := errors.New("boot failed")
 	app := buildHTTP(t, foundation.Module{Name: "failed", OnBoot: func(context.Context, *foundation.Runtime) error { return failure }})

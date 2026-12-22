@@ -8,6 +8,7 @@ import (
 
 	auditrecord "github.com/weiloon1234/Foundry-Go/audit/record"
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
@@ -38,7 +39,8 @@ func AuditField[M, V, I, P any, K AnyColumnKind, R ColumnRole](field ColumnHandl
 	return AuditRule[M]{field: columnCoreOf(field.stored), disclosure: disclosure}
 }
 
-// AuditPolicyOf snapshots field policies; duplicates, foreign fields and hidden primary keys fail registration or capture.
+// AuditPolicyOf snapshots field policies; duplicates, foreign fields, hidden primary keys and captured columns whose
+// custom codec declares no WithParameterType fail registration or capture.
 // Example: orm.AuditPolicyOf(Orders.Table, orm.AuditField(Orders.Note, record.Exclude)).
 func AuditPolicyOf[M any, K comparable](table Table[M, K], rules ...AuditRule[M]) AuditPolicy[M] {
 	p := AuditPolicy[M]{owner: table.core, rules: make(map[*columnCore]auditrecord.Disclosure), err: tableError(table.core)}
@@ -70,6 +72,16 @@ func validateAuditPolicy(table, owner *tableCore, rules map[*columnCore]auditrec
 	}
 	if rules[table.primary] != auditrecord.Automatic || auditrecord.SensitiveName(table.model.Primary) {
 		return invalid("audit subject key must permit explicit identity capture")
+	}
+	// A captured value is recorded with its SQL representation. Refuse a column
+	// without one here, before its first write rolls back.
+	for _, column := range table.columns {
+		if rule := rules[column]; rule == auditrecord.Exclude || rule == auditrecord.Ignore {
+			continue
+		}
+		if column.kind < codec.TypeBoolean || column.kind > codec.TypeJSON {
+			return invalid("audit column " + table.model.Table + "." + column.metadata.Name + " needs a codec with WithParameterType, or an Exclude or Ignore rule")
+		}
 	}
 	return nil
 }

@@ -130,11 +130,16 @@ endpoint's declared query fields or the reserved signing parameters. At most 32
 names are declared. The authenticated signed route/endpoint adapters expose the
 same options.
 
+A query parameter that the framework consumes as request metadata, such as the
+`?lang=ms` locale selector, may also be appended without a declaration. When the
+link does not verify as received, verification retries without it.
+
 Route inspection, the client manifest and OpenAPI (`x-foundry-signed-url`) export
 this policy in `SignedURLInfo`: `relative` (always true), `permanent` and the
 sorted `ignored_parameters`. The TypeScript client uses it to accept absolute
-links on its origin, relative links (sent to its `baseURL`), permanent links when
-the route permits them, and links decorated with declared ignored parameters.
+links on the origin of its `baseURL` (none without one), relative links (sent
+below that URL, whose path they do not carry), permanent links when the route
+permits them, and links decorated with declared ignored parameters.
 
 ## Wire and failure contract
 

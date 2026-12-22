@@ -11,8 +11,8 @@ import (
 
 // Parser cost is not linear in document size for pathological input, so every
 // document is shaped before it is parsed. The limits are far above any
-// repository document: the longest line is 7 KB and no line starts with more
-// than three container markers.
+// repository document: the longest line is under 4 KB and no line starts with
+// more than three container markers.
 const (
 	// MaxLineBytes bounds one source line; inline parsing cost grows with line length.
 	MaxLineBytes = 16 << 10
@@ -22,10 +22,10 @@ const (
 )
 
 // DocumentLimit is the one size rule for a repository-relative Markdown path.
-// Every documentation command applies it to every document it reads: dated
-// historical record (CHANGELOG.md) may reach
-// MaxRecordBytes and every other document, including all teaching documents
-// and everything an application checks, MaxDocumentBytes.
+// Every documentation command applies it to every document it reads: the dated
+// historical record (CHANGELOG.md) may reach MaxRecordBytes, and every other
+// document, including all teaching documents and everything an application
+// checks, MaxDocumentBytes.
 func DocumentLimit(name string) int64 {
 	name = path.Clean(filepath.ToSlash(name))
 	if name == "CHANGELOG.md" {

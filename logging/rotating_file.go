@@ -137,9 +137,10 @@ func calendarDay(now time.Time, zone *time.Location) int {
 // Write writes using the current wall-clock time for rotation.
 func (f *rotatingFile) Write(data []byte) (int, error) { return f.writeAt(data, time.Now()) }
 
-// writeAt never drops a record because of rotation or retention. A failed
-// rollover keeps appending to the current descriptor and retries after a
-// bounded backoff; only an absent active file that cannot be reopened fails.
+// writeAt refuses a record larger than MaxBytes. A failed rotation or retention
+// cleanup never drops a record: a failed rollover keeps appending to the current
+// descriptor and retries after a bounded backoff; only an absent active file that
+// cannot be reopened fails.
 func (f *rotatingFile) writeAt(data []byte, now time.Time) (int, error) {
 	if len(data) == 0 {
 		return 0, nil

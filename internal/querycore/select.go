@@ -17,13 +17,22 @@ type TableSource struct {
 	// RequiresTransaction follows the source through alias and join lowering,
 	// including unlocked sources whose public adapters require a transaction.
 	RequiresTransaction bool
-	Sensitive           map[string]bool // Immutable base-column sensitivity, retained by direct aliases.
-	Table, Alias        string
-	Columns             []Column
-	Query               *SelectNode
-	Cte                 *CteNode
-	Set                 *SetNode
-	Self                *RecursiveReference
+	// Sensitive marks, by column name, the sensitive columns of the base table; direct aliases keep it.
+	Sensitive map[string]bool
+	// Table is the physical table, optionally schema-qualified; empty for a derived, CTE or working-table source.
+	Table string
+	// Alias renames the source in the statement; a subquery or set source requires one.
+	Alias string
+	// Columns are the columns the statement may read from this source.
+	Columns []Column
+	// Query makes the source a subquery in FROM; nil otherwise.
+	Query *SelectNode
+	// Cte reads a WITH query of this statement; nil otherwise.
+	Cte *CteNode
+	// Set makes the source a UNION, INTERSECT or EXCEPT result; nil otherwise.
+	Set *SetNode
+	// Self reads the working table of a recursive CTE and is valid only in its recursive step.
+	Self *RecursiveReference
 }
 
 func (s TableSource) Name() string {
@@ -89,30 +98,51 @@ const (
 )
 
 type JoinNode struct {
-	Source  TableSource
-	On      Expression
-	Kind    JoinKind
+	// Source is the joined input.
+	Source TableSource
+	// On is the join condition, over sources already introduced. A cross join refuses it; a lateral
+	// join may leave it nil, which joins ON TRUE; other joins require it.
+	On Expression
+	// Kind selects the join type; zero is InnerJoin.
+	Kind JoinKind
+	// Lateral names the preceding sources a LATERAL subquery reads; nil for an ordinary join.
+	// It needs a subquery Source and an inner, left or cross join.
 	Lateral *ScopeRequirement
 }
 
 type OrderNode struct {
+	// Expression is the value the rows are sorted by.
 	Expression ValueExpression
+	// Descending sorts from high to low; false sorts ascending.
 	Descending bool
-	Nulls      NullPlacement
+	// Nulls places NULLs; zero keeps the PostgreSQL default, last when ascending and first when descending.
+	Nulls NullPlacement
 }
 
 type SelectNode struct {
-	Locks        []LockSpec
-	Source       TableSource
-	Selections   []SelectItem // Empty selects the constant 1, used by count/exists.
-	Distinct     DistinctSpec
-	GroupBy      []ValueExpression
-	Joins        []JoinNode
-	Predicates   []Expression
-	Having       []Expression
-	Orders       []OrderNode
-	Limit        value.Optional[int]
-	Offset       int
+	// Locks are the row lock clauses; they compile only for a transaction-scoped query.
+	Locks []LockSpec
+	// Source is the first FROM input.
+	Source TableSource
+	// Selections are the output columns; empty selects the constant 1, used by count and exists.
+	Selections []SelectItem
+	// Distinct selects DISTINCT or DISTINCT ON; zero keeps duplicate rows.
+	Distinct DistinctSpec
+	// GroupBy lists the grouping keys; a repeated key is refused.
+	GroupBy []ValueExpression
+	// Joins are applied to Source in order.
+	Joins []JoinNode
+	// Predicates are the WHERE conditions, joined with AND.
+	Predicates []Expression
+	// Having are the HAVING conditions, joined with AND; any entry makes this an aggregate query.
+	Having []Expression
+	// Orders are the ORDER BY keys, most significant first.
+	Orders []OrderNode
+	// Limit caps the rows; unset writes no LIMIT and a negative value is refused.
+	Limit value.Optional[int]
+	// Offset skips rows; zero writes no OFFSET and a negative value is refused.
+	Offset int
+	// batchPrimary is the primary key that orders retrieval batches under DISTINCT ON.
 	batchPrimary ValueExpression
 }
 

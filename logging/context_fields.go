@@ -21,9 +21,15 @@ import (
 // Request-scoped context field bounds. Excess fields are ignored; oversized
 // string values are truncated at a UTF-8 boundary.
 const (
-	MaxContextFields     = 32
+	// MaxContextFields is the most fields one context keeps. Fields under further keys are ignored; a kept key can
+	// still be replaced.
+	MaxContextFields = 32
+	// MaxContextGroupItems is the most members one context field group keeps; further members are ignored.
 	MaxContextGroupItems = 16
-	MaxContextKeyBytes   = 64
+	// MaxContextKeyBytes is the longest field key. A field is dropped if its key is longer, empty, invalid UTF-8 or has
+	// a control character.
+	MaxContextKeyBytes = 64
+	// MaxContextValueBytes is the longest string value kept; a longer one is truncated at a UTF-8 boundary.
 	MaxContextValueBytes = 1024
 	maxContextJSONBytes  = jsonwire.MaxBytes
 )
@@ -127,10 +133,10 @@ func truncateText(text string, limit int) string {
 // ContextFields is an owned, serializable snapshot of request-scoped log
 // fields for crossing an asynchronous boundary, such as a job payload or an
 // outbox record. It stores only its bounded JSON object text, so it is a
-// concrete value accepted by job payload validation. Durations and times
-// serialize as text and decode as strings; integers and floats decode as
-// numbers. Decoding reapplies every bound and redaction rule of WithAttrs.
-// The zero value carries no fields.
+// concrete value accepted by job payload validation. Durations, times and
+// non-finite floats serialize as text and decode as strings; integers and other
+// floats decode as numbers. Decoding reapplies every bound and redaction rule of
+// WithAttrs. The zero value carries no fields.
 type ContextFields struct{ encoded string }
 
 // FieldsFromContext snapshots the context's log fields.
@@ -251,7 +257,8 @@ func writeFieldObject(output *strings.Builder, attrs []slog.Attr) error {
 
 // decodeFields parses a bounded snapshot and applies the WithAttrs rules.
 func decodeFields(data []byte) ([]slog.Attr, error) {
-	node, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: maxContextJSONBytes, Depth: 2, Nodes: 2 * MaxContextFields * (MaxContextGroupItems + 1)})
+	// The root object is one node; every field and member adds a name and a value.
+	node, err := jsonwire.Decode(data, jsonwire.Limits{Bytes: maxContextJSONBytes, Depth: 2, Nodes: 1 + 2*MaxContextFields*(MaxContextGroupItems+1)})
 	if err != nil {
 		return nil, safeerror.NewFault(fault.Invalid, "invalid context log fields")
 	}

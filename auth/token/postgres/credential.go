@@ -24,7 +24,7 @@ func credentialQuery(scope string, hash token.Digest, refresh bool) orm.Query[to
 	return q.Where(orm.Eq(tokenstore.Entries.AccessHash, hash.Hex()))
 }
 
-// credential uses an initial hash lookup solely as a locator. Mutations lock the
+// readCredential uses an initial hash lookup solely as a locator. Mutations lock the
 // stable subject, then re-read the family and the exact generation/hash. Every
 // writer follows this order, including when a consumed refresh token is replayed.
 func readCredential(ctx context.Context, tx *database.Tx, address token.Address, hash token.Digest, refresh, lock bool) (tokenstore.Subject, tokenstore.Family, tokenstore.Entry, bool, error) {

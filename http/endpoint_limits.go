@@ -6,15 +6,26 @@ import (
 )
 
 // EndpointLimits bounds query parsing, URL-encoded forms, multipart and JSON independently.
-// The HTTP kernel's MaxBodyBytes remains an additional global input ceiling.
+// The HTTP kernel's MaxBodyBytes, or the route's BodyLimit in its place, remains
+// an additional input ceiling.
 type EndpointLimits struct {
-	Multipart  MultipartLimits
-	Files      FileResponseLimits
-	Query      QueryLimits
-	Headers    RequestHeaderLimits
-	Form       QueryLimits
-	Body       contract.JSONLimits
-	Response   contract.JSONLimits
+	// Multipart bounds a MultipartBody request. It must be valid on every endpoint, so start
+	// from DefaultEndpointLimits.
+	Multipart MultipartLimits
+	// Files bounds a download or stream response: its length and the ranges one request may ask for.
+	Files FileResponseLimits
+	// Query bounds the URL query, both when a request is decoded and when a URL or client call encodes it.
+	Query QueryLimits
+	// Headers bounds the request headers declared with HeaderParam; zero is allowed when none are declared.
+	Headers RequestHeaderLimits
+	// Form bounds a FormBody request; a larger body is 413. Zero is allowed on other endpoints.
+	Form QueryLimits
+	// Body bounds a JSON request body (default 2 MiB; a larger body is 413) and each multipart JSON part.
+	Body contract.JSONLimits
+	// Response bounds the encoded JSON response (a larger one is a 500), declared error details and
+	// the data of each server-sent event.
+	Response contract.JSONLimits
+	// Validation bounds one run of the endpoint's validation rules.
 	Validation validation.Limits
 	// Raw bounds a RawRequestBody. Zero is allowed on other endpoints.
 	Raw RawBodyLimits
@@ -24,7 +35,9 @@ type EndpointLimits struct {
 // default: large enough for ordinary list pages (tens of thousands of rows),
 // still bounded. Nodes count values and object names; Steps allow four visits per node.
 const (
+	// DefaultResponseBytes is the default Response.Bytes of EndpointLimits, 32 MiB.
 	DefaultResponseBytes = 32 << 20
+	// DefaultResponseNodes is the default Response.Nodes of EndpointLimits, 1,048,576.
 	DefaultResponseNodes = 1 << 20
 )
 

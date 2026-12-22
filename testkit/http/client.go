@@ -20,7 +20,11 @@ import (
 // Client embeds the production bounded client. Prefer relative request paths;
 // URL also supports a separate realtime client against this owned server.
 type Client struct {
+	// Client is the production outbound client with URL as its base, so requests take relative paths.
+	// It does not retry, follow redirects or keep cookies, and it is closed at test cleanup.
 	*httpclient.Client
+	// URL is the server's base URL: the test server's address from New, or the url given to Connect.
+	// With builds the derived client from it.
 	URL     string
 	options options
 }
@@ -198,7 +202,9 @@ func JSON[T any](ctx context.Context, request httpclient.Request, descriptor con
 // DecodeJSON validates the complete response against its generated DTO contract.
 // The descriptor is the generated function named after the DTO type plus JSON,
 // such as ReplyJSON() for a type Reply.
-// HTTP success/status assertions remain explicit.
+// HTTP success/status assertions remain explicit. It has the limits of
+// httpclient.DecodeJSON: at most 32 levels of nesting and 10,000 JSON values,
+// object names included.
 func DecodeJSON[T any](ctx context.Context, response httpclient.Response, descriptor contract.JSON[T]) (T, error) {
 	return httpclient.DecodeJSON(ctx, response, descriptor)
 }
