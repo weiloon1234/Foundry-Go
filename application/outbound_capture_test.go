@@ -275,9 +275,18 @@ func TestPostgresOutboundCaptureCoversModuleClientsAndDrainsOnShutdown(t *testin
 		defer cancel()
 		shutdown <- app.Shutdown(ctx)
 	}()
-	time.Sleep(100 * time.Millisecond)
+	canceled := make(chan struct{})
+	go func() {
+		held.Wait()
+		close(canceled)
+	}()
+	select {
+	case <-canceled:
+	case <-time.After(10 * time.Second):
+		close(server.release)
+		t.Fatal("shutdown did not cancel the in-flight call")
+	}
 	close(server.release)
-	held.Wait()
 	if err := <-shutdown; err != nil {
 		t.Fatal(err)
 	}

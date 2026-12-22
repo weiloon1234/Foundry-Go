@@ -47,6 +47,7 @@ func startBoundaryServer(t *testing.T, handler stdhttp.Handler) string {
 }
 
 func TestOversizedContinueRequestRejectsWithoutWaitingForBody(t *testing.T) {
+	t.Parallel()
 	address := startBoundaryServer(t, stdhttp.HandlerFunc(func(stdhttp.ResponseWriter, *stdhttp.Request) {
 		t.Error("oversized declaration reached native handler")
 	}))
@@ -78,6 +79,7 @@ func TestOversizedContinueRequestRejectsWithoutWaitingForBody(t *testing.T) {
 }
 
 func TestChunkedBodyLimitUsesSharedErrorResponse(t *testing.T) {
+	t.Parallel()
 	address := startBoundaryServer(t, stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		_, err := io.ReadAll(r.Body)
 		var tooLarge *stdhttp.MaxBytesError

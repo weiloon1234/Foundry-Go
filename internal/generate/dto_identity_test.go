@@ -1,13 +1,13 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
 )
 
 func TestNamedGenericCustomContractsShareGeneratedAndRuntimeIdentity(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import("encoding/json";"reflect";"github.com/weiloon1234/Foundry-Go/contract";"github.com/weiloon1234/Foundry-Go/auth/challenge";"github.com/weiloon1234/Foundry-Go/auth/passwordreset")
 type Member struct{}
@@ -55,14 +55,13 @@ func TestGenericInput(t *testing.T){
  encoded,err:=d.Encode(t.Context(),value,limits);if err!=nil||strings.Contains(string(encoded),raw){t.Fatal("token was not redacted",err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generic consumer: %v\n%s", err, output)
 	}
 }
 
 func TestExecutableGenericRecoveryContractsRetainSourceIdentity(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package main
 import("context";"github.com/weiloon1234/Foundry-Go/auth/challenge";"github.com/weiloon1234/Foundry-Go/auth/mfa";"github.com/weiloon1234/Foundry-Go/contract")
 type Member struct{}
@@ -84,9 +83,7 @@ func main(){
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "go", "run", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "run", "."); err != nil {
 		t.Fatalf("executable generic contracts: %v\n%s", err, output)
 	}
 }

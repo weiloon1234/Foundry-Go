@@ -212,7 +212,10 @@ class UploadAcceptanceTests(unittest.TestCase):
             monitor = acceptance.Monitor(paths)
             with self.assertRaisesRegex(AssertionError, 'Nginx spooled'):
                 with monitor:
-                    monitor.thread.join(timeout=0.05)
+                    deadline = acceptance.time.monotonic() + 5
+                    while monitor.peaks['proxy'] < acceptance.MIB and monitor.error is None \
+                            and acceptance.time.monotonic() < deadline:
+                        monitor.stop.wait(0.001)
 
     def test_upload_streams_fixed_and_chunked_without_payload_sized_buffer(self):
         class Response:

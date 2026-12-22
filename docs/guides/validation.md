@@ -378,26 +378,8 @@ private; cancellation and infrastructure errors still fail the whole check.
 Conditions and branches share the work budget. Reuse pure condition rules so
 validation does not cause domain side effects.
 
-Declare the application enum and request once, then generate their selectors:
-
-<!-- compiled-source: tests/fixtures/consumer/validationrules/rules.go#registration-input -->
-```go
-//foundry:enum
-type OrganizationKind string
-
-const (
-	Personal OrganizationKind = "personal"
-	Business OrganizationKind = "business"
-)
-
-//foundry:dto
-type Registration struct {
-	Kind    OrganizationKind       `json:"kind"`
-	Email   string                 `json:"email"`
-	Company value.Optional[string] `json:"company,omitzero"`
-	Tags    []string               `json:"tags"`
-}
-```
+These examples reuse the `Registration` DTO and `OrganizationKind` enum declared
+under [Descriptor functions](#descriptor-functions).
 
 These rules combine enum, conditional (`When` and `Unless`) and collection rules for a registration:
 

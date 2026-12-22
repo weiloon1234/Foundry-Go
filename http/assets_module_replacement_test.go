@@ -18,6 +18,7 @@ import (
 func TestAssetsModuleServesReplacedDirectory(t *testing.T) {
 	for _, replacement := range []string{"rename", "remove-and-recreate", "temporarily-missing", "reopen-failure"} {
 		t.Run(replacement, func(t *testing.T) {
+			t.Parallel()
 			parent := t.TempDir()
 			directory := filepath.Join(parent, "_assets")
 			if err := os.Mkdir(directory, 0700); err != nil {
@@ -42,6 +43,11 @@ func TestAssetsModuleServesReplacedDirectory(t *testing.T) {
 					assets, err = foundation.Resolve(rt.Services(), key)
 					if err != nil {
 						return nil, err
+					}
+					expire := func() {
+						assets.mu.Lock()
+						assets.root.nextCheck = time.Time{}
+						assets.mu.Unlock()
 					}
 					return foundation.KernelFunc(func(ctx context.Context) (failure error) {
 						defer func() {
@@ -84,7 +90,7 @@ func TestAssetsModuleServesReplacedDirectory(t *testing.T) {
 							}
 						}
 						if replacement == "temporarily-missing" || replacement == "reopen-failure" {
-							time.Sleep(time.Second + 10*time.Millisecond)
+							expire()
 							for range 2 {
 								if got := request("/files/old.js"); got.Code != 200 || got.Body.String() != "old bundle" {
 									return fmt.Errorf("failed refresh prevented serving old root: status %d, body %q", got.Code, got.Body.String())
@@ -110,6 +116,10 @@ func TestAssetsModuleServesReplacedDirectory(t *testing.T) {
 						}
 						if err := os.Symlink("../secret.txt", filepath.Join(directory, "escape.txt")); err != nil {
 							return err
+						}
+						// The rename case waits for the real check interval.
+						if replacement != "rename" {
+							expire()
 						}
 						deadline := time.Now().Add(3 * time.Second)
 						for {

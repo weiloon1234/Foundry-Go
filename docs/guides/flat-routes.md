@@ -171,7 +171,7 @@ type PageResource struct {
 ```
 
 `http=body`, `http=response`, and `http=both` select the generated
-pieces. Without an explicit `http=` key, no helper is emitted. This explicit-only
+pieces. `http=error` emits `<Name>ErrorShape()` for a [scope error policy](http-application-errors.md#recipe-strict-error-policy). Without an explicit `http=` key, no helper is emitted. This explicit-only
 default avoids compiling unused adapters. `role=response` retains its existing
 validation meaning.
 

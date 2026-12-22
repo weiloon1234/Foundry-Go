@@ -4,13 +4,11 @@
 
 Prerequisite: foundation's extension lifecycle and the feature registration interfaces already delivered. Make framework capabilities available to third-party Go packages with the same thin registration experience.
 
-Rust references: `src/plugin`, `src/foundation/provider.rs`, `tests/plugin_acceptance.rs`, `plugin_fixture_acceptance.rs`, `tests/fixtures/plugin_*`, `docs/guides/plugins.md`, `blueprints/19-plugin-system-v2.md`.
-
 ## Public contract and ownership
 
 Plugins are ordinary Go packages linked into the application through explicit registration. Do not use Go's platform-specific dynamic `plugin` loader or hidden package initialization for discovery.
 
-Planned application contribution:
+Application contribution:
 
 ```go
 builder.RegisterPlugin(reports.New(config))

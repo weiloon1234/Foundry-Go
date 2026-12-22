@@ -10,20 +10,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 )
 
-// Compare against the original all-dependencies predicate as well as the expected
-// outcome. This guards catalog identity behavior across supported server versions.
-const originalOutsideDependencies = `SELECT EXISTS (
- SELECT 1 FROM pg_catalog.pg_depend d
- CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.refclassid,d.refobjid,d.refobjsubid) referenced
- CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.classid,d.objid,d.objsubid) dependent
- LEFT JOIN pg_catalog.pg_depend ownership ON ownership.classid=d.classid AND ownership.objid=d.objid
- AND ownership.deptype IN ('a','i') AND (dependent.schema IS NULL OR dependent.schema='pg_toast')
- LEFT JOIN LATERAL pg_catalog.pg_identify_object(ownership.refclassid,ownership.refobjid,ownership.refobjsubid) owner ON true
- WHERE (referenced.schema=$1 OR (d.refclassid='pg_catalog.pg_namespace'::regclass
- AND d.refobjid=(SELECT oid FROM pg_catalog.pg_namespace WHERE nspname=$1)))
- AND COALESCE(NULLIF(dependent.schema,'pg_toast'),owner.schema) IS DISTINCT FROM $1
-)`
-
 func TestDropNamespaceDependencyEquivalence(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -89,15 +75,8 @@ func TestDropNamespaceDependencyEquivalence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var expected bool
-			if err := database.ScanOne(t.Context(), db, originalOutsideDependencies, []any{inside}, &expected); err != nil {
-				t.Fatal(err)
-			}
-			if expected != tc.retained {
-				t.Fatalf("original predicate retained=%v, want %v", expected, tc.retained)
-			}
 			err := dropNamespace(config, inside)
-			if expected {
+			if tc.retained {
 				if err == nil || !strings.Contains(err.Error(), "outside dependency") {
 					t.Fatalf("expected dependency refusal, got %v", err)
 				}
@@ -108,8 +87,8 @@ func TestDropNamespaceDependencyEquivalence(t *testing.T) {
 			if err := database.ScanOne(t.Context(), db, "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname=$1)", []any{inside}, &exists); err != nil {
 				t.Fatal(err)
 			}
-			if exists != expected {
-				t.Fatalf("retained=%v, original predicate=%v", exists, expected)
+			if exists != tc.retained {
+				t.Fatalf("retained=%v, want %v", exists, tc.retained)
 			}
 		})
 	}

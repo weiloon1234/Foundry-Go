@@ -270,7 +270,7 @@ func TestRowShapePerCallPath(t *testing.T) {
 			}
 			w.WriteHeader(200)
 		case "/v1/slow":
-			time.Sleep(200 * time.Millisecond)
+			<-r.Context().Done()
 		case "/v1/missing":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(404)

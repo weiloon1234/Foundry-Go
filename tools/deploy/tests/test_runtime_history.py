@@ -131,9 +131,17 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertEqual([225], counts)
         expected = {self.inventory.resolution.id, rollback["candidate_resolution"]}
         launches = self.store.runtime_resolutions(self.entry).launches
+        # One public request drains a batch from the over-bound host; the rest is the same compaction called directly.
+        before = len(launches)
+        self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
+        launches = self.store.runtime_resolutions(self.entry).launches
+        removed = before - len(launches)
+        self.assertGreater(removed, 0)
+        self.assertLessEqual(removed, admission.MAX_REMOVALS_PER_PASS)
+        self.entry = self.host.require_identity(self.project, self.profile)[1]
         while launches.keys() != expected:
             before = len(launches)
-            self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
+            self.compact()
             launches = self.store.runtime_resolutions(self.entry).launches
             removed = before - len(launches)
             self.assertGreater(removed, 0)
@@ -594,8 +602,7 @@ class RuntimeHistoryTests(FeatureWiringFixture):
                 elif path.name == "app.env":
                     events.append("selection")
             return result
-        # Expectations from main f255e562: stage_configuration_revision writes a
-        # revision + intent before testing equality, and snapshots each supplied file.
+        # stage_configuration_revision writes a revision and intent before testing equality, and snapshots each supplied file.
         applied_file = ["snapshot", "revision", "intent", "selection"]
         for source, key, value, expected in (("unchanged inline", inline, "first", ["revision", "intent"]),
                 ("equal external", alias, str(replacement), applied_file),

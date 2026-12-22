@@ -10,6 +10,7 @@ import (
 )
 
 func TestEnumCasesExcludeAliasesHelpersAndIgnoredConstants(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 
 //foundry:enum
@@ -61,6 +62,7 @@ const defaultLevel = LevelLow
 // An unexported constant with its own value used to be a case. Dropping it
 // silently would change the wire contract, so generation explains both fixes.
 func TestEnumUnexportedValueRequiresExportOrIgnore(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:enum\ntype Level int\nconst (\n LevelLow Level = iota\n LevelHigh\n levelCount\n)\n")
 	_, err := Generate(t.Context(), Options{Dir: dir})
 	if err == nil || !strings.Contains(err.Error(), "models.go:7:2:") || !strings.Contains(err.Error(), "unexported constant levelCount of enum Level") || !strings.Contains(err.Error(), "//foundry:ignore") {
@@ -72,6 +74,7 @@ func TestEnumUnexportedValueRequiresExportOrIgnore(t *testing.T) {
 }
 
 func TestEnumDuplicateValuesExplainTheFix(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:enum\ntype Status string\nconst (\n A Status = \"same\"\n B Status = \"same\"\n)\n")
 	_, err := Generate(t.Context(), Options{Dir: dir})
 	if err == nil || !strings.Contains(err.Error(), "models.go:6:2:") || !strings.Contains(err.Error(), "duplicate serialized values: A and B") || !strings.Contains(err.Error(), "//foundry:ignore") {
@@ -80,8 +83,9 @@ func TestEnumDuplicateValuesExplainTheFix(t *testing.T) {
 }
 
 func TestGeneratedHeaderOmitsLineAndDiagnosticsUseModulePaths(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, sampleSource)
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	output := generatedSnapshot(t, dir)["user_foundry.gen.go"]
@@ -90,7 +94,7 @@ func TestGeneratedHeaderOmitsLineAndDiagnosticsUseModulePaths(t *testing.T) {
 	}
 	// Adding lines above a declaration must not make generated output stale.
 	write(t, dir, "models.go", "// Package sample documents its models.\n\n"+sampleSource)
-	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
 		t.Fatalf("line movement made output stale: %v", err)
 	}
 	nested := filepath.Join(dir, "domain")
@@ -98,24 +102,25 @@ func TestGeneratedHeaderOmitsLineAndDiagnosticsUseModulePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, nested, "user.go", "package domain\n//foundry:dto guessed=true\ntype Account struct{Name string}\n")
-	if _, err := Generate(t.Context(), Options{Dir: nested}); err == nil || !strings.Contains(err.Error(), "domain/user.go:3:") {
+	if _, err := generateFixture(t.Context(), Options{Dir: nested}); err == nil || !strings.Contains(err.Error(), "domain/user.go:3:") {
 		t.Fatalf("diagnostic lacked its module-relative path: %v", err)
 	}
 }
 
 func TestCheckListsStaleFilesAndReasons(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, sampleSource)
-	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "user_foundry.gen.go: [generated-stale] generated output is stale (missing); run foundry generate") || !strings.Contains(err.Error(), manifestName+": [generated-stale] generated output is stale (ownership manifest differs)") {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "user_foundry.gen.go: [generated-stale] generated output is stale (missing); run foundry generate") || !strings.Contains(err.Error(), manifestName+": [generated-stale] generated output is stale (ownership manifest differs)") {
 		t.Fatalf("fresh check lacked missing files: %v", err)
 	}
-	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); strings.Count(err.Error(), "[generated-stale]") < 2 || strings.Count(err.Error(), "same --dir and --recursive") != 1 || !strings.HasPrefix(err.Error()[strings.LastIndex(err.Error(), "\n")+1:], "scope: ") {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); strings.Count(err.Error(), "[generated-stale]") < 2 || strings.Count(err.Error(), "same --dir and --recursive") != 1 || !strings.HasPrefix(err.Error()[strings.LastIndex(err.Error(), "\n")+1:], "scope: ") {
 		t.Fatalf("the package scope was not printed once after the findings: %v", err)
 	}
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	write(t, dir, "models.go", strings.Replace(sampleSource, "Name string;", "Name string; Age int;", 1))
-	report, err := Generate(t.Context(), Options{Dir: dir, Check: true})
+	report, err := generateFixture(t.Context(), Options{Dir: dir, Check: true})
 	if err == nil || !strings.Contains(err.Error(), "user_foundry.gen.go: [generated-stale] generated output is stale (content differs)") {
 		t.Fatalf("content change was not explained: %v", err)
 	}
@@ -123,7 +128,7 @@ func TestCheckListsStaleFilesAndReasons(t *testing.T) {
 		t.Fatalf("stale report = %+v", report.Stale)
 	}
 	write(t, dir, "models.go", strings.Replace(sampleSource, "//foundry:enum\n", "", 1))
-	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "status_foundry.gen.go: [generated-stale] generated output is stale (obsolete)") {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "status_foundry.gen.go: [generated-stale] generated output is stale (obsolete)") {
 		t.Fatalf("obsolete output was not explained: %v", err)
 	}
 	source := []byte("package sample\n\n// A.\nfunc A() {}\n")
@@ -143,6 +148,7 @@ func TestCheckListsStaleFilesAndReasons(t *testing.T) {
 }
 
 func TestGeneratedSymbolsRejectHandwrittenCollisions(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct{ source, want string }{
 		"function": {"func UserJSON() {}\n", "UserJSON is declared by handwritten code"},
 		"variable": {"var Other, UserValidationFields = 1, 2\n", "UserValidationFields is declared by handwritten code"},
@@ -151,7 +157,7 @@ func TestGeneratedSymbolsRejectHandwrittenCollisions(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := fixture(t, sampleSource+test.source)
-			_, err := Generate(t.Context(), Options{Dir: dir})
+			_, err := generateFixture(t.Context(), Options{Dir: dir})
 			if err == nil || !strings.Contains(err.Error(), test.want) || !strings.Contains(err.Error(), "rename the handwritten declaration") {
 				t.Fatalf("collision was not reported at its source: %v", err)
 			}
@@ -163,6 +169,7 @@ func TestGeneratedSymbolsRejectHandwrittenCollisions(t *testing.T) {
 }
 
 func TestDescriptorsAreCachedAndResponseDTOsOmitValidation(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 
 //foundry:enum
@@ -182,7 +189,7 @@ type ItemPath struct{ ID int }
 //foundry:query
 type Search struct{ Term string }
 `)
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	output := generatedSnapshot(t, dir)
@@ -201,12 +208,13 @@ type Search struct{ Term string }
 		t.Fatal("response-only DTO generated request validation descriptors")
 	}
 	write(t, dir, "models.go", "package sample\n//foundry:dto role=request\ntype Reply struct{Name string}\n")
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "role=response") {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "role=response") {
 		t.Fatalf("unknown DTO role accepted: %v", err)
 	}
 }
 
 func TestFrameworkVersionMismatchFailsBeforeWriting(t *testing.T) {
+	t.Parallel()
 	selected := &listedModule{Path: framework, Version: "v0.2.0"}
 	for _, test := range []struct {
 		name    string

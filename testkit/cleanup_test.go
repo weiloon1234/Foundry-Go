@@ -30,7 +30,7 @@ func TestOwnedApplicationCleanupAfterFatalAndPartialBoot(t *testing.T) {
 			defer cancel()
 			command := exec.CommandContext(ctx, binary, "-test.run=^TestOwnedCleanupChild$")
 			command.WaitDelay = time.Second
-			command.Env = append(os.Environ(), "FOUNDRY_CLEANUP_TEST_MODE="+mode, "FOUNDRY_CLEANUP_TEST_MARKER="+marker)
+			command.Env = append(os.Environ(), "FOUNDRY_CLEANUP_TEST_MODE="+mode, "FOUNDRY_CLEANUP_TEST_MARKER="+marker, "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0")
 			output, err := command.CombinedOutput()
 			if err == nil || ctx.Err() != nil || !strings.Contains(string(output), "FAIL") {
 				t.Fatal("cleanup child did not exercise a failing test", err)

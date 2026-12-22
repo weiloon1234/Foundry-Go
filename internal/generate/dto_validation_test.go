@@ -2,7 +2,6 @@ package generate
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -45,6 +44,7 @@ func RequestRules() validation.Rule[Request] {
 `
 
 func TestFreshDTOValidationGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, dtoValidationSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -110,14 +110,13 @@ func TestGeneratedValidation(t *testing.T) {
  _=sample.EmptyValidationFields()
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-race", "."); err != nil {
 		t.Fatalf("generated validation runtime: %v\n%s", err, output)
 	}
 }
 
 func TestDTOValidationGenerationRejectsWrongTypedRulesBeforePublication(t *testing.T) {
+	t.Parallel()
 	source := strings.Replace(dtoValidationSource, "validation.NonBlank[Contact]()", "validation.Min[int](1)", 1)
 	dir := fixture(t, source)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
@@ -129,6 +128,7 @@ func TestDTOValidationGenerationRejectsWrongTypedRulesBeforePublication(t *testi
 }
 
 func TestDTOValidationGenerationReadsAccessibleImportedPromotion(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "foundry.test/generator/helper"
 //foundry:dto
@@ -160,9 +160,7 @@ func TestImportedPromotion(t *testing.T){
  if err:=validation.Check(rule, t.Context(),Request{Payload:helper.New("ok")},validation.DefaultLimits());err!=nil{t.Fatal(err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("imported validation runtime: %v\n%s", err, output)
 	}
 }

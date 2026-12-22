@@ -67,6 +67,8 @@ func TestCancelledCallbackKeepsConnectionSlotUntilActualExit(t *testing.T) {
 	config := ws.DefaultConfig()
 	config.OperationTimeout = 30 * time.Millisecond
 	config.MaxConnections = 1
+	// The peer never reads the close frame, so shutdown waits out the drain.
+	config.DrainTimeout = 50 * time.Millisecond
 	f := serve(t, registry(t, ws.Register(channel, in.Handle(func(ctx context.Context, _ ws.MessageContext[int64, ws.Anonymous], _ Echo) error {
 		<-ctx.Done()
 		close(cancelled)

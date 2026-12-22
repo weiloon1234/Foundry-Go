@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -17,6 +16,7 @@ func migrationScaffold(dir string) ScaffoldOptions {
 }
 
 func TestScaffoldsCompileAndRemainConsumerOwned(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	options := migrationScaffold(dir)
 	path, err := scaffoldFixture(t.Context(), options)
@@ -63,9 +63,7 @@ func TestUnfinishedDefinitionsFail(t *testing.T) {
  if err := definition.Run(t.Context(), nil); !errors.Is(err, fault.Invalid) { t.Fatal("unfinished seeder silently succeeded") }
 }
 `)
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", "./...")
-	cmd.Dir = dir
-	if output, err := cmd.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-mod=readonly", "./..."); err != nil {
 		t.Fatalf("independent scaffold consumer: %s %v", output, err)
 	}
 	edited := strings.Replace(string(first), "SQL: []string{}", `SQL: []string{"CREATE TABLE records (id bigint PRIMARY KEY)"}`, 1)
@@ -90,6 +88,7 @@ func TestUnfinishedDefinitionsFail(t *testing.T) {
 }
 
 func TestScaffoldValidatesNamesPackageAndGenerationBeforePublication(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"invalid-name", "private", "path", "id", "origin", "version", "kind", "seeder-origin", "symbol", "symlink", "canceled", "stale"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := fixture(t, "package sample\n")
@@ -145,6 +144,7 @@ func TestScaffoldValidatesNamesPackageAndGenerationBeforePublication(t *testing.
 }
 
 func TestScaffoldCreationNeverReplacesRacingFile(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	input := &packageInput{dir: dir}
 	const name = "add_records_migration.go"
@@ -170,6 +170,7 @@ func TestScaffoldCreationNeverReplacesRacingFile(t *testing.T) {
 }
 
 func TestScaffoldJournalRecoveryAndCreationOnlyBoundary(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("automatic recovery not implemented on this OS")
 	}

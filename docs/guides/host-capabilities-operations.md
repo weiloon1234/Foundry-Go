@@ -42,8 +42,8 @@ instance. `hello` returns before the client capability gate.
 | --- | --- | --- | --- |
 | `hello`, `inspect` | Supported; no registry required | Supported, read-only | `test_operator_feature_path.py` |
 | `bootstrap-plan`, `bootstrap-apply` | Supported | Unchanged preparation supported; changed selected declarations refuse | `test_operator_feature_path.py`, `test_feature_wiring.py` |
-| `release-plan`, `activate` (`deploy`) | Prepare first | Supported, reviewed feature transition | `test_operator_feature_path.py`, `acceptance_operator.py` |
-| `status`, `logs`, `report`, `sync`, `config-keys` | Prepare first (`report` can inspect an empty host directly) | Supported | `test_operator_feature_path.py`, `test_feature_wiring.py`, `acceptance_operator.py` |
+| `release-plan`, `activate` (`deploy`) | Prepare first | Supported, reviewed feature transition | `test_operator_feature_path.py`, `vm_acceptance.py` |
+| `status`, `logs`, `report`, `sync`, `config-keys`, `migrate-status` | Prepare first (`report` can inspect an empty host directly) | Supported | `test_operator_feature_path.py`, `test_feature_wiring.py`, `vm_acceptance.py` |
 | `rollback`, `restart`, `stop`, `down`, `up`, `config-set` | Prepare/deploy first | Supported, scoped lifecycle/configuration owners | `test_feature_wiring.py`, `test_feature_copies.py`, `test_feature_maintenance.py` |
 | `backup-configure`, `backup-run`, `restore-drill` | Prepare first; backup/drill need a deployment/backup | Supported by feature backup/recovery owners | `test_feature_recovery.py`, `acceptance_feature_recovery.py` |
 | `recover-plan`, `recover-apply` | Supported with recovery material | Replacement-host recovery only | `test_feature_recovery.py`, `acceptance_feature_recovery.py` |
@@ -55,10 +55,11 @@ instance. `hello` returns before the client capability gate.
 | `reconcile` | Requires a selected failed deployment | [Closed full-instance health cleanup only](host-capabilities-troubleshooting.md#recover-a-closed-health-failure); completes cleanup and leaves the instance stopped | `test_feature_cleanup.py`, `test_operator_feature_path.py` |
 
 Deliberate refusals return `capability_unavailable` before mutation. The exhaustive
-server-action regression checks both fresh and registered feature gates; the
-operator acceptance phase runs bootstrap inspect/prepare, reviewed deployment,
-status, logs and report through the real CLI and installed launcher, on its own
-fresh container. The direct-request acceptance phases are separate.
+server-action regression checks both fresh and registered feature gates; the VM
+operator acceptance (`vm_acceptance.py`, amd64 only) runs bootstrap
+inspect/prepare, reviewed deployment, status, logs, report and existing-host
+inspect through the real CLI and installed launcher. The direct-request
+acceptance phases are separate.
 
 ## Secrets, review, rollback and configuration rules
 

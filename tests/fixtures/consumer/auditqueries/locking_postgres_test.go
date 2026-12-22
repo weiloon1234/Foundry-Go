@@ -186,8 +186,13 @@ func TestAuditedBeforeImageLocks(t *testing.T) {
 					}
 					return err
 				}
+				// A physical delete must time out, so its wait is kept short.
+				lockWait := "500ms"
+				if operation == lifecycle.Delete || operation == lifecycle.ForceDelete {
+					lockWait = "50ms"
+				}
 				err := c.within(ctx, func(tx *database.Tx) error {
-					if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '500ms'`); err != nil {
+					if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '`+lockWait+`'`); err != nil {
 						return err
 					}
 					return write(tx)

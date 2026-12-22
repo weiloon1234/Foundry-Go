@@ -312,10 +312,6 @@ uniqueness window when the job's first attempt starts, so another job with the
 same key can be queued while it runs; the window still bounds a job that never
 starts.
 
-These fields travel in the same format 3 (`jobs.CurrentEnvelopeVersion`) used
-by every envelope. Trace remains optional. See
-[job trace envelopes](job-trace-rollout.md).
-
 `HandlerOptions.Skip` runs after admission; `true` completes the attempt
 successfully without running middleware or the handler, for work that became
 unnecessary. An error consumes the attempt like an admission error.

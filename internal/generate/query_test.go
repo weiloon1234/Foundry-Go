@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -41,6 +40,7 @@ func Parameters() foundryhttp.Query[SearchInput] { return SearchInputDescriptor(
 `
 
 func TestFreshQueryGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, querySource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("fresh query stale check: %v", err)
@@ -113,14 +113,13 @@ func TestPublicQuery(t *testing.T) {
  if _,err:=foundryhttp.DecodeQuery(empty,context.Background(),"unknown=value",limits);err==nil{t.Fatal("empty query accepted undeclared field")}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated query consumer failed: %v\n%s", err, output)
 	}
 }
 
 func TestInvalidQueryDeclarationsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, source := range map[string]string{
 		"options":            "//foundry:query source=query\ntype Input struct{}",
@@ -153,6 +152,7 @@ func TestInvalidQueryDeclarationsDoNotPublish(t *testing.T) {
 		"alias":              "//foundry:query\ntype Input = struct{ Field string }",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, "package sample\n"+source)
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
 				t.Fatal("invalid query generated")
@@ -165,6 +165,7 @@ func TestInvalidQueryDeclarationsDoNotPublish(t *testing.T) {
 }
 
 func TestQueryFormTagsPreserveGeneratedOutput(t *testing.T) {
+	t.Parallel()
 	source := "package sample\n//foundry:query\ntype Input struct { Search string `query:\"q\"`; Inferred string; Ignored map[string]any `query:\"-\"` }\n"
 	dir := fixture(t, source)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
@@ -187,6 +188,7 @@ func TestQueryFormTagsPreserveGeneratedOutput(t *testing.T) {
 }
 
 func TestQueryFieldChangesProduceStaleOutput(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:query\ntype Input struct{ Field string }")
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -209,6 +211,7 @@ func TestQueryFieldChangesProduceStaleOutput(t *testing.T) {
 }
 
 func TestQueryCustomTextCodecTakesPrecedence(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "github.com/weiloon1234/Foundry-Go/value"
 type Token[S ~string] struct{ Value S }

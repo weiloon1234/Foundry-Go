@@ -16,6 +16,7 @@ import (
 )
 
 func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
@@ -24,6 +25,7 @@ func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
 		automatic bool
 	}{{1, false}, {2, false}, {1, true}} {
 		t.Run(fmt.Sprint(scenario), func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, sampleSource)
 			if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
 				t.Fatal(err)
@@ -33,7 +35,7 @@ func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
 			}
 			before := generatedSnapshot(t, dir)
 			write(t, dir, "models.go", strings.Replace(sampleSource, "Name string;", "Name string; Age int;", 1))
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPublicationCrashHelper$", "--", "--generate-crash", dir, strconv.Itoa(scenario.after))
 			output, err := cmd.StdoutPipe()
@@ -134,6 +136,7 @@ func TestPublicationCrashHelper(t *testing.T) {
 }
 
 func TestRecoveryRefusesChangedTargetsAndDamagedBackups(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
@@ -184,6 +187,7 @@ func TestRecoveryRefusesChangedTargetsAndDamagedBackups(t *testing.T) {
 }
 
 func TestRecoveryBeforeJournalAndUnsafeJournal(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
@@ -203,6 +207,7 @@ func TestRecoveryBeforeJournalAndUnsafeJournal(t *testing.T) {
 }
 
 func TestRecoveryRestoresDeletedAndRemovesNewOutputs(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
@@ -243,6 +248,7 @@ func TestRecoveryRestoresDeletedAndRemovesNewOutputs(t *testing.T) {
 }
 
 func TestRollbackPreservesConcurrentEdits(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	original := []byte(generatedHeader + "\npackage sample\n")
 	write(t, dir, "user_foundry.gen.go", string(original))
@@ -266,6 +272,7 @@ func TestRollbackPreservesConcurrentEdits(t *testing.T) {
 }
 
 func TestRecoveryPreservesUnsupportedJournals(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("recovery adapter unavailable")
 	}

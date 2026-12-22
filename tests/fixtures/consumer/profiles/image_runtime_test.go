@@ -28,8 +28,6 @@ func TestImageRuntimeMissingLibrary(t *testing.T) {
 		checkMissingImageRuntime(t)
 		return
 	}
-	// Exercise subprocess selection even when the parent gate uses full replay.
-	t.Setenv("FOUNDRY_ORACLE_REPLAY", "full")
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +47,7 @@ func TestImageRuntimeMissingLibrary(t *testing.T) {
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, executable, "-test.run=^TestImageRuntimeMissingLibrary$", "-test.timeout=25s")

@@ -127,6 +127,7 @@ func TestModelConstructorCompleteness(t *testing.T) {
 }
 
 func TestPlainConstructorFamilies(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile("testdata/models/constructors.go.txt")
 	if err != nil {
 		t.Fatal(err)

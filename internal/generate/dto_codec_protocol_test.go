@@ -6,6 +6,7 @@ import (
 )
 
 func TestDTORequiresExplicitContractForNativeCodecProtocols(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`import "encoding/json/jsontext"
          type Custom struct { Label string }
@@ -28,6 +29,7 @@ func TestDTORequiresExplicitContractForNativeCodecProtocols(t *testing.T) {
 }
 
 func TestDTODoesNotMistakeUnrelatedMethodsForCodecProtocols(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "strings"
 type Custom struct { Label string }

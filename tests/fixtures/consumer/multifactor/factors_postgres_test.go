@@ -28,6 +28,7 @@ import (
 	tokenpg "github.com/weiloon1234/Foundry-Go/auth/token/postgres"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/migrate"
+	"github.com/weiloon1234/Foundry-Go/database/postgres"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -83,9 +84,17 @@ func (s *mfaFixture) within(ctx context.Context, fn func(*database.Tx) error) er
 		return fn(tx)
 	})
 }
+
+// mfaDatabase opens a small pool so parallel fixtures do not exhaust the server.
+func mfaDatabase(t *testing.T) *database.DB {
+	t.Helper()
+	return pgtest.Open(t, func(c *postgres.Config) { c.Pool.MaxOpen, c.Pool.MaxIdle = 4, 4 })
+}
 func mfaSetup(t *testing.T) *mfaFixture {
 	t.Helper()
-	s := &mfaFixture{db: pgtest.Open(t), clock: testkit.NewClock(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)), namespace: keyspace.Namespace{Application: "foundry-mfa-tests", Environment: "test"}}
+	// Every fixture owns its schema, clock and stores, so its test runs in parallel.
+	t.Parallel()
+	s := &mfaFixture{db: mfaDatabase(t), clock: testkit.NewClock(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)), namespace: keyspace.Namespace{Application: "foundry-mfa-tests", Environment: "test"}}
 	s.schema = pgtest.Namespace(t, s.db)
 	config := password.DefaultConfig()
 	config.Parameters = password.Parameters{MemoryKiB: 19 * 1024, Iterations: 2, Parallelism: 1}
@@ -380,6 +389,7 @@ func TestPostgresMFAEnrollmentReplacementConfirmationAndRevocation(t *testing.T)
 }
 
 func TestPostgresMFAConfirmationRollsBackEveryDatabaseChange(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"error", "panic", "goexit", "cancel", "expiry"} {
 		t.Run(mode, func(t *testing.T) {
 			s := mfaSetup(t)

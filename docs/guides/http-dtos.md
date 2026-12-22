@@ -86,7 +86,7 @@ concrete and declare every field directly: generic structs and embedded fields
 are rejected, and so are `http=body` and `http=both`.
 
 Select generated HTTP pieces independently with `http=body`, `http=response`,
-or `http=both`. Without `http=`, no helper is emitted. For example,
+or `http=both`; a one-field [error DTO](http-application-errors.md#recipe-strict-error-policy) uses `http=error`. Without `http=`, no helper is emitted. For example,
 `//foundry:dto role=response http=response` emits the response helper while
 retaining the response role's validation behavior. See [staged routes](flat-routes.md#generated-http-pieces)
 for helper names, signatures, collision failures and structural exclusions.

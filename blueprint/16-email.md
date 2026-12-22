@@ -4,8 +4,6 @@
 
 Prerequisites: [11](11-storage-reliability.md), [12](12-jobs-and-worker-kernel.md). Reproduce Foundry's email facilities through a typed message API and replaceable transports.
 
-Rust references: `src/email`, `src/email/job.rs`, `docs/guides/email-and-notifications.md`, `tests/acceptance.rs`.
-
 ## Public contracts
 
 Email owns validated addresses, recipients, message/template data, attachment references, transport results and driver interfaces. Templates receive declared Go data structs; arbitrary maps are an explicit dynamic option. Use standard safe HTML template escaping.

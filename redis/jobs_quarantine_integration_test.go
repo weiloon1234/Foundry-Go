@@ -247,6 +247,7 @@ func (f quarantineFixture) unchanged(t *testing.T, operation func() error) {
 
 // R1 F2/F5/F6: rejected charges and envelopes never affect a healthy sibling.
 func TestRedisQuarantineIndependentCorruptionPreservesAccounting(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"json", "charge", "oversized", "envelope", "missing", "score"} {
 		t.Run(damage, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -312,6 +313,7 @@ func TestRedisQuarantineIndependentCorruptionPreservesAccounting(t *testing.T) {
 
 // R1 F1: refusing A's deletion leaves its failed charge intact when B is removed.
 func TestRedisQuarantineFailedChargeSurvivesHealthyForget(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	a := f.enqueue(t)
 	f.finish(t, f.reserve(t), jobs.Failed)
@@ -334,6 +336,7 @@ func TestRedisQuarantineFailedChargeSurvivesHealthyForget(t *testing.T) {
 
 // R2 F2: no failed flag is recovered from invalid JSON, for any healthy removal path.
 func TestRedisQuarantineForgedFailedFlagDoesNotConsumeSiblingCount(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"retry", "forget", "retention", "eviction"} {
 		t.Run(action, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -388,6 +391,7 @@ func TestRedisQuarantineForgedFailedFlagDoesNotConsumeSiblingCount(t *testing.T)
 
 // R1 F6 and R3 F5: both direct mutation and indexed reads use the same validator.
 func TestRedisQuarantineHistoryAndEnvelopeValidation(t *testing.T) {
+	t.Parallel()
 	badHistory := []string{`[42]`, `{}`, `[]`, `null`, `{"1":{"state":"waiting"}}`, `[null]`, `[[]]`,
 		`[{"state":false,"reason":"","at":1,"attempt":0}]`,
 		`[{"state":"waiting","reason":42,"at":1,"attempt":0}]`,
@@ -400,6 +404,7 @@ func TestRedisQuarantineHistoryAndEnvelopeValidation(t *testing.T) {
 		`[{"state":"waiting","at":1,"attempt":0}]`}
 	for i, history := range badHistory {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			e := f.enqueue(t)
 			f.edit(t, e.ID(), map[string]any{"history": json.RawMessage(history)})
@@ -412,6 +417,7 @@ func TestRedisQuarantineHistoryAndEnvelopeValidation(t *testing.T) {
 	}
 	for _, field := range []string{"workflow", "position", "retries", "last_retry", "missing-envelope"} {
 		t.Run(field, func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			e := f.enqueue(t)
 			claim := f.reserve(t)
@@ -437,6 +443,7 @@ func TestRedisQuarantineHistoryAndEnvelopeValidation(t *testing.T) {
 		})
 	}
 	t.Run("retry-omitted", func(t *testing.T) {
+		t.Parallel()
 		f := newQuarantineFixture(t)
 		e := f.enqueue(t)
 		f.edit(t, e.ID(), map[string]any{"history": json.RawMessage(`[{"state":"waiting","reason":"","at":1,"attempt":4}]`)})
@@ -450,8 +457,10 @@ func TestRedisQuarantineHistoryAndEnvelopeValidation(t *testing.T) {
 
 // R3 F4: a reclaimed lease cannot jump ready work beyond a full corrupt window.
 func TestRedisQuarantineReserveExhaustionKeepsOrdering(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{127, 128, 129} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			b := f.enqueue(t)
 			claim := f.reserve(t)
@@ -491,6 +500,7 @@ func TestRedisQuarantineReserveExhaustionKeepsOrdering(t *testing.T) {
 }
 
 func TestRedisQuarantineRollsBackWithInvalidDirectTarget(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	a := f.enqueue(t)
 	f.finish(t, f.reserve(t), jobs.Succeeded)
@@ -512,6 +522,7 @@ func TestRedisQuarantineRollsBackWithInvalidDirectTarget(t *testing.T) {
 }
 
 func TestRedisQuarantineLeaseRetentionAndMarkerIdempotence(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"lease", "retention", "eviction"} {
 		t.Run(source, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -566,6 +577,7 @@ func TestRedisQuarantineLeaseRetentionAndMarkerIdempotence(t *testing.T) {
 }
 
 func TestRedisQuarantineMetadataSurvivesWorkflowFailureAndCursorRemoval(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	good := make([]jobs.Envelope, 129)
 	for i := range good {
@@ -630,6 +642,7 @@ func TestRedisQuarantineMetadataSurvivesWorkflowFailureAndCursorRemoval(t *testi
 }
 
 func TestRedisQuarantineCommandEmitsOnlyMetadata(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	for range 3 {
 		e := f.enqueue(t)
@@ -691,6 +704,7 @@ func TestRedisQuarantineCommandEmitsOnlyMetadata(t *testing.T) {
 }
 
 func TestRedisQuarantineExactlyFullReadyWindowDefersReclaimedLease(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	b := f.enqueue(t)
 	f.reserve(t)
@@ -710,6 +724,7 @@ func TestRedisQuarantineExactlyFullReadyWindowDefersReclaimedLease(t *testing.T)
 }
 
 func TestRedisQuarantineReadyTieUsesIdentity(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	a, b := f.enqueue(t), f.enqueue(t)
 	f.at(t, a.ID(), 1)
@@ -724,6 +739,7 @@ func TestRedisQuarantineReadyTieUsesIdentity(t *testing.T) {
 }
 
 func TestRedisQuarantineFailedSiblingCanRetryAndAtomicRetryRejectsMarker(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	a := f.enqueue(t)
 	f.finish(t, f.reserve(t), jobs.Failed)
@@ -768,6 +784,7 @@ func TestRedisQuarantineFailedSiblingCanRetryAndAtomicRetryRejectsMarker(t *test
 }
 
 func TestRedisQuarantineIndexScoreValidation(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"lease", "finished", "identity", "delayed"} {
 		t.Run(state, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -800,6 +817,7 @@ func TestRedisQuarantineIndexScoreValidation(t *testing.T) {
 }
 
 func TestRedisQuarantineEmptyInspectionDoesNotInitializeQueue(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	before := snapshotJobKeys(t, f.client, f.keys)
 	if page := f.quarantine(t); len(page.Records) != 0 || !page.Next.IsZero() {

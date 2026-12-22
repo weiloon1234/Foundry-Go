@@ -220,6 +220,7 @@ func TestArchiveQueueUniquenessMigrationPreservesExistingRows(t *testing.T) {
 		{"no_legacy_uniqueness", "", []string{dropDefault}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			testArchiveQueueUniquenessMigration(t, tc.before, tc.legacy)
 		})
 	}

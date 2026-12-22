@@ -129,11 +129,7 @@ func TestNotificationInboxMarkAllReadCountsBatchCommittedBeforeLaterFailure(t *t
 			b := Bind(Define("digest", 1, textSchema[Input]()), a.recipient, databaseChannel().Channel())
 			cause := errors.New("after-commit failure")
 			m := afterCommitFixture(t, b.Registration(), &failing, cause, batchClock)
-			for index := range tc.rows {
-				if _, err := captureNotification(t, b, 1, "n"+strconv.Itoa(index)).Send(t.Context(), m); err != nil {
-					t.Fatal(err)
-				}
-			}
+			seedInbox(t, m, b, tc.rows)
 			inbox, err := a.recipient.Inbox(m)
 			if err != nil {
 				t.Fatal(err)

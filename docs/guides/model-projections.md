@@ -198,7 +198,7 @@ grouping. [Filtered aggregates](model-aggregate-filters.md) retain these rules.
 | Complete record selection | `rows.ReadRecord(q)` | Same `*Read` functions |
 | Record / value set | `rows.ReadSet(q)` / `rows.ReadValues(q)` | Same `*Read` functions |
 
-Read handles expose `All`, `First`, `RequireFirst`, `Result.Count` and `Exists`. `First`
+Read handles expose `All`, `First`, `RequireFirst`, `Count` and `Exists`. `First`
 returns `value.Optional[R]`; `RequireFirst` reports `database.NotFound`. Count
 observes grouping, HAVING, DISTINCT and the selected window. `Limit(0)` stays empty.
 Use `rows.Read(q).Count` for projection counts.

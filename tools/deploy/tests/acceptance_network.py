@@ -3,7 +3,7 @@
 
 NetworkPreviewAcceptance prepares UFW and peer networking in a fresh systemd
 container and exercises real nginx stream. UFWObservationAcceptance is read-only.
-NETWORK_HANDOFF.md contains the image/run commands and lane A proof boundaries.
+NETWORK_HANDOFF.md contains the image/run commands and what each scenario does not prove.
 
 For the older NetworkAcceptance M6 scenarios, the harness provides
 /run/foundry-network-acceptance/{owned,case.json}, active
@@ -801,11 +801,6 @@ class NetworkPreviewAcceptance(unittest.TestCase):
                 self.assertEqual(getattr(evidence, field), getattr(repeated, field))
             self.reachable(False)
             host.owned_write(PREVIEW / "adapter-closure.json", json.dumps(c.record_document(evidence), sort_keys=True) + "\n")
-
-    @unittest.skip("The lifecycle owner owns the boot coordinator/unit ordering and fresh permits; only network cleanup is tested here")
-    def test_boot_unit_coordination_by_lane_a(self):
-        pass
-
 
 
 if __name__ == "__main__":

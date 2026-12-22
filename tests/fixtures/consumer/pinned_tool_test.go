@@ -1,3 +1,5 @@
+//go:build !race
+
 package consumer_test
 
 import (
@@ -16,8 +18,9 @@ import (
 // downloaded from a private candidate proxy without workspace replacements.
 func TestModulePinnedFoundryTool(t *testing.T) {
 	testkit.TrackExternalInputs(t)
+	t.Parallel()
 	goBinary := "go"
-	run := func(args ...string) []byte {
+	run := func(t *testing.T, args ...string) []byte {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 		defer cancel()
@@ -33,30 +36,40 @@ func TestModulePinnedFoundryTool(t *testing.T) {
 		}
 		return stdout.Bytes()
 	}
-	var report struct {
-		Checks []struct {
-			Name     string `json:"name"`
-			Required bool   `json:"required"`
-			Passed   bool   `json:"passed"`
-		} `json:"checks"`
-	}
-	if err := json.Unmarshal(run("doctor", "--go", goBinary, "--format", "json"), &report); err != nil {
-		t.Fatal(err)
-	}
-	checks := make(map[string]bool)
-	for _, check := range report.Checks {
-		if check.Required && !check.Passed {
-			t.Fatal("required prerequisite failed", check.Name)
+	// The three commands only read, so they run at the same time.
+	t.Run("doctor", func(t *testing.T) {
+		t.Parallel()
+		var report struct {
+			Checks []struct {
+				Name     string `json:"name"`
+				Required bool   `json:"required"`
+				Passed   bool   `json:"passed"`
+			} `json:"checks"`
 		}
-		checks[check.Name] = check.Passed
-	}
-	for _, name := range []string{"go", "module", "framework", "go-requirement"} {
-		if !checks[name] {
-			t.Fatal("missing successful prerequisite", name)
+		if err := json.Unmarshal(run(t, "doctor", "--go", goBinary, "--format", "json"), &report); err != nil {
+			t.Fatal(err)
 		}
-	}
-	run("generate", "--recursive", "--check", "--dir", "productionprofile")
-	if output := run("deploy", "help"); !bytes.Contains(output, []byte("make deploy")) {
-		t.Fatalf("deploy help omitted make deploy: %s", output)
-	}
+		checks := make(map[string]bool)
+		for _, check := range report.Checks {
+			if check.Required && !check.Passed {
+				t.Fatal("required prerequisite failed", check.Name)
+			}
+			checks[check.Name] = check.Passed
+		}
+		for _, name := range []string{"go", "module", "framework", "go-requirement"} {
+			if !checks[name] {
+				t.Fatal("missing successful prerequisite", name)
+			}
+		}
+	})
+	t.Run("generate check", func(t *testing.T) {
+		t.Parallel()
+		run(t, "generate", "--recursive", "--check", "--dir", "productionprofile")
+	})
+	t.Run("deploy help", func(t *testing.T) {
+		t.Parallel()
+		if output := run(t, "deploy", "help"); !bytes.Contains(output, []byte("make deploy")) {
+			t.Fatalf("deploy help omitted make deploy: %s", output)
+		}
+	})
 }

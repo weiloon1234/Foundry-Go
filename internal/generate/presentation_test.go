@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -36,6 +35,7 @@ type Upload struct {
 `
 
 func TestPresentationGenerationAndTransportOwnership(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, presentationSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -65,14 +65,13 @@ func TestDescriptors(t *testing.T) {
  if _,err:=foundryhttp.InspectMultipart(UploadDescriptor());err!=nil{t.Fatal(err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-mod=mod", "./...")
-	command.Dir = dir
-	if data, err := command.CombinedOutput(); err != nil {
+	if data, _, err := runFixtureGo(t, dir, "test", "-mod=mod", "./..."); err != nil {
 		t.Fatalf("presentation consumer: %v\n%s", err, data)
 	}
 }
 
 func TestPresentationGenerationRejectsInvalidDeclarations(t *testing.T) {
+	t.Parallel()
 	for _, tag := range []string{"kind=unknown", "kind=money", "kind=file", "kind=email,kind=url", "label=bad key", "default=secret", "help=" + strings.Repeat("a", contract.MaxPresentationKeyBytes+1)} {
 		t.Run(tag[:min(len(tag), 32)], func(t *testing.T) {
 			source := "package sample\n//foundry:dto\ntype Input struct { Value string `json:\"value\" client:\"" + tag + "\"` }\n"
@@ -90,6 +89,7 @@ func TestPresentationGenerationRejectsInvalidDeclarations(t *testing.T) {
 // Contradictions generation can see are source diagnostics, not late
 // registration failures: plain transport scalars and declared enums.
 func TestPresentationGenerationRejectsCodecContradictions(t *testing.T) {
+	t.Parallel()
 	const enum = "//foundry:enum\ntype Mode string\nconst Live Mode = \"live\"\n"
 	for name, test := range map[string]struct{ source, message string }{
 		"path integer":   {"//foundry:path pattern=/items/{key}\ntype ItemPath struct { Key int64 `client:\"kind=email\"` }\n", "contradicts its field codec"},

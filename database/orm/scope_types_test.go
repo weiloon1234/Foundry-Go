@@ -1,7 +1,8 @@
+//go:build !race
+
 package orm_test
 
 import (
-	"encoding/json"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -9,30 +10,14 @@ import (
 	"go/types"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/weiloon1234/Foundry-Go/database/orm"
 )
 
 func TestRelationAndProjectionTypesRejectWrongOwners(t *testing.T) {
-	command := exec.Command("go", "list", "-export", "-deps", "-json", "./rows")
-	data, err := command.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	exports := map[string]string{}
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	for {
-		var pkg struct{ ImportPath, Export string }
-		err := decoder.Decode(&pkg)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		exports[pkg.ImportPath] = pkg.Export
-	}
+	exports := orm.SurfaceExports(t)
 	const base = `package consumer
  import (
  "github.com/weiloon1234/Foundry-Go/database/orm"

@@ -159,6 +159,38 @@ func captureNotification(t *testing.T, b Binding[Member, int64, Input], key int6
 	return p
 }
 
+// seedInbox sends one notification to recipient 1 and copies its stored rows
+// until the inbox holds rows unread records, each newer than the one before.
+func seedInbox(t *testing.T, m *Manager, b Binding[Member, int64, Input], rows int) {
+	t.Helper()
+	first := captureNotification(t, b, 1, "n0")
+	if _, err := first.Send(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	source := first.ID().String()
+	if err := m.within(t.Context(), func(tx *database.Tx) error {
+		for index := range rows - 1 {
+			id, err := NewID[Member]()
+			if err != nil {
+				return err
+			}
+			for _, statement := range []string{
+				`INSERT INTO foundry_notifications (id,recipient,scope,subject_key,identity,origin,name,version,payload,fingerprint,created_at)
+SELECT $1::uuid,recipient,scope,subject_key,identity,origin,name,version,payload,fingerprint,created_at + $3::bigint * interval '1 microsecond' FROM foundry_notifications WHERE id=$2::uuid`,
+				`INSERT INTO foundry_notification_inbox (id,scope,subject_key,name,version,data,created_at,read_at)
+SELECT $1::uuid,scope,subject_key,name,version,data,created_at + $3::bigint * interval '1 microsecond',NULL FROM foundry_notification_inbox WHERE id=$2::uuid`,
+			} {
+				if _, err := tx.Exec(t.Context(), statement, id.String(), source, index+1); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type transportFunc[D any] func(context.Context, DeliveryID, D) (Outcome, error)
 
 func (f transportFunc[D]) Deliver(ctx context.Context, id DeliveryID, data D) (Outcome, error) {

@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/auth"
@@ -84,57 +82,7 @@ func realtimeScopedManifest(t *testing.T) *manifest.Manifest {
 	return built
 }
 
-// v12Channel and v12Document reproduce the exact manifest version 12 realtime
-// channel shape (without required_scopes) decoded with DisallowUnknownFields.
-type v12Channel struct {
-	ID         websocket.ChannelID    `json:"id"`
-	Name       string                 `json:"name"`
-	Room       manifest.Parameter     `json:"room"`
-	Private    bool                   `json:"private"`
-	OwnedRooms bool                   `json:"owned_rooms"`
-	Guard      auth.GuardName         `json:"guard,omitempty"`
-	Provider   auth.ProviderName      `json:"provider,omitempty"`
-	Presence   contract.TypeID        `json:"presence,omitempty"`
-	Replay     websocket.ReplayConfig `json:"replay"`
-	Events     []manifest.Event       `json:"events"`
-}
-
-type v12Realtime struct {
-	Protocol websocket.ProtocolInfo `json:"protocol"`
-	Limits   websocket.ClientLimits `json:"limits"`
-	Channels []v12Channel           `json:"channels"`
-}
-
-type v12Document struct {
-	Version   int                           `json:"version"`
-	Types     []contract.Type               `json:"types"`
-	Roots     []contract.TypeID             `json:"roots"`
-	HTTP      []manifest.Operation          `json:"http"`
-	ErrorType contract.TypeID               `json:"error_type"`
-	Errors    []foundryhttp.ErrorDefinition `json:"errors"`
-	Realtime  *v12Realtime                  `json:"realtime,omitempty"`
-}
-
-var errUnsupportedV12Version = errors.New("unsupported v12 manifest version")
-
-func decodeStrictV12(data []byte) (v12Document, error) {
-	var doc v12Document
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&doc); err != nil {
-		return v12Document{}, err
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return v12Document{}, errors.New("trailing data")
-	}
-	if doc.Version != 12 {
-		return v12Document{}, errUnsupportedV12Version
-	}
-	return doc, nil
-}
-
-func TestManifestRealtimeRequiredScopesRoundtripProjectionAndV13Version(t *testing.T) {
+func TestManifestRealtimeRequiredScopesRoundtripAndProjection(t *testing.T) {
 	source := realtimeScopedManifest(t)
 	raw, err := source.JSON()
 	if err != nil {
@@ -144,8 +92,8 @@ func TestManifestRealtimeRequiredScopesRoundtripProjectionAndV13Version(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Version != manifest.Version || manifest.Version < 13 {
-		t.Fatalf("manifest version = %d (const %d), want >= 13", doc.Version, manifest.Version)
+	if doc.Version != manifest.Version {
+		t.Fatalf("manifest version = %d, want %d", doc.Version, manifest.Version)
 	}
 	wantScopes := []auth.AccessScopeName{"orders.read", "orders.write"}
 	byID := map[websocket.ChannelID]manifest.Channel{}
@@ -198,16 +146,6 @@ func TestManifestRealtimeRequiredScopesRoundtripProjectionAndV13Version(t *testi
 	}
 	if len(projectedDoc.Realtime.Channels) != 1 || !slices.Equal(projectedDoc.Realtime.Channels[0].RequiredScopes, wantScopes) {
 		t.Fatalf("projection dropped or changed required_scopes: %+v", projectedDoc.Realtime.Channels)
-	}
-
-	// Cross-version rejection: strict v12 reader rejects v13 required_scopes on unknown field,
-	// and v13 Decode rejects v12 documents.
-	if _, err := decodeStrictV12(raw); err == nil || !strings.Contains(err.Error(), `unknown field "required_scopes"`) {
-		t.Fatalf("strict v12 reader on v13 manifest: got err=%v, want unknown field \"required_scopes\"", err)
-	}
-	v12Doc := bytes.Replace(raw, []byte(fmt.Sprintf(`"version": %d`, manifest.Version)), []byte(`"version": 12`), 1)
-	if _, err := manifest.Decode(v12Doc); err == nil {
-		t.Fatal("v13 Decode accepted v12 manifest")
 	}
 }
 

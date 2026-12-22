@@ -4,8 +4,6 @@
 
 Prerequisites: [02](02-foundation-and-application-lifecycle.md), [03](03-generation-and-language-tooling.md), [05](05-typed-model-and-query-core.md), [07](07-model-lifecycle-events-and-audit.md). Preserve thin, typed HTTP boundaries while retaining standard `net/http` interoperability.
 
-Rust references: `src/http`, `src/validation`, `src/kernel/http.rs`; `tests/http_edge_acceptance.rs`, `http_model_path_acceptance.rs`, `validate_derive_acceptance.rs`; Starter's `src/portals` usage and DTO conventions.
-
 ## Public boundaries
 
 The HTTP package owns route registration, transport decoding/encoding, middleware integration and its kernel. Handlers call injected domain services and return explicit DTOs; models are not automatically exposed as response schemas.
@@ -91,7 +89,7 @@ must not become its public message. Rules requiring a server capability must
 remain identified as server-only in exported metadata instead of promising
 equivalent browser enforcement.
 
-Acceptance includes the Rust reference's renamed wire fields, conditional
+Acceptance includes renamed wire fields, conditional
 presence, optional and typed collections, custom messages, bail, manual hooks,
 custom rule failures and multipart cleanup, plus Go compiler-rejection cases.
 

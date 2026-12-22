@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"testing"
 )
@@ -9,6 +8,7 @@ import (
 // Use go run: a package loaded by go test does not have an executable's runtime
 // main identity. All three generated boundaries must describe the same source.
 func TestExecutableURLAndDTOShareSourceIdentities(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package main
 import(
  "context"
@@ -65,9 +65,7 @@ func main(){
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "go", "run", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "run", "."); err != nil {
 		t.Fatalf("executable transport identity: %v\n%s", err, output)
 	}
 }

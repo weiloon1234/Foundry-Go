@@ -269,6 +269,7 @@ func TestPostgresAttachmentClearInAndReplaceInHoldOwnerLockUntilCommit(t *testin
 				name += "clear"
 			}
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				f := openAttachments(t)
 				owner := member(t, 1)
 				addText(t, f, testSingle, owner, "old")

@@ -10,6 +10,7 @@ func TestCurrentModelGuideRejectsRetiredTeaching(t *testing.T) {
 	for _, example := range []string{
 		"models.UserFields()",
 		"reports.SummaryFieldsAt(scope)", "UserDraft{}", "models.QueryUsers()",
+		"```go\nreturn oldmutators.MemberDraft{}.SetEmail(input)\n```",
 	} {
 		if err := checkModelGuide(nil, "docs/guides/model-queries.md", []byte(example+link)); err == nil || !strings.Contains(err.Error(), "generated model/query API") {
 			t.Fatalf("accepted %q: %v", example, err)
@@ -96,13 +97,6 @@ func TestRepositoryChecksModelDeclarationTeaching(t *testing.T) {
 		if err := checkRepository(root); err == nil || !strings.Contains(err.Error(), "teaches a handwritten model declaration") {
 			t.Fatalf("%s: %v", name, err)
 		}
-	}
-}
-
-func TestHistoricalLabelCannotExemptGeneratedExamples(t *testing.T) {
-	doc := "<!-- orm-example: inputs-before -->\n```go\nreturn oldmutators.MemberDraft{}.SetEmail(input)\n```\n"
-	if err := checkModelGuide(nil, "docs/guides/orm-migration.md", []byte(doc)); err == nil {
-		t.Fatal("historical label exempted generated examples")
 	}
 }
 

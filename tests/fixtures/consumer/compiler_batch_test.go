@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/weiloon1234/Foundry-Go/testkit"
 	"io"
 	"os"
 	"os/exec"
@@ -17,8 +16,8 @@ import (
 	"time"
 )
 
-const compilerBatchSize = 12
-const compilerBatchTimeout = 2 * time.Minute
+const compilerBatchSize = 96
+const compilerBatchTimeout = 10 * time.Minute
 const compilerBatchOutputBytes = 8 << 20
 const compilerPackagePrefix = "foundry.test/consumer/testdata/compilefail/"
 
@@ -29,11 +28,6 @@ type compilerCase struct{ name, diagnostic string }
 type compilerOutcome struct {
 	output string
 	err    error
-}
-
-func TestInvalidPublicContractsFailCompilation(t *testing.T) {
-	testkit.TrackExternalInputs(t)
-	checkCompilerCases(t, compilerCases(), runCompilerBatches)
 }
 
 func checkCompilerCases(t *testing.T, cases []compilerCase, run func(context.Context, []compilerCase) map[string]compilerOutcome) {

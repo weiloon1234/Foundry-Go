@@ -441,11 +441,8 @@ func TestPostgresSettingsLoadGroupByteLimitHoldsWithWarmCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range keys {
-		if err := key.Ensure(t.Context(), m, chunk); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// One statement stores the rows that Ensure would, without sending each value.
+	execute(t, f, `INSERT INTO foundry_settings (name,version,value,kind,parameters,group_name,label,description,sort_order,is_public,created_at,updated_at,presentation_declared) SELECT 'warm.item'||g,1,to_jsonb(repeat('x',235520)),'text','{}','warm','','',0,false,now(),now(),true FROM generate_series(1000,1299) g`)
 	if _, err := LoadGroup(t.Context(), m, "warm"); err == nil {
 		t.Fatal("cold LoadGroup accepted a selection above MaxLoadBytes")
 	}

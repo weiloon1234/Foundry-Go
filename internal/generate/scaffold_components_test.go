@@ -2,13 +2,13 @@ package generate
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestComponentScaffoldsGenerateAndCompileInFreshConsumer(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n\n// Member and Note are policy subject/resource types.\ntype Member struct{ ID string }\ntype Note struct{ Owner string }\n")
 	for _, options := range []ScaffoldOptions{
 		{Kind: EndpointScaffold, Name: "CreateNote", ID: "notes.create", Method: "POST", Path: "/notes"},
@@ -78,14 +78,13 @@ func TestComponentScaffolds(t *testing.T){
  if len(CreateNotes().SQL)!=1{t.Fatal("create-table migration has no SQL")}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", "./...")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-mod=readonly", "./..."); err != nil {
 		t.Fatalf("fresh component scaffolds: %s %v", output, err)
 	}
 }
 
 func TestComponentScaffoldOptionsAreValidatedFirst(t *testing.T) {
+	t.Parallel()
 	for _, options := range []ScaffoldOptions{
 		{Kind: EndpointScaffold, Name: "Create", ID: "notes.create", Method: "TRACE", Path: "/notes"},
 		{Kind: EndpointScaffold, Name: "Create", ID: "notes.create", Method: "POST", Path: "/notes/{id}"},
@@ -107,6 +106,7 @@ func TestComponentScaffoldOptionsAreValidatedFirst(t *testing.T) {
 }
 
 func TestHTTPScaffoldsRejectFrameworkModuleBeforeWriting(t *testing.T) {
+	t.Parallel()
 	for _, options := range []ScaffoldOptions{
 		{Kind: EndpointScaffold, Name: "CreateNote", ID: "notes.create", Method: "POST", Path: "/notes"},
 		{Kind: DTOScaffold, Name: "CreateNoteRequest", HTTP: "body"},

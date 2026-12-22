@@ -110,11 +110,12 @@ class PayloadInventoryTests(wiring.FeatureWiringFixture):
                 time.sleep(report.REPORT_BUDGET + 2)
                 scanned.append("enumeration finished")
             return scandir(directory)
-        with patch.object(os, "geteuid", return_value=0):
-            with patch.object(report, "enrich_payload_rows"):
-                baseline = report.collect_report(self.host)
-            with patch.object(os, "scandir", side_effect=slow):
-                actual = report.collect_report(self.host)
+        with patch.object(report, "REPORT_BUDGET", 3.0):
+            with patch.object(os, "geteuid", return_value=0):
+                with patch.object(report, "enrich_payload_rows"):
+                    baseline = report.collect_report(self.host)
+                with patch.object(os, "scandir", side_effect=slow):
+                    actual = report.collect_report(self.host)
         self.assertEqual(scanned, [releases])
         row, = actual["projects"][0]["instances"]
         self.assertIn("boot_admission", row)

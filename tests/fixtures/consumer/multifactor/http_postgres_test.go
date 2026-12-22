@@ -151,6 +151,7 @@ func TestPostgresMFAHTTPEnrollmentConfirmationAndRecoveryContracts(t *testing.T)
 }
 
 func TestPostgresMFAHTTPCompletionCookiesTokensAndRejectedAttempts(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		t.Run(kind, func(t *testing.T) {
 			s := mfaSetup(t)
@@ -327,6 +328,7 @@ func TestPostgresMFASecretResponsesNeverDiscloseOnFailures(t *testing.T) {
 }
 
 func TestPostgresMFAHTTPWithholdsCompletedCookieAfterResponseFailure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"handler-error", "expires-before-publish"} {
 		t.Run(mode, func(t *testing.T) {
 			s := mfaSetup(t)

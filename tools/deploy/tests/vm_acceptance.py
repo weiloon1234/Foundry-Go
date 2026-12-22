@@ -967,8 +967,10 @@ class Run:
                 self.launch()
                 self.remote("settle", "systemctl is-system-running --wait || true", timeout=600, publish=True)
             # bootcmd starts the diagnostic unit on every boot; a package step refuses a unit that ends under it.
-            self.remote("boot-diagnostic-ended", "while systemctl is-active --quiet acceptance-boot-diag.service; "
-                        "do sleep 2; done", timeout=300, publish=True)
+            # SSH already answers here, so the remaining samples are not needed.
+            self.remote("boot-diagnostic-ended", "sudo -n systemctl stop acceptance-boot-diag.service 2>/dev/null || true; "
+                        "while systemctl is-active --quiet acceptance-boot-diag.service; do sleep 2; done",
+                        timeout=300, publish=True)
             self.remote("stock-packages", "sudo -n grep '^STOCK ' /var/log/cloud-init-output.log; "
                         "dpkg-query -W fwupd packagekit ubuntu-pro-client; "
                         "systemctl list-timers --all --no-pager", publish=True)
@@ -1216,6 +1218,7 @@ class Run:
             invoke("deploy", "deploy", label=f"deploy-{number}", RELEASE=version, delay=number == 2)
             healthy(str(number), version)
             self.diagnostics()
+        invoke("bootstrap", "inspect", label="inspect-existing")
         self.note(f"PASS {self.scenario}/{self.mode}: delayed interactive deploy after all CLI SSH sessions expired")
 
         # A supported fixture configuration fails HTTP readiness in both modes.

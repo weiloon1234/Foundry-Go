@@ -19,6 +19,7 @@ import (
 )
 
 func TestStrictIdempotencyProvenanceAndPersistedReplay(t *testing.T) {
+	t.Parallel()
 	app := startApp(t, pgtest.Isolate(t), Hooks{}, func(s *application.Settings) {
 		s.Features.Idempotency.Config.MaxRetainedPerCaller = 1
 	})

@@ -53,6 +53,7 @@ func (f quarantineFixture) workflow(t *testing.T, batch bool, steps int, special
 
 // R1 F3: recoverable healthy leases are not frozen because a sibling is corrupt.
 func TestRedisQuarantineDoesNotFreezeWorkflowLeaseWindow(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	group := f.workflow(t, true, 128, true)
 	leases := make([]jobs.Reservation, 128)
@@ -95,6 +96,7 @@ func TestRedisQuarantineDoesNotFreezeWorkflowLeaseWindow(t *testing.T) {
 
 // R1 F4 and R2 F1: a completed predecessor cannot become a refundable quarantine.
 func TestRedisQuarantineCompletedWorkflowMemberRemainsStrict(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	group := f.workflow(t, false, 3, false)
 	a := f.reserve(t)
@@ -124,6 +126,7 @@ func TestRedisQuarantineCompletedWorkflowMemberRemainsStrict(t *testing.T) {
 
 // R3 F1: required corrupt dependants still fail closed, including maintenance.
 func TestRedisQuarantineWorkflowExpiryAdvancementFailsClosed(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	group := f.workflow(t, false, 2, false)
 	a := f.reserve(t)
@@ -158,6 +161,7 @@ func TestRedisQuarantineWorkflowExpiryAdvancementFailsClosed(t *testing.T) {
 
 // R2 F3: missing records never lose the group that still owns their charges.
 func TestRedisQuarantineGroupCleanupKeepsMissingMemberOwner(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []string{"record-only", "all-artifacts", "corrupt", "forced"} {
 		t.Run(missing, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -213,8 +217,10 @@ func TestRedisQuarantineGroupCleanupKeepsMissingMemberOwner(t *testing.T) {
 
 // R3 F2: the 129th member remains physically owned until coherent group cleanup.
 func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
+	t.Parallel()
 	for _, read := range []string{"inspect", "list", "status", "enqueue"} {
 		t.Run(read, func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			for range 129 {
 				g := f.workflow(t, false, 1, false)
@@ -286,8 +292,10 @@ func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
 // record next to more than 128 expired one-member workflows must not make the
 // maintenance that enqueue, reserve and finish run refuse (fault.Invalid).
 func TestRedisExpiredIndependentRecordAmongManyExpiredWorkflowsDoesNotBlockNewWork(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{129, 257} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			expired := f.enqueue(t)
 			f.finish(t, f.reserve(t), jobs.Succeeded)
@@ -317,6 +325,7 @@ func TestRedisExpiredIndependentRecordAmongManyExpiredWorkflowsDoesNotBlockNewWo
 
 // Completed completion/callback facts are never replaced by quarantine.
 func TestRedisQuarantineCompletedSpecialMembersFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{"completion", "catch", "finally", "missing-completion"} {
 		t.Run(role, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -394,6 +403,7 @@ func TestRedisQuarantineCompletedSpecialMembersFailClosed(t *testing.T) {
 }
 
 func TestRedisQuarantineProofCoversEveryWorkflowRole(t *testing.T) {
+	t.Parallel()
 	for _, role := range []int{0, 1, 2, 3} {
 		for _, damage := range []string{"json", "missing", "envelope", "erased-workflow", "oversized", "history"} {
 			t.Run(strconv.Itoa(role)+"/"+damage, func(t *testing.T) {
@@ -431,8 +441,10 @@ func TestRedisQuarantineProofCoversEveryWorkflowRole(t *testing.T) {
 }
 
 func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{0, 128, 129} {
 		t.Run("groups-"+strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			for range count {
 				f.workflow(t, false, 1, false)
@@ -454,6 +466,7 @@ func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
 	}
 	for _, budget := range []int{(1 << 20) - 1, 1 << 20, (1 << 20) + 1} {
 		t.Run("bytes-"+strconv.Itoa(budget), func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			groups := make([]jobs.Workflow, 17)
 			for i := range groups {
@@ -475,6 +488,7 @@ func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
 	}
 	for _, damage := range []string{"json", "oversized", "members-object", "duplicate", "missing-callbacks"} {
 		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			g := f.workflow(t, false, 1, false)
 			raw, err := f.client.raw.HGet(t.Context(), f.keys[6], g.ID().String()).Result()
@@ -549,6 +563,7 @@ func padQuarantineCatalog(t *testing.T, f quarantineFixture, groups []jobs.Workf
 }
 
 func TestRedisQuarantineGroupIdentityReuseRemovesFinishedIndex(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	group := f.workflow(t, false, 1, false)
 	if _, err := f.backend.JobCancelWorkflow(t.Context(), f.key, group.ID()); err != nil {
@@ -574,6 +589,7 @@ func TestRedisQuarantineGroupIdentityReuseRemovesFinishedIndex(t *testing.T) {
 }
 
 func TestRedisQuarantineProofIncludesStagedGroupAndRollsBack(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{127, 128} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -618,6 +634,7 @@ func TestRedisQuarantineProofIncludesStagedGroupAndRollsBack(t *testing.T) {
 }
 
 func TestRedisQuarantineMarkerPreventsWorkflowAdmission(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	pending := f.pending(t)
 	if _, err := f.backend.JobEnqueue(t.Context(), f.key, pending.Envelope()); err != nil {

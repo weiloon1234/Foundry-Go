@@ -396,8 +396,9 @@ keys, HTTP middleware, Redis 7 prerequisites and uncertain-consumption semantics
 
 See [typed pub/sub](pubsub.md) for ephemeral typed fan-out, confirmed subscription
 readiness, explicit overflow/disconnection, provider ownership and shutdown.
-MaxSubscriptions bounds dedicated subscription connections independently of the
-ordinary command pool. Stats expose both resources. The same namespace remains
+All subscriptions of one client share one dedicated connection; MaxSubscriptions
+bounds the subscription streams on it, independently of the ordinary command pool.
+Stats expose both resources. The same namespace remains
 isolated even though Redis database numbers do not isolate pub/sub channels.
 
 ## Realtime channels with history

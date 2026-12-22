@@ -6,6 +6,7 @@ import (
 )
 
 func TestModelFieldDocumentation(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 //foundry:model table=records var=Records key=ID
 type Record struct {

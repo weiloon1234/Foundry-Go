@@ -4,8 +4,6 @@
 
 Prerequisites: [03](03-generation-and-language-tooling.md) and implemented feature APIs. Complete the framework's development experience around the test harness and tools introduced earlier.
 
-Rust references: `src/cli`, `src/testing`, `src/database/scaffold.rs`, `src/foundation/doctor.rs`, `tools/foundry-agent`; `tests/testing_layer_acceptance.rs`, `blueprint_fixture_acceptance.rs`, `plugin_fixture_acceptance.rs`.
-
 ## Public contract
 
 `cmd/foundry` is the framework development command. Applications use the CLI kernel to register their own typed commands through shared bootstrap; development generation does not require starting application services.

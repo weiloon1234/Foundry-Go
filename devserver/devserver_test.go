@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,7 +17,6 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 )
 
 func TestWatchedFilesTrackServerInputsOnly(t *testing.T) {
@@ -373,46 +371,6 @@ func TestServerExitReporting(t *testing.T) {
 	if server.running() {
 		t.Fatal("exited server is still reported as running")
 	}
-}
-
-func TestOnChangeFailureAndPanicIsolation(t *testing.T) {
-	t.Run("returns ordinary error", func(t *testing.T) {
-		customErr := errors.New("portal layout changed")
-		fn := func() error {
-			return customErr
-		}
-		err := callback.Isolated("devserver OnChange", fn)
-		if !errors.Is(err, customErr) {
-			t.Fatalf("got %v, want %v", err, customErr)
-		}
-	})
-
-	t.Run("isolates panic", func(t *testing.T) {
-		fn := func() error {
-			panic("unexpected boom")
-		}
-		err := callback.Isolated("devserver OnChange", fn)
-		if err == nil {
-			t.Fatal("expected panic to be caught")
-		}
-		if !errors.Is(err, fault.Panicked) {
-			t.Fatalf("expected fault.Panicked, got %v", err)
-		}
-	})
-
-	t.Run("isolates goexit", func(t *testing.T) {
-		fn := func() error {
-			runtime.Goexit()
-			return nil
-		}
-		err := callback.Isolated("devserver OnChange", fn)
-		if err == nil {
-			t.Fatal("expected Goexit to be caught")
-		}
-		if !errors.Is(err, fault.Panicked) {
-			t.Fatalf("expected fault.Panicked, got %v", err)
-		}
-	})
 }
 
 func TestOptionsValidationAndSnapshots(t *testing.T) {

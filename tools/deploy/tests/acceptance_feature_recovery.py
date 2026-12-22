@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Feature recovery phases for the disposable host harness after integration.
 
-RECOVERY_HANDOFF.md owns runner hooks. The source retains its age identity;
+run_acceptance.sh --feature-preview runs these phases. The source retains its age identity;
 only the decrypted configuration archive and exact release cross to the target.
 Missing dispatcher or lifecycle seams fail this scenario, never skip it.
 """

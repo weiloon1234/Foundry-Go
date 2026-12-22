@@ -104,12 +104,9 @@ class PreviewFixtureTests(unittest.TestCase):
         host.run.assert_any_call(["ufw", "--force", "enable"], timeout=30)
         self.assertFalse(any("8554/tcp" in call.args[0] for call in host.run.call_args_list))
 
-    def test_live_scenarios_are_opt_in_and_lane_a_proofs_are_explicitly_pending(self):
+    def test_live_scenarios_are_opt_in_and_closure_proof_is_not_skipped(self):
         self.assertTrue(preview.NetworkPreviewAcceptance.__unittest_skip__)
         self.assertFalse(getattr(preview.NetworkPreviewAcceptance.test_application_closure_proven_by_lane_a, "__unittest_skip__", False))
-        method = preview.NetworkPreviewAcceptance.test_boot_unit_coordination_by_lane_a
-        self.assertTrue(method.__unittest_skip__)
-        self.assertIn("lifecycle owner", method.__unittest_skip_why__)
 
 
 if __name__ == "__main__":

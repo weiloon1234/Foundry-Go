@@ -147,6 +147,14 @@ func TestRealtimeTicketsAuthenticateBrowserSocketsUntilRevocation(t *testing.T) 
 			break
 		}
 	}
+	for {
+		if _, err := native.Receive(dial); err != nil {
+			if dial.Err() != nil {
+				t.Fatal("revoking the family left the bearer socket open")
+			}
+			break
+		}
+	}
 	if _, err := client.DialTicket(dial, url, origin, 64<<10, secret.New("unknown")); err == nil {
 		t.Fatal("unknown ticket accepted")
 	}

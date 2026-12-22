@@ -69,6 +69,7 @@ func TestNativeTransportRetriesReusesConnectionsAndDoesNotFollowRedirects(t *tes
 }
 
 func TestNativeDeadlinesAndDecompressedResponseBound(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	canceled := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

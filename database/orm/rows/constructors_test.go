@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/countries"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/decimal"
@@ -153,5 +154,19 @@ func TestRowCustomCodecOption(t *testing.T) {
 	})
 	if err := Check(bad); err == nil || !strings.Contains(err.Error(), "orm.Codec") {
 		t.Fatalf("missing codec advice: %v", err)
+	}
+}
+
+type namedBool bool
+
+func TestBooleanAndFrameworkEnumConstructors(t *testing.T) {
+	checkCell(t, BoolOf[cell[bool], bool], false, false)
+	checkCell(t, BoolOf[cell[namedBool], namedBool], true, namedBool(true))
+	checkCell(t, EnumOf[cell[countries.Status], countries.Status], string(countries.EnabledStatus), countries.EnabledStatus)
+	if _, err := hydrateCell(t, EnumOf[cell[countries.Status], countries.Status], "not-a-status"); err == nil {
+		t.Fatal("invalid framework enum accepted")
+	}
+	if _, err := hydrateCell(t, EnumOf[cell[countries.Status], countries.Status], nil); err == nil {
+		t.Fatal("NULL enum accepted")
 	}
 }

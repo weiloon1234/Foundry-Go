@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ type HubArgs struct {Place string ` + "`json:\"place\"`" + `}
 `
 
 func TestMessageFamilyGenerationWritesAClosedKeyType(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, messageFamilySource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -38,14 +38,13 @@ func TestGeneratedFamily(t *testing.T){
  if _,err:=message.Definitions(unknown.Registration());err==nil{t.Fatal("unknown key registered")}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated message family failed: %v\n%s", err, output)
 	}
 }
 
 func TestMessageFamilyGenerationRefusesWithFileAndLine(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, test := range map[string]struct{ source, message string }{
 		"both options":      {"//foundry:message key=a keys=b\ntype Args struct{}", "not both"},

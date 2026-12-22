@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -211,30 +212,37 @@ func TestETagCaptureSaturationAndRelease(t *testing.T) {
 }
 
 func TestETagWaitsBrieflyForCaptureCapacity(t *testing.T) {
-	config := DefaultETagConfig()
-	config.MaxConcurrent = 1
-	config.AdmissionWait = 2 * time.Second
-	large := strings.Repeat("y", responseBufferPageBytes+1)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var first atomic.Bool
-	handler := etagTestHandler(t, config, func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-		_, _ = io.WriteString(w, large)
-		if first.CompareAndSwap(false, true) {
-			close(entered)
-			<-release
+	synctest.Test(t, func(t *testing.T) {
+		config := DefaultETagConfig()
+		config.MaxConcurrent = 1
+		config.AdmissionWait = 2 * time.Second
+		large := strings.Repeat("y", responseBufferPageBytes+1)
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var first atomic.Bool
+		handler := etagTestHandler(t, config, func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			_, _ = io.WriteString(w, large)
+			if first.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+		})
+		done := make(chan *httptest.ResponseRecorder)
+		go func() { done <- etagTestRequest(handler, "GET", "", "") }()
+		<-entered
+		waiting := make(chan *httptest.ResponseRecorder)
+		go func() { waiting <- etagTestRequest(handler, "GET", "", "") }()
+		synctest.Wait()
+		select {
+		case <-waiting:
+			t.Fatal("second capture did not queue for capacity")
+		default:
+		}
+		close(release)
+		if (<-done).Header().Get("ETag") == "" || (<-waiting).Header().Get("ETag") == "" {
+			t.Fatal("bounded capacity wait did not admit the queued capture")
 		}
 	})
-	done := make(chan *httptest.ResponseRecorder)
-	go func() { done <- etagTestRequest(handler, "GET", "", "") }()
-	<-entered
-	waiting := make(chan *httptest.ResponseRecorder)
-	go func() { waiting <- etagTestRequest(handler, "GET", "", "") }()
-	time.Sleep(20 * time.Millisecond)
-	close(release)
-	if (<-done).Header().Get("ETag") == "" || (<-waiting).Header().Get("ETag") == "" {
-		t.Fatal("bounded capacity wait did not admit the queued capture")
-	}
 }
 
 func TestETagValidatesDeclaredSingleWriteWithoutCapture(t *testing.T) {

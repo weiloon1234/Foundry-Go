@@ -97,6 +97,7 @@ func applyDistributionPart(t *testing.T, root string, plan writePlan, count int)
 }
 
 func TestDistributionPublicationOwnsNestedFilesAndRelease(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outputs := map[string][]byte{"css/site.css": []byte("body {}"), "js/site.js": []byte("export {};"), "empty.txt": nil}
 	if _, err := PublishDistribution(t.Context(), root, distributionOwner("1.0.0"), outputs, true); err == nil {
@@ -151,6 +152,7 @@ func TestDistributionPublicationOwnsNestedFilesAndRelease(t *testing.T) {
 }
 
 func TestDistributionRejectsUnsafePathsBeforeWriting(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"../escape", "/absolute", "a/../../escape", "a\\b", "a//b", ".env", ".git/config", "a/.env", "a/CON.txt", "a/end.", "a/../b", "a/", "a\x00b"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -225,6 +227,7 @@ func TestDistributionRejectsUnsafePathsBeforeWriting(t *testing.T) {
 }
 
 func TestDistributionRecoveryUsesOwnershipProofAndSurvivesRepeatedRecovery(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"partial", "complete", "restored-before-cleanup"} {
 		t.Run(phase, func(t *testing.T) {
 			root := t.TempDir()
@@ -297,6 +300,7 @@ func TestDistributionRecoveryUsesOwnershipProofAndSurvivesRepeatedRecovery(t *te
 }
 
 func TestDistributionRecoveryRefusesTamperedOwnershipBeforeRestoring(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	plan := stageDistribution(t, root, distributionOwner("1.0.0"), map[string][]byte{"nested/file.txt": []byte("after")})
 	applyDistributionPart(t, root, plan, 1)
@@ -313,6 +317,7 @@ func TestDistributionRecoveryRefusesTamperedOwnershipBeforeRestoring(t *testing.
 }
 
 func TestDistributionRecoveryRefusesForgedUnownedFileAndParentSymlink(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"unowned-file", "parent-symlink"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
@@ -365,6 +370,7 @@ func TestDistributionRecoveryRefusesForgedUnownedFileAndParentSymlink(t *testing
 }
 
 func TestDistributionRenameFailureRollsBackFilesAndKeepsDirectories(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if _, err := PublishDistribution(t.Context(), root, distributionOwner("1.0.0"), map[string][]byte{"first.txt": []byte("before")}, false); err != nil {
 		t.Fatal(err)
@@ -398,6 +404,7 @@ func TestDistributionRenameFailureRollsBackFilesAndKeepsDirectories(t *testing.T
 }
 
 func TestDistributionPartialDirectoryCreationPreservesConcurrentUserFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	input := &packageInput{dir: root}
 	plan, err := planWritePolicy(input, map[string][]byte{"a/new.txt": []byte("a"), "b/new.txt": []byte("b")}, distributionPolicy(distributionOwner("1.0.0")))
@@ -426,6 +433,7 @@ func TestDistributionPartialDirectoryCreationPreservesConcurrentUserFiles(t *tes
 }
 
 func TestDistributionRefusesPendingChildPublication(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	child := filepath.Join(root, "child")
 	if err := os.Mkdir(child, 0755); err != nil {
@@ -459,6 +467,7 @@ func FuzzDistributionPaths(f *testing.F) {
 }
 
 func TestPublicationOwnershipJSONRejectsDuplicateKeys(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`{"version":1,"version":1,"files":{}}`,
 		`{"version":1,"files":{},"files":{}}`,

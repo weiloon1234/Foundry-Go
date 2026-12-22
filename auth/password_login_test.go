@@ -209,6 +209,7 @@ func TestPasswordLoginRehashValidatesCASResultAndPreservesFailures(t *testing.T)
 	}
 	for _, mode := range []string{"updated", "lost", "changed", "identity", "hash", "disabled", "error"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			b := loginBinding(original)
 			lookups := 0
 			b.Lookup = func(_ context.Context, key loginEmail) (value.Optional[passwordSubject], error) {

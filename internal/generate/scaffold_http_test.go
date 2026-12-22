@@ -8,6 +8,7 @@ import (
 )
 
 func TestDTOScaffoldHTTPDirective(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ http, role, directive string }{
 		{"", "", "//foundry:dto"},
 		{"body", "", "//foundry:dto http=body"},
@@ -50,6 +51,7 @@ func TestDTOScaffoldHTTPDirective(t *testing.T) {
 }
 
 func TestDTOScaffoldHTTPRejectsBeforeWriting(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, http, role, source, testSource, message string }{
 		{"unknown", "invalid", "", "package sample\n", "", "--http"},
 		{"unknown role", "", "request", "package sample\n", "", "--role"},

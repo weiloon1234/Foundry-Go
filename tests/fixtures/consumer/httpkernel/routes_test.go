@@ -25,8 +25,7 @@ var memberShow = func() foundryhttp.Route[memberPath] {
 	return foundryhttp.ConfigureRoute(membersShowRoute, foundryhttp.Within(foundryhttp.DefineScope("/api", "api")))
 }()
 
-// This fixture explicitly uses the raw payload adapter. Typed request/response
-// DTO discovery is the next HTTP slice; path identity is already compiler checked.
+// This fixture deliberately uses the raw payload adapter; path identity is compiler checked.
 func TestTypedNamedRoutesFromIndependentConsumer(t *testing.T) {
 	id, err := model.NewIDAt[routeMember](time.Now())
 	if err != nil {

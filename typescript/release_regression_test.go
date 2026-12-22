@@ -20,17 +20,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/validation"
 )
 
-func TestTableOperationsDoNotBorrowAnotherTableEndpoint(t *testing.T) {
-	r := renderer{document: manifest.Document{HTTP: []manifest.Operation{
-		{Name: "reportsMembersQuery", Route: foundryhttp.RouteInfo{ID: "reports.members.query"}, Body: &manifest.Payload{Type: "request"}},
-		{Name: "otherReportsOrdersQuery", Route: foundryhttp.RouteInfo{ID: "other.reports.orders.query"}, Body: &manifest.Payload{Type: "request"}},
-	}}}
-	binding := r.tableBindings()["reports.orders"]
-	if binding != (tableOperations{}) {
-		t.Fatalf("orders borrowed another table endpoint: %+v", binding)
-	}
-}
-
 func TestPublicConfigRejectsInvalidUnionFallback(t *testing.T) {
 	for _, fallback := range []string{"", "other"} {
 		t.Run("fallback="+fallback, func(t *testing.T) {
@@ -324,7 +313,7 @@ func TestTableOperationBindingsUseOnlyExplicitMetadata(t *testing.T) {
 		{Name: "ticket", TableOperation: &contract.TableOperationBinding{Table: "members", Kind: contract.TableTicketExport}},
 		{Name: "file", TableOperation: &contract.TableOperationBinding{Table: "orders", Kind: contract.TableFileExport}},
 		{Name: "download", TableOperation: &contract.TableOperationBinding{Table: "members", Kind: contract.TableDownload}},
-		{Name: "old", Route: foundryhttp.RouteInfo{ID: "orders.query"}},
+		{Name: "old", Route: foundryhttp.RouteInfo{ID: "orders.query"}, Body: &manifest.Payload{Type: "request"}},
 	}}}
 	bindings := r.tableBindings()
 	if bindings["members"] != (tableOperations{query: "unrelatedName", export: "ticket", download: "download", exportKind: "ticket"}) || bindings["orders"] != (tableOperations{export: "file", exportKind: "file"}) {

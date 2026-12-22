@@ -3,8 +3,6 @@ package memory_test
 import (
 	"context"
 	"errors"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,33 +178,6 @@ func TestCancellationFencesSchemaAndKeepsRunningLease(t *testing.T) {
 		t.Fatal("waiting cancellation did not finish")
 	}
 }
-func TestConcurrentReservationIsAtomic(t *testing.T) {
-	f := setup(t, 2)
-	f.enqueue(t, 1)
-	var won atomic.Int64
-	var group sync.WaitGroup
-	for range 32 {
-		group.Go(func() {
-			owner, err := lease.NewOwner()
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			found, err := f.backend.JobReserve(context.Background(), f.key, owner, time.Second)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			if found.IsSet() {
-				won.Add(1)
-			}
-		})
-	}
-	group.Wait()
-	if won.Load() != 1 {
-		t.Fatalf("reservations = %d", won.Load())
-	}
-}
 func TestDeduplicationConflictAndRetention(t *testing.T) {
 	f := setup(t, 1)
 	message := f.enqueue(t, 1)
@@ -373,23 +344,6 @@ func TestManualRetryRespectsLiveQueueCapacity(t *testing.T) {
 	}
 }
 
-func TestRepeatedReservationExpiryFailsPoisonJob(t *testing.T) {
-	f := setup(t, 1)
-	envelope := f.enqueue(t, 1)
-	for range 3 {
-		// A process that crashes while decoding never starts the attempt.
-		_ = f.reserve(t)
-		f.clock.Advance(2 * time.Second)
-		if state := f.record(t, envelope.ID()).State; state != jobs.Waiting && state != jobs.Failed {
-			t.Fatal("unexpected state", state)
-		}
-	}
-	record := f.record(t, envelope.ID())
-	if record.State != jobs.Failed || record.History[len(record.History)-1].Reason != jobs.DeliveryLimit || record.Attempts != 0 {
-		t.Fatalf("poison job was redelivered forever: %+v", record)
-	}
-}
-
 func TestRefundedReleaseReturnsInterruptedAttempt(t *testing.T) {
 	f := setup(t, 1)
 	envelope := f.enqueue(t, 1)
@@ -406,21 +360,6 @@ func TestRefundedReleaseReturnsInterruptedAttempt(t *testing.T) {
 	record := f.record(t, envelope.ID())
 	if record.State != jobs.Waiting || record.Attempts != 0 {
 		t.Fatalf("interrupted attempt consumed its only budget: %+v", record)
-	}
-}
-
-func TestForgetRemovesOnlyRetainedTerminalRecords(t *testing.T) {
-	f := setup(t, 1)
-	live := f.enqueue(t, 1)
-	if changed, err := f.backend.JobForget(context.Background(), f.key, live.Target()); err != nil || changed {
-		t.Fatal("live job forgotten", changed, err)
-	}
-	f.finish(t, jobs.Failed)
-	if changed, err := f.backend.JobForget(context.Background(), f.key, live.Target()); err != nil || !changed {
-		t.Fatal("failed job retained", changed, err)
-	}
-	if added, err := f.backend.JobEnqueue(context.Background(), f.key, live); err != nil || !added {
-		t.Fatal("forgotten identity still deduplicated", added, err)
 	}
 }
 

@@ -1374,18 +1374,25 @@ checks and unexecuted tests are not acceptance evidence.
 ## Continuous verification and security
 
 The repository workflow (`.github/workflows/verify.yml`) selects gates from changed
-paths. Changes under `tools/deploy/`, `tests/fixtures/deploy-acceptance/`, or
-`.github/` enable deployment jobs. Any change outside `tools/deploy/` enables the
-backend race tier and security scan. Schedules, manual runs, tags, release branches,
+paths. Changes under `tools/deploy/` or `tests/fixtures/deploy-acceptance/` and to
+`verify.yml` enable the deployment jobs, except Markdown and the acceptance fixture's
+generated files. Any change outside `tools/deploy/` other than Markdown enables the
+backend race tier and security scan. Schedules, manual runs, release branches,
 and unavailable change history enable every gate. Pull requests skip the container
-and VM acceptance jobs.
+and VM acceptance jobs. Dependabot branches run through their pull request only.
 
-The macOS `verify` job always runs the full `make verify` with the `verify` setup
-profile. Go and deployment unit checks depend on each other's source and fixtures,
-so path selection never skips either side's unit checks.
+Every push to `main` keeps its own run, because each run compares only the commits it
+received; on other branches a new push cancels the previous run. A tag starts no run.
+Tag a commit whose `main` run passed, or start the workflow on it by hand to run every gate.
+
+Two macOS jobs always run, so path selection never skips unit checks. Together they are
+`make verify`: the `verify` job runs `make verify-source`, and the `deploy-tools` job runs
+`make deploy-tools-check`. On pushes and pull requests the `verify` job has no PostgreSQL
+or Redis; weekly and manual runs start both, which also covers them without race detection.
 For Go changes, two `backends` shards run `make test-postgres` with
-`TEST_POSTGRES_SHARD=1/2` and `2/2`; only shard 1 also runs `make test-redis`.
-The Makefile's `RACE_HEAVY_PACKAGES` lists heavy import paths, heaviest first.
+`TEST_POSTGRES_SHARD=1/2` and `2/2`. They require PostgreSQL and Redis, so the Redis
+packages run there with race detection too.
+The Makefile's `RACE_HEAVY_PACKAGES` lists slow import paths, slowest first.
 The PostgreSQL runner assigns them round-robin using their positions in that list
 across the root, consumer, Go-way, and two plugin fixture modules. The list places
 the base plugin on shard 1 and the dependent plugin on shard 2. Each module ignores
@@ -1400,8 +1407,8 @@ retains their ordinary coverage. The exemptions are `internal/retirement`,
 non-test Go file regardless of build tags.
 
 The `security` job runs `make security-check` and uploads its evidence for Go
-changes. Verification and backend jobs start isolated runner-local PostgreSQL 18
-and Redis. Security needs no services.
+changes. Backend jobs start isolated runner-local PostgreSQL 18 and Redis.
+Security needs no services.
 The shared setup action (`.github/actions/setup-foundry/action.yml`) installs the
 root `go.mod` toolchain and each job's required tools. Required backend, real gopls
 and TypeScript checks remain enabled. Each profile and backend shard restores its own newest Go
@@ -1460,16 +1467,15 @@ If Go finds a failing input, it prints the path under the package's
 `testdata/fuzz/` directory and leaves the file there. A failed CI shard uploads
 its new inputs with their repository-relative paths.
 
-## Optional frontend adapter acceptance
+## Frontend client acceptance
 
-`tools/typescript/package.json` declares development-only React, React DOM, Vue,
-DOM test support and declaration packages alongside the pinned compiler. Install
-these with the repository's normal dependency-approval policy before requiring
+`tools/typescript/package.json` declares the pinned development-only compiler and
+bundler. Install these with the repository's normal dependency-approval policy before requiring
 `make typescript-check`. The core generated SDK has no runtime npm dependencies.
-The client gate compiles/runs ordinary TS/JS HTTP/WebSocket contracts and the
-optional real React/Vue adapter checks. Missing peers fail required-mode checks.
+The client gate compiles and runs ordinary TS/JS HTTP and WebSocket contracts and
+bundle assertions.
 External-input fingerprints include the selected compiler's dedicated
-`node_modules` tree, including transitive adapter implementations and types.
+`node_modules` tree, including transitive packages and types.
 
 
 The ORM examples are checked against the [compiled guide examples](../../tests/fixtures/goway/guideadapters) and the linked consumer sources.

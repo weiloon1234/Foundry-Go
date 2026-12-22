@@ -244,6 +244,7 @@ func TestSessionRevocationsMatchCommitOutcome(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name+"/committed then after-commit failure", func(t *testing.T) {
+			t.Parallel()
 			var failing atomic.Bool
 			cause := errors.New("session revocation after-commit failure")
 			var decl lifecycle.Declaration
@@ -281,6 +282,7 @@ func TestSessionRevocationsMatchCommitOutcome(t *testing.T) {
 		})
 
 		t.Run(tc.name+"/rolled back at commit", func(t *testing.T) {
+			t.Parallel()
 			s := prepareObserved(t)
 			issued := make([]session.Issued[member, int64], tc.seedCount)
 			for i := range tc.seedCount {

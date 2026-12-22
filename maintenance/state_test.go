@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/encryption"
@@ -225,53 +226,55 @@ func (s *memoryStore) Save(_ context.Context, state maintenance.State) error {
 }
 
 func TestSharedStoreRefreshPublishAndWatchRetainLastState(t *testing.T) {
-	store := &memoryStore{}
-	local, remote := &maintenance.Gate{}, &maintenance.Gate{}
-	if err := local.Set(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := maintenance.Refresh(t.Context(), local, store); err != nil || local.Mode() != maintenance.Paused {
-		t.Fatal("absent shared state replaced configured maintenance", err)
-	}
-	if err := maintenance.Publish(t.Context(), remote, store, maintenance.State{Down: true, Message: "fleet"}); err != nil || remote.Mode() != maintenance.Paused {
-		t.Fatal("publish did not apply locally", err)
-	}
-	store.saving = errors.New("private save failure")
-	if err := maintenance.Publish(t.Context(), remote, store, maintenance.State{}); err == nil || remote.Mode() != maintenance.Paused {
-		t.Fatal("failed publication changed local admission")
-	}
-	store.saving = nil
-	observer := &maintenance.Gate{}
-	ctx, cancel := context.WithCancel(t.Context())
-	var reports atomic.Int32
-	done := make(chan error, 1)
-	go func() {
-		done <- maintenance.Watch(ctx, observer, store, maintenance.MinPollInterval, func(error) { reports.Add(1) })
-	}()
-	eventually(t, func() bool { return observer.State().Message == "fleet" })
-	store.fail.Store(true)
-	loads := store.loads.Load()
-	eventually(t, func() bool { return store.loads.Load() > loads+2 })
-	if reports.Load() != 1 || observer.Mode() != maintenance.Paused {
-		t.Fatal("store outage changed admission or repeated its report", reports.Load())
-	}
-	store.fail.Store(false)
-	if err := maintenance.Publish(t.Context(), remote, store, maintenance.State{}); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, func() bool { return observer.Mode() == maintenance.Serving })
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		store := &memoryStore{}
+		local, remote := &maintenance.Gate{}, &maintenance.Gate{}
+		if err := local.Set(true); err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("watch did not stop")
-	}
-	if err := maintenance.Watch(t.Context(), observer, store, time.Millisecond, nil); !errors.Is(err, fault.Invalid) {
-		t.Fatal("unbounded poll interval accepted")
-	}
+		if err := maintenance.Refresh(t.Context(), local, store); err != nil || local.Mode() != maintenance.Paused {
+			t.Fatal("absent shared state replaced configured maintenance", err)
+		}
+		if err := maintenance.Publish(t.Context(), remote, store, maintenance.State{Down: true, Message: "fleet"}); err != nil || remote.Mode() != maintenance.Paused {
+			t.Fatal("publish did not apply locally", err)
+		}
+		store.saving = errors.New("private save failure")
+		if err := maintenance.Publish(t.Context(), remote, store, maintenance.State{}); err == nil || remote.Mode() != maintenance.Paused {
+			t.Fatal("failed publication changed local admission")
+		}
+		store.saving = nil
+		observer := &maintenance.Gate{}
+		ctx, cancel := context.WithCancel(t.Context())
+		var reports atomic.Int32
+		done := make(chan error, 1)
+		go func() {
+			done <- maintenance.Watch(ctx, observer, store, maintenance.MinPollInterval, func(error) { reports.Add(1) })
+		}()
+		eventually(t, func() bool { return observer.State().Message == "fleet" })
+		store.fail.Store(true)
+		loads := store.loads.Load()
+		eventually(t, func() bool { return store.loads.Load() > loads+2 })
+		if reports.Load() != 1 || observer.Mode() != maintenance.Paused {
+			t.Fatal("store outage changed admission or repeated its report", reports.Load())
+		}
+		store.fail.Store(false)
+		if err := maintenance.Publish(t.Context(), remote, store, maintenance.State{}); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, func() bool { return observer.Mode() == maintenance.Serving })
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("watch did not stop")
+		}
+		if err := maintenance.Watch(t.Context(), observer, store, time.Millisecond, nil); !errors.Is(err, fault.Invalid) {
+			t.Fatal("unbounded poll interval accepted")
+		}
+	})
 }
 
 func eventually(t *testing.T, condition func() bool) {

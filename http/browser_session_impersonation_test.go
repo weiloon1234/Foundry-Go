@@ -115,56 +115,6 @@ func (resumeEndedBackend) ResumeActor(context.Context, session.Address, session.
 	return value.Optional[session.Record]{}, nil
 }
 
-// StopImpersonating documents that, when the actor's session ended meanwhile,
-// the impersonation ends, the cookie is cleared and Unauthenticated is
-// returned. A stop handler that returns that error directly must still
-// answer with the clearing cookie.
-func TestBrowserStopImpersonatingClearsTheCookieWhenTheActorSessionEnded(t *testing.T) {
-	s := browserPrepareWithBackend(t, func(raw *sessionpg.Backend) session.Backend {
-		return resumeEndedBackend{raw}
-	})
-	impersonation, err := session.NewImpersonation(s.sessions, s.sessions, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proof := browserProof(t)
-	login := foundryhttp.ConfigureEndpoint(browserEndpoint("/login", foundryhttp.POST, foundryhttp.Public), foundryhttp.Use(s.web.Middleware())).Handle(func(ctx context.Context, _ authInput) (foundryhttp.NoContent, error) {
-		_, err := s.web.Login(ctx, proof, session.IssueOptions{})
-		return foundryhttp.NoContent{}, err
-	})
-	guarded := func(path string) foundryhttp.AuthenticatedEndpoint[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody, authAccount, foundryhttp.NoContent] {
-		binding := authBinding(t, s.web.Authentication(), s.web.Guard())
-		return foundryhttp.Authenticated(browserEndpoint(path, foundryhttp.POST, foundryhttp.Guarded), binding, binding.AnyActor())
-	}
-	start := guarded("/impersonate").Handle(func(ctx context.Context, _ authAccount, _ authInput) (foundryhttp.NoContent, error) {
-		_, err := s.web.Impersonate(ctx, impersonation, authAccount{ID: 9}.reference(), 30*time.Minute)
-		return foundryhttp.NoContent{}, err
-	})
-	stop := guarded("/stop").Handle(func(ctx context.Context, _ authAccount, _ authInput) (foundryhttp.NoContent, error) {
-		_, err := s.web.StopImpersonating(ctx, impersonation)
-		return foundryhttp.NoContent{}, err
-	})
-	router, err := foundryhttp.NewRouter(login, start, stop)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin := issuedCookie(t, browserServe(router, "POST", "/login", nil))
-	impersonating := issuedCookie(t, browserServe(router, "POST", "/impersonate", admin))
-	w := browserServe(router, "POST", "/stop", impersonating)
-	if w.Code != 401 {
-		t.Fatal("an ended actor session did not answer unauthenticated", w.Code)
-	}
-	cleared := false
-	for _, cookie := range w.Result().Cookies() {
-		if cookie.Name == impersonating.Name && cookie.MaxAge < 0 {
-			cleared = true
-		}
-	}
-	if !cleared {
-		t.Fatal("the 401 for an ended actor session did not clear the impersonation cookie")
-	}
-}
-
 // Only the removal staged for an ended actor session accompanies an error: a
 // session cookie staged by a handler that then fails is never published.
 func TestBrowserStagedSessionCookieIsNotPublishedWithOrdinaryErrors(t *testing.T) {
@@ -188,6 +138,10 @@ func TestBrowserStagedSessionCookieIsNotPublishedWithOrdinaryErrors(t *testing.T
 	}
 }
 
+// StopImpersonating documents that, when the actor's session ended meanwhile,
+// the impersonation ends, the cookie is cleared and Unauthenticated is
+// returned.
+//
 // The removal of an ended impersonation session is published with the response
 // whatever the handler then answers; the same stop handler can return the error
 // directly (401), wrap it into another status, or replace it with a different error.
@@ -201,6 +155,7 @@ func TestBrowserStopImpersonatingPublishesTheRemovalWithAnyErrorStatus(t *testin
 		"replaced by another":  {func(error) error { return errors.New("handler replaced the error") }, 500},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := browserPrepareWithBackend(t, func(raw *sessionpg.Backend) session.Backend { return resumeEndedBackend{raw} })
 			impersonation, err := session.NewImpersonation(s.sessions, s.sessions, time.Hour)
 			if err != nil {

@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,6 +25,7 @@ type Response struct{ Code StreamCode; History []StreamCode }
 `
 
 func TestFreshStreamingDTOGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, streamingDTOFixture)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -57,14 +57,13 @@ func TestGeneratedNativeStreamingContract(t *testing.T){
  if _,err:=d.Encode(t.Context(),input,limits);err!=nil{t.Fatal(err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("streaming generated consumer: %v\n%s", err, output)
 	}
 }
 
 func TestInvalidStreamingDTOCodecsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, methods := range map[string]string{
 		"wrong_decoder":   "func(StreamCode)MarshalJSONTo(enc *jsontext.Encoder)error{return enc.WriteToken(jsontext.String(\"x\"))}\nfunc(*StreamCode)UnmarshalJSONFrom(*jsontext.Encoder)error{return nil}",

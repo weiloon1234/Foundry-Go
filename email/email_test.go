@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/email"
@@ -354,48 +355,50 @@ func TestCallbacksAndUnknownFailuresDoNotLeakOrRetryAcceptance(t *testing.T) {
 	}
 }
 func TestMailerCapacityCancellationAndSelfWait(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	defer once.Do(func() { close(release) })
-	var m *email.Mailer
-	driver := email.DriverFunc(func(ctx context.Context, _ email.Outbound) (email.Receipt, error) {
-		if !errors.Is(m.Close(ctx), fault.Cycle) {
-			return email.Receipt{}, errors.New("self wait allowed")
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		defer once.Do(func() { close(release) })
+		var m *email.Mailer
+		driver := email.DriverFunc(func(ctx context.Context, _ email.Outbound) (email.Receipt, error) {
+			if !errors.Is(m.Close(ctx), fault.Cycle) {
+				return email.Receipt{}, errors.New("self wait allowed")
+			}
+			close(entered)
+			<-release
+			return email.Receipt{}, nil
+		})
+		config := email.DefaultConfig()
+		config.MaxActive = 1
+		var err error
+		m, err = email.New(driver, nil, config, nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		close(entered)
-		<-release
-		return email.Receipt{}, nil
+		finished := make(chan error, 1)
+		go func() { _, err := m.Send(context.Background(), message(t), email.SendOptions{}); finished <- err }()
+		<-entered
+		if _, err := m.Send(t.Context(), message(t), email.SendOptions{}); !errors.Is(err, email.Transient) {
+			t.Fatal("active capacity not retained")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+		defer cancel()
+		if !errors.Is(m.Close(ctx), context.DeadlineExceeded) {
+			t.Fatal("close claimed unfinished callback")
+		}
+		select {
+		case <-m.Done():
+			t.Fatal("ownership abandoned")
+		default:
+		}
+		once.Do(func() { close(release) })
+		if err := <-finished; err != nil {
+			t.Fatal("known acceptance changed after cancellation", err)
+		}
+		if err := m.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	})
-	config := email.DefaultConfig()
-	config.MaxActive = 1
-	var err error
-	m, err = email.New(driver, nil, config, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	finished := make(chan error, 1)
-	go func() { _, err := m.Send(context.Background(), message(t), email.SendOptions{}); finished <- err }()
-	<-entered
-	if _, err := m.Send(t.Context(), message(t), email.SendOptions{}); !errors.Is(err, email.Transient) {
-		t.Fatal("active capacity not retained")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
-	defer cancel()
-	if !errors.Is(m.Close(ctx), context.DeadlineExceeded) {
-		t.Fatal("close claimed unfinished callback")
-	}
-	select {
-	case <-m.Done():
-		t.Fatal("ownership abandoned")
-	default:
-	}
-	once.Do(func() { close(release) })
-	if err := <-finished; err != nil {
-		t.Fatal("known acceptance changed after cancellation", err)
-	}
-	if err := m.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 }
 func TestLogDriverRedactsMessageContent(t *testing.T) {
 	var output bytes.Buffer

@@ -47,7 +47,7 @@ class InventoryKeySourceTests(unittest.TestCase):
     def test_current_python_callers_use_identity_keys(self):
         root = Path(__file__).resolve().parents[3]
         findings = []
-        for path in sorted(root.rglob("*.py")):
+        for path in sorted((root / "tools").rglob("*.py")):
             # These are frozen historical implementations, not callers of current UnitInventory.
             if "network_fixtures" in path.parts or any(part in {".git", ".venv", "node_modules"} for part in path.parts):
                 continue

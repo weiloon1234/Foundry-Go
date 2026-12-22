@@ -13,17 +13,9 @@ import (
 )
 
 func TestRelationContractsShareOneOwner(t *testing.T) {
-	for _, tc := range []struct {
-		native, owner reflect.Type
-		path          string
-	}{
-		{reflect.TypeFor[model.MorphName](), reflect.TypeFor[model.MorphName](), "github.com/weiloon1234/Foundry-Go/model"},
-		{reflect.TypeFor[model.Morphable](), reflect.TypeFor[model.Morphable](), "github.com/weiloon1234/Foundry-Go/model"},
-		{reflect.TypeFor[orm.RelationLimits](), reflect.TypeFor[querycore.RelationLimits](), "github.com/weiloon1234/Foundry-Go/internal/querycore"},
-	} {
-		if tc.native != tc.owner || tc.owner.PkgPath() != tc.path {
-			t.Fatalf("relation contract has multiple owners: %v", tc)
-		}
+	native, owner := reflect.TypeFor[orm.RelationLimits](), reflect.TypeFor[querycore.RelationLimits]()
+	if native != owner || owner.PkgPath() != "github.com/weiloon1234/Foundry-Go/internal/querycore" {
+		t.Fatalf("relation contract has multiple owners: %v and %v", native, owner)
 	}
 	if orm.DefaultRelationLimits() != querycore.DefaultRelationLimits() {
 		t.Fatal("relation defaults diverged")

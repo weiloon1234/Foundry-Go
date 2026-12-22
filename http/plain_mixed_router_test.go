@@ -18,98 +18,100 @@ import (
 )
 
 func TestPlainPreparedInventoryAndNeighbors(t *testing.T) {
-	l := plain.DefaultLimits()
-	l.MaxConnections, l.MaxConnectionsPerIP = 1, 1
-	opened := make(chan struct{}, 2)
-	socket := socketRoute(l, func(ctx context.Context, _ plainTestSocket) error { opened <- struct{}{}; <-ctx.Done(); return nil }, BodyLimit(4))
-	head := HandleRaw(DefineRoute(RouteSpec{ID: "workers.head", Method: HEAD, Access: Public}, StaticPath("/workers/connect")), func(w stdhttp.ResponseWriter, _ *stdhttp.Request, _ NoPath) { w.WriteHeader(204) })
-	router, err := NewRouter(socket, head)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assets := assetsForTest(t, DefaultAssetsConfig(FilesystemAssets(assetFixture())))
-	router, err = router.WithSPA("web", assets, DefaultSPAConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefix, _ := ParsePathPrefix("/status")
-	router, err = router.WithFallbacks(DefineFallback("status", prefix, stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) { w.WriteHeader(202) }), DefaultFallbackConfig()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, err := ApplyMiddleware(router, Compression(DefaultCompressionConfig()), ETags(DefaultETagConfig()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := captureTestRecorder(t)
-	opt := WithWebhookCapture(recorder, captureDeclaration(t, "/workers"))
-	for _, handler := range []stdhttp.Handler{router, handler} {
-		if _, err := Prepare(handler, DefaultServerConfig(), slog.New(slog.DiscardHandler), opt); err == nil {
-			t.Fatal("overlapping capture accepted")
+	synctest.Test(t, func(t *testing.T) {
+		l := plain.DefaultLimits()
+		l.MaxConnections, l.MaxConnectionsPerIP = 1, 1
+		opened := make(chan struct{}, 2)
+		socket := socketRoute(l, func(ctx context.Context, _ plainTestSocket) error { opened <- struct{}{}; <-ctx.Done(); return nil }, BodyLimit(4))
+		head := HandleRaw(DefineRoute(RouteSpec{ID: "workers.head", Method: HEAD, Access: Public}, StaticPath("/workers/connect")), func(w stdhttp.ResponseWriter, _ *stdhttp.Request, _ NoPath) { w.WriteHeader(204) })
+		router, err := NewRouter(socket, head)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	opaque, _ := runPipeServer(t, t.Context(), stdhttp.HandlerFunc(handler.ServeHTTP), opt)
-	p := openWire(t, opaque)
-	res := p.request(t, "GET", "/workers/connect", upgradeHeaders)
-	if res.StatusCode != 503 {
-		t.Fatal("opaque wrapper upgraded", res.Status)
-	}
-	io.Copy(io.Discard, res.Body)
-	res.Body.Close()
-	_ = p.Close()
-	if snapshot := captureTestTake(t, recorder); snapshot.Metadata.Method != "GET" {
-		t.Fatal("missing capture at opaque boundary")
-	}
-
-	a, stop := runPipeServer(t, t.Context(), handler)
-	b, _ := runPipeServer(t, t.Context(), handler)
-	for _, tt := range []struct {
-		method, path, headers string
-		status                int
-	}{
-		{"HEAD", "/workers/connect", "", 204}, {"POST", "/workers/connect", "", 405},
-		{"GET", "/workers//connect", "", stdhttp.StatusTemporaryRedirect}, {"GET", "/workers/%63onnect", upgradeHeaders, 400},
-		{"GET", "/workers/connect?", upgradeHeaders, 400}, {"GET", "/workers/connect", upgradeHeaders + "Origin:\r\n", 403},
-		{"GET", "/workers/connect", upgradeHeaders + "Sec-WebSocket-Protocol:\r\n", 400},
-		{"GET", "/page", "Accept: text/html\r\n", 200}, {"GET", "/status/detail", "", 202},
-	} {
-		p := openWire(t, a)
-		res := p.request(t, tt.method, tt.path, tt.headers)
-		if res.StatusCode != tt.status {
-			t.Fatalf("%s %s: %s", tt.method, tt.path, res.Status)
+		assets := assetsForTest(t, DefaultAssetsConfig(FilesystemAssets(assetFixture())))
+		router, err = router.WithSPA("web", assets, DefaultSPAConfig())
+		if err != nil {
+			t.Fatal(err)
 		}
+		prefix, _ := ParsePathPrefix("/status")
+		router, err = router.WithFallbacks(DefineFallback("status", prefix, stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) { w.WriteHeader(202) }), DefaultFallbackConfig()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler, err := ApplyMiddleware(router, Compression(DefaultCompressionConfig()), ETags(DefaultETagConfig()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder := captureTestRecorder(t)
+		opt := WithWebhookCapture(recorder, captureDeclaration(t, "/workers"))
+		for _, handler := range []stdhttp.Handler{router, handler} {
+			if _, err := Prepare(handler, DefaultServerConfig(), slog.New(slog.DiscardHandler), opt); err == nil {
+				t.Fatal("overlapping capture accepted")
+			}
+		}
+		opaque, _ := runPipeServer(t, t.Context(), stdhttp.HandlerFunc(handler.ServeHTTP), opt)
+		p := openWire(t, opaque)
+		res := p.request(t, "GET", "/workers/connect", upgradeHeaders)
+		if res.StatusCode != 503 {
+			t.Fatal("opaque wrapper upgraded", res.Status)
+		}
+		io.Copy(io.Discard, res.Body)
 		res.Body.Close()
+		_ = p.Close()
+		if snapshot := captureTestTake(t, recorder); snapshot.Metadata.Method != "GET" {
+			t.Fatal("missing capture at opaque boundary")
+		}
+
+		a, stop := runPipeServer(t, t.Context(), handler)
+		b, _ := runPipeServer(t, t.Context(), handler)
+		for _, tt := range []struct {
+			method, path, headers string
+			status                int
+		}{
+			{"HEAD", "/workers/connect", "", 204}, {"POST", "/workers/connect", "", 405},
+			{"GET", "/workers//connect", "", stdhttp.StatusTemporaryRedirect}, {"GET", "/workers/%63onnect", upgradeHeaders, 400},
+			{"GET", "/workers/connect?", upgradeHeaders, 400}, {"GET", "/workers/connect", upgradeHeaders + "Origin:\r\n", 403},
+			{"GET", "/workers/connect", upgradeHeaders + "Sec-WebSocket-Protocol:\r\n", 400},
+			{"GET", "/page", "Accept: text/html\r\n", 200}, {"GET", "/status/detail", "", 202},
+		} {
+			p := openWire(t, a)
+			res := p.request(t, tt.method, tt.path, tt.headers)
+			if res.StatusCode != tt.status {
+				t.Fatalf("%s %s: %s", tt.method, tt.path, res.Status)
+			}
+			res.Body.Close()
+			_ = p.Conn.Close()
+		}
+		p = openWire(t, a)
+		if _, err := io.WriteString(p.Conn, "GET /workers/connect HTTP/1.1\r\nHost: worker.test\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := stdhttp.ReadResponse(p.Reader, nil); err != nil || res.StatusCode != 413 {
+			t.Fatal("route body ceiling", res, err)
+		}
 		_ = p.Conn.Close()
-	}
-	p = openWire(t, a)
-	if _, err := io.WriteString(p.Conn, "GET /workers/connect HTTP/1.1\r\nHost: worker.test\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	if res, err := stdhttp.ReadResponse(p.Reader, nil); err != nil || res.StatusCode != 413 {
-		t.Fatal("route body ceiling", res, err)
-	}
-	_ = p.Conn.Close()
-	first := openWire(t, a)
-	if first.request(t, "GET", "/workers/connect", upgradeHeaders).StatusCode != 101 {
-		t.Fatal("first upgrade failed")
-	}
-	<-opened
-	extra := openWire(t, a)
-	if extra.request(t, "GET", "/workers/connect", upgradeHeaders).StatusCode != 503 {
-		t.Fatal("limit ignored")
-	}
-	_ = extra.Conn.Close()
-	second := openWire(t, b)
-	if second.request(t, "GET", "/workers/connect", upgradeHeaders).StatusCode != 101 {
-		t.Fatal("listener capacity shared")
-	}
-	<-opened
-	stop()
-	first.closed(t, 1001)
-	second.frame(t, 9, true, []byte("live"))
-	if op, b := second.next(t); op != 10 || string(b) != "live" {
-		t.Fatal("independent listener drained")
-	}
+		first := openWire(t, a)
+		if first.request(t, "GET", "/workers/connect", upgradeHeaders).StatusCode != 101 {
+			t.Fatal("first upgrade failed")
+		}
+		<-opened
+		extra := openWire(t, a)
+		if extra.request(t, "GET", "/workers/connect", upgradeHeaders).StatusCode != 503 {
+			t.Fatal("limit ignored")
+		}
+		_ = extra.Conn.Close()
+		second := openWire(t, b)
+		if second.request(t, "GET", "/workers/connect", upgradeHeaders).StatusCode != 101 {
+			t.Fatal("listener capacity shared")
+		}
+		<-opened
+		stop()
+		first.closed(t, 1001)
+		second.frame(t, 9, true, []byte("live"))
+		if op, b := second.next(t); op != 10 || string(b) != "live" {
+			t.Fatal("independent listener drained")
+		}
+	})
 }
 
 func TestPlainUploadInventorySurvivesAssembly(t *testing.T) {

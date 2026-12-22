@@ -4,8 +4,6 @@
 
 Prerequisites: [02](02-foundation-and-application-lifecycle.md), [03](03-generation-and-language-tooling.md). Establish reliable PostgreSQL execution and explicit schema evolution before model APIs.
 
-Rust references: `src/database/runtime.rs`, `lifecycle.rs`, `scaffold.rs`, `src/foundation/app.rs`, `database/migrations`, `tests/database_acceptance.rs`, `database_lifecycle_acceptance.rs`.
-
 ## Boundaries and interfaces
 
 `database` owns Foundry execution, transaction, result, and error contracts. The PostgreSQL driver adapts an approved upstream client; Foundry consumers do not need driver-specific row types for ordinary operations. Pool and transaction implement the same execution capability used by the query layer. Driver-specific operations are explicit escape hatches.
@@ -25,7 +23,7 @@ PostgreSQL verification uses the configured test database. Tests isolate their o
 
 The runtime is implemented in `database`, including prepared construction, lifecycle module integration, callback-scoped sessions, and uncertain-connection disposal. Its public contracts and limitations are in the [database runtime guide](../docs/guides/database-runtime.md). Immutable migration registries, history checks, the session-lock PostgreSQL runner, transactional seeders, consumer command adapters, and developer scaffolding are documented in the [migration guide](../docs/guides/migrations-and-seeding.md). The [PostgreSQL guide](../docs/guides/postgresql.md) documents explicit endpoint/TLS settings, configuration isolation, SQLSTATE classification and bounded driver resources. Standard-library protocol fixtures and real PostgreSQL tests verify complementary failure behavior.
 
-The delivered command split keeps typed application registries in the consumer binary: `database/command.Parse` and `Command.Run` own `migrate status/up` and `seed list/run`. `cmd/foundry make migration/seeder` creates one consumer-owned declaration through the shared generator, checks its package before publication, and requires explicit registration. The CLI kernel's later command registry will reuse this feature behavior. Scaffolding currently selects an existing Go package; it does not create application structure.
+The delivered command split keeps typed application registries in the consumer binary: `database/command.Parse` and `Command.Run` own `migrate status/up` and `seed list/run`. `cmd/foundry make migration/seeder` creates one consumer-owned declaration through the shared generator, checks its package before publication, and requires explicit registration. Scaffolding currently selects an existing Go package; it does not create application structure.
 
 Delivered transaction usage:
 
@@ -52,7 +50,7 @@ Models describe current application types. Migrations preserve historical schema
 
 Classify not-found separately from query failure. Preserve constraint identity and causes for unique, foreign-key, serialization and deadlock errors. Surface ambiguous commit outcomes so callers can reconcile with application idempotency keys. Close result streams on early exit and expose iteration errors.
 
-Schema changes use ordinary explicit migrations. There is no `fresh`, reset, database-wipe, or automatic destructive synchronization command. Read `~/.local/share/sbx/SHARED_DATABASES.md` before database work and use a stable project-specific account and separate test key.
+Schema changes use ordinary explicit migrations. There is no `fresh`, reset, database-wipe, or automatic destructive synchronization command. Use a stable project-specific account and separate test key.
 
 ## Acceptance scenarios
 
@@ -60,4 +58,4 @@ Test pool exhaustion, canceled queries, unavailable database, unique/FK violatio
 
 The consumer fixture must run a parameterized query and a transaction through public contracts. Apply the [common gate](README.md#common-completion-gate); PostgreSQL coverage is required, not replaced by an in-memory fake.
 
-The delivered [consumer test](../tests/fixtures/consumer/postgres_test.go) also verifies typed application module registration. `make test-postgres` runs required real database acceptance with race detection in both modules, using the private test URL and isolated test schemas. Passing tests remove their own schemas unless `FOUNDRY_TEST_KEEP_SCHEMAS=1`. Live tests cover constraints, deferred commit rejection, serialization/deadlocks, streaming/cancellation, migration concurrency/drift/recovery and seeding. Protocol tests cover lost commit responses and cleanup faults; TLS configuration is unit-tested, with a deployed TLS server outside the local acceptance setup.
+The delivered [consumer test](../tests/fixtures/consumer/postgres_test.go) also verifies typed application module registration. `make test-postgres` runs required real database acceptance with race detection in the root, consumer, goway and plugin fixture modules, using the private test URL and isolated test schemas. Passing tests remove their own schemas unless `FOUNDRY_TEST_KEEP_SCHEMAS=1`. Live tests cover constraints, deferred commit rejection, serialization/deadlocks, streaming/cancellation, migration concurrency/drift/recovery and seeding. Protocol tests cover lost commit responses and cleanup faults; TLS configuration is unit-tested, with a deployed TLS server outside the local acceptance setup.

@@ -52,12 +52,18 @@ func (l *recordedLogs) find(prefix string) (slog.Record, bool) {
 type recordingSink struct {
 	mu     sync.Mutex
 	failed []jobs.FailedJob
+	// recorded holds one signal once a failure has been recorded.
+	recorded chan struct{}
 }
 
 func (s *recordingSink) RecordFailure(_ context.Context, failed jobs.FailedJob) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failed = append(s.failed, failed)
+	select {
+	case s.recorded <- struct{}{}:
+	default:
+	}
 	return nil
 }
 
@@ -136,10 +142,11 @@ func failureSinkAfterLeaseExpiry(t *testing.T, makeFixture func(*testing.T) Fixt
 		if _, err := f.Backend.JobEnqueue(t.Context(), f.Key, pending.Envelope()); err != nil {
 			t.Fatal(err)
 		}
-		return rig{f: f, definition: definition, pending: pending, sink: &recordingSink{}, logs: newRecordedLogs()}
+		return rig{f: f, definition: definition, pending: pending, sink: &recordingSink{recorded: make(chan struct{}, 1)}, logs: newRecordedLogs()}
 	}
-	// runWith starts a worker with the rig's sink and logs over backend.
-	runWith := func(t *testing.T, r rig, backend jobs.Backend, handler func(context.Context, Payload) error) {
+	// runWith starts a worker with the rig's sink and logs over backend. The
+	// returned func drains it and waits for it to exit; cleanup calls it too.
+	runWith := func(t *testing.T, r rig, backend jobs.Backend, handler func(context.Context, Payload) error) func() {
 		t.Helper()
 		declaration, err := r.definition.Declare(handler)
 		if err != nil {
@@ -158,19 +165,21 @@ func failureSinkAfterLeaseExpiry(t *testing.T, makeFixture func(*testing.T) Fixt
 		}
 		done := make(chan error, 1)
 		go func() { done <- worker.Run(context.Background()) }()
-		t.Cleanup(func() {
+		stop := sync.OnceFunc(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := worker.Stop(ctx); err != nil {
+			if err := worker.Drain(ctx); err != nil {
 				t.Error(err)
 			}
 			<-done
 		})
+		t.Cleanup(stop)
+		return stop
 	}
 	// run starts a worker whose handler always fails.
-	run := func(t *testing.T, r rig, backend jobs.Backend) {
+	run := func(t *testing.T, r rig, backend jobs.Backend) func() {
 		t.Helper()
-		runWith(t, r, backend, func(context.Context, Payload) error {
+		return runWith(t, r, backend, func(context.Context, Payload) error {
 			return safeerror.NewFault(fault.Internal, "contract handler failure")
 		})
 	}
@@ -186,21 +195,28 @@ func failureSinkAfterLeaseExpiry(t *testing.T, makeFixture func(*testing.T) Fixt
 		}
 		return record
 	}
-	// expectOne waits for the queue to fail the job and the sink to record it
+	// expectOne waits for the sink to record a failure, drains the worker so no
+	// further record can arrive, checks that the job failed and was recorded
 	// once, then returns the recorded failure.
-	expectOne := func(t *testing.T, r rig, reason jobs.Reason) jobs.FailedJob {
+	expectOne := func(t *testing.T, r rig, stop func(), reason jobs.Reason) jobs.FailedJob {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for inspect(t, r).State != jobs.Failed {
-			if time.Now().After(deadline) {
-				t.Fatal("job did not reach failed")
-			}
-			time.Sleep(5 * time.Millisecond)
+		select {
+		case <-r.sink.recorded:
+		case <-time.After(5 * time.Second):
+			t.Fatal("failure sink received no record")
 		}
-		for time.Now().Before(deadline) && len(r.sink.snapshot()) == 0 {
-			time.Sleep(5 * time.Millisecond)
+		stop()
+		if inspect(t, r).State != jobs.Failed {
+			t.Fatal("job did not reach failed")
 		}
-		time.Sleep(100 * time.Millisecond)
+		// A later delivery could record the job again: none may remain.
+		owner, err := lease.NewOwner()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next, err := r.f.Backend.JobReserve(t.Context(), r.f.Key, owner, time.Minute); err != nil || next.IsSet() {
+			t.Fatal("failed job is still reservable", err)
+		}
 		got := r.sink.snapshot()
 		if len(got) != 1 {
 			t.Fatalf("the queue failed the job but the failure sink received %d records, want 1", len(got))
@@ -239,8 +255,8 @@ func failureSinkAfterLeaseExpiry(t *testing.T, makeFixture func(*testing.T) Fixt
 	t.Run("lease-expired-before-worker-finish", func(t *testing.T) {
 		r := newRig(t, 1)
 		backend := &expireBackend{Backend: r.f.Backend, expire: r.f.Expire}
-		run(t, r, backend)
-		failed := expectOne(t, r, jobs.AttemptLimit)
+		stop := run(t, r, backend)
+		failed := expectOne(t, r, stop, jobs.AttemptLimit)
 		// The queue's record holds attempts 1 and no exception for the expiry;
 		// the worker's own counters (its attempt, classified as an exception)
 		// are what the sink receives.
@@ -264,8 +280,8 @@ func failureSinkAfterLeaseExpiry(t *testing.T, makeFixture func(*testing.T) Fixt
 			r.f.Expire(claim)
 		}
 		backend := &expireBackend{Backend: r.f.Backend, expire: r.f.Expire, atReserve: true}
-		run(t, r, backend)
-		failed := expectOne(t, r, jobs.DeliveryLimit)
+		stop := run(t, r, backend)
+		failed := expectOne(t, r, stop, jobs.DeliveryLimit)
 		if failed.Attempts != 0 {
 			t.Fatal("failure sink attempts", failed.Attempts)
 		}
@@ -277,8 +293,8 @@ func failureSinkAfterLeaseExpiry(t *testing.T, makeFixture func(*testing.T) Fixt
 	t.Run("handler-succeeded-but-lease-expired-at-limit", func(t *testing.T) {
 		r := newRig(t, 1)
 		backend := &expireBackend{Backend: r.f.Backend, expire: r.f.Expire}
-		runWith(t, r, backend, func(context.Context, Payload) error { return nil })
-		failed := expectOne(t, r, jobs.AttemptLimit)
+		stop := runWith(t, r, backend, func(context.Context, Payload) error { return nil })
+		failed := expectOne(t, r, stop, jobs.AttemptLimit)
 		if failed.Attempts != 1 || failed.Exceptions != 0 {
 			t.Fatal("failure sink counters", failed.Attempts, failed.Exceptions)
 		}
@@ -323,9 +339,9 @@ func failureSinkAfterLeaseExpiry(t *testing.T, makeFixture func(*testing.T) Fixt
 		start(t, r, first, 1)
 		// The lease expires below the limit: the job is requeued, not failed.
 		r.f.Expire(first)
-		run(t, r, r.f.Backend)
+		stop := run(t, r, r.f.Backend)
 		// The second worker fails it through the normal path, in its own words.
-		expectOne(t, r, jobs.HandlerFailed)
+		expectOne(t, r, stop, jobs.HandlerFailed)
 		finishEmpty(t, r, first.Ownership, "late finish of a requeued lease")
 		if len(r.sink.snapshot()) != 1 {
 			t.Fatal("late finish recorded again")

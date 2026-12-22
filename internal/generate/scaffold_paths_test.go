@@ -51,6 +51,10 @@ func TestScaffoldDestinationPaths(t *testing.T) {
 			{Kind: CommandScaffold, Name: "Inspect", ID: "app.inspect"},
 		} {
 			t.Run(layout+"/"+options.Name, func(t *testing.T) {
+				// Only these cases leave the working directory alone.
+				if layout == "absolute" {
+					t.Parallel()
+				}
 				// Create fixture module inputs before changing the working directory.
 				root := fixture(t, "package sample\n")
 				target := root

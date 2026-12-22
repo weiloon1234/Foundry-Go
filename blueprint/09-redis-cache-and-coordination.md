@@ -4,8 +4,6 @@
 
 Prerequisite: [02](02-foundation-and-application-lifecycle.md). Supply shared cache and coordination capabilities for auth, jobs, scheduling and realtime.
 
-Rust references: `src/redis`, `src/cache`, `src/support/lock.rs`; `tests/distributed_runtime_acceptance.rs`, `support_stores_acceptance.rs`; `docs/guides/caching-and-redis.md`.
-
 ## Contracts and boundaries
 
 Use typed cache key/value codecs and separate interfaces for cache, lease/lock, rate-limit, and pub/sub capabilities. An adapter can implement multiple interfaces; do not force every consumer to depend on one giant Redis manager.

@@ -150,20 +150,6 @@ counts and repeated zero-progress reads are rejected. After a failure, the body
 owner performs no further source I/O or body writes. This middleware does not
 decompress incoming request bodies.
 
-Acceptance includes real gzip/Brotli streaming before handler return, typed DTO
-round trips, clean 406/503 responses, encoder saturation/release, HEAD/304,
-prefix bounds, canceled writes, write failures, native controls, trailers,
-compiler rejections and real-gopls lookup. Resource benchmarks report allocations
-for small and large inputs; total allocated bytes are not a peak-memory claim.
-
-The acceptance fixtures also compose compression with typed
-Download/Stream responses and framework-owned assets/SPA fallback. They verify
-payload decoding, source cleanup, HEAD, identity byte ranges, conditional files,
-shared missing-resource errors and both Accept/Accept-Encoding variation.
-The fixtures also cover automatic validators for actual encoded bytes,
-cross-encoding preconditions, source failure retention, unsupported native controls
-and a real full-duplex exchange through both wrappers.
-
 Transfer failure diagnostics use safe framework messages and never format custom
 reader/writer errors. The original cause remains available to the handler through
 its I/O error, and failed transfers still abort before releasing encoder capacity.

@@ -207,6 +207,7 @@ func TestBrowserSessionRememberAndLoginInvalidatePreviousCookie(t *testing.T) {
 func TestBrowserSessionFailuresNeverPublishCookie(t *testing.T) {
 	for _, kind := range []string{"handler-error", "panic", "goexit", "expired", "canceled"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			s := browserPrepare(t)
 			proof := browserProof(t)
 			ctx, cancel := context.WithCancel(t.Context())

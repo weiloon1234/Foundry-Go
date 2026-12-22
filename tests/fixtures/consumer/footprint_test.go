@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,17 +28,16 @@ const footprintFailureAdvice = "a method or field on a model or endpoint type pr
 
 // Budgets remeasured for v0.2 Compile Footprint on 2026-10-30 (Go 1.27.3 darwin/arm64).
 // Ceilings use ceil(measured * 1.15) calculated with integer arithmetic.
-// Pre-change baselines reflect commit dd188a7 where recorded.
 //
-// Probe case              Pre-change baseline         v0.2 (measured)              Committed budget (ceil 1.15x)
-// ------------------------------------------------------------------------------------------------------------------
-// model_type              14,910 fn, ~70.9 MB           915 fn,  5,846 syms, 3.55 MB    1,053 fn,  6,723 syms, 4,279,107 B (~4.08 MB)
-// model_isolated           2,546 fn, ~12.2 MB           106 fn,    799 syms, 0.43 MB      122 fn,    919 syms,   522,974 B (~0.50 MB)
-// model_assignments        2,612 fn, ~12.4 MB           200 fn,  1,398 syms, 0.84 MB      230 fn,  1,608 syms, 1,015,395 B (~0.97 MB)
-// endpoint_plain           3,734 fn, ~16.4 MB           454 fn,  3,669 syms, 2.02 MB      523 fn,  4,220 syms, 2,440,908 B (~2.33 MB)
-// endpoint_ordinary        —                            695 fn,  5,321 syms, 3.11 MB      800 fn,  6,120 syms, 3,755,093 B (~3.58 MB)
-// endpoint_authenticated   —                            982 fn,  7,198 syms, 4.36 MB    1,130 fn,  8,278 syms, 5,254,902 B (~5.01 MB)
-// dto_validated            —                            376 fn,  2,744 syms, 1.80 MB      433 fn,  3,156 syms, 2,172,424 B (~2.07 MB)
+// Probe case              v0.2 (measured)                Committed budget (ceil 1.15x)
+// ----------------------------------------------------------------------------------------------------
+// model_type              915 fn,  5,846 syms, 3.55 MB   1,053 fn,  6,723 syms, 4,279,107 B (~4.08 MB)
+// model_isolated          106 fn,    799 syms, 0.43 MB   122 fn,    919 syms,   522,974 B (~0.50 MB)
+// model_assignments       200 fn,  1,398 syms, 0.84 MB   230 fn,  1,608 syms, 1,015,395 B (~0.97 MB)
+// endpoint_plain          454 fn,  3,669 syms, 2.02 MB   523 fn,  4,220 syms, 2,440,908 B (~2.33 MB)
+// endpoint_ordinary       695 fn,  5,321 syms, 3.11 MB   800 fn,  6,120 syms, 3,755,093 B (~3.58 MB)
+// endpoint_authenticated  982 fn,  7,198 syms, 4.36 MB   1,130 fn,  8,278 syms, 5,254,902 B (~5.01 MB)
+// dto_validated           376 fn,  2,744 syms, 1.80 MB   433 fn,  3,156 syms, 2,172,424 B (~2.07 MB)
 // error_details (2026-11-04, two distinct struct shapes, Go 1.27.1 darwin/arm64):
 // measured 241 fn, 1,621 syms, 985,098 B; ceilings are ceil(measured * 1.15).
 // Datatable, job and channel probes (2026-12-22, Go 1.27.5 darwin/arm64), same ceiling rule:
@@ -120,6 +120,7 @@ var footprintBudgets = map[string]footprintBudget{
 
 func TestFootprintBudgets(t *testing.T) {
 	testkit.TrackExternalInputs(t)
+	t.Parallel()
 	t.Logf("toolchain: %s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH)
 
 	probeOrder := []string{"model_type", "model_isolated", "model_assignments", "endpoint_plain", "endpoint_ordinary", "endpoint_authenticated", "dto_validated", "error_details", "datatable_one", "datatable_many", "job_one", "websocket_one"}
@@ -175,11 +176,41 @@ func TestFootprintBudgets(t *testing.T) {
 	}
 
 	for _, name := range probeOrder {
-		budget := footprintBudgets[name]
-		archive, ok := exports[name]
-		if !ok || archive == "" {
-			t.Fatalf("no export archive found for probe %s (%s)", name, budget.pkg)
+		if exports[name] == "" {
+			t.Fatalf("no export archive found for probe %s (%s)", name, footprintBudgets[name].pkg)
 		}
+	}
+
+	// The symbol listings are independent reads, so they run at the same time.
+	// Plain goroutines need no parallel test slot while the deadline is running.
+	type symbolListing struct {
+		stdout, stderr *compilerOutput
+		err            error
+	}
+	listings := make([]symbolListing, len(probeOrder))
+	var wg sync.WaitGroup
+	for i, name := range probeOrder {
+		nmCmd := exec.CommandContext(ctx, goBin, "tool", "nm", exports[name])
+		configureCompilerCommand(nmCmd)
+		nmCmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+		listing := &listings[i]
+		listing.stdout = &compilerOutput{limit: 64 << 20, cancel: cancel}
+		listing.stderr = &compilerOutput{limit: 64 << 10, cancel: cancel}
+		nmCmd.Stdout = listing.stdout
+		nmCmd.Stderr = listing.stderr
+		wg.Go(func() { listing.err = nmCmd.Run() })
+	}
+	wg.Wait()
+	// An exceeded limit cancels the other listings, so report it before their errors.
+	for i, name := range probeOrder {
+		if listings[i].stdout.exceeded || listings[i].stderr.exceeded {
+			t.Fatalf("go tool nm output exceeded limit for %s", exports[name])
+		}
+	}
+
+	for i, name := range probeOrder {
+		budget := footprintBudgets[name]
+		archive := exports[name]
 
 		info, err := os.Stat(archive)
 		if err != nil {
@@ -187,19 +218,9 @@ func TestFootprintBudgets(t *testing.T) {
 		}
 		measuredBytes := info.Size()
 
-		nmCmd := exec.CommandContext(ctx, goBin, "tool", "nm", archive)
-		configureCompilerCommand(nmCmd)
-		nmCmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
-		nmStdout := &compilerOutput{limit: 64 << 20, cancel: cancel}
-		nmStderr := &compilerOutput{limit: 64 << 10, cancel: cancel}
-		nmCmd.Stdout = nmStdout
-		nmCmd.Stderr = nmStderr
-		err = nmCmd.Run()
-		if nmStdout.exceeded || nmStderr.exceeded {
-			t.Fatalf("go tool nm output exceeded limit for %s", archive)
-		}
-		if err != nil {
-			t.Fatalf("go tool nm %s failed: %v\nstderr: %s", archive, err, nmStderr.String())
+		nmStdout := listings[i].stdout
+		if err := listings[i].err; err != nil {
+			t.Fatalf("go tool nm %s failed: %v\nstderr: %s", archive, err, listings[i].stderr.String())
 		}
 
 		measuredFunctions, measuredSymbols := parseFootprintSymbols(t, nmStdout.Bytes())

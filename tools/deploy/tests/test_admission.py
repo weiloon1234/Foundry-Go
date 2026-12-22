@@ -1044,12 +1044,13 @@ class AdmissionTests(unittest.TestCase):
         self.compact()
         self.assertNotIn(oldest, self.owners() | self.trails() | self.stagings() | self.pin_directories())
 
+    @patch.object(admission, "ATTEMPT_HISTORY", 1)
     def test_an_unresolved_owner_keeps_its_terminal_journal_and_a_running_journal_keeps_its_complete_owner(self):
         for status in ("reserved", "armed", "pending", "closed"):
             with self.subTest(owner=status):
                 self.reset_history()
                 kept = self.seed(0, outcome="failed", owner=status)
-                for number in range(1, 52):
+                for number in range(1, 3):
                     self.seed(number, trail=False, pin=False, stage=False)
                 self.compact()
                 self.assertIn(kept, self.journals() & self.owners())
@@ -1058,7 +1059,7 @@ class AdmissionTests(unittest.TestCase):
             with self.subTest(journal=outcome):
                 self.reset_history()
                 kept = self.seed(0, outcome=outcome, owner="complete")
-                for number in range(1, 52):
+                for number in range(1, 3):
                     self.seed(number, trail=False, pin=False, stage=False)
                 self.compact()
                 self.assertIn(kept, self.journals() & self.owners())
@@ -1071,9 +1072,10 @@ class AdmissionTests(unittest.TestCase):
             shutil.rmtree(path, ignore_errors=True)
         self.store.record_operation(attempt("succeeded"))
 
+    @patch.object(admission, "ATTEMPT_HISTORY", 1)
     def assert_oldest_survives(self, pins):
         self.commit()
-        for number in range(1, 61):
+        for number in range(1, 4):
             self.seed(number)
         self.compact(pins)
         self.assertIn(self.operation_id(1), self.journals() & self.owners() & self.trails() & self.stagings())
@@ -1094,13 +1096,13 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual({"k", "l", "r"}, admission.history_pins(entry, {"last_attempt": {"operation_id": "l"}}, {"k"}))
         self.assertEqual(frozenset(), admission.history_pins({}, {"last_attempt": None}, ()))
 
+    @patch.object(admission, "ATTEMPT_HISTORY", 1)
     def test_the_selected_operation_survives_even_when_it_is_the_oldest(self):
         self.commit()
-        for number in range(1, 52):
+        for number in range(1, 3):
             self.seed(number, trail=False, pin=False, stage=False)
         self.compact()
-        self.assertIn(OPERATION, self.journals())
-        self.assertEqual(51, len(self.journals() - {OPERATION}) + 1)
+        self.assertEqual(self.numbers(2) | {OPERATION}, self.journals())
 
     def test_an_unreadable_selection_keeps_everything(self):
         self.commit()
@@ -1125,6 +1127,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual("evidence_refused", self.store.history_reason())
         self.assertNotIn(str(self.host.paths.root), written)
 
+    @patch.object(admission, "ATTEMPT_HISTORY", 1)
     def test_removal_order_and_every_crash_prefix_is_accepted(self):
         original = Path.unlink
         victim = self.operation_id(1)
@@ -1135,7 +1138,7 @@ class AdmissionTests(unittest.TestCase):
             with self.subTest(step=step):
                 self.reset_history()
                 self.commit_once()
-                for number in range(1, 52):
+                for number in range(1, 3):
                     self.seed(number)
                 tree = admission.remove_tree
                 def removal(path, step=step):
@@ -1162,7 +1165,7 @@ class AdmissionTests(unittest.TestCase):
                 self.compact()
                 self.assertIsNone(self.store.history_reason())
                 self.assertNotIn(victim, self.journals() | self.owners() | self.trails() | self.stagings() | self.pin_directories())
-                self.assertEqual(self.numbers(*range(2, 52)), self.journals() - {OPERATION})
+                self.assertEqual(self.numbers(2), self.journals() - {OPERATION})
 
     def test_removal_takes_sealed_staging_of_removed_operations_only(self):
         self.commit()
@@ -1274,17 +1277,18 @@ class AdmissionTests(unittest.TestCase):
         self.compact({reviews[0]})
         self.assertEqual({reviews[0], *reviews[5:]}, self.trails())
 
+    @patch.object(admission, "ATTEMPT_HISTORY", 1)
     def test_every_attribution_evidence_makes_a_trail_ours_and_a_failed_parse_attributes_nothing(self):
         for evidence in ("owner", "request", "release-plan", "staging"):
             with self.subTest(evidence=evidence):
                 self.reset_history()
-                reviews = [self.seed_review(n, evidence=evidence, mtime=1_000_000 + n) for n in range(1, 52)]
+                reviews = [self.seed_review(n, evidence=evidence, mtime=1_000_000 + n) for n in range(1, 3)]
                 self.compact()
                 self.assertEqual(set(reviews[1:]), self.trails())
                 if evidence == "staging":
                     self.assertEqual(set(reviews[1:]), self.stagings())
         self.reset_history()
-        reviews = [self.seed_review(n, evidence="staging", mtime=1_000_000 + n) for n in range(1, 52)]
+        reviews = [self.seed_review(n, evidence="staging", mtime=1_000_000 + n) for n in range(1, 3)]
         broken = operations.directory(self.host, reviews[0])
         (broken / "owner.json").write_text("{not json")
         os.utime(broken, (1_000_001, 1_000_001))

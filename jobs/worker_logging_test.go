@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/jobs"
@@ -194,43 +195,45 @@ func TestBlockingJobLoggerRetainsSlotAndShutdownOwnership(t *testing.T) {
 }
 
 func TestJobFinalizationFailureIsLoggedAsUnconfirmed(t *testing.T) {
-	handler := func(context.Context, payload) error { return nil }
-	f := newWorkerFixture(t, jobs.DefaultPolicy("default"), handler)
-	id := f.enqueue(t)
-	declaration, err := f.definition.Declare(handler)
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry, err := jobs.NewRegistry(declaration)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := jobs.DefaultWorkerConfig(f.key.Namespace(), f.key.Queue())
-	config.Concurrency = 1
-	config.LeaseDuration, config.HeartbeatInterval, config.OperationTimeout, config.FailureBackoff = time.Second, 100*time.Millisecond, 300*time.Millisecond, 10*time.Millisecond
-	logs := &lockedBuffer{}
-	backend := failingWorkerBackend{Backend: f.backend, operation: "finish", failure: unformattableJobError{}}
-	worker, err := jobs.NewWorker(backend, registry, config, jobs.WithWorkerLogger(slog.New(slog.NewJSONHandler(logs, nil))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- worker.Run(t.Context()) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(logs.String(), `"msg":"job completion unconfirmed"`) && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if err := worker.Stop(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal("a failed acknowledgement stopped the worker", err)
-	}
-	text := logs.String()
-	if !strings.Contains(text, `"msg":"job completion unconfirmed"`) || !strings.Contains(text, `"finalized":false`) || !strings.Contains(text, `"diagnostic"`) || strings.Contains(text, "private") {
-		t.Fatal("unknown completion was misreported")
-	}
-	waitRecord(t, f, id, jobs.Running)
+	synctest.Test(t, func(t *testing.T) {
+		handler := func(context.Context, payload) error { return nil }
+		f := newWorkerFixture(t, jobs.DefaultPolicy("default"), handler)
+		id := f.enqueue(t)
+		declaration, err := f.definition.Declare(handler)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry, err := jobs.NewRegistry(declaration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := jobs.DefaultWorkerConfig(f.key.Namespace(), f.key.Queue())
+		config.Concurrency = 1
+		config.LeaseDuration, config.HeartbeatInterval, config.OperationTimeout, config.FailureBackoff = time.Second, 100*time.Millisecond, 300*time.Millisecond, 10*time.Millisecond
+		logs := &lockedBuffer{}
+		backend := failingWorkerBackend{Backend: f.backend, operation: "finish", failure: unformattableJobError{}}
+		worker, err := jobs.NewWorker(backend, registry, config, jobs.WithWorkerLogger(slog.New(slog.NewJSONHandler(logs, nil))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- worker.Run(t.Context()) }()
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(logs.String(), `"msg":"job completion unconfirmed"`) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if err := worker.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal("a failed acknowledgement stopped the worker", err)
+		}
+		text := logs.String()
+		if !strings.Contains(text, `"msg":"job completion unconfirmed"`) || !strings.Contains(text, `"finalized":false`) || !strings.Contains(text, `"diagnostic"`) || strings.Contains(text, "private") {
+			t.Fatal("unknown completion was misreported")
+		}
+		waitRecord(t, f, id, jobs.Running)
+	})
 }
 
 // lockedBuffer lets a test read logs while the worker is still writing them.

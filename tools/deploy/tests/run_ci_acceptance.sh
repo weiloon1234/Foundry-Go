@@ -13,7 +13,7 @@ esac
 case "$mode" in
   fresh) flags=(--fresh) ;;
   foreign-upgrade) flags=(--foreign --upgrade) ;;
-  # Feature roles through the operator CLI and the direct lifecycle scenarios.
+  # Feature roles through the direct lifecycle scenarios.
   feature) flags=(--fresh --feature-preview) ;;
   *) echo 'Expected fresh, foreign-upgrade or feature mode' >&2; exit 2 ;;
 esac

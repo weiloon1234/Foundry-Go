@@ -10,6 +10,7 @@ import (
 )
 
 func TestGraphSkipsCgoAndPlatformPackagesWithoutDeclarations(t *testing.T) {
+	t.Parallel()
 	dir := graphFixture(t)
 	for name, files := range map[string]map[string]string{
 		"native":               {"native.go": "package native\n\nimport \"C\"\n\nfunc Version() int { return 1 }\n"},
@@ -42,6 +43,7 @@ func TestGraphSkipsCgoAndPlatformPackagesWithoutDeclarations(t *testing.T) {
 }
 
 func TestGraphRejectsDeclarationsInCgoAndConstrainedFiles(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct{ file, source string }{
 		"cgo":         {"native.go", "package native\n\nimport \"C\"\n\n//foundry:enum\ntype Mode string\n\nconst Fast Mode = \"fast\"\n"},
 		"constrained": {"native_linux.go", "//go:build foundry_never_selected\n\npackage native\n\n//foundry:enum\ntype Mode string\n\nconst Fast Mode = \"fast\"\n"},
@@ -68,6 +70,7 @@ func TestGraphRejectsDeclarationsInCgoAndConstrainedFiles(t *testing.T) {
 // Moving a declaration behind a build constraint must not look like deletion:
 // its owned output stays and generation explains the platform exclusion.
 func TestConstrainedDeclarationKeepsOwnedOutput(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n\n//foundry:enum\ntype Mode string\n\nconst Fast Mode = \"fast\"\n")
 	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -84,6 +87,7 @@ func TestConstrainedDeclarationKeepsOwnedOutput(t *testing.T) {
 }
 
 func TestModuleScopeIgnorePatternsMatchGo(t *testing.T) {
+	t.Parallel()
 	scope := moduleScope{root: "/module", ignore: []string{"./web", "assets/cache"}}
 	for dir, want := range map[string]bool{
 		"/module/web":                  true,
@@ -104,11 +108,10 @@ func TestModuleScopeIgnorePatternsMatchGo(t *testing.T) {
 	}
 }
 
-// Audit 3 claim 6. selectPackage's comment (graph.go:311): "generated output must
-// build on every platform". A declaration in a file that only this platform
-// selects by its GOOS file name suffix is as platform specific as one behind a
-// build constraint, and must be rejected with its source path.
+// Generated output must build on every platform (selectPackage): a declaration in
+// a file this host selects by GOOS suffix is rejected with its path.
 func TestGraphRejectsDeclarationsInFilesSelectedByTheHostFileNameSuffix(t *testing.T) {
+	t.Parallel()
 	dir := graphFixture(t)
 	native := filepath.Join(dir, "native")
 	if err := os.Mkdir(native, 0o755); err != nil {
@@ -126,11 +129,10 @@ func TestGraphRejectsDeclarationsInFilesSelectedByTheHostFileNameSuffix(t *testi
 	}
 }
 
-// Audit 4 claim 11. selectPackage's comment (graph.go:311): "generated output
-// must build on every platform". A declaration in a portably named file under a
-// build expression that the host satisfies is as platform specific as one in an
-// excluded file, and must be rejected with its source path.
+// Generated output must build on every platform (selectPackage): a declaration in
+// a file this host selects by a build expression is rejected with its path.
 func TestGraphRejectsDeclarationsUnderAnActiveHostBuildConstraint(t *testing.T) {
+	t.Parallel()
 	dir := graphFixture(t)
 	native := filepath.Join(dir, "native")
 	if err := os.Mkdir(native, 0o755); err != nil {

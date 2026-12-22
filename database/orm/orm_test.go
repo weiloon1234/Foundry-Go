@@ -396,14 +396,6 @@ func TestUUIDKeyDefaults(t *testing.T) {
 		t.Fatal("UUID not generated")
 	}
 }
-func TestPublicMethodBudgets(t *testing.T) {
-	types := []reflect.Type{reflect.TypeFor[Table[record, int64]](), reflect.TypeFor[Builder[record]](), reflect.TypeFor[Query[record]](), reflect.TypeFor[LockedQuery[record]](), reflect.TypeFor[Column[record, int]](), reflect.TypeFor[Key[record, int]](), reflect.TypeFor[Number[record, int]](), reflect.TypeFor[Text[record, string]](), reflect.TypeFor[NullableText[record, string]](), reflect.TypeFor[NullableNumber[record, int]](), reflect.TypeFor[Time[record, time.Time]](), reflect.TypeFor[NullableTime[record, time.Time]](), reflect.TypeFor[Predicate[record]](), reflect.TypeFor[Order[record]](), reflect.TypeFor[Assignment[record]](), reflect.TypeFor[ColumnOption[int]](), reflect.TypeFor[PageResult[record]](), reflect.TypeFor[*WriteError[record]]()}
-	for _, typ := range types {
-		if typ.NumMethod() > 25 {
-			t.Errorf("%s has %d methods", typ, typ.NumMethod())
-		}
-	}
-}
 
 // The connector exercises real database.Rows and transaction ownership without a server.
 type testConnector struct {

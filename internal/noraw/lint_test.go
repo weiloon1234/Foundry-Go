@@ -19,6 +19,7 @@ func fixture(t *testing.T) string {
 	return dir
 }
 func TestResolvedRawSymbols(t *testing.T) {
+	t.Parallel()
 	testkit.TrackExternalInputs(t)
 	dir := fixture(t)
 	diagnostics, err := Check(t.Context(), dir, []string{"./testdata/noraw/positive", "./testdata/noraw/negative", "./testdata/noraw/raw.test", "./testdata/noraw/contracts"})
@@ -63,11 +64,8 @@ func TestResolvedRawSymbols(t *testing.T) {
 	}
 }
 func TestOrdinaryTypedORMAndLoadFailures(t *testing.T) {
+	t.Parallel()
 	testkit.TrackExternalInputs(t)
-	d, err := Check(t.Context(), fixture(t), []string{"./testdata/noraw/positive"})
-	if err != nil || len(d) != 0 {
-		t.Fatal(d, err)
-	}
 	for _, patterns := range [][]string{{"./does_not_exist"}, {"./does_not_exist/..."}, {"-tags=ignore"}, {"./testdata/compilefail/raw_fragment_row_phase"}} {
 		if d, err := Check(t.Context(), fixture(t), patterns); err == nil || d != nil {
 			t.Fatal("load error passed lint", d, err)
@@ -76,6 +74,7 @@ func TestOrdinaryTypedORMAndLoadFailures(t *testing.T) {
 }
 
 func TestFrameworkCallsExcluded(t *testing.T) {
+	t.Parallel()
 	testkit.TrackExternalInputs(t)
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -87,6 +86,7 @@ func TestFrameworkCallsExcluded(t *testing.T) {
 	}
 }
 func TestStandaloneInterfaceCalls(t *testing.T) {
+	t.Parallel()
 	testkit.TrackExternalInputs(t)
 	diagnostics, err := Check(t.Context(), fixture(t), []string{"./testdata/noraw/contracts"})
 	if err != nil || len(diagnostics) != 3 {

@@ -16,9 +16,11 @@ import (
 	"math"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gen2brain/gav1d/avif"
+	"github.com/weiloon1234/Foundry-Go/fault"
 )
 
 func testEngine(t *testing.T, config Config) *Engine {
@@ -290,30 +292,33 @@ func (r abnormalReader) Read([]byte) (int, error) {
 }
 
 func TestCloseRetainsActualReaderLifetime(t *testing.T) {
-	config := DefaultConfig()
-	config.MaxActive = 1
-	e, err := New(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := blockingReader{entered: make(chan struct{}), release: make(chan struct{})}
-	returned := make(chan error, 1)
-	go func() { _, err := e.Process(context.Background(), r, NewPlan()); returned <- err }()
-	defer func() { close(r.release); <-returned; _ = e.Close(context.Background()) }()
-	<-r.entered
-	if _, err := e.ProcessBytes(t.Context(), pngInput(t, 1, 1), NewPlan()); err == nil {
-		t.Fatal("capacity released while reader is running")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer cancel()
-	if err := e.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("Close failed to bound wait", err)
-	}
-	select {
-	case <-e.Done():
-		t.Fatal("Done closed before reader exit")
-	default:
-	}
+	synctest.Test(t, func(t *testing.T) {
+		config := DefaultConfig()
+		config.MaxActive = 1
+		config.Backend = PortableBackend
+		e, err := New(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := blockingReader{entered: make(chan struct{}), release: make(chan struct{})}
+		returned := make(chan error, 1)
+		go func() { _, err := e.Process(context.Background(), r, NewPlan()); returned <- err }()
+		defer func() { close(r.release); <-returned; _ = e.Close(context.Background()) }()
+		<-r.entered
+		if _, err := e.ProcessBytes(t.Context(), pngInput(t, 1, 1), NewPlan()); !errors.Is(err, fault.Overloaded) {
+			t.Fatal("capacity released while reader is running", err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer cancel()
+		if err := e.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("Close failed to bound wait", err)
+		}
+		select {
+		case <-e.Done():
+			t.Fatal("Done closed before reader exit")
+		default:
+		}
+	})
 }
 
 type blockingReader struct{ entered, release chan struct{} }

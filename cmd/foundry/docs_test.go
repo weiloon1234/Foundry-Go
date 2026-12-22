@@ -16,6 +16,43 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 )
 
+// fakeGoScript is the one executable behind every fake go binary of this
+// package. Executing a newly written file can be slow, so tests link to it.
+var fakeGoScript string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "foundry-fake-go-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fakeGoScript = filepath.Join(dir, "go")
+	if err := os.WriteFile(fakeGoScript, []byte("#!/bin/sh\n. \"${0%/*}/behaviour\"\n"), 0755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	if err := os.RemoveAll(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
+	os.Exit(code)
+}
+
+// fakeGo returns a go binary that runs body as a shell script.
+func fakeGo(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "behaviour"), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, "go")
+	if err := os.Symlink(fakeGoScript, binary); err != nil {
+		t.Fatal(err)
+	}
+	return binary
+}
+
 func putDocumentation(t *testing.T, root, name, text string) {
 	t.Helper()
 	file := filepath.Join(root, name)
@@ -71,17 +108,13 @@ func documentationFixture(t *testing.T, mode string) (app, framework, goBinary s
 	}
 	// Use the existing doctor executable seam. The child fails if selection could
 	// download, mutate go.mod, consult a workspace or execute anything but metadata.
-	script := `#!/bin/sh
-test "$GOWORK" = off && test "$GOPROXY" = off && test "$GOSUMDB" = off &&
+	script := `test "$GOWORK" = off && test "$GOPROXY" = off && test "$GOSUMDB" = off &&
 test "$GOTOOLCHAIN" = local && test "$GOFLAGS" = -mod=readonly &&
 test "$GOENV" = off && test "$GOVCS" = '*:off' || exit 91
 if test "$1 $2" = 'list -find'; then cat "$FOUNDRY_TEST_GO_LIST" || exit 93; exit 0; fi
 test "$1 $2 $3 $4" = 'list -m -json github.com/weiloon1234/Foundry-Go' || exit 92
 printf '%s\n' ` + "'" + strings.ReplaceAll(string(data), "'", "'\"'\"'") + "'\n"
-	goBinary = filepath.Join(t.TempDir(), "go")
-	if err := os.WriteFile(goBinary, []byte(script), 0755); err != nil {
-		t.Fatal(err)
-	}
+	goBinary = fakeGo(t, script)
 	return
 }
 

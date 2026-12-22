@@ -4,8 +4,6 @@
 
 Prerequisites: [09](09-redis-cache-and-coordination.md), [12](12-jobs-and-worker-kernel.md). Reproduce Foundry's scheduled execution with bounded concurrency and distributed coordination.
 
-Rust references: `src/scheduler/mod.rs`, `leadership.rs`, `src/kernel/scheduler.rs`; `tests/distributed_runtime_acceptance.rs`; `blueprints/18-scheduler-hardening.md`.
-
 ## Public contracts
 
 Schedules have typed IDs, a validated cron or interval specification, timezone, execution options and a typed handler/job target. Convenience methods compile to the same schedule representation.

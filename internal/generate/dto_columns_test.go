@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"flag"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -36,6 +35,7 @@ type OrdinaryRequest struct {
 `
 
 func TestDTORowColumnsGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, dtoRowSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -98,10 +98,7 @@ func TestGeneratedRowColumns(t *testing.T) {
 	}
 }
 `)
-	cmd := exec.Command("go", "test", "-count=1", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, _, err := runFixtureGo(t, dir, "test", "-count=1", "."); err != nil {
 		t.Fatalf("generated row DTO test failed: %v\n%s", err, out)
 	}
 }
@@ -109,6 +106,7 @@ func TestGeneratedRowColumns(t *testing.T) {
 // TestDTORowColumnsGolden pins the complete generated output of a role=row DTO.
 // The golden is written only by the generator: refresh it with -update-dto-goldens.
 func TestDTORowColumnsGolden(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, dtoRowSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -133,6 +131,7 @@ func TestDTORowColumnsGolden(t *testing.T) {
 }
 
 func TestDTORowRoleRejectsGenericAndEmbedded(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, src, want string
 	}{

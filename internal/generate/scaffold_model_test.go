@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"go/types"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +15,7 @@ import (
 var updateScaffoldGoldens = flag.Bool("update-scaffold-goldens", false, "refresh model directive scaffold golden output")
 
 func TestORMScaffoldSymbolCollisions(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		options ScaffoldOptions
@@ -45,50 +45,52 @@ func TestORMScaffoldSymbolCollisions(t *testing.T) {
 		{"exact_codec_namespace", ScaffoldOptions{Name: "Article", Table: "article_foo_j_s_o_n", Metadata: []string{"Foo", "Foo1"}}, []string{"var=ArticleFooJSON", "type ArticleFoo2 struct{}", "type ArticleFoo1 struct{}"}},
 	}
 	baseDir := fixture(t, "package fixture\n")
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			o := tc.options
-			o.Kind = ModelScaffold
-			first, err := renderScaffold(tc.name, o)
-			if err != nil {
-				t.Fatal(err)
-			}
-			second, err := renderScaffold(tc.name, o)
-			if err != nil || !bytes.Equal(first, second) {
-				t.Fatal("nondeterministic scaffold", err)
-			}
-			for _, want := range tc.want {
-				if !bytes.Contains(first, []byte(want)) {
-					t.Fatalf("missing %q in scaffold:\n%s", want, first)
+	// The wrapper returns once every parallel case has finished.
+	t.Run("cases", func(t *testing.T) {
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				o := tc.options
+				o.Kind = ModelScaffold
+				first, err := renderScaffold(tc.name, o)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			pkgDir := filepath.Join(baseDir, tc.name)
-			if err := os.Mkdir(pkgDir, 0755); err != nil {
-				t.Fatal(err)
-			}
-			write(t, pkgDir, "doc.go", "package "+tc.name+"\n")
-			o.Dir = pkgDir
-			if _, err := scaffoldFixture(t.Context(), o); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := generateFixture(t.Context(), Options{Dir: pkgDir}); err != nil {
-				t.Fatal(err)
-			}
-			generated := generatedSnapshot(t, pkgDir)[snake(o.Name)+"_model_foundry.gen.go"]
-			if !strings.Contains(generated, "type "+o.Name+"Table struct") {
-				t.Fatal("generated table type missing")
-			}
-			write(t, pkgDir, "scaffold_test.go", fmt.Sprintf(`package %s
+				second, err := renderScaffold(tc.name, o)
+				if err != nil || !bytes.Equal(first, second) {
+					t.Fatal("nondeterministic scaffold", err)
+				}
+				for _, want := range tc.want {
+					if !bytes.Contains(first, []byte(want)) {
+						t.Fatalf("missing %q in scaffold:\n%s", want, first)
+					}
+				}
+				pkgDir := filepath.Join(baseDir, tc.name)
+				if err := os.Mkdir(pkgDir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				write(t, pkgDir, "doc.go", "package "+tc.name+"\n")
+				o.Dir = pkgDir
+				if _, err := scaffoldFixture(t.Context(), o); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := generateFixture(t.Context(), Options{Dir: pkgDir}); err != nil {
+					t.Fatal(err)
+				}
+				generated := generatedSnapshot(t, pkgDir)[snake(o.Name)+"_model_foundry.gen.go"]
+				if !strings.Contains(generated, "type "+o.Name+"Table struct") {
+					t.Fatal("generated table type missing")
+				}
+				write(t, pkgDir, "scaffold_test.go", fmt.Sprintf(`package %s
 import ("testing"; "github.com/weiloon1234/Foundry-Go/database/orm")
 func TestDeclaration(t *testing.T) {
  if err := orm.Check(%sTables()...); err != nil { t.Fatal(err) }
 }
 `, tc.name, o.Name))
-		})
-	}
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", "./...")
-	cmd.Dir = baseDir
-	if output, err := cmd.CombinedOutput(); err != nil {
+			})
+		}
+	})
+	if output, _, err := runFixtureGo(t, baseDir, "test", "-mod=readonly", "./..."); err != nil {
 		t.Fatalf("batched scaffold compilation and orm.Check: %v\n%s", err, output)
 	}
 }
@@ -96,8 +98,10 @@ func TestDeclaration(t *testing.T) {
 // SQL grammar remains narrower than Go identifiers; unsupported names must not
 // reach publication while valid Unicode Go model names compile above.
 func TestORMScaffoldRejectsInvalidSQLNames(t *testing.T) {
+	t.Parallel()
 	for _, table := range []string{"9", "123", "public.9", "public.123", "用户", "public.用户", "éclair", "public.éclair"} {
 		t.Run(table, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, "package sample\n")
 			_, err := scaffoldFixture(t.Context(), ScaffoldOptions{Dir: dir, Kind: ModelScaffold, Name: "Widget", Table: table})
 			if err == nil || !strings.Contains(err.Error(), "requires --table") {
@@ -111,6 +115,7 @@ func TestORMScaffoldRejectsInvalidSQLNames(t *testing.T) {
 }
 
 func TestScaffoldIdentifierGrammar(t *testing.T) {
+	t.Parallel()
 	invalid := append([]string{"", "_", "9", "9Widget", "has-dash", "has space", "😀", "\xff"}, types.Universe.Names()...)
 	for keyword := token.BREAK; keyword <= token.VAR; keyword++ {
 		invalid = append(invalid, keyword.String())
@@ -128,6 +133,7 @@ func TestScaffoldIdentifierGrammar(t *testing.T) {
 }
 
 func TestORMScaffoldGoldens(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		options ScaffoldOptions
@@ -166,6 +172,7 @@ func TestORMScaffoldGoldens(t *testing.T) {
 // Adding fields to the scaffold remains a handwritten operation. Exercise the
 // guide's managed-role, separate-input and relation additions on the actual output.
 func TestORMScaffoldRolesAndRelations(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	path, err := scaffoldFixture(t.Context(), ScaffoldOptions{Dir: dir, Kind: ModelScaffold, Name: "Widget", Table: "widget"})
 	if err != nil {
@@ -217,19 +224,7 @@ func TestORMScaffoldRolesAndRelations(t *testing.T) {
 	if err != nil || string(after) != source {
 		t.Fatal("generation rewrote handwritten role declarations", err)
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", "./...")
-	cmd.Dir = dir
-	if output, err := cmd.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-mod=readonly", "./..."); err != nil {
 		t.Fatalf("directive role additions: %s %v", output, err)
-	}
-}
-
-func TestModelScaffoldUsesDirective(t *testing.T) {
-	got, err := renderScaffold("models", ScaffoldOptions{Kind: ModelScaffold, Name: "Widget", Table: "widgets"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(got), "//foundry:model table=widgets key=ID var=Widgets") || strings.Contains(string(got), "orm.Define(") {
-		t.Fatalf("scaffold must declare the model once:\n%s", got)
 	}
 }

@@ -181,6 +181,9 @@ func TestLeaseLossCancelsAndRetainsLiveHandler(t *testing.T) {
 	for worker.Active() != 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
+	if worker.Active() != 0 {
+		t.Fatal("exited handler kept its slot")
+	}
 	select {
 	case err := <-done:
 		t.Fatal("lease loss stopped the worker", err)

@@ -4,8 +4,6 @@
 
 Prerequisites: [02](02-foundation-and-application-lifecycle.md), [03](03-generation-and-language-tooling.md), [08](08-http-validation-and-responses.md), [09](09-redis-cache-and-coordination.md). Complete Rust's supporting capabilities with focused Go packages and shared contracts.
 
-Rust references: `src/i18n`, `src/app_enum`, `src/support`, `src/http_client`; `tests/http_client_acceptance.rs`, `support_stores_acceptance.rs`; `docs/guides/i18n.md`, `http-client.md`.
-
 ## Shared encryption prerequisite
 
 The `encryption` package provides versioned AES-256-GCM, record-bound

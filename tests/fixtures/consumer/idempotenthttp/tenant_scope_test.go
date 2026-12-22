@@ -13,6 +13,7 @@ import (
 )
 
 func TestWorkspaceTenantScopeBeforeExecutionAndReplay(t *testing.T) {
+	t.Parallel()
 	scope := pgtest.Isolate(t)
 	var calls atomic.Int32
 	app := startApp(t, scope, Hooks{Calls: &calls}, nil)

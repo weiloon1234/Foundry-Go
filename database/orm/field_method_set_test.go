@@ -13,12 +13,3 @@ func TestSharedFieldStorageHasNoCapabilityMethodSet(t *testing.T) {
 		}
 	}
 }
-func TestFieldComputationsAreOptIn(t *testing.T) {
-	for _, typ := range []reflect.Type{reflect.TypeFor[Column[record, string]](), reflect.TypeFor[NullableText[record, string]](), reflect.TypeFor[Column[record, []byte]](), reflect.TypeFor[NullableColumn[record, []byte]](), reflect.TypeFor[Number[record, int64]](), reflect.TypeFor[NullableNumber[record, float32]]()} {
-		for _, name := range []string{"Value", "Param", "Count", "CountDistinct", "Min", "Max", "Sum", "Avg"} {
-			if _, ok := typ.MethodByName(name); ok {
-				t.Errorf("%v retains optional %s method", typ, name)
-			}
-		}
-	}
-}

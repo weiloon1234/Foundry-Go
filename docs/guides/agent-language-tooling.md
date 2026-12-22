@@ -1,10 +1,5 @@
 # Go language tooling for agents
 
-Inspection results include JSON `timing.initialize_ns` and `timing.request_ns`.
-Startup/initialization and request/response time are separate; request
-time includes gopls package loading caused by that request. Overall wall time also
-includes source preparation and server shutdown.
-
 Foundry's agent command speaks the Language Server Protocol (LSP) to an existing `gopls` executable. LSP is the editor protocol; gopls supplies Go completion, hover documentation, and definition locations. The command opens the actual consumer workspace, so its Go module graph and selected Foundry dependency determine the answers.
 
 The approved tool's version is pinned in [tools/gopls.version](../../tools/gopls.version), separately from framework runtime dependencies. Nothing installs gopls automatically.
@@ -65,6 +60,11 @@ suggestions or offer a formatting action.
 ## Results and process ownership
 
 JSON is the default format. Its wrapper identifies the operation, workspace, source file, UTF-16 position, and server name/version, while `result` retains the actual LSP payload. Completion results can contain additional edits and documentation; they are returned as data. Text output prints completion labels/signatures with their documentation, hover text, or readable definition locations. In particular, handwritten field and handle comments make existing getters and write mutators visible on ordinary model-field inspection. Markdown formatting in server documentation is retained.
+
+Inspection results include JSON `timing.initialize_ns` and `timing.request_ns`.
+Startup/initialization and request/response time are separate; request
+time includes gopls package loading caused by that request. Overall wall time also
+includes source preparation and server shutdown.
 
 Each invocation owns one server process, negotiates the protocol, opens and closes the unsaved document, then shuts the server down. The CLI's `--timeout` defaults to 30 seconds and applies to the invocation's context. Cancellation terminates the owned process. The shutdown handshake also has a bounded cleanup window. Server-requested workspace edits are refused. The command does not control another editor's gopls session.
 

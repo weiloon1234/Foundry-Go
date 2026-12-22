@@ -116,8 +116,10 @@ func startChild(t *testing.T, schema, phase, mode string) *childProcess {
 	return child
 }
 func TestHTTPProcessTerminationBeforeAndAfterCommit(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"before", "after"} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
 			scope := pgtest.Isolate(t)
 			prepared := startApp(t, scope, Hooks{}, nil)
 			prepared.stop()

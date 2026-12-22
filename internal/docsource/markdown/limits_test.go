@@ -80,9 +80,7 @@ func TestDocumentLimitIsOneRulePerPath(t *testing.T) {
 }
 
 // The worst inputs the limits still admit: each is at the size limit, within
-// the line and nesting limits, and is costly for the parser. The budget is far
-// above the measured time so a loaded machine does not fail it, and far below
-// the minutes the same inputs took before the limits.
+// the line and nesting limits, and is costly for the parser.
 // The budget guards against a return to unbounded parse time, not against a
 // slow machine: the worst admitted input parses in about two seconds on a
 // developer machine, and the package runs outside the race tier.
@@ -103,17 +101,19 @@ func TestWorstAdmittedInputsParseWithinBudget(t *testing.T) {
 		"table rows":                 []byte("| a | b |\n|---|---|\n" + strings.Repeat("| 1 | 2 |\n", size/10)),
 	}
 	for name, data := range inputs {
-		start := time.Now()
-		document, err := Read("guide.md", data)
-		elapsed := time.Since(start)
-		if err != nil {
-			t.Errorf("%s: refused: %v", name, err)
-			continue
-		}
-		t.Logf("%-28s %7d bytes %5d blocks %v", name, len(data), len(document.Blocks), elapsed.Round(time.Millisecond))
-		if elapsed > budget {
-			t.Errorf("%s: parse took %v, budget %v", name, elapsed, budget)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			document, err := Read("guide.md", data)
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			t.Logf("%-28s %7d bytes %5d blocks %v", name, len(data), len(document.Blocks), elapsed.Round(time.Millisecond))
+			if elapsed > budget {
+				t.Errorf("parse took %v, budget %v", elapsed, budget)
+			}
+		})
 	}
 }
 
@@ -220,16 +220,17 @@ func TestCacheRetentionIsBoundedByBytes(t *testing.T) {
 	cache := NewCache()
 	// Blank lines parse in no time; each document sits exactly at the size limit.
 	data := []byte(strings.Repeat("\n", MaxDocumentBytes))
-	fits := MaxRunBytes / MaxDocumentBytes
-	for i := 0; i < fits+20; i++ {
+	// Start three documents short of the bound instead of parsing up to it.
+	cache.bytes = MaxRunBytes - 3*MaxDocumentBytes
+	for i := 0; i < 5; i++ {
 		if _, err := cache.Read(fmt.Sprintf("d%d.md", i), data); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if cache.bytes > MaxRunBytes || len(cache.entries) != fits {
-		t.Fatalf("cache retained %d documents and %d bytes, want %d documents within %d bytes", len(cache.entries), cache.bytes, fits, MaxRunBytes)
+	if cache.bytes != MaxRunBytes || len(cache.entries) != 3 {
+		t.Fatalf("cache retained %d documents and %d bytes, want 3 documents at %d bytes", len(cache.entries), cache.bytes, MaxRunBytes)
 	}
-	if _, kept := cache.entries[fmt.Sprintf("d%d.md", fits)]; kept {
+	if _, kept := cache.entries["d3.md"]; kept {
 		t.Fatal("a document past the byte bound was retained")
 	}
 }

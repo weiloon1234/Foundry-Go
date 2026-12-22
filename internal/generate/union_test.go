@@ -2,7 +2,6 @@ package generate
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -31,6 +30,7 @@ type Node struct{Name string ` + "`json:\"name\"`" + `;Next *Recursive ` + "`jso
 `
 
 func TestUnionFreshGenerationRecursionAndRecovery(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, unionSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -51,9 +51,7 @@ func TestUnionFreshGenerationRecursionAndRecovery(t *testing.T) {
 		t.Fatal("union generation is not deterministic")
 	}
 	write(t, dir, "runtime_test.go", unionRuntime)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("union runtime: %v\n%s", err, output)
 	}
 	// Imported generated unions retain their own JSONContract and qualified ID.
@@ -77,17 +75,15 @@ func TestImported(t *testing.T){
  if err!=nil{t.Fatal(err)};if _,ok:=v.Method.Card();!ok{t.Fatal("missing imported card")}
 }
 `)
-	command = exec.CommandContext(t.Context(), "go", "test", "./...")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "./..."); err != nil {
 		t.Fatalf("imported union: %v\n%s", err, output)
 	}
 }
 
-// Audit 4 claim 16. Guide (docs/guides/tagged-unions.md:51): Match requires one
-// typed callback per variant that receives that variant's concrete payload. A
-// same-package payload named R must not be shadowed by Match's result type.
+// Match takes one typed callback per variant; a payload type named R must not be
+// shadowed by Match's result type.
 func TestUnionMatchKeepsPayloadTypeNamedLikeTheResultParameter(t *testing.T) {
+	t.Parallel()
 	source := `package sample
 //foundry:dto
 type R struct{Token string ` + "`json:\"token\"`" + `}
@@ -111,9 +107,7 @@ func TestMatch(t *testing.T){
  if err!=nil||got!="test"{t.Fatal(got,err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated Match does not accept a callback taking the payload type R: %v\n%s", err, output)
 	}
 }
@@ -136,6 +130,7 @@ func TestRoundtrip(t *testing.T){
 `
 
 func TestUnionRejectsInvalidDeclarationsAndCalls(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"duplicate_tag":   strings.Replace(unionSource, `union:"bank"`, `union:"card"`, 1),
 		"field_collision": strings.Replace(unionSource, `json:"token"`, `json:"kind"`, 1),
@@ -150,6 +145,7 @@ type EmptyVariants struct{}`,
 	}
 	for name, source := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, source)
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
 				t.Fatal("invalid union generated")
@@ -162,15 +158,14 @@ type EmptyVariants struct{}`,
 }
 
 func TestUnionExecutableIdentity(t *testing.T) {
+	t.Parallel()
 	source := strings.Replace(unionSource, "package sample", "package main", 1) + `
 func main(){p,err:=PaymentFromCard(Card{Token:"test"});if err!=nil{panic(err)};if _,ok:=p.Card();!ok{panic("missing")};if err=PaymentJSON().Validate();err!=nil{panic(err)}}`
 	dir := fixture(t, source)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "go", "run", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "run", "."); err != nil {
 		t.Fatalf("main union: %v\n%s", err, output)
 	}
 }

@@ -204,6 +204,7 @@ func TestPostgresAttachmentStaleWriterTombstoneWaitsGrace(t *testing.T) {
 			name = "variant"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, backend := openR2Attachments(t, testPhotos.Registration())
 			now := time.Now().UTC()
 			grace := 72 * time.Hour

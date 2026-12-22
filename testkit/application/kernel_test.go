@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apppkg "github.com/weiloon1234/Foundry-Go/application"
@@ -80,21 +81,23 @@ func TestStopOnceAndRunResults(t *testing.T) {
 }
 
 func TestStopReportsDrainTimeout(t *testing.T) {
-	recorded := &recordingTB{TB: t}
-	entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	defer func() { close(release); <-exited }()
-	stop := runKernel(recorded, stubKernel{func(context.Context) error {
-		close(entered)
-		<-release
-		close(exited)
-		return nil
-	}}, foundation.Worker)
-	<-entered
-	stop()
-	recorded.cleanups[0]()
-	if len(recorded.messages) != 1 || recorded.messages[0] != "worker kernel did not drain within 2s" {
-		t.Fatal(recorded.messages)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		recorded := &recordingTB{TB: t}
+		entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		defer func() { close(release); <-exited }()
+		stop := runKernel(recorded, stubKernel{func(context.Context) error {
+			close(entered)
+			<-release
+			close(exited)
+			return nil
+		}}, foundation.Worker)
+		<-entered
+		stop()
+		recorded.cleanups[0]()
+		if len(recorded.messages) != 1 || recorded.messages[0] != "worker kernel did not drain within 2s" {
+			t.Fatal(recorded.messages)
+		}
+	})
 }
 
 func buildHTTP(t *testing.T, providers ...foundation.Provider) *apppkg.App {

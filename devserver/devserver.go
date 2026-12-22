@@ -302,6 +302,9 @@ func devFailure(err error) string {
 	return message
 }
 
+// childWaitDelay is DefaultWaitDelay; a test shortens it.
+var childWaitDelay = DefaultWaitDelay
+
 func startChild(ctx context.Context, dir, executable string, args, env []string, streams cli.Streams) (func() error, error) {
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = dir
@@ -310,7 +313,7 @@ func startChild(ctx context.Context, dir, executable string, args, env []string,
 	if env != nil {
 		cmd.Env = append(os.Environ(), env...)
 	}
-	cmd.WaitDelay = DefaultWaitDelay
+	cmd.WaitDelay = childWaitDelay
 	finish := configureProcess(cmd)
 	var inputWriter *os.File
 	if input, ok := streams.In.(*os.File); ok {

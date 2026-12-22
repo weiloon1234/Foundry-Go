@@ -109,6 +109,6 @@ Bindings are emitted in pattern order, independent of struct-field order.
 Renaming a bound field or changing its type makes the generated output stale.
 
 Generated path bindings cover route parameters. Request bodies, response DTOs,
-query parameters and validation use the delivered [typed endpoint](http-endpoints.md)
+query parameters and validation use [typed endpoint](http-endpoints.md)
 contracts. Persistence
 models do not become public response schemas automatically.

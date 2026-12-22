@@ -17,6 +17,7 @@ import (
 func TestPostgresLargePreparedUnknownOuterCommitPreservesCandidates(t *testing.T) {
 	for _, mode := range []int32{1, 2} {
 		t.Run(map[int32]string{1: "committed", 2: "rolled-back"}[mode], func(t *testing.T) {
+			t.Parallel()
 			var next atomic.Int32
 			collection := Define(extensiontest.Members, "large-commit", largePolicy())
 			f := openAttachmentsWithConnector(t, func(base driver.Connector) driver.Connector { return commitConnector{Connector: base, mode: &next} }, collection.Registration())

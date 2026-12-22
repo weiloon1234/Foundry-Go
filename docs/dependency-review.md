@@ -23,6 +23,7 @@ actual files and does not replace their terms.
 | brotli, gen2brain/vpx (WebP), gift, gav1d, x/image | Compression/image decoding and transforms. Malformed media, input dimensions, intermediate size, cancellation and codec-specific limits remain the framework boundary. |
 | bluemonday/douceur/css | Existing HTML sanitization; retain the established library rather than introducing a second sanitizer. |
 | github.com/yuin/goldmark | Direct dependency for the shared CommonMark/GFM AST reader used by documentation binding, rendering, retirement, references and links. Pure Go with no dependencies of its own. MIT licence, copyright 2019 Yusuke Inuzuka; retain its LICENSE in dependency notice inventories. |
+| github.com/nyaruka/phonenumbers/v2 (and indirect google.golang.org/protobuf) | Phone number parsing and validation in `phone`. MIT licence, copyright Trey Tacon and Nyaruka; retain its notice. Review metadata updates and input bounds with adapter changes. |
 | TOML, semver, cron | Configuration parsing, plugin requirements and schedule parsing. Review malformed input bounds and compatibility, not only successful examples. |
 
 The gav1d source is a pure-Go AV1/AVIF implementation with architecture-specific

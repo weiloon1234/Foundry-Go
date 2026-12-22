@@ -21,6 +21,9 @@ func TestRealGoplsFieldBehaviorDocumentation(t *testing.T) {
 	if executable == "" {
 		t.Skip("requires the existing approved gopls executable")
 	}
+	if raceEnabled {
+		t.Skip("gopls runs in a child process; race coverage of the client is in the protocol fixture tests")
+	}
 	if strings.ContainsRune(executable, filepath.Separator) && !filepath.IsAbs(executable) {
 		var err error
 		executable, err = filepath.Abs(executable)
@@ -213,6 +216,9 @@ func TestRealGoplsStoredFieldCapabilities(t *testing.T) {
 	executable := os.Getenv("FOUNDRY_TEST_GOPLS")
 	if executable == "" {
 		t.Skip("requires the existing approved gopls executable")
+	}
+	if raceEnabled {
+		t.Skip("gopls runs in a child process; race coverage of the client is in the protocol fixture tests")
 	}
 	if strings.ContainsRune(executable, filepath.Separator) && !filepath.IsAbs(executable) {
 		var err error

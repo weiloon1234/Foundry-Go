@@ -4,6 +4,9 @@ inputs:
   profile:
     description: Required gate profile (verify, backends, or security).
     required: true
+  services:
+    description: Start PostgreSQL and Redis on the runner (the security profile never does).
+    default: 'true'
   cache-shard:
     description: Optional shard identifier for an independent build cache.
     default: ''
@@ -21,21 +24,22 @@ runs:
         esac
     - name: Free runner disk for race builds
       # A core-package change rebuilds every race-instrumented test binary on top
-      # of the restored cache, which can exhaust the macOS runner's disk.
+      # of the restored cache, which can exhaust the macOS runner's disk. Deleting takes
+      # minutes and the first builds fit beside it, so it continues in the background.
       if: ${{ runner.os == 'macOS' && inputs.profile == 'backends' }}
       shell: bash
       run: |
         set -euo pipefail
         df -h / | tail -1
-        sudo rm -rf "$HOME/Library/Android" /Users/runner/hostedtoolcache/CodeQL /Users/runner/hostedtoolcache/Ruby /Users/runner/hostedtoolcache/PyPy
+        unused=("$HOME/Library/Android" /Users/runner/hostedtoolcache/CodeQL /Users/runner/hostedtoolcache/Ruby /Users/runner/hostedtoolcache/PyPy)
         current="$(cd "$(xcode-select -p)/../.." && pwd -P)"
         for app in /Applications/Xcode*.app; do
           [ -L "$app" ] && continue
           [ "$(cd "$app" && pwd -P)" = "$current" ] && continue
-          sudo rm -rf "$app"
+          unused+=("$app")
         done
         xcrun --find clang >/dev/null
-        df -h / | tail -1
+        nohup sudo rm -rf "${unused[@]}" >/dev/null 2>&1 &
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       env:
         GOTOOLCHAIN: auto
@@ -95,7 +99,7 @@ runs:
         cache: npm
         cache-dependency-path: tools/typescript/package-lock.json
     - name: Prepare isolated runner services
-      if: ${{ inputs.profile != 'security' }}
+      if: ${{ inputs.profile != 'security' && inputs.services == 'true' }}
       shell: bash
       run: |
         set -euo pipefail

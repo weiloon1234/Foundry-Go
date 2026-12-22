@@ -496,8 +496,10 @@ func requireWrappedFixture(t *testing.T, f jobtest.Fixture) *compatSweepBackend 
 
 func TestRedisJobsV100ContractSweep(t *testing.T) {
 	_ = integrationConfig(t)
+	t.Parallel()
 
 	t.Run("current_to_v100", func(t *testing.T) {
+		t.Parallel()
 		jobtest.Run(t, func(t *testing.T, maxRetained int) jobtest.Fixture {
 			f := compatContractFixture(t, maxRetained, false)
 			requireWrappedFixture(t, f)
@@ -506,6 +508,7 @@ func TestRedisJobsV100ContractSweep(t *testing.T) {
 	})
 
 	t.Run("v100_to_current", func(t *testing.T) {
+		t.Parallel()
 		jobtest.RunWithoutExpiredLeaseFailureReport(t, func(t *testing.T, maxRetained int) jobtest.Fixture {
 			f := compatContractFixture(t, maxRetained, true)
 			requireWrappedFixture(t, f)
@@ -514,6 +517,7 @@ func TestRedisJobsV100ContractSweep(t *testing.T) {
 	})
 
 	t.Run("negative_control_sweep_detects_incompatible_write", func(t *testing.T) {
+		t.Parallel()
 		t.Run("renew_field_via_contract_fixture", func(t *testing.T) {
 			f := compatContractFixture(t, jobs.DefaultQueueConfig().MaxRetained, false)
 			wrapped := requireWrappedFixture(t, f)

@@ -22,7 +22,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/temporal"
-	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -102,6 +101,7 @@ func verifier(t *testing.T, s *mfaFixture, code mfa.RecoveryCode) accountFactor 
 }
 
 func TestPostgresMFACompletionReturnsFreshGuardedCredentialsWithOneModelRead(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		t.Run(kind, func(t *testing.T) {
 			s := mfaSetup(t)
@@ -152,6 +152,7 @@ func TestPostgresMFACompletionReturnsFreshGuardedCredentialsWithOneModelRead(t *
 }
 
 func TestPostgresConcurrentMFACompletionConsumesOnlyWinningFactor(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		t.Run(kind, func(t *testing.T) {
 			s := mfaSetup(t)
@@ -231,6 +232,7 @@ func (s *mfaFixture) completionBackend(t *testing.T, backend mfa.Backend) {
 }
 
 func TestPostgresMFACompletionRollsBackConsumptionAndFactorOnLateFailure(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		for _, mode := range []string{"adapter-error", "cancel", "late-lockout", "late-expiry"} {
 			t.Run(kind+"/"+mode, func(t *testing.T) {
@@ -323,6 +325,7 @@ func TestPostgresMFACompletionChecksDisabledModelsAndProviderIdentity(t *testing
 }
 
 func TestPostgresMFACompletionPreservesGuardAndScopeBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		t.Run(kind, func(t *testing.T) {
 			s := mfaSetup(t)
@@ -378,6 +381,7 @@ func TestPostgresMFACompletionPreservesGuardAndScopeBoundaries(t *testing.T) {
 }
 
 func TestPostgresMFACompletionAfterCommitFailureCannotReuseChallenge(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		t.Run(kind, func(t *testing.T) {
 			s := mfaSetup(t)
@@ -403,6 +407,7 @@ func TestPostgresMFACompletionAfterCommitFailureCannotReuseChallenge(t *testing.
 }
 
 func TestPostgresMFACompletionConsumesTOTPStepAcrossPendingCredentials(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		t.Run(kind, func(t *testing.T) {
 			s := mfaSetup(t)
@@ -435,6 +440,7 @@ func TestPostgresMFACompletionConsumesTOTPStepAcrossPendingCredentials(t *testin
 }
 
 func TestPostgresMFACompletionRejectsBrokenSecondFactorAdapters(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"omit", "repeat", "foreign-scope", "panic"} {
 		t.Run(mode, func(t *testing.T) {
 			s := mfaSetup(t)
@@ -471,13 +477,14 @@ func TestPostgresMFACompletionRejectsBrokenSecondFactorAdapters(t *testing.T) {
 }
 
 func TestPostgresMFACompletionRejectsFactorFromAnotherPool(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"session", "token"} {
 		t.Run(kind, func(t *testing.T) {
 			s := mfaSetup(t)
 			_, codes := s.enroll(t)
 			kernel := s.kernel(t, kind)
 			pending := pendingCredential(t, kernel)
-			other, err := mfapg.New(pgtest.Open(t), mfapg.Config{Schema: s.schema, Clock: s.clock})
+			other, err := mfapg.New(mfaDatabase(t), mfapg.Config{Schema: s.schema, Clock: s.clock})
 			if err != nil {
 				t.Fatal(err)
 			}

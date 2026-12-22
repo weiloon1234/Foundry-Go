@@ -30,6 +30,7 @@ func (w disconnectedWriter) Header() stdhttp.Header  { return w.header }
 func (disconnectedWriter) WriteHeader(int)           {}
 func (disconnectedWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 func TestFailedSocketWritePreservesCommittedHTTPOutcome(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	app := startApp(t, pgtest.Isolate(t), Hooks{Calls: &calls}, nil)
 	router, err := foundation.Resolve(app.app.Services(), application.RouterKey)
@@ -66,6 +67,7 @@ func webhookSignature(key, stamp, body string) string {
 	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 func TestVerifiedWebhookReauthenticatesEveryReplay(t *testing.T) {
+	t.Parallel()
 	app := startApp(t, pgtest.Isolate(t), Hooks{}, nil)
 	store, _ := app.app.Resources().Idempotency()
 	db, _ := app.app.Resources().Database()

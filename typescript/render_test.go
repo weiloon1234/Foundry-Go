@@ -398,8 +398,10 @@ func TestRenderFileUploadConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := string(outputBytes)
-	if !strings.Contains(output, "accept") || !strings.Contains(output, "maxBytes") {
-		t.Error("expected accept and maxBytes in descriptor implementation")
+	for _, want := range []string{"image/jpeg", "application/pdf"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("upload content type constraint %q missing from the generated manifest", want)
+		}
 	}
 }
 

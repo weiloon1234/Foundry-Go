@@ -42,8 +42,8 @@ See the [consumer guide](consumer/README.md) for existing scenario families.
 - Preserve [frozen legacy evidence](goway/testdata/oracles/README.md): stable assertion
   IDs, transcripts, source provenance and publication receipts. Ordinary tests must
   not rewrite expectations or substitute ORM output for a legacy observation.
-  Freeze/refreeze publication belongs to the lead's explicit recorder run with
-  required PostgreSQL coverage; an offline check is not publication.
+  This checkout has no recorder; restoring one needs the historical checkout and
+  the owner's decision.
 - Review changed test sources before updating owned `comparisons.json` census entries;
   preserve paired assertions. Keep ordinary behavior tests separate from legacy
   recording files. Retain frozen legacy packages until their removal is authorized;

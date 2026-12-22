@@ -4,8 +4,6 @@
 
 Prerequisites: [02](02-foundation-and-application-lifecycle.md), [08](08-http-validation-and-responses.md). Make storage reliability measurable for local files, AWS S3 and Cloudflare R2.
 
-Rust references: `src/storage`, `src/imaging`, `tests/attachments_acceptance.rs`, `http_edge_acceptance.rs`; `docs/guides/storage-and-imaging.md`. Inspect the Rust adapter's buffering defaults and S3 multipart implementation as design inputs, not evidence that Rust itself is unstable.
-
 ## Public contracts and package boundaries
 
 `storage` owns disk registration, typed `DiskID`/`ObjectKey`, metadata, transfer options, result and error contracts. `storage/local` and `storage/s3` own provider implementation. R2 uses an explicit S3-compatible provider profile with its own verified capabilities, not an assertion of complete S3 equivalence.

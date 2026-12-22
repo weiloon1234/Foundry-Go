@@ -372,6 +372,7 @@ func TestSubscribeReplacesConflictingMembershipWithOneLeave(t *testing.T) {
 }
 
 func TestStreamLossClosesWith1013AndResubscribesWithBackoff(t *testing.T) {
+	t.Parallel()
 	channel := ws.Public[RoomOwner]("gaps", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
 	out := ws.DefineOutgoing(channel, "updated", textContract[Payload]())
 	f := newFakeCluster(t)

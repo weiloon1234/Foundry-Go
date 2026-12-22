@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.3.1 — 2026-12-22
+
+Faster checks, fewer duplicate tests and corrected guides; no exported API, wire format, configuration key or deploy tools bundle change.
+
+- Checks: `make verify` is `make verify-source` followed by `make deploy-tools-check`, which now runs the deployment tools' test files several at a time. Tests run in batches of 32 packages, and slow tests that only waited run in parallel or on a virtual clock.
+- Checks: source, compiler-message and real-editor tests no longer repeat under the race detector, which finds nothing in them. `make test` and `make fixture-check` run them, and `make fixture-check` also tests the deployment acceptance application.
+- CI: the deployment host matrix runs for changes to the deployment tools, the acceptance application's own source or the workflow, not for Markdown or regenerated files. Each push to `main` keeps its own run.
+- Tests: removed duplicates of a check that remains elsewhere, and history-only checks of migrations that are finished.
+- Guides and blueprint: corrected statements that no longer matched the source, and removed the delivered plan series (`consumer-startup`, `typed-api`, `model-extension-slots`, `security-hardening`); their contracts are in the guides.
+
 ## v1.3.0 — 2026-12-22
 
 Compatible additions from a review of the framework against the code four applications wrote by hand; no migration, and the deploy tools bundle is unchanged from v1.0.10. Pin, regenerate and rebuild the client as for any release.
@@ -5019,7 +5029,7 @@ contracts and runtime behavior are unchanged. See the
   attachment write admission; projections reject `foundry:"name=..."`;
   generation refuses scalar inference for enum metadata, reports malformed
   `JSONContract` methods and duplicate owner names, and field notices state
-  whether a stored name is pinned. See the [blueprint series](blueprint/model-extension-slots/README.md)
+  whether a stored name is pinned. See the [blueprint series](https://github.com/weiloon1234/Foundry-Go/blob/54a1ad8f/blueprint/model-extension-slots/README.md)
   and the E05 acceptance evidence.
 - Extension batch reads check each owner's identity once instead of re-deriving
   it for every stored row: a row whose stored identity is its owner's canonical
@@ -7408,7 +7418,7 @@ area; earlier unreleased changes follow them.
   compatible. Repository CI/security gates and private-reporting policy are added.
   Final verification and re-audit corrections are accepted; see the
   acceptance report and
-  [continuation](blueprint/security-hardening/README.md).
+  [continuation](https://github.com/weiloon1234/Foundry-Go/blob/54a1ad8f/blueprint/security-hardening/README.md).
 
 - Database cursor codecs and custom model transactors use bounded error inspection.
   Unreadable transaction outcomes retain fully hydrated reconciliation candidates

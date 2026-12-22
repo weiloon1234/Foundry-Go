@@ -7,6 +7,7 @@ import (
 )
 
 func TestFreshFormGeneration(t *testing.T) {
+	t.Parallel()
 	source := strings.ReplaceAll(strings.ReplaceAll(querySource, "//foundry:query", "//foundry:form"), "query:\"", "form:\"")
 	dir := fixture(t, source)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
@@ -30,6 +31,7 @@ func TestFreshFormGeneration(t *testing.T) {
 	}
 }
 func TestInvalidFormDeclarations(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, source := range map[string]string{
 		"pointer":     "//foundry:form\ntype Input struct{Name *string}",

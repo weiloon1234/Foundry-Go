@@ -5,7 +5,6 @@ import (
 	"flag"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,8 +14,10 @@ import (
 var updateModelGoldens = flag.Bool("update-model-goldens", false, "refresh generated model declaration goldens")
 
 func TestModelGoldens(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"basic", "exceptions", "keys", "inputs", "constructors"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			source, err := os.ReadFile(filepath.Join("testdata", "models", name+".go.txt"))
 			if err != nil {
 				t.Fatal(err)
@@ -55,10 +56,7 @@ func TestModelGoldens(t *testing.T) {
 			write(t, dir, "declaration_test.go", `package sample
 import("testing";"github.com/weiloon1234/Foundry-Go/database/orm")
 func TestGeneratedModelDeclarations(t *testing.T){if err:=orm.Check(`+strings.Join(variables, ",")+`);err!=nil{t.Fatal(err)}}`)
-			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-run", "^TestGeneratedModelDeclarations$", "-p", "4", ".")
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GOWORK=off")
-			if output, err := cmd.CombinedOutput(); err != nil {
+			if output, _, err := runFixtureGo(t, dir, "test", "-count=1", "-run", "^TestGeneratedModelDeclarations$", "-p", "4", "."); err != nil {
 				t.Fatalf("generated model compilation: %v\n%s", err, output)
 			}
 		})
@@ -71,6 +69,7 @@ type Account struct { ID int64; Name string }
 `
 
 func TestModelFreshRepeatAndStale(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, simpleModel)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -86,12 +85,14 @@ func TestModelFreshRepeatAndStale(t *testing.T) {
 }
 
 func TestModelShapeCompileFailures(t *testing.T) {
-	dir := fixture(t, simpleModel)
-	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
-		t.Fatal(err)
-	}
+	t.Parallel()
 	for _, name := range []string{"added", "removed", "renamed", "retyped", "reordered"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := fixture(t, simpleModel)
+			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
+				t.Fatal(err)
+			}
 			source, err := os.ReadFile(filepath.Join("testdata", "models", "compilefail", name+".go.txt"))
 			if err != nil {
 				t.Fatal(err)
@@ -104,11 +105,8 @@ func TestModelShapeCompileFailures(t *testing.T) {
 			write(t, dir, "declaration_test.go", `package sample
 import("testing";"github.com/weiloon1234/Foundry-Go/database/orm")
 func TestGeneratedModelDeclarations(t *testing.T){if err:=orm.Check(`+strings.Join(variables, ",")+`);err!=nil{t.Fatal(err)}}`)
-			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-run", "^TestGeneratedModelDeclarations$", "-p", "4", ".")
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GOWORK=off")
-			output, err := cmd.CombinedOutput()
-			if err == nil || !strings.Contains(string(output), "models_foundry.gen.go") || !strings.Contains(string(output), "cannot convert Account{}") || !strings.Contains(string(output), "foundryAccountFields") {
+			output, ran, err := runFixtureGo(t, dir, "test", "-count=1", "-run", "^TestGeneratedModelDeclarations$", "-p", "4", ".")
+			if ran && (err == nil || !strings.Contains(string(output), "models_foundry.gen.go") || !strings.Contains(string(output), "cannot convert Account{}") || !strings.Contains(string(output), "foundryAccountFields")) {
 				t.Fatalf("wrong compile failure: %v\n%s", err, output)
 			}
 		})
@@ -116,8 +114,10 @@ func TestGeneratedModelDeclarations(t *testing.T){if err:=orm.Check(`+strings.Jo
 }
 
 func TestModelTestFileRefusal(t *testing.T) {
+	t.Parallel()
 	for _, pkg := range []string{"sample", "sample_test"} {
 		t.Run(pkg, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, "package sample\n")
 			write(t, dir, "model_test.go", strings.Replace(simpleModel, "package sample", "package "+pkg, 1))
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
@@ -141,6 +141,7 @@ func requireDeclarationFinding(t *testing.T, err error) {
 }
 
 func TestModelRejectsInvalidDeclarations(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for _, tc := range []struct{ name, source, want string }{
 		{"alias", strings.Replace(simpleModel, "type Account struct", "type Account = struct", 1), "model Account: requires a defined struct type"},
@@ -179,6 +180,7 @@ func TestModelRejectsInvalidDeclarations(t *testing.T) {
 		{"hooks missing", strings.Replace(simpleModel, "key=ID", "key=ID hooks=missing", 1), "hooks requires a named function"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, tc.source)
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "models.go:") {
@@ -193,6 +195,7 @@ func TestModelRejectsInvalidDeclarations(t *testing.T) {
 }
 
 func TestModelRejectsFieldFamilies(t *testing.T) {
+	t.Parallel()
 	prefix := `package sample
 import (
  "github.com/weiloon1234/Foundry-Go/temporal"
@@ -259,6 +262,7 @@ var _ password.Hash
 		{"bad scope signature", "Name string", "scopes=badScopes", "func badScopes() []orm.GlobalScope[Account]{return nil}", "scopes has an incompatible signature"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			source := prefix + "\n//foundry:model table=accounts var=Accounts key=ID identity=false " + tc.options + "\ntype Account struct{ID int64;" + tc.field + "}\n" + tc.extra
 			dir := fixtures.fixture(t, source)
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
@@ -273,6 +277,7 @@ var _ password.Hash
 }
 
 func TestModelRejectsPrimaryKeyTypes(t *testing.T) {
+	t.Parallel()
 	prefix := `package sample
 import (
  "github.com/weiloon1234/Foundry-Go/model"
@@ -291,6 +296,7 @@ type Other struct{}
 		{"ID int `foundry:\"-\"`", "key field ID does not exist or is ignored"},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, prefix+"type Account struct {"+tc.field+"}\n")
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "models.go:") || !strings.Contains(err.Error(), "model Account") {
@@ -304,8 +310,10 @@ type Other struct{}
 }
 
 func TestGeneratedModelCannotBecomeDTO(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"Account Account", "Lookup map[Account]string"} {
 		t.Run(field, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, simpleModel+"\n//foundry:dto\ntype Response struct{"+field+"}\n")
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
 			if err == nil || !strings.Contains(err.Error(), "persistence model") {
@@ -316,6 +324,7 @@ func TestGeneratedModelCannotBecomeDTO(t *testing.T) {
 }
 
 func TestModelPrivateNamesAndImportCollisions(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 //foundry:model table=records var=orm key=ID
 type model struct {ID int64; Name string}
@@ -330,6 +339,7 @@ type model struct {ID int64; Name string}
 }
 
 func TestModelFilenameCollisionKeepsOwnedOutput(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, simpleModel+"\n//foundry:dto\ntype Models struct {Name string}\n")
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "produces models_foundry.gen.go") {
 		t.Fatalf("filename collision: %v", err)
@@ -350,6 +360,7 @@ func modelGoldenVariables(source string) ([]string, error) {
 	return variables, nil
 }
 func TestModelGoldenRequiresTables(t *testing.T) {
+	t.Parallel()
 	if _, err := modelGoldenVariables("package sample"); err == nil {
 		t.Fatal("empty golden accepted")
 	}

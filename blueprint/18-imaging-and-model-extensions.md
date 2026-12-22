@@ -60,8 +60,6 @@ detected media and capabilities.
 
 Prerequisites: [06](06-relations-and-advanced-queries.md), [07](07-model-lifecycle-events-and-audit.md), [11](11-storage-reliability.md), [12](12-jobs-and-worker-kernel.md). Provide reusable model capabilities so applications do not rebuild infrastructure tables and file workflows.
 
-Rust references: `src/imaging`, `attachments`, `metadata`, `translations`, `settings`, `countries`; `tests/attachments_acceptance.rs`, `support_stores_acceptance.rs`; `docs/guides/model-extensions.md`, `blueprints/17-framework-models-image-module.md`.
-
 ## Contracts and ownership
 
 Keep imaging, attachments, metadata, model translations, settings and country reference data in focused public packages. Share registered typed owner/key descriptors and model lifecycle integration. Framework migrations/models are framework-owned and versioned.

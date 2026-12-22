@@ -272,42 +272,14 @@ TypeScript tools.
 The pinned tool must match both the effective module path and version, including
 versioned replacements; an equal version on a different module is not a match.
 
-At the next application pin, retarget any `Foundry guides:` declaration naming
-`orm-migration` to a current task guide. The ORM migration page is removed.
-Use [model declarations](guides/model-declarations.md),
-[conditional expressions](guides/conditional-expressions.md),
-[projection declarations](guides/model-projections.md), or
-[JSON models](guides/json-models.md) for the relevant task.
-Diagnostics have new wording and include replacements recorded in the
-[retired-names ledger](../internal/retirement/denied.json), or state that none is
-recorded. Replacement metadata adds no retirement-name, arity or chain rule.
-
 `go tool foundry docs check` reads each active document (`AGENTS.md` files and
-`.claude/skills` Markdown) with the shared Goldmark v1.8.7 CommonMark reader (MIT
-licence; [dependency review](dependency-review.md) records its role). Compared with
-v0.52.0, at the next pin an application sees these changes. Its `go.mod` gains
-`github.com/yuin/goldmark v1.8.7` as an indirect requirement through the `foundry` tool;
-run `go mod tidy` after repinning, then `go tool foundry docs check`, which prints every
-refusal with its line:
-
-- A document is refused, with its line number, when it is over 512 KiB, has a line
-  over 16 KiB, has a line opening with more than 16 quote or list markers, or uses
-  CR-only line endings. A path component starting with `.env` or a symlink is
-  refused unread, and reads are confined to the application directory and to
-  regular files.
-- An HTML comment with no closing `-->` is refused, with the line it opens on,
-  instead of hiding the rest of the document.
-- Retired names inside HTML comments are no longer reported; text after a comment
-  on the same line is still checked.
-- Fences inside quotes and list items are real fences, so a TypeScript or
-  JavaScript fence there is skipped like a top-level one; indented blocks are
-  checked as code rather than prose; inline code spans pair as CommonMark pairs
-  them.
-- `Foundry guides:` declarations are read from paragraph text, including list items
-  and quotes, and no longer from indented or raw HTML blocks.
-- The diagnostic wording is `name is retired; use replacement.`, and the retirement
-  diagnostic's heading is `documentation retirement check failed` (it was
-  `operation failed`).
+`.claude/skills` Markdown) with the shared Goldmark CommonMark reader. A path
+component starting with `.env` or a symlink is refused unread, retired names inside
+HTML comments are not reported, and `Foundry guides:` declarations are read from
+paragraph text (including list items and quotes), not from indented or raw HTML
+blocks. The [developer-tooling guide](guides/developer-tooling-and-testing.md#document-limits)
+owns the size and shape limits and the [dependency review](dependency-review.md)
+records the reader's role.
 
 The framework's own guides, `AGENTS.md` files and skills additionally require
 compiled-source bindings, supported fence tags and fenced code instead of indented

@@ -1,13 +1,12 @@
 package generate
 
 import (
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
 
 func TestModelTagFingerprint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, before, after string }{
 		{"unchanged", `foundry:"column=label"`, `foundry:"column=label"`},
 		{"changed", `foundry:"column=label"`, `foundry:"column=other"`},
@@ -15,6 +14,7 @@ func TestModelTagFingerprint(t *testing.T) {
 		{"removed", `foundry:"column=label"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			source := func(tag string) string {
 				if tag != "" {
 					tag = " `" + tag + "`"
@@ -34,10 +34,7 @@ func TestModelTagFingerprint(t *testing.T) {
 			write(t, dir, "guard_test.go", `package sample
 import("testing";"strings";"github.com/weiloon1234/Foundry-Go/database/orm")
 func TestGuard(t *testing.T){err:=orm.Check(Accounts);`+assertion+`}`)
-			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-p", "4", "-run", "^TestGuard$", ".")
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GOWORK=off")
-			if out, err := cmd.CombinedOutput(); err != nil {
+			if out, _, err := runFixtureGo(t, dir, "test", "-count=1", "-p", "4", "-run", "^TestGuard$", "."); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 		})

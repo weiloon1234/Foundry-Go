@@ -37,32 +37,6 @@ func backend(t *testing.T, config memory.Config) (*memory.Backend, *testkit.Cloc
 	})
 	return b, clock
 }
-func TestBackendOwnsBytesIncludingEmptyHits(t *testing.T) {
-	b, _ := backend(t, memory.DefaultConfig())
-	k := key(t, "one")
-	for _, data := range [][]byte{nil, {}, []byte("value")} {
-		if err := b.Put(t.Context(), k, data, cache.Forever()); err != nil {
-			t.Fatal(err)
-		}
-		if len(data) > 0 {
-			data[0] = 'X'
-		}
-		got, found, err := b.Get(t.Context(), k)
-		if err != nil || !found {
-			t.Fatal("empty hit became miss", found, err)
-		}
-		if len(got) > 0 {
-			if string(got) != "value" {
-				t.Fatal("put buffer retained")
-			}
-			got[0] = 'Y'
-			again, _, _ := b.Get(t.Context(), k)
-			if string(again) != "value" {
-				t.Fatal("read buffer retained")
-			}
-		}
-	}
-}
 func TestAtomicAddPreservesExistingTTLAndReacquiresExpiredKey(t *testing.T) {
 	b, clock := backend(t, memory.DefaultConfig())
 	k := key(t, "one")

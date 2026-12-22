@@ -22,6 +22,8 @@ func TestNamespaceCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Bounds the parallel children so PostgreSQL connections stay low.
+	slots := make(chan struct{}, 4)
 	for _, test := range []struct {
 		mode     string
 		failed   bool
@@ -52,12 +54,15 @@ func TestNamespaceCleanup(t *testing.T) {
 	} {
 		mode := test.mode
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			marker := filepath.Join(t.TempDir(), "schema")
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, binary, "-test.run=^TestNamespaceCleanupChild$", "-test.v")
 			command.WaitDelay = time.Second
-			command.Env = append(os.Environ(), "FOUNDRY_SCHEMA_TEST_MODE="+mode, "FOUNDRY_SCHEMA_TEST_MARKER="+marker, "FOUNDRY_SCHEMA_TEST_OUTSIDE="+other.Schema(), "FOUNDRY_TEST_KEEP_SCHEMAS=0")
+			command.Env = append(os.Environ(), "FOUNDRY_SCHEMA_TEST_MODE="+mode, "FOUNDRY_SCHEMA_TEST_MARKER="+marker, "FOUNDRY_SCHEMA_TEST_OUTSIDE="+other.Schema(), "FOUNDRY_TEST_KEEP_SCHEMAS=0", "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0")
 			if test.keep {
 				command.Env = append(command.Env, "FOUNDRY_TEST_KEEP_SCHEMAS=1")
 			}

@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,6 +44,7 @@ type Result struct {
 `
 
 func TestFreshCustomDTOGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, customDTOFixture)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -82,14 +82,13 @@ func TestGeneratedNativeCustomValues(t *testing.T){
  if err!=nil || len(output)==0{t.Fatal("encode",err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("custom generated consumer: %v\n%s", err, output)
 	}
 }
 
 func TestInvalidCustomDTOContractMethodsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, method := range map[string]string{
 		"wrong_value":     "func(Code)JSONContract()contract.JSON[Other]{return contract.JSON[Other]{}}",
@@ -114,6 +113,7 @@ func TestInvalidCustomDTOContractMethodsDoNotPublish(t *testing.T) {
 }
 
 func TestPrivateCustomDTOContractIsRejectedBeforePublication(t *testing.T) {
+	t.Parallel()
 	source := strings.ReplaceAll(customDTOFixture, "Reference", "reference")
 	dir := fixture(t, source)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "exported named types") {

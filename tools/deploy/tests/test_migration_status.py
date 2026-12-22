@@ -1,4 +1,4 @@
-"""Legacy deployment parser compatibility with Go-emitted disabled-feature status."""
+"""Deploy-tool parsing of Go-emitted disabled-feature migration status."""
 import copy
 import json
 import subprocess
@@ -8,21 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from contracts import DeployError, parse_json, require
-from release import app
+from contracts import DeployError
 import release as current
-
-# Verbatim from v0.36.0 tools/deploy/lib/release.py. Keep this parser frozen.
-def migration_status(host, entry, release, env_file=None):
-    report = parse_json(app(host, entry, release, "migrate:status", env_file=env_file, extra=("--database", "primary")).stdout)
-    require(isinstance(report, dict) and isinstance(report.get("targets"), list) and report["targets"], "migration_status", "Migration status did not return declared database targets.")
-    pending = False
-    for target in report["targets"]:
-        require(isinstance(target, dict) and isinstance(target.get("migrations"), list) and not target.get("problems"), "migration_reconciliation", "Migration history needs reconciliation; inspect artisan migrate:status on the host.")
-        for migration in target["migrations"]:
-            require(isinstance(migration, dict) and migration.get("state") in ("pending", "applied"), "migration_reconciliation", "Migration history is incomplete or changed; administrator reconciliation required.")
-            pending |= migration["state"] == "pending"
-    return pending
 
 
 class MigrationStatusTests(unittest.TestCase):
@@ -32,11 +19,6 @@ class MigrationStatusTests(unittest.TestCase):
         result = subprocess.run(["go", "run", "./tools/deploy/tests/fixtures/migration-status"],
                                 cwd=root, check=True, text=True, capture_output=True, timeout=120)
         cls.outputs = json.loads(result.stdout)
-
-    def test_v036_parser_accepts_new_go_status_without_reconciliation(self):
-        for name, document in self.outputs.items():
-            with self.subTest(name=name), patch(__name__ + ".app", return_value=subprocess.CompletedProcess([], 0, json.dumps(document))):
-                self.assertEqual(migration_status(None, None, None), name == "enabled-only")
 
     def test_current_parser_reports_disabled_entries_without_pending_work(self):
         for name, document in self.outputs.items():

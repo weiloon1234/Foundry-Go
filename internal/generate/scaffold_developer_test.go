@@ -3,13 +3,13 @@ package generate
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestDeveloperScaffoldsGenerateAndCompileInFreshConsumer(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	for _, options := range []ScaffoldOptions{
 		{Kind: ModelScaffold, Name: "Widget", Table: "widgets"},
@@ -66,14 +66,10 @@ func TestScaffoldBehavior(t *testing.T){
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.CommandContext(t.Context(), "go", "build", "./...")
-	build.Dir = dir
-	if output, err := build.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "build", "./..."); err != nil {
 		t.Fatalf("build: %v %s", err, output)
 	}
-	command := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", "./...")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-mod=readonly", "./..."); err != nil {
 		t.Fatalf("fresh developer scaffolds: %s %v", output, err)
 	}
 }
@@ -81,6 +77,7 @@ func TestScaffoldBehavior(t *testing.T){
 // A model scaffold declares a struct and leaves generation to the caller. Its
 // attachment policies accept nothing until the application lists media types.
 func TestModelScaffoldDeclaresExtensionSlots(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	options := ScaffoldOptions{Dir: dir, Kind: ModelScaffold, Name: "Article", Table: "articles", Translated: []string{"Title", "Summary"}, Attachment: []string{"Logo"}, Attachments: []string{"Galleries"}, Metadata: []string{"SEO"}, Disk: "public"}
 	path, err := scaffoldFixture(t.Context(), options)
@@ -169,19 +166,16 @@ func TestScaffoldedSlots(t *testing.T){
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.CommandContext(t.Context(), "go", "build", "./...")
-	build.Dir = dir
-	if output, err := build.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "build", "./..."); err != nil {
 		t.Fatalf("build: %v %s", err, output)
 	}
-	command := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", "./...")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-mod=readonly", "./..."); err != nil {
 		t.Fatalf("scaffolded slots: %s %v", output, err)
 	}
 }
 
 func TestDeveloperScaffoldOptionsAndRecoveryAuthority(t *testing.T) {
+	t.Parallel()
 	for _, options := range []ScaffoldOptions{
 		{Kind: ModelScaffold, Name: "Model", Table: "bad; table"},
 		{Kind: ModelScaffold, Name: "Model", Table: "records", ID: "ignored"},
@@ -231,6 +225,7 @@ func TestDeveloperScaffoldOptionsAndRecoveryAuthority(t *testing.T) {
 }
 
 func TestModelScaffoldDocumentsSlots(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	path, err := scaffoldFixture(t.Context(), ScaffoldOptions{Dir: dir, Kind: ModelScaffold, Name: "Note", Table: "notes", Translated: []string{"Title"}})
 	if err != nil {

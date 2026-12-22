@@ -4,13 +4,11 @@
 
 These capabilities are recorded for future work and are not gates for the first complete framework release. Each requires a separate implementation milestone after its base contracts are stable.
 
-Rust references: `src/database/compiler.rs`, `src/websocket/mod.rs`, `src/typescript/mod.rs`, and deferred notes in `blueprints/14-websocket-system.md` and `20-rust-ssot-contract-generation.md`.
-
 ## MySQL and SQLite
 
 Extend the existing query AST through dialect compilers and execution adapters. Do not fork the model/generation API. Document capabilities and differences for returning rows, upsert, locking, JSON, exact decimals, timezones, migrations and transaction isolation.
 
-Planned consumer contract: the same generated `QueryUsers()` and mutation APIs operate against a supported dialect, while unsupported capabilities fail explicitly. Add a real-database matrix before claiming parity. SQLite must not become a substitute for PostgreSQL integration testing.
+Planned consumer contract: the same `Users.Query()` and `orm` mutation functions operate against a supported dialect, while unsupported capabilities fail explicitly. Add a real-database matrix before claiming parity. SQLite must not become a substitute for PostgreSQL integration testing.
 
 ## WebSocket event log
 
@@ -60,4 +58,4 @@ A completed backup does not prove it can be restored. Restore drills (`ACTION=re
 
 ## Other future requests
 
-Binary WebSocket messages, Pusher/Echo compatibility, additional storage/database/message brokers, and domain-specific packages require explicit scope decisions. Do not introduce them as hidden prerequisites for Rust parity. The future **Foundry-Go-Starter** remains outside this framework roadmap and repository.
+Binary WebSocket messages, Pusher/Echo compatibility, additional storage/database/message brokers, and domain-specific packages require explicit scope decisions. Do not introduce them as hidden prerequisites for Rust parity. The future **Foundry-Go-Starter** remains outside this framework roadmap and repository. Ordinary filesystem manipulation, generic browser session data, server-rendered views and per-locale multipart part names such as `images[en]` are likewise separately scoped and not delivered.

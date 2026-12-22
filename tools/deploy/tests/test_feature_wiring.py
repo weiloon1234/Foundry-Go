@@ -1535,23 +1535,24 @@ class FeatureWiringTests(FeatureWiringFixture):
         with self.assertRaises(AssertionError):
             check()
 
-    def test_one_unit_started_seventy_times_through_the_trampoline_keeps_a_bounded_record(self):
+    def test_one_unit_started_past_its_receipt_bound_through_the_trampoline_keeps_a_bounded_record(self):
         self.activate_with_independent_relay()
         _, entry = self.host.require_identity(self.project, self.profile)
         _, _, inventory, _ = lifecycle.load(self.host, entry)
         identity = inventory.identity("relay")
         unit = inventory.units[identity]
         store = admission.AdmissionStore(self.host, self.profile["instance_id"])
-        for _ in range(admission.MAX_ADMITTED_INVOCATIONS + 6):
-            last = self.start_through_trampoline(unit)
-        self.assertEqual([last + ".json"], sorted(path.name for path in (store.runtime / "admitted/relay").iterdir())[-1:])
-        self.assertLessEqual(len(list((store.runtime / "admitted/relay").iterdir())), 2)
-        base = self.host.paths.p(services.ServicePaths.for_unit(identity, inventory.resolution.id).base)
-        self.assertLessEqual(len(list((base / "invocations").iterdir())), 2)
-        pins = self.host.paths.p("/run/foundry/runtime-pins") / self.profile["instance_id"] / "relay"
-        self.assertLessEqual(len(list(pins.iterdir())), 2)
-        use = admission.use(self.host, self.profile["instance_id"], inventory)["units"]["relay"]
-        self.assertLessEqual(use["receipts"]["used"], 2)
+        with patch.object(admission, "MAX_ADMITTED_INVOCATIONS", 4):
+            for _ in range(admission.MAX_ADMITTED_INVOCATIONS + 6):
+                last = self.start_through_trampoline(unit)
+            self.assertEqual([last + ".json"], sorted(path.name for path in (store.runtime / "admitted/relay").iterdir())[-1:])
+            self.assertLessEqual(len(list((store.runtime / "admitted/relay").iterdir())), 2)
+            base = self.host.paths.p(services.ServicePaths.for_unit(identity, inventory.resolution.id).base)
+            self.assertLessEqual(len(list((base / "invocations").iterdir())), 2)
+            pins = self.host.paths.p("/run/foundry/runtime-pins") / self.profile["instance_id"] / "relay"
+            self.assertLessEqual(len(list(pins.iterdir())), 2)
+            use = admission.use(self.host, self.profile["instance_id"], inventory)["units"]["relay"]
+            self.assertLessEqual(use["receipts"]["used"], 2)
 
     def test_status_of_a_feature_instance_reports_admission_use(self):
         self.activate_with_independent_relay()
@@ -1611,21 +1612,22 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.activate_with_independent_relay()
         _, entry = self.host.require_identity(self.project, self.profile)
         store, _, _, _ = lifecycle.load(self.host, entry)
-        # Recreate inventory admitted by older writers before enforcing today's bound.
-        with patch.object(admission, "MAX_OPERATION_RECORDS", 1032):
-            self.seed_finished_operations(store, 1030)
-        self.assertGreater(len(list((store.durable / "operations").iterdir())), admission.MAX_OPERATION_RECORDS)
-        with self.assertRaises(c.DeployError) as raised:
-            store._operations()
-        self.assertEqual("admission_journal", raised.exception.code)
-        self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
-        remaining = len(list((store.durable / "operations").iterdir()))
-        self.assertLessEqual(remaining, admission.MAX_OPERATION_RECORDS)
-        self.assertEqual(remaining, len(store._operations()))
-        # The bound is the bound on what is retained: the pass takes one cap per request until history is at its window.
-        for _ in range(3):
-            self.request("restart", operation_id=str(uuid.uuid4()))
-        self.assertLess(len(store._operations()), remaining)
+        with patch.object(admission, "MAX_OPERATION_RECORDS", 96):
+            # Recreate inventory admitted by older writers before enforcing today's bound.
+            with patch.object(admission, "MAX_OPERATION_RECORDS", 112):
+                self.seed_finished_operations(store, 102)
+            self.assertGreater(len(list((store.durable / "operations").iterdir())), admission.MAX_OPERATION_RECORDS)
+            with self.assertRaises(c.DeployError) as raised:
+                store._operations()
+            self.assertEqual("admission_journal", raised.exception.code)
+            self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
+            remaining = len(list((store.durable / "operations").iterdir()))
+            self.assertLessEqual(remaining, admission.MAX_OPERATION_RECORDS)
+            self.assertEqual(remaining, len(store._operations()))
+            # The bound is the bound on what is retained: the pass takes one cap per request until history is at its window.
+            for _ in range(3):
+                self.request("restart", operation_id=str(uuid.uuid4()))
+            self.assertLess(len(store._operations()), remaining)
 
     def test_a_resumed_operation_older_than_the_window_is_refused_by_identity_and_a_current_one_replays(self):
         self.activate_with_independent_relay()

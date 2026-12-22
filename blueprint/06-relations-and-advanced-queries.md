@@ -47,6 +47,5 @@ declarations, lifecycle and hydration; [shared execution](../internal/ormcore) o
 bounded delivery, cancellation and callback isolation. No alternate query engine
 or generated model decoder remains.
 
-The [migration guide](https://github.com/weiloon1234/Foundry-Go/blob/7b364318/docs/guides/orm-migration.md) links compiled native examples.
 Independent fixtures retain SQL, bindings, hydration, compiler negatives,
 footprint ceilings and frozen historical observations. Apply the [common gate](README.md#common-completion-gate).

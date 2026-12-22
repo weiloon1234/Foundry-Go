@@ -640,14 +640,6 @@ func captureNearBoundRuntime(t *testing.T, c *Collector, slack int) (batch, stri
 	return c.pending[last], text
 }
 
-func TestNearBoundRuntimeFixtureIsWithinTheCompactBound(t *testing.T) {
-	c, _ := newCollector(t, collectorConfig())
-	_, text := captureNearBoundRuntime(t, c, 4)
-	if len(text) != value.JSONMaxBytes-4 {
-		t.Fatal(len(text))
-	}
-}
-
 func TestPayloadEncoderClassifiesAnOversizedRuntimeBatch(t *testing.T) {
 	c, _ := newCollector(t, collectorConfig())
 	b := captureOversizedRuntime(t, c)

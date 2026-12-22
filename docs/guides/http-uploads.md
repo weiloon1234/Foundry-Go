@@ -347,10 +347,6 @@ Compose the rules with `validation.Optional` for omitted uploads,
 present zero-byte upload remains distinct from an omitted value. Use
 `validation.FileMinSize(1)` when empty uploads must reject.
 
-See [correlated file validation](#recipe-file-kinds) and
-[single-inspection image validation](#recipe-image-kinds)
-for the file validation recipes.
-
 ## Admit large multipart requests before capture
 
 Use `NewUploadPool` and `MultipartAdmission` for a route that accepts large files.
@@ -457,7 +453,7 @@ releases the lock. Never remove the marker of a live server. A second process or
 rolling generation needs its own explicitly budgeted directory and capacity.
 Do not share one request directory between live HTTP processes.
 
-For a 512 MiB file, the proposed encoded allowance is 520 MiB. Use it only when
+For a 512 MiB file, this example uses an encoded allowance of 520 MiB. Use it only when
 all declared fields, part headers, and framing fit within the remaining 8 MiB.
 Keep part, file, reader, and field limits small. Four reservations then hold at
 most 2,080 MiB of encoded capacity. The example deployment adds filesystem and
@@ -470,9 +466,6 @@ longer route. Nginx idle timers measure gaps in progress, not total duration.
 Use the [upload deployment profile](deployment-uploads.md#large-upload-ingress) to keep
 those settings and the writable sandbox paths consistent.
 
-The acceptance scenarios
-exercise actual rendered nginx, silent publication, known-length and chunked
-input, idle and total deadlines, disconnects and quota exhaustion. HTTP pool
-checks do not certify attachment or local-storage admission. Those owners must
-consume their declared large-work limits and preserve small-publication capacity
-before the complete deployment can be accepted.
+HTTP upload pools do not reserve attachment or local-storage capacity. Those
+owners must enforce their own large-work limits and keep capacity for small
+publications.

@@ -4,8 +4,6 @@
 
 Prerequisite: [00](00-master-architecture-and-parity.md). Establish a maintainable framework repository and verifiable import boundary. This milestone contains no application runtime or starter project.
 
-Rust references: root `Cargo.toml`, `Makefile`, `AGENTS.md`, `tests/fixtures/blueprint_app/Cargo.toml`, and `tests/public_api_acceptance.rs`.
-
 ## Package and toolchain decisions
 
 - Use module path `github.com/weiloon1234/Foundry-Go`, following the Rust project's repository owner and the selected Go repository name. This is the intended import identity; it does not create or publish a remote repository.
@@ -13,7 +11,7 @@ Rust references: root `Cargo.toml`, `Makefile`, `AGENTS.md`, `tests/fixtures/blu
 - The root package is `foundry`. Initially it contains package documentation only. Application assembly belongs to milestone 02.
 - Add only directories that contain delivered files. Future public packages in the master plan are not empty placeholder directories.
 - Keep one framework module. Use a nested consumer test module with a local `replace` to test external imports with `GOWORK=off`.
-- Generated Go files will be checked in when generation exists; temporary binaries, credentials, caches and local workspaces are ignored.
+- Generated Go files are checked in; temporary binaries, credentials, caches and local workspaces are ignored.
 
 ## Milestone 01 repository shape
 

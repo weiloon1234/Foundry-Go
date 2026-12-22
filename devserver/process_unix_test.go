@@ -94,6 +94,10 @@ func TestProcessGroupCleanup(t *testing.T) {
 // A cancelled child must finish within the drain window and its process group
 // must be reaped, even when the caller's stdin reader stays open and blocked.
 func TestProcessGroupCleanupWithBlockedStdinReader(t *testing.T) {
+	// The child ignores SIGTERM, so only the drain window ends it.
+	previous := childWaitDelay
+	childWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { childWaitDelay = previous })
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

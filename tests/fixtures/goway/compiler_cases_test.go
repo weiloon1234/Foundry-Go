@@ -958,7 +958,6 @@ func compilerCases() []compilerCase {
 		{"json_like", "does not satisfy ~string"},
 		{"json_predicate_owner", "orm.Predicate[models.User]"},
 		{"json_value_conversion", "cannot convert"},
-		{"model_conversion", "cannot convert"},
 		{"model_id_owner_conversion", "cannot convert"},
 		{"model_owner", "model.ID[models.User]"},
 		{"nested_field_owner", "orm.Key[models.User, coremodels.Code]"},

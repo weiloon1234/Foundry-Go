@@ -129,6 +129,7 @@ func TestConsumerClientManifestKeepsRealFeatureBoundaries(t *testing.T) {
 }
 
 func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
+	t.Parallel()
 	t.Run("reporting", checkReportingClient)
 	t.Run("table_bindings", checkTableBindingsClient)
 	testkit.TrackExternalInputs(t)
@@ -291,7 +292,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "tsconfig.json"), settings, 0600); err != nil {
 		t.Fatal(err)
 	}
-	run := func(name string, args ...string) {
+	run := func(t *testing.T, name string, args ...string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 		defer cancel()
@@ -304,10 +305,22 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 		}
 		t.Logf("%s: %s", name, strings.TrimSpace(string(output)))
 	}
-	run("strict TypeScript and negative contracts", compiler, "--project", filepath.Join(dir, "tsconfig.json"))
-	run("Fetch transport runtime behavior", filepath.Join(dir, "fetch-transport.mjs"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), filepath.Join(dir, "dist", "legacy.js"), filepath.Join(dir, "dist", "contracts_browser_foundry.gen.js"))
-	for _, name := range []string{"token-session", "cookie-refresh", "authenticated-transport", "portal-session"} {
-		run(name+" runtime behavior", filepath.Join(dir, name+".mjs"), filepath.Join(dir, "dist", "contracts_runtime_auth_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_browser_foundry.gen.js"))
+	run(t, "strict TypeScript and negative contracts", compiler, "--project", filepath.Join(dir, "tsconfig.json"))
+	// These node processes need no server and share only read-only inputs.
+	offline := t.Run("offline_runtime", func(t *testing.T) {
+		t.Run("fetch-transport", func(t *testing.T) {
+			t.Parallel()
+			run(t, "Fetch transport runtime behavior", filepath.Join(dir, "fetch-transport.mjs"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), filepath.Join(dir, "dist", "legacy.js"), filepath.Join(dir, "dist", "contracts_browser_foundry.gen.js"))
+		})
+		for _, name := range []string{"token-session", "cookie-refresh", "authenticated-transport", "portal-session"} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				run(t, name+" runtime behavior", filepath.Join(dir, name+".mjs"), filepath.Join(dir, "dist", "contracts_runtime_auth_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_browser_foundry.gen.js"))
+			})
+		}
+	})
+	if !offline {
+		t.FailNow()
 	}
 	// Audit 4 regression claims run last and report independently: each failing
 	// claim is an error, not a reason to skip the rest of this acceptance.
@@ -360,16 +373,16 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 		}
 		server.Close()
 	})
-	run("real HTTP/WebSocket and adversarial codec contracts", filepath.Join(dir, "runtime.mjs"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), server.URL, filepath.Join(dir, "dist", "legacy.js"), string(signed))
-	run("typed request headers", filepath.Join(dir, "request-headers.mjs"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), server.URL)
+	run(t, "real HTTP/WebSocket and adversarial codec contracts", filepath.Join(dir, "runtime.mjs"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), server.URL, filepath.Join(dir, "dist", "legacy.js"), string(signed))
+	run(t, "typed request headers", filepath.Join(dir, "request-headers.mjs"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), server.URL)
 	entries := make([]string, 0, 3)
 	for _, name := range []string{"contracts", "contracts_members", "contracts_live"} {
 		entries = append(entries, filepath.Join(dir, "dist", name+"_foundry.gen.js"))
 	}
-	run("surface clients against real HTTP/WebSocket", append(append([]string{filepath.Join(dir, "surfaces.mjs")}, entries...), server.URL)...)
-	run("catalog translations and message formatting", filepath.Join(dir, "messages.mjs"), entries[0], entries[1])
-	run("typed error details against real HTTP", filepath.Join(dir, "error-details.mjs"), entries[0], entries[1], filepath.Join(dir, "dist", "older-errors.js"), filepath.Join(dir, "dist", "error-details.js"), server.URL)
-	run("strict error presentations", filepath.Join(dir, "error-shape.mjs"), server.URL+"/strict")
+	run(t, "surface clients against real HTTP/WebSocket", append(append([]string{filepath.Join(dir, "surfaces.mjs")}, entries...), server.URL)...)
+	run(t, "catalog translations and message formatting", filepath.Join(dir, "messages.mjs"), entries[0], entries[1])
+	run(t, "typed error details against real HTTP", filepath.Join(dir, "error-details.mjs"), entries[0], entries[1], filepath.Join(dir, "dist", "older-errors.js"), filepath.Join(dir, "dist", "error-details.js"), server.URL)
+	run(t, "strict error presentations", filepath.Join(dir, "error-shape.mjs"), server.URL+"/strict")
 	bundles(t, node, compiler, dir)
 }
 
@@ -396,22 +409,29 @@ func bundles(t *testing.T, node, compiler, dir string) {
 	if err := os.Mkdir(filepath.Join(dir, "apps"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	sizes := make(map[string][2]int, len(apps))
-	contents := make(map[string]string, len(apps))
+	inputs := make([]string, 0, len(apps))
 	for name, source := range apps {
-		input, output := filepath.Join(dir, "apps", name+".ts"), filepath.Join(dir, "apps", name+".js")
+		input := filepath.Join(dir, "apps", name+".ts")
 		if err := os.WriteFile(input, []byte(source), 0600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-		command := exec.CommandContext(ctx, node, esbuild, input, "--bundle", "--minify", "--format=esm", "--platform=browser", "--target=es2022", "--log-level=error", "--outfile="+output)
-		command.WaitDelay = time.Second
-		result, err := command.CombinedOutput()
-		cancel()
-		if err != nil {
-			t.Fatalf("esbuild %s: %v\n%s", name, err, result)
-		}
-		data, err := os.ReadFile(output)
+		inputs = append(inputs, input)
+	}
+	// One process builds every entry; without code splitting each is still
+	// bundled on its own.
+	outdir := filepath.Join(dir, "apps", "out")
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	args := append(append([]string{esbuild}, inputs...), "--bundle", "--minify", "--format=esm", "--platform=browser", "--target=es2022", "--log-level=error", "--outdir="+outdir)
+	command := exec.CommandContext(ctx, node, args...)
+	command.WaitDelay = time.Second
+	if result, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("esbuild: %v\n%s", err, result)
+	}
+	sizes := make(map[string][2]int, len(apps))
+	contents := make(map[string]string, len(apps))
+	for name := range apps {
+		data, err := os.ReadFile(filepath.Join(outdir, name+".js"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -272,6 +272,13 @@ same observed namespace. Test reachability from a peer namespace or another
 machine, not from the host loopback; verify permitted traffic reaches the relay
 through nginx stream and that stop closes it.
 
+A closure that stops the whole instance or would reuse a closed backend address,
+and first adoption, wait up to ten seconds for old nginx workers to drain.
+Remaining sessions, including other instances' sessions, cause refusal; Foundry
+never kills them. A closure that keeps other roles and reuses no address does not
+wait, and the old addresses stay reserved. Dynamic or DNS upstream references in the nginx configuration
+also refuse address-isolation proof.
+
 ## One public port per copy
 
 For two placed `renderer` copies with a topology-declared public TCP listener

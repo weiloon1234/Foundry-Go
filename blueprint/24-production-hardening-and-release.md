@@ -2,25 +2,23 @@
 
 ## Purpose and prerequisites
 
-Prerequisites: milestones 01–23. Close the parity map with production evidence, operational documentation and a coherent compatibility policy.
-
-Rust references: `src/logging`, `src/foundation/doctor.rs`, `src/kernel`, `tests/observability_acceptance.rs`, `websocket_observability_acceptance.rs`, `distributed_runtime_acceptance.rs`, `docs/release-checklist.md`, `blueprints/16-production-hardening.md`.
+Prerequisites: milestones 01–23. Close the master milestones with production evidence, operational documentation and a coherent compatibility policy.
 
 ## Public and operational contracts
 
 Complete typed liveness/readiness probes, metrics/traces, protected runtime diagnostics, error reporting, maintenance mode and resource-limit configuration. Feature packages contribute observations through shared contracts rather than each running a separate diagnostics server.
 
-Planned probe shape:
+Probe shape:
 
 ```go
-func DatabaseReady(ctx context.Context) error
+health.Probe{ID: "database", Check: checkDatabase} // Check is func(context.Context) error
 ```
 
 Liveness reflects process health; readiness reflects configured dependencies needed to serve traffic. A dependency failure must not automatically make an otherwise healthy process fail liveness and trigger an endless restart cycle.
 
 ## Implementation slices
 
-1. Reconcile every row in the master parity map against Go source, docs and acceptance evidence. Explicitly document omissions instead of declaring untested parity.
+1. Reconcile every master milestone against Go source, docs and acceptance evidence. Explicitly document omissions instead of declaring untested parity.
 2. Complete request/job/schedule/socket tracing, correlation IDs, metrics, redaction and pluggable error reporting.
 3. Validate startup/shutdown and maintenance behavior across all five kernels and partial dependency failure.
 4. Run bounded-load, race, fuzz and fault-injection suites. Establish published benchmark conditions and resource budgets instead of unsupported performance claims.

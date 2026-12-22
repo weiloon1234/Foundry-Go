@@ -44,12 +44,6 @@ class FeatureStorageProbeTests(wiring.FeatureWiringFixture):
             self.request("rollback", **arguments, plan_token=reviewed["plan_token"])
         probe.assert_not_called()
 
-    def test_activation_probes_cloud_storage_before_switching_the_release(self):
-        self.bound_instance()
-        with patch.object(release, "probe_storage") as probe:
-            self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
-        probe.assert_called_once()
-
     def test_activating_the_current_release_neither_probes_nor_fails_on_a_storage_outage(self):
         self.build_archive(independent=True)
         plan = self.request("bootstrap-plan", topology=self.topology.projection())
@@ -72,3 +66,4 @@ class FeatureStorageProbeTests(wiring.FeatureWiringFixture):
             self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         self.assertEqual("probe", order[0])
         self.assertLess(order.index("probe"), order.index("begin"))
+        self.assertEqual(1, order.count("probe"))

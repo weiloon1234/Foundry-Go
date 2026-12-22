@@ -126,9 +126,7 @@ heterogeneous `Dispatcher.Inspect` and `Dispatcher.List` support operator tools.
 Full records contain private payloads. `Record.Summary()` returns only operational
 metadata and a retry token when the record is eligible.
 
-`Welcome` is the application's job payload type; `WelcomeJob` is its typed job definition.
-
-`Welcome` is your job payload struct; `WelcomeJob` is its `jobs.Definition[Welcome]`, registered on the `communications` connection. `id` is the retained `jobs.ID[Welcome]` of the job to inspect.
+`Welcome` is your job payload struct; `WelcomeJob` is its `jobs.Definition[Welcome]`, whose jobs use the `communications` queue. `id` is the retained `jobs.ID[Welcome]` of the job to inspect.
 
 These recipes need no application model; the transport and helper types they use are declared or described on this page.
 

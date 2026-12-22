@@ -162,7 +162,7 @@ type Note struct {
 | `orm.MorphToManyOf(slot, orm.JoinKeys(o.Code, p.LabelableID), p.LabelableType, orm.JoinKeys(p.LabelID, l.ID))` | many-to-many through a pivot storing the source's morph name |
 | `orm.MorphedByManyOf(slot, orm.JoinKeys(l.ID, p.LabelID), p.LabelableType, orm.JoinKeys(p.LabelableID, o.Code))` | its inverse for one morphable target type |
 
-Every morph target shares one key type (here a unique `Code`), because one stored id column references them all. Instead of an untyped "any parent" slot, `MorphTo` gives each possible parent type its own typed `relation.One` slot: loading a note fills the slot matching its stored morph name and loads the others empty, and `WhereHas(r.Office)` matches only notes of offices. `MorphToMany` pivot writes (`Attach`, `Sync`, ...) fill the morph name automatically. Aggregates over `MorphTo` are rejected. A `model.MorphName` outside the identifier grammar (letters, digits and underscores; for example a namespaced `App\Models\Post` or `blog-post`) makes every query, load and write through that relationship fail validation, including after descriptor composition. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises all four forms.
+Every morph target shares one key type (here a unique `Code`), because one stored id column references them all. Instead of an untyped "any parent" slot, `MorphTo` gives each possible parent type its own typed `relation.One` slot: loading a note fills the slot matching its stored morph name and loads the others empty, and `orm.Has(NoteLinks.Office)` matches only notes of offices. `MorphToMany` pivot writes (`Attach`, `Sync`, ...) fill the morph name automatically. Aggregates over `MorphTo` are rejected. A `model.MorphName` outside the identifier grammar (letters, digits and underscores; for example a namespaced `App\Models\Post` or `blog-post`) makes every query, load and write through that relationship fail validation, including after descriptor composition. The [office consumer](../../tests/fixtures/consumer/officequeries/office_postgres_test.go) exercises all four forms.
 
 ## Scopes and nested loading
 
@@ -181,7 +181,7 @@ Predicates and nested descriptors must belong to the target model. A filtered-ou
 
 To filter the parent itself, use [relationship existence filters](model-relationship-filters.md): `Users.Query().Where(orm.Has(UserLinks.Orders.Where(...)))` or `orm.Not(orm.Has(...))`. `orm.Has` produces a parent-owned predicate for boolean composition and nested relationship conditions. These filters perform no eager loading; use `With` explicitly, optionally reusing the same descriptor.
 
-No relation-global limit or offset is accepted because it would truncate a batch rather than each parent's collection. Repeating a relation slot in one query is invalid; derive one descriptor containing its complete scope. Descriptors and queries use value copies, and `With` captures pointer arguments by value before retaining them.
+A relation takes no offset and no limit over a whole key batch, which would truncate the batch rather than each parent's collection; the only relation limit is the per-parent [`HasMany.Limit(n)`](#recipe-newest-per-parent). Repeating a relation slot in one query is invalid; derive one descriptor containing its complete scope. Descriptors and queries use value copies, and `With` captures pointer arguments by value before retaining them.
 
 ## Many-to-many and typed pivots
 
@@ -228,13 +228,9 @@ Key grouping uses the declared comparable Go key after codec normalization. Data
 
 Eager loading uses separate SQL statements. Use a caller-owned transaction with appropriate isolation when parent/child snapshot consistency matters. The framework does not promise a common snapshot across pool reads or separate requests. SQL/codec/row-cleanup failures and context cancellation discard the complete collected result; caller-owned streaming side effects remain outside this guarantee.
 
-## Coverage and verification
+## Related guides
 
 The relation API covers belongs-to, has-one, has-many and many-to-many with typed pivots, nullable/self/natural keys, typed scopes, nested eager loading, explicit LoadFrom/LoadMissingFrom and bounded model iteration. [Typed relation aggregates](model-aggregates.md) use declared computed slots without loading related models. [Declared projections](model-projections.md) return independent result types for partial reads, grouped reports and scalar summaries. [Typed joins](model-joins.md) include inner/outer/self joins with explicit scoped fields.
-
-The [PostgreSQL acceptance fixture](../../tests/fixtures/consumer/model_relations_postgres_test.go) verifies query counts, key batching, cardinality errors, nullable inverses, empty collections, nested loading, explicit scopes, natural keys, loaded-state preservation and resource bounds. Negative compiler fixtures reject incompatible keys, owners, targets and scope predicates. Native declaration tests reject invalid slots, keys and ownership before SQL.
-
-The [many-to-many PostgreSQL fixture](../../tests/fixtures/consumer/model_through_postgres_test.go) covers typed nullable/natural pivots, duplicate edges, self-relations, target and pivot scopes, SQL ordering, nested loading on both models, skipped missing targets, ambiguous joins, failed pivot hydration and separate fetch/attachment budgets. Compile-failure fixtures reject mismatched keys, mixed pivot owners, wrong pivot filters/orderings and incompatible link payloads.
 
 <a id="recipe-load-relations"></a>
 ## Load existing parents

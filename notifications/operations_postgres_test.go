@@ -3,7 +3,6 @@ package notifications
 import (
 	"context"
 	"errors"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -189,11 +188,7 @@ func TestNotificationInboxMarkAllReadSurvivesConcurrentMarkRead(t *testing.T) {
 	b := Bind(Define("digest", 1, textSchema[Input]()), a.recipient, databaseChannel().Channel())
 	m, _ := fixture(t, b.Registration())
 	const total = 2*inboxBatch + 200
-	for index := range total {
-		if _, err := captureNotification(t, b, 1, "n"+strconv.Itoa(index)).Send(t.Context(), m); err != nil {
-			t.Fatal(err)
-		}
-	}
+	seedInbox(t, m, b, total)
 	inbox, err := a.recipient.Inbox(m)
 	if err != nil {
 		t.Fatal(err)

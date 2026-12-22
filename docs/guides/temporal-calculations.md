@@ -49,10 +49,7 @@ Date and timestamp truncation units have distinct Go types. Invalid zero units o
 
 `AddDateDays(date, int32)` returns a date; negative days subtract. `DateDifference(left, right)` returns signed whole days as `int64`.
 
-`AddDateInterval`/`SubtractDateInterval` return local date-times because intervals can include clock components. `AddLocalInterval`/`SubtractLocalInterval` preserve local date-times. `AddInstantInterval`/`SubtractInstantInterval` preserve the instant's Go type and require an explicit timezone. See the [compiled calendar-day and elapsed-hour comparison](interval-queries.md#calculations).
-
-The excerpt uses dynamic interval operands to contrast a calendar day with 24 elapsed
-hours; the literal `Add*Interval` forms retain the same arithmetic semantics.
+`AddDateInterval`/`SubtractDateInterval` return local date-times because intervals can include clock components. `AddLocalInterval`/`SubtractLocalInterval` preserve local date-times. `AddInstantInterval`/`SubtractInstantInterval` preserve the instant's Go type and require an explicit timezone. The [consumer test](../../tests/fixtures/consumer/temporalqueries/calendar_postgres_test.go) compares a calendar day with 24 elapsed hours across a DST transition.
 
 Calendar months clip to the destination month's final day. A calendar day across a DST transition can span 23 or 25 elapsed hours. Elapsed durations keep their elapsed meaning. `AddClockElapsed`/`SubtractClockElapsed` take `time.Duration`, wrap at midnight and reject sub-microsecond values. Calendar and elapsed components remain separate in `temporal.Interval`. [PostgreSQL date/time arithmetic](https://www.postgresql.org/docs/18/functions-datetime.html)
 
@@ -69,5 +66,3 @@ Temporal operations on row values have nullable counterparts, such as `YearNulla
 The `Value` forms accept selected expressions, including aggregates and windows. For example, `expr.YearNullableValue(expr.AsSelected(expr.Max(f.Date)))` retains aggregate semantics, while `UnixMillisecondsValue(FromUnixMillisValue(expr.RowNumber(window)))` retains window semantics. Row constructors cannot accept selected expressions. Existing grouping, HAVING and nested SELECT checks still apply.
 
 Dates and timestamps retain Foundry's years 1–9999 and whole-microsecond codec contracts. PostgreSQL can represent values outside this range, but result decoding rejects them and collected reads publish no partial slice. Database arithmetic overflow remains a database error; callers can use a savepoint when recovering within a transaction. Invalid units, zero zones, unsupported resolution policies and sub-microsecond elapsed values fail before I/O. Cancellation follows the normal query runtime.
-
-Interval fields, computed differences and dynamic shifts are also available; see [interval calculations](interval-queries.md).

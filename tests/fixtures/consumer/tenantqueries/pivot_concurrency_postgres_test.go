@@ -45,22 +45,34 @@ func TestConcurrentPivotSynchronizationSerializesPerSource(t *testing.T) {
 	// second starts and must block on the source lock.
 	race := func(first, second func(context.Context, database.Transactor) error) {
 		t.Helper()
-		started, release := make(chan struct{}), make(chan struct{})
+		started, blocked, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 		go func() {
 			firstDone <- db.Transaction(ctx, func(tx *database.Tx) error {
-				err := first(ctx, tx)
+				if err := first(ctx, tx); err != nil {
+					return err
+				}
 				close(started)
+				if err := waitUntilBlocking(ctx, tx); err != nil {
+					return err
+				}
+				close(blocked)
 				<-release
-				return err
+				return nil
 			})
 		}()
-		<-started
+		select {
+		case <-started:
+		case err := <-firstDone:
+			t.Fatal("first write failed", err)
+		}
 		go func() { secondDone <- second(ctx, db) }()
 		select {
+		case <-blocked:
 		case err := <-secondDone:
 			t.Fatal("second write did not wait for the first", err)
-		case <-time.After(200 * time.Millisecond):
+		case err := <-firstDone:
+			t.Fatal("first write ended before the second blocked", err)
 		}
 		close(release)
 		if err := <-firstDone; err != nil {
@@ -93,5 +105,30 @@ func TestConcurrentPivotSynchronizationSerializesPerSource(t *testing.T) {
 	})
 	if got := stored(); !slices.Equal(got, []tenantqueries.TagCode{"c"}) {
 		t.Fatal("concurrent toggles duplicated a link", got)
+	}
+}
+
+// waitUntilBlocking returns once another backend waits on a lock that the
+// transaction holds.
+func waitUntilBlocking(ctx context.Context, tx *database.Tx) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var blocked bool
+		if err := database.ScanOne(ctx, tx, `SELECT EXISTS (
+SELECT FROM pg_catalog.pg_locks AS waiting WHERE NOT waiting.granted
+AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(waiting.pid)))`, nil, &blocked); err != nil {
+			return err
+		}
+		if blocked {
+			return nil
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }

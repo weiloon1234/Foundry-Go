@@ -141,6 +141,7 @@ func TestPostgresAttachmentLinksDeriveFromLoadedRowsWithoutIO(t *testing.T) {
 // signer and rejects new signing while the borrowed disk is still live.
 func TestPostgresAttachmentLoadedLinkSigningIsAdmittedAndDrained(t *testing.T) {
 	t.Run("original", func(t *testing.T) {
+		t.Parallel()
 		f := openAttachments(t)
 		m, _, links := linkedManager(t, f, testMultiple.Registration())
 		result, err := testMultiple.Add(t.Context(), m, member(t, 1), uploadText("signed document"))
@@ -153,6 +154,7 @@ func TestPostgresAttachmentLoadedLinkSigningIsAdmittedAndDrained(t *testing.T) {
 		})
 	})
 	t.Run("variant", func(t *testing.T) {
+		t.Parallel()
 		f := openAttachments(t, testPhotos.Registration())
 		m, _, links := linkedManager(t, f, testPhotos.Registration())
 		result, err := testPhotos.Add(t.Context(), m, member(t, 1), pngUpload(t, 10, 10))

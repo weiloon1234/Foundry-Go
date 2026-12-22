@@ -11,6 +11,7 @@ import (
 )
 
 func TestAnalysisLoadsTestVariantsAndBodies(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\nfunc Value() int { return 1 }\n")
 	for name, source := range map[string]string{
 		"local_test.go":    "package sample\nfunc testOnly() int { return Value() }\n",
@@ -40,6 +41,7 @@ func TestAnalysisLoadsTestVariantsAndBodies(t *testing.T) {
 }
 
 func TestAnalysisCancellation(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

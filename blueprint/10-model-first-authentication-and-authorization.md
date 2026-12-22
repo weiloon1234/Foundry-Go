@@ -4,8 +4,6 @@
 
 Prerequisites: [07](07-model-lifecycle-events-and-audit.md), [08](08-http-validation-and-responses.md), [09](09-redis-cache-and-coordination.md). Replace string-identity Actor plumbing with typed, model-first application APIs.
 
-Rust references: `src/auth`, `src/http/middleware.rs`; `tests/auth_acceptance.rs`, `token_acceptance.rs`, `http_authorization_acceptance.rs`. Usage reference: Starter's `src/domain/actor_hydrators.rs`, `src/providers/app_service_provider.rs`, and profile handlers.
-
 ## Session persistence
 
 `auth/session` and `auth/session/postgres` implement session persistence; see the
@@ -249,10 +247,10 @@ queried in the callback; no stale role snapshot is added to credentials.
 - An authenticated endpoint adapter supplies `M` to the handler after resolving it once per request. Its cache key includes guard/provider/model identity, never only the raw ID.
 - Persisted credentials contain only the identity/credential information they need. Claims and token scopes are not treated as permanently authoritative model permissions.
 
-Planned model-first handler shape:
+Model-first handler shape:
 
 ```go
-func Profile(ctx context.Context, user *User, request ProfileRequest) (ProfileResponse, error)
+func Profile(ctx context.Context, user User, request ProfileRequest) (ProfileResponse, error)
 ```
 
 The adapter's guard model type must match the handler subject type at compile time. No ordinary consumer `Actor`, string ID conversion, cast, or second hydration call is required.

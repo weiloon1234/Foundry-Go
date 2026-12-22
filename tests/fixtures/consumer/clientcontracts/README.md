@@ -8,16 +8,15 @@ datatable sources; they do not redeclare projections or persistence models.
 The native cursor descriptor publishes the ORM owner's type ID. Endpoint and DTO
 identities, token bytes and datatable reporting contracts remain covered by the
 current consumer tests. `TestDatatableContractBytes` compares generated artifacts
-with `testdata/current-contracts`. `TestCurrentContractProvenance` verifies its
-recorded artifact hashes and ownership manifests.
+and their ownership manifests with `testdata/current-contracts`.
 
-Run `make publish-client-contracts` to refresh the current baseline and provenance
-after a reviewed contract change. Run `make datatable-contracts` to check byte
-agreement, reporting coverage and current provenance. Git tags retain release
+Run `make publish-client-contracts` to refresh the current baseline after a reviewed
+contract change. Run `make datatable-contracts` to check byte agreement and
+reporting coverage. Git tags retain release
 history; no per-release copies or cursor migration publisher are needed.
 The native TypeScript
-gate retains strict negative contracts, HTTP/WebSocket behavior, React/Vue form
-adapters and bundle assertions.
+gate retains strict negative contracts, HTTP/WebSocket behavior, form binding
+and bundle assertions.
 
 
 `members.create` returns a typed 201 or one of two declared 409s: `member_exists`

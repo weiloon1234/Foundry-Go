@@ -318,8 +318,8 @@ The ORM consumers include `multifactor`, `idempotenthttp`,
 `isolatedhttp` and `teamworkflow`. Their existing tests retain credential
 freshness, transaction/rollback, idempotency, tenant binding, omitted/null/value
 and response assertions. Profiles also exercises the three bounded ORM
-extension-matching functions. The `testdata/legacy-model.json` snapshots hold their
-SQL, reference and extension expectations.
+extension-matching functions. The `testdata/legacy-model.json` snapshots in `multifactor`,
+`profiles` and `teamworkflow` hold their SQL, reference and extension expectations.
 
 ## Typed model declarations
 

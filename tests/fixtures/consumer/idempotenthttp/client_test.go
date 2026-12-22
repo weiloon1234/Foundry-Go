@@ -14,6 +14,7 @@ import (
 )
 
 func TestIdempotentManifestAndTypeScriptHTTP(t *testing.T) {
+	t.Parallel()
 	tools := clientfixture.Load(t)
 	app := startApp(t, pgtest.Isolate(t), Hooks{}, nil)
 	router, err := foundation.Resolve(app.app.Services(), application.RouterKey)

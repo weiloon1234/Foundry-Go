@@ -279,3 +279,23 @@ func TestConditionalRejectsNestedNullability(t *testing.T) {
 		}
 	}
 }
+
+func TestConstantCaseAndScopedRowParameterParity(t *testing.T) {
+	d := declareAggregateRecords()
+	source := rows.As[left](d.Query(), "a")
+	condition := expr.Eq(expr.At(rows.Scope(source), d.Exact), 1)
+	scoped := expr.At(rows.Scope(source), d.Exact)
+	before := expr.When(condition, expr.ParamOf(expr.AsSelected(expr.Row(scoped)), int64(2))).Else(expr.ParamOf(expr.AsSelected(expr.Row(scoped)), int64(0)))
+	after := expr.When(condition, expr.Constant[rows.Alias[left, aggregateRecord]](codec.Signed[int64](), 2)).Else(expr.ParamOf(expr.Row(scoped), 0))
+	a := expressionSQL(t, expressionQuery(source, expr.AsSelected(before), codec.Signed[int64]()))
+	b := expressionSQL(t, expressionQuery(source, expr.AsSelected(after), codec.Signed[int64]()))
+	if a.SQLText != b.SQLText || !reflect.DeepEqual(a.Bindings, b.Bindings) {
+		t.Fatal("CASE SQL/bindings changed")
+	}
+	// Boolean constants need no unrelated Boolean column.
+	flag := expr.When(condition, expr.Constant[rows.Alias[left, aggregateRecord]](codec.Bool[bool](), true)).Else(expr.Constant[rows.Alias[left, aggregateRecord]](codec.Bool[bool](), false))
+	statement := expressionSQL(t, expressionQuery(source, expr.AsSelected(flag), codec.Bool[bool]()))
+	if !reflect.DeepEqual(statement.Bindings, []any{int64(1), true, false}) {
+		t.Fatalf("Boolean CASE bindings: %#v", statement.Bindings)
+	}
+}

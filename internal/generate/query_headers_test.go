@@ -3,7 +3,6 @@ package generate
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -36,6 +35,7 @@ var Parameters = InputDescriptor()
 `
 
 func TestQueryHeaderGeneration(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, headerQuerySource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -87,14 +87,13 @@ func TestHeaderMetadata(t *testing.T) {
  if err!=nil || len(headers)!=1 || headers[0].Name!="X-Version" {t.Fatalf("header-only metadata: %+v, %v",headers,err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated header consumer failed: %v\n%s", err, output)
 	}
 }
 
 func TestInvalidQueryHeaderDeclarationsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, want := range map[string]string{
 		"empty_name":          "HTTP header name is empty or too long",
@@ -148,6 +147,7 @@ func TestInvalidQueryHeaderDeclarationsDoNotPublish(t *testing.T) {
 }
 
 func TestQueryHeaderSourceChangesInvalidateOutput(t *testing.T) {
+	t.Parallel()
 	source := "package sample\n//foundry:query\ntype Input struct { Field string `query:\"X-Field\"` }\n"
 	dir := fixture(t, source)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {

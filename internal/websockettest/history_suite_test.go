@@ -11,6 +11,7 @@ import (
 // The shared history suite is the one Redis runs too (redis/websocket_integration_test.go);
 // the fake backs it with the model of fake_history_test.go and its two levers.
 func TestSharedHistorySuiteAgainstTheFakeCluster(t *testing.T) {
+	t.Parallel()
 	f := newFakeCluster(t)
 	RunHistory(t, f, keyspace.Namespace{Application: "faults", Environment: "suite"}, Levers{
 		Rotate: func(t *testing.T, _ ws.ClusterKey) { f.rotate() },

@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -48,6 +47,7 @@ func Rules() validation.Rule[Envelope[int]] {return validation.Rules(EnvelopeVal
 `
 
 func TestGenericDTOGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, genericDTOSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -71,9 +71,7 @@ func TestGenericDTOGenerationAndRuntime(t *testing.T) {
 		t.Fatal("generic output changed")
 	}
 	write(t, dir, "generic_runtime_test.go", genericDTORuntime)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generic DTO consumer: %v\n%s", err, output)
 	}
 }
@@ -140,6 +138,7 @@ func TestGenericInvalidArguments(t *testing.T){
 `
 
 func TestGenericDTOExecutableSourceIdentity(t *testing.T) {
+	t.Parallel()
 	source := strings.Replace(genericDTOSource, "package sample", "package main", 1) + `
 func main(){
  d:=EnvelopeJSON(LeafJSON())
@@ -152,14 +151,13 @@ func main(){
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "go", "run", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "run", "."); err != nil {
 		t.Fatalf("generic main: %v\n%s", err, output)
 	}
 }
 
 func TestGenericDTORejectsInvalidDeclarationsAndUsage(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, extra := range map[string]string{
 		"wrong_argument": `var invalid = EnvelopeJSON[int](contract.StringJSON[string]())`,

@@ -2,7 +2,6 @@ package generate
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -40,6 +39,7 @@ var memberWire = MemberDTOJSON()
 `
 
 func TestFreshDTOGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, dtoSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("fresh DTO stale check: %v", err)
@@ -106,14 +106,13 @@ func TestPublicGeneratedDTO(t *testing.T) {
  if _,err:=json.Marshal(description);err!=nil{t.Fatal(err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated public DTO failed: %v\n%s", err, output)
 	}
 }
 
 func TestInvalidDTODeclarationsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, source := range map[string]string{
 		"nonstruct":                   "//foundry:dto\ntype Input string",
@@ -134,6 +133,7 @@ func TestInvalidDTODeclarationsDoNotPublish(t *testing.T) {
 		"symbol collision":            "//foundry:dto\ntype Input struct{}\nfunc InputJSON(){}",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, "package sample\n"+source)
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
 				t.Fatal("invalid DTO generated")
@@ -148,6 +148,7 @@ func TestInvalidDTODeclarationsDoNotPublish(t *testing.T) {
 }
 
 func TestDTOChangesProduceStaleOutput(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:dto\ntype Input struct{ Name string `json:\"name\"` }")
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -169,6 +170,7 @@ func TestDTOChangesProduceStaleOutput(t *testing.T) {
 }
 
 func TestDTOImportedEnumsAndModelsOnFreshCheckout(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "foundry.test/generator/domain"
 //foundry:dto

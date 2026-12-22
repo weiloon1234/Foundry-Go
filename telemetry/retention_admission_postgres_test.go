@@ -71,6 +71,7 @@ func TestPostgresTelemetryAdmissionReclaimsOnlyNeededOldestEmptyRuns(t *testing.
 func TestPostgresTelemetryAdmissionKeepsProtectedRuns(t *testing.T) {
 	for _, reason := range []string{"young", "metric", "alert", "receipt", "running", "missing-state", "malformed-state", "quiet-policy"} {
 		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
 			config := engineConfig()
 			config.Retention.MaxRuns = 100
 			if reason == "quiet-policy" {

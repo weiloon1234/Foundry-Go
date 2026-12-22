@@ -353,6 +353,7 @@ func TestPostgresPublisherReportsConfirmedCommitWhenAfterCommitFails(t *testing.
 		return writer, p, row, source
 	}
 	t.Run("publish", func(t *testing.T) {
+		t.Parallel()
 		var observed atomic.Int32
 		writer, p, row, _ := setup(t, func(context.Context, publisher.Message) error { return nil },
 			func(context.Context, publisher.Result) error { observed.Add(1); return nil })
@@ -368,6 +369,7 @@ func TestPostgresPublisherReportsConfirmedCommitWhenAfterCommitFails(t *testing.
 		}
 	})
 	t.Run("requeue", func(t *testing.T) {
+		t.Parallel()
 		writer, p, row, _ := setup(t, func(context.Context, publisher.Message) error { return errors.New("broker unavailable") }, nil)
 		if _, err := p.PublishOne(t.Context()); err != nil {
 			t.Fatal(err)
@@ -384,7 +386,8 @@ func TestPostgresPublisherReportsConfirmedCommitWhenAfterCommitFails(t *testing.
 		}
 	})
 	t.Run("prune", func(t *testing.T) {
-		writer, p, row, source := setup(t, func(context.Context, publisher.Message) error { return nil }, nil)
+		t.Parallel()
+		writer, p, _, source := setup(t, func(context.Context, publisher.Message) error { return nil }, nil)
 		if _, err := p.PublishOne(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -395,7 +398,6 @@ func TestPostgresPublisherReportsConfirmedCommitWhenAfterCommitFails(t *testing.
 		if stats, statsErr := p.Stats(t.Context()); statsErr != nil || stats.Published != 0 {
 			t.Fatal("the prune did not persist", stats, statsErr)
 		}
-		_ = row
 		if deleted != 1 {
 			t.Fatalf("confirmed prune reported %d deleted rows with its error, want 1", deleted)
 		}

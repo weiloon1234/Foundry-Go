@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -41,6 +40,7 @@ func URL(input MemberPath)(string,error) { return foundryhttp.RouteURL(ShowMembe
 `
 
 func TestFreshPathGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, pathSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("fresh path stale check: %v", err)
@@ -100,14 +100,13 @@ func TestGeneratedRoute(t *testing.T) {
  if location,err:=foundryhttp.PathURL(AssetPathDescriptor(),AssetPath{Remaining:"images/a b.png"});err!=nil||location!="/assets/images/a%20b.png"{t.Fatalf("catch-all generated path: %q %v",location,err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated public route did not run: %v\n%s", err, output)
 	}
 }
 
 func TestInvalidPathDeclarationsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, source := range map[string]string{
 		"missing pattern":       "//foundry:path\ntype Input struct{}",
@@ -129,6 +128,7 @@ func TestInvalidPathDeclarationsDoNotPublish(t *testing.T) {
 		"wrong codec signature": "type Code string\nfunc(Code)MarshalText()string{return \"\"}\n//foundry:path pattern=/{id}\ntype Input struct{ ID Code }",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, "package sample\n"+source)
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
 				t.Fatal("invalid path generated")
@@ -141,6 +141,7 @@ func TestInvalidPathDeclarationsDoNotPublish(t *testing.T) {
 }
 
 func TestPathFieldChangesProduceStaleOutput(t *testing.T) {
+	t.Parallel()
 	source := "package sample\n//foundry:path pattern=/{member}\ntype Input struct{ Member string }"
 	dir := fixture(t, source)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
@@ -164,6 +165,7 @@ func TestPathFieldChangesProduceStaleOutput(t *testing.T) {
 }
 
 func TestPathTextCodecDiscoveryOnFreshCheckout(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 type Token[S ~string] struct{ Value S }
 func (v Token[S]) MarshalText() ([]byte,error) {

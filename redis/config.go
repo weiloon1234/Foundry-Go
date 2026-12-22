@@ -40,7 +40,7 @@ type Config struct {
 	TLSConfig      *tls.Config
 	MaxConnections int
 	MaxOperations  int
-	// MaxSubscriptions separately bounds dedicated pub/sub connections.
+	// MaxSubscriptions bounds live pub/sub subscriptions, which share one connection.
 	MaxSubscriptions int
 	ConnectTimeout   time.Duration
 	OperationTimeout time.Duration

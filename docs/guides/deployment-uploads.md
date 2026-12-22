@@ -272,8 +272,7 @@ survive a full large volume.
 
 HTTP request reservations retain their existing `NewUploadPool` cleanup contract.
 Directory provisioning and passing unit tests do not certify resource isolation;
-the container saturation and quota scenarios remain required. The shared R2
-conditional-write restriction remains independent of ingress configuration.
+the container saturation and quota scenarios remain required.
 
 The shared nginx zone limits aggregate uploads across workers and aliases for
 one instance, including concurrent HTTP/2 streams. Each upload location returns

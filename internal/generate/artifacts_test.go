@@ -34,6 +34,7 @@ func artifactSnapshot(t *testing.T, dir string) map[string][]byte {
 }
 
 func TestArtifactPublicationOwnsDeterministicSetAndCheckIsReadOnly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	output := artifactOutputs("1")
 	if _, err := PublishArtifacts(t.Context(), dir, output, true); err == nil {
@@ -80,6 +81,7 @@ func TestArtifactPublicationOwnsDeterministicSetAndCheckIsReadOnly(t *testing.T)
 }
 
 func TestArtifactPublicationRefusesEditedUnownedAndUnsafeTargets(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"edited", "unowned", "orphan", "symlink", "go-family", "invalid-json", "missing-header", "escape"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
@@ -129,6 +131,7 @@ func TestArtifactPublicationRefusesEditedUnownedAndUnsafeTargets(t *testing.T) {
 }
 
 func TestArtifactRecoveryUsesVersionedTargetsAndOriginalModes(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("OS has no recovery adapter")
 	}
@@ -200,6 +203,7 @@ func TestArtifactRecoveryUsesVersionedTargetsAndOriginalModes(t *testing.T) {
 }
 
 func TestArtifactPlanRejectsConcurrentTargetChange(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if _, err := PublishArtifacts(t.Context(), dir, artifactOutputs("1"), false); err != nil {
 		t.Fatal(err)

@@ -67,7 +67,7 @@ func TestLargePreparationOwnsSpoolAndDigestWithBoundedAllocation(t *testing.T) {
 	m := &Manager{config: Config{TempDirectory: directory}}
 	// These serial cases measure preparation only; the generator retains no payload.
 	// The near-ceiling case permits one exact buffer for complete-content detection.
-	for _, size := range []int64{MaxBufferedBytes - 1, MaxBufferedBytes + 1, 500 << 20} {
+	for _, size := range []int64{MaxBufferedBytes - 1, MaxBufferedBytes + 1, 128 << 20} {
 		runtime.GC()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)

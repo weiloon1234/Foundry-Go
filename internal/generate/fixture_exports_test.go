@@ -33,6 +33,11 @@ type fixtureExportCache struct {
 	packages    map[string]listedPackage
 }
 
+// PWD follows t.Chdir and does not change export metadata.
+func fixtureEnvironment() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PWD=") })
+}
+
 // Fixtures have identical module requirements and an immutable local framework.
 // Cache dependency metadata, never consumer packages or go/types importers.
 // New targets extend the cache; repeated targets reuse their complete closure.
@@ -61,9 +66,9 @@ func (cache *fixtureExportCache) list(g *packageGraph, ctx context.Context, argu
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	if cache.packages == nil {
-		cache.environment = os.Environ()
+		cache.environment = fixtureEnvironment()
 		cache.packages = make(map[string]listedPackage)
-	} else if !slices.Equal(cache.environment, os.Environ()) {
+	} else if !slices.Equal(cache.environment, fixtureEnvironment()) {
 		return g.goList(ctx, arguments, receive)
 	}
 	missing := make(map[string]bool)

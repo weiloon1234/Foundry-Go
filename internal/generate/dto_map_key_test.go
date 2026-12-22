@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,6 +34,7 @@ type Result struct {
 `
 
 func TestFreshMapKeyDTOGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, mapKeyDTOFixture)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -68,14 +68,13 @@ func TestGeneratedMapKeys(t *testing.T){
  if _,err:=d.Encode(t.Context(),input,limits);err!=nil{t.Fatal("encode",err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated map consumer: %v\n%s", err, output)
 	}
 }
 
 func TestInvalidDTOMapKeyDeclarationsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, declaration := range map[string]string{
 		"boolean":                 "type Key bool",

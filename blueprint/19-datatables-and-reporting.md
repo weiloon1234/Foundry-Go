@@ -4,8 +4,6 @@
 
 Prerequisites: [06](06-relations-and-advanced-queries.md), [08](08-http-validation-and-responses.md), [10](10-model-first-authentication-and-authorization.md), [11](11-storage-reliability.md). Reproduce server-side datatables without weakening query typing or duplicating response definitions.
 
-Rust references: `src/datatable`, `src/database/projection.rs`, `tests/datatable_acceptance.rs`, `docs/guides/datatable.md`; Starter's `src/portals/admin/datatables`.
-
 ## Public contracts
 
 A table descriptor binds table ID, row DTO/projection, typed columns, supported filters/orderings, authorization and export options. Client strings are decoded into this declared allowlist at the transport boundary; they are never passed through as SQL identifiers.

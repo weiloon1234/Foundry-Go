@@ -42,18 +42,26 @@ provider credentials out of tracked files and command output.
 | `make fmt-check` | Fail if source formatting differs from the selected formatter |
 | `make vet` | Static analysis of framework/tool packages |
 | `make test` | Current framework/tool tests |
-| `make fixture-check` | Vet and test both plugin fixtures, the independent consumer and the Go-way fixture |
+| `make fixture-check` | Vet and test both plugin fixtures, the independent consumer and the Go-way fixture, and test the deployment acceptance application |
 | `make generate` | Regenerate framework-owned declarations, consumer contracts and guide regions |
 | `make generate-check` | Type-check generated output and fail on stale files without rewriting them |
 | `make gopls-install` | Explicitly install the pinned development tool into `bin/` |
 | `make agent-smoke` | Verify real gopls against the consumer, requiring `FOUNDRY_TEST_GOPLS` to select an existing approved executable |
 | `make docs-check` | Check local Markdown link targets and heading fragments, compiled-source bindings of guide code blocks, retirement rules, document references, explicit future-work claims against completed milestones, contiguous blueprint numbering, fixture Go requirements, and (through `apicomments`) the doc comments of exported declarations |
 | `make release-tools-check` | Verify the independent module packager and native measurement harness |
-| `make verify` | Run the full repository gate |
-| `make race` | Race-enabled framework/tool and consumer checks, excluding the guarded `RACE_EXEMPT_PACKAGES` list |
+| `make deploy-tools-check` | Run the deployment tools' unit tests, several test files at once |
+| `make verify` | Run the full repository gate: `make verify-source`, then `make deploy-tools-check` |
+| `make race` | Race-enabled framework/tool and fixture checks (both plugin fixtures, the consumer and the Go-way fixture), excluding the guarded `RACE_EXEMPT_PACKAGES` list |
 | `make test-postgres` | Required real PostgreSQL acceptance with race detection and the same exemptions; `TEST_POSTGRES_SHARD=INDEX/TOTAL` selects a shard |
 
-The race exemptions are the `RACE_EXEMPT_PACKAGES` list in the Makefile.
+`make test-postgres` already runs every package that `make race` runs with race detection,
+so one acceptance needs only one of them. It requires PostgreSQL; set
+`FOUNDRY_TEST_REDIS_ADDR` and `FOUNDRY_TEST_REDIS_REQUIRED=1` to require Redis too, as CI does.
+
+The race exemptions are the `RACE_EXEMPT_PACKAGES` list in the Makefile. A few test files
+in other packages carry `//go:build !race`, and the real editor tests skip under it: they
+check source text, compiler messages or another program, where the race detector can find
+nothing. `make test` and `make fixture-check` run them.
 The guard checks every non-test Go file regardless of build tags and rejects `go`
 statements, calls to methods named `Go`, and errgroup imports.
 
@@ -87,7 +95,7 @@ their processes exit and their evidence is retained. See
 The [nullable correlation fixture](../../tests/fixtures/consumer/correlations/nullable/)
 separates complex joined scopes to bound the compiler's live memory requirement.
 
-`make test`, `fixture-check`, `race` and `test-postgres` discover every package and run tests in bounded batches. `TEST_PACKAGE_BATCH_SIZE` in the Makefile owns the default and can be overridden for local capacity. This limits temporary test/link artifacts without reducing coverage. Failed or empty package discovery fails the gate; the PostgreSQL runner preserves required database execution, race instrumentation and fresh test runs in every batch. Compilation caches still need room for both ordinary and race artifacts.
+`make test`, `fixture-check`, `race` and `test-postgres` discover every package and run tests in bounded batches. `TEST_PACKAGE_BATCH_SIZE` in the Makefile owns the default, `TEST_POSTGRES_BATCH_SIZE` owns the smaller one for `test-postgres`, whose packages share one server, and both can be overridden for local capacity. A batch limits how many packages one `go test` command schedules without reducing coverage. Failed or empty package discovery fails the gate; the PostgreSQL runner preserves required database execution, race instrumentation and fresh test runs in every batch. Compilation caches still need room for both ordinary and race artifacts.
 
 `TEST_TIMEOUT` in the Makefile sets the per-package timeout for normal, race, required-PostgreSQL and agent-smoke gates. Its default is 20 minutes to allow complete suites on slower hosts. Independent real-gopls probes use Go’s parallel testing with a shared maximum of four active sessions; Go test’s `-parallel` option can impose a lower limit. Every probe keeps its own server session, source checks and semantic assertions. Individual gopls operations still have a 45-second deadline. Override the package budget with, for example, `make TEST_TIMEOUT=25m verify`; direct `go test` commands must supply their own `-timeout` when running the full language-tooling suite.
 

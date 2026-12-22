@@ -882,7 +882,7 @@ class ReportTests(unittest.TestCase):
         self.host.outputs[("ss", "-H", "-ltnp", "-4")] = "LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\n"
         result = report.collect_report(self.host)
         self.assertEqual([22], result["host"]["network"]["public_listeners"])
-        self.assertNotIn({"code": "unexpected_public_listener"}, result["problems"])
+        self.assertNotIn("unexpected_public_listener", [p["code"] for p in result["problems"]])
 
     def test_loopback_listeners_are_ignored(self):
         self.host.outputs[("ss", "-H", "-ltnp", "-4")] = "".join((
@@ -892,7 +892,7 @@ class ReportTests(unittest.TestCase):
         self.host.outputs[("ss", "-H", "-ltnp", "-6")] = "LISTEN 0 4096 [::1]:9001 [::]:*\n"
         result = report.collect_report(self.host)
         self.assertEqual([], result["host"]["network"]["public_listeners"])
-        self.assertNotIn({"code": "unexpected_public_listener"}, result["problems"])
+        self.assertNotIn("unexpected_public_listener", [p["code"] for p in result["problems"]])
 
     def test_network_probe_failure_is_reported_without_exception(self):
         self.host.failures["ss"] = OSError(SECRET)

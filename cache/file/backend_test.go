@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -278,33 +279,33 @@ func TestPersistentContract(t *testing.T) {
 	})
 }
 func TestAutomaticPruningFollowsLifecycle(t *testing.T) {
-	root := t.TempDir()
-	source := testkit.NewClock(time.Now())
-	c := file.DefaultConfig(root)
-	c.Clock = source
-	c.PruneInterval = time.Second
-	b := open(t, c)
-	if err := b.Put(t.Context(), key(t, "expiring"), []byte("value"), cache.For(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	source.Advance(2 * time.Second)
-	deadline := time.Now().Add(10 * time.Second)
-	for len(records(t, root)) != 0 {
-		if time.Now().After(deadline) {
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		source := testkit.NewClock(time.Now())
+		c := file.DefaultConfig(root)
+		c.Clock = source
+		c.PruneInterval = time.Second
+		b := open(t, c)
+		if err := b.Put(t.Context(), key(t, "expiring"), []byte("value"), cache.For(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		source.Advance(2 * time.Second)
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		if len(records(t, root)) != 0 {
 			t.Fatal("started backend did not prune")
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if err := b.Close(ctx); err != nil {
-		t.Fatal("close did not stop the pruner", err)
-	}
-	select {
-	case <-b.Done():
-	default:
-		t.Fatal("closed backend is not done")
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if err := b.Close(ctx); err != nil {
+			t.Fatal("close did not stop the pruner", err)
+		}
+		select {
+		case <-b.Done():
+		default:
+			t.Fatal("closed backend is not done")
+		}
+	})
 }
 func TestPruneIntervalValidation(t *testing.T) {
 	c := file.DefaultConfig(t.TempDir())

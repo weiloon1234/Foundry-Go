@@ -55,6 +55,7 @@ func wrap(kind validation.Kind, child validation.Description) validation.Descrip
 // repeated uploads, repeated text and a JSON part: the published facts must
 // match what the Go rules check.
 func TestClientFieldLimitsAndBindings(t *testing.T) {
+	t.Parallel()
 	tools := clientfixture.Load(t)
 	source, err := fixture(t).Manifest(t.Context())
 	if err != nil {
@@ -405,6 +406,7 @@ func TestDecimalCodecGolden(t *testing.T) {
 // password.Plaintext with no rule, all newly covered framework non-empty
 // codecs, and an application custom codec declaring NonEmpty vs an opaque one.
 func TestClientNonEmptyContractEndToEnd(t *testing.T) {
+	t.Parallel()
 	tools := clientfixture.Load(t)
 
 	createRoute := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "codec.create", Method: foundryhttp.POST, Access: foundryhttp.Public}, foundryhttp.StaticPath("/codec/create"))

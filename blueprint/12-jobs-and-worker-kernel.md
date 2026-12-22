@@ -4,8 +4,6 @@
 
 Prerequisites: [07](07-model-lifecycle-events-and-audit.md), [09](09-redis-cache-and-coordination.md). Deliver typed background work with explicit at-least-once semantics.
 
-Rust references: `src/jobs`, `src/kernel/worker.rs`, `src/email/job.rs`; `tests/phase2_acceptance.rs`, `distributed_runtime_acceptance.rs`, `notification_queue_acceptance.rs`; `blueprints/13-job-system.md`.
-
 ## Public contract
 
 Jobs are concrete Go payload structs associated with a declared job descriptor and a typed handler. Descriptor metadata owns job ID, payload version and defaults; queue envelopes serialize only that registered payload.

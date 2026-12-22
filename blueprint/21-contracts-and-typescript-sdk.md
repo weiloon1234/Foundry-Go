@@ -4,8 +4,6 @@
 
 Prerequisites: [03](03-generation-and-language-tooling.md) and delivered HTTP, auth, WebSocket, notification, datatable and localization contracts. Assemble their already-owned metadata into one client-facing contract system.
 
-Rust references: `src/contract`, `src/typescript`, `src/openapi`, `src/app_enum`, `docs/guides/typescript.md`, `blueprints/20-rust-ssot-contract-generation.md`; Starter's generated shared frontend contracts.
-
 ## SSOT and public contract
 
 Go DTOs, enums, typed endpoint/channel registrations, runtime validation rules and permissions own the manifest. OpenAPI is an output adapter, not the canonical schema. Do not maintain an OpenAPI document by hand alongside the Go declarations.
@@ -14,11 +12,11 @@ Normalize request/response schemas, path/query/body/multipart semantics, operati
 
 Export the [HTTP pagination contract](08-http-validation-and-responses.md#automatic-pagination-at-the-http-boundary) from the same manifest: declared page/size/cursor parameters, defaults and bounds, DTO item types, metadata and navigation links. Generated clients must not recreate a separate pagination schema or infer public DTOs from model fields.
 
-Planned generated usage:
+Generated usage:
 
 ```typescript
-const profile = await api.updateProfile(request);
-const unsubscribe = realtime.orders(orderId).onUpdated(handleUpdate);
+const profile = await createClient(transport).updateProfile(request);
+const off = createRealtime(connection).channels.orders(orderId).on.updated(handleUpdate);
 ```
 
 Operation and event names come from registered descriptors. SDK transport is injected; endpoint-specific fetching, encoding and error normalization are framework-owned.

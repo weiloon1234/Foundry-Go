@@ -2,7 +2,6 @@ package generate
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -44,6 +43,7 @@ var keys = SettingsConfigKeys()
 `
 
 func TestGeneratedConfigurationFreshDeterministicAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, configurationSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("fresh check: %v", err)
@@ -90,9 +90,7 @@ func TestLoad(t *testing.T){
  }
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated configuration runtime: %v\n%s", err, output)
 	}
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
@@ -108,6 +106,7 @@ func TestLoad(t *testing.T){
 }
 
 func TestConfigurationGenerationAcrossPackageGraph(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "foundry.test/generator/child"
 //foundry:config
@@ -142,6 +141,7 @@ type Options struct{ Mode Mode }
 }
 
 func TestInvalidConfigurationDeclarationsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, source := range map[string]string{
 		"not a struct":                    "//foundry:config\ntype Settings string",
@@ -174,6 +174,7 @@ func TestInvalidConfigurationDeclarationsDoNotPublish(t *testing.T) {
 		"public format locale non-string": "//foundry:config\ntype Settings struct{ Count int `config:\"count,public\" client:\"env=COUNT,kind=format_locale\"` }",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, "package sample\n"+source)
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
 				t.Fatal("invalid configuration generated")
@@ -186,6 +187,7 @@ func TestInvalidConfigurationDeclarationsDoNotPublish(t *testing.T) {
 }
 
 func TestPublicConfigGeneration(t *testing.T) {
+	t.Parallel()
 	src := `package sample
 
 //foundry:config
@@ -226,6 +228,7 @@ type Settings struct {
 }
 
 func TestPublicConfigRejectsInvalidClientFlags(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for _, test := range []struct {
 		tag  string
@@ -239,6 +242,7 @@ func TestPublicConfigRejectsInvalidClientFlags(t *testing.T) {
 		{"env=VITE_ZONE,optional=true", "unknown client tag option"},
 	} {
 		t.Run(test.tag, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, "package sample\n//foundry:config\ntype Settings struct { Zone string `config:\"zone,public\" client:\""+test.tag+"\"` }\n")
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("expected %q, got %v", test.want, err)
@@ -251,6 +255,7 @@ func TestPublicConfigRejectsInvalidClientFlags(t *testing.T) {
 }
 
 func TestPublicConfigUsesAuthoritativeEnumCases(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "foundry.test/generator/shared"
 //foundry:enum
@@ -298,9 +303,7 @@ func TestPublicEnum(t *testing.T){
  }
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-run", "^TestPublicEnum$", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-count=1", "-run", "^TestPublicEnum$", "."); err != nil {
 		t.Fatalf("public enum config: %v\n%s", err, output)
 	}
 }

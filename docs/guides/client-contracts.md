@@ -1818,8 +1818,9 @@ operation against a newer server, surface clients and minified bundles.
 Framework maintainers can install the pinned compiler and esbuild with
 `npm ci --prefix tools/typescript --ignore-scripts`, select absolute
 `FOUNDRY_TEST_NODE` and `FOUNDRY_TEST_TYPESCRIPT` (the compiler's `lib/tsc.js`), and
-run `make typescript-check`. Set `FOUNDRY_TEST_TYPESCRIPT_REQUIRED=1` with both
-paths for the full `make verify` acceptance gate. Installation is tooling only;
+run `make typescript-check`. The full `make verify` acceptance gate sets
+`FOUNDRY_TEST_TYPESCRIPT_REQUIRED=1` itself and needs both paths and
+`FOUNDRY_TEST_GOPLS`. Installation is tooling only;
 generated clients have no npm runtime dependency.
 
 `make benchmark-typescript` measures the Go renderer with validated frozen
@@ -1839,24 +1840,9 @@ their existing names and tolerant decoding rules. Embedded runtime text is
 parsed once per process; each render owns its output and manifest snapshot.
 Surface selection and validation remain in `manifest.Project`.
 
-Recorded measurement (taken on 2026-12-10 at v1.0.4): `make benchmark-typescript`
-(five one-second native samples on an Apple M4 Max, Go 1.27.4, darwin/arm64,
-`GOMAXPROCS=16`), medians:
-
-| Workload | Median time |
-| --- | ---: |
-| Inlined client, 8 DTOs/16 routes | 0.450 ms |
-| Inlined client, 128 DTOs/256 routes | 3.809 ms |
-| Inlined client, 512-object chain | 3.077 ms |
-| Module renderer, small manifest | 0.565 ms |
-| Module renderer, large manifest | 4.004 ms |
-| Module renderer, eight surfaces | 26.754 ms |
-| Schema naming, 512-object chain | 0.557 ms |
-| Complete generation check, eight surfaces | 53.151 ms |
-
-These are steady-state measurements;
-CLI startup, first-use initialization and fresh-file publication are not timed.
-Allocated bytes describe allocation volume, not peak memory.
+The benchmarks measure steady state: CLI startup, first-use initialization and
+fresh-file publication are not timed. Allocated bytes describe allocation volume,
+not peak memory.
 
 Inbound idempotency uses the [same runtime policy](idempotent-operations.md) for its
 required typed client key and safe outcomes.

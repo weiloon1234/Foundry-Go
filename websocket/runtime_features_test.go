@@ -248,6 +248,8 @@ func TestBlockedAuthorizationRefreshRetainsOwnershipUntilActualExit(t *testing.T
 	config := ws.DefaultConfig()
 	config.AuthRefreshInterval = 20 * time.Millisecond
 	config.OperationTimeout = 30 * time.Millisecond
+	// Revocation waits for the refresh interval, the operation and the pong.
+	config.PongTimeout = 250 * time.Millisecond
 	f := serve(t, registry(t, ws.Register(channel)), a.transport, config)
 	defer close(release)
 	peer := f.dial(t, userHeaders())
@@ -257,10 +259,11 @@ func TestBlockedAuthorizationRefreshRetainsOwnershipUntilActualExit(t *testing.T
 	case <-time.After(time.Second):
 		t.Fatal("refresh callback not entered")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := peer.Receive(ctx); err == nil {
-		t.Fatal("stale authorization retained socket")
+	// The server must close the socket; the receive deadline is only a hang guard.
+	if _, err := peer.Receive(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("stale authorization retained socket", err)
 	}
 	ctxStop, cancelStop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancelStop()

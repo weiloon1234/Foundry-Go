@@ -26,6 +26,7 @@ func TestExistingSuitesUnchangedUnderCapture(t *testing.T) {
 	if capturingSuite() {
 		t.Skip("this process is the captured run")
 	}
+	t.Parallel()
 	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^Test", "-test.count=1")
 	command.Env = append(os.Environ(), captureSuiteEnv+"=1")
 	if output, err := command.CombinedOutput(); err != nil {

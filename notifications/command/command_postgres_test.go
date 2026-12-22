@@ -166,6 +166,7 @@ func openCommandManager(t *testing.T, failing *atomic.Bool, cause error) (*notif
 func TestNotificationResolveCommandPrintsConfirmedChangeOnLateError(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
 		t.Run("confirmed_"+format, func(t *testing.T) {
+			t.Parallel()
 			var failing atomic.Bool
 			cause := errors.New("resolve command after-commit failure")
 			manager, _, _, id := openCommandManager(t, &failing, cause)
@@ -197,6 +198,7 @@ func TestNotificationResolveCommandPrintsConfirmedChangeOnLateError(t *testing.T
 	}
 
 	t.Run("rolled_back_prints_nothing", func(t *testing.T) {
+		t.Parallel()
 		manager, db, schema, id := openCommandManager(t, nil, nil)
 		if err := db.Transaction(t.Context(), func(tx *database.Tx) error {
 			if _, err := tx.Exec(t.Context(), `SET LOCAL search_path TO "`+schema+`"`); err != nil {

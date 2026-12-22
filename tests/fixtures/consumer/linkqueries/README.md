@@ -21,10 +21,6 @@ semantics and `ForceDeleteUsing` receives `Memberships.Soft` explicitly.
 The bounded per-model batch suite now uses ORM `RestoreEach` and
 `ForceDeleteEach` with the declaration's `.Soft` token, including natural keys.
 Lookup branch, scope, failure and concurrency assertions use sealed assignments.
-The obsolete application creation-adapter test is retired: lookup laziness remains
-covered by `TestPostgresLookupWritesChooseOneLifecycleBranch` and the framework's
-`TestLookupExistingSkipsUnchosenDraftAndRetrieval`. Read SQL and bindings compare
-against `testdata/legacy-read.json`, captured through the old API at `0ada5ac7`.
 
 The `Group` model directive generates `Groups` with a natural `Code` key and
 the named retrieval factory.

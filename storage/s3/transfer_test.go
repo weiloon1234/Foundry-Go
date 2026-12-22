@@ -158,6 +158,7 @@ func wireDisk(t *testing.T, handler http.Handler, configure func(*s3.Config)) (*
 	if err != nil {
 		t.Fatal(err)
 	}
+	s3.CapRetryDelayForTest(backend)
 	disk, err := storage.NewDisk("cloud", backend, storage.DefaultConfig())
 	if err != nil {
 		t.Fatal(err)

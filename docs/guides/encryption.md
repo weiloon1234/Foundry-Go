@@ -200,8 +200,3 @@ logging. `Key.Secret()`, `Ciphertext.Encoded()` and decrypted `secret.String.Rev
 are explicit disclosure boundaries. Do not include those outputs in diagnostics.
 Redaction does not promise memory erasure, key custody, or protection after an
 application deliberately reveals a value.
-
-Written tests cover tampering across every envelope byte, owner/purpose/key-ID
-substitution, binary context preservation, retained-key rotation, missing keys,
-input/resource bounds, cancellation, concurrent local budget exhaustion and
-redaction.

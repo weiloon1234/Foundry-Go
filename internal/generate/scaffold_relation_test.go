@@ -27,6 +27,7 @@ type Answer struct {
 `
 
 func TestRelationsAreAddedToModelAndLinks(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, relationModels)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -69,6 +70,7 @@ func TestRelationsAreAddedToModelAndLinks(t *testing.T) {
 }
 
 func TestRelationKeepsSingleLineLinks(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, relationModels)
 	write(t, dir, "links.go", "package sample\n\nimport \"github.com/weiloon1234/Foundry-Go/database/orm\"\n\nvar RunLinks = struct{}{}\n\nvar _ orm.CheckedTable\n")
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
@@ -86,6 +88,7 @@ func TestRelationKeepsSingleLineLinks(t *testing.T) {
 }
 
 func TestRelationRefusalsWriteNothing(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, relationModels)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -117,6 +120,7 @@ func TestRelationRefusalsWriteNothing(t *testing.T) {
 }
 
 func TestGuardedEndpointScaffold(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n\n// Member signs in.\ntype Member struct{ ID string }\n")
 	options := ScaffoldOptions{Dir: dir, Kind: EndpointScaffold, Name: "CreateNote", ID: "notes.create", Method: "POST", Path: "/notes", Access: "guarded", Actor: "Absent"}
 	if _, err := scaffoldFixture(t.Context(), options); err == nil || !strings.Contains(err.Error(), "Absent") {
@@ -145,6 +149,7 @@ func TestGuardedEndpointScaffold(t *testing.T) {
 }
 
 func TestEndpointAccessOptions(t *testing.T) {
+	t.Parallel()
 	base := ScaffoldOptions{Kind: EndpointScaffold, Name: "Create", ID: "notes.create", Method: "POST", Path: "/notes"}
 	for _, test := range []struct {
 		access, actor string
@@ -174,6 +179,7 @@ func TestEndpointAccessOptions(t *testing.T) {
 }
 
 func TestRelationUsesADeclaredKeyMember(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, strings.Replace(relationModels, "ID model.ID[Run]\n", "ID model.ID[Run] `foundry:\"member=ID\"`\n", 1))
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -63,6 +62,7 @@ func generatedSnapshot(t *testing.T, dir string) map[string]string {
 }
 
 func TestFreshGenerationStaleCheckAndRegeneration(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, sampleSource)
 	report, err := Generate(t.Context(), Options{Dir: dir})
 	if err != nil {
@@ -131,6 +131,7 @@ func TestFreshGenerationStaleCheckAndRegeneration(t *testing.T) {
 }
 
 func TestFreshDeclarationsWithGeneratedAliasesAndUnrelatedConstants(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "unsafe"
 //foundry:enum
@@ -150,31 +151,33 @@ var enum = "another emitted import name"
 type User struct {Key int; State State}
 type Unrelated struct {Computed DraftAlias}
 `)
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	output := generatedSnapshot(t, dir)["state_foundry.gen.go"]
 	if !strings.Contains(output, "AliasActive") || !strings.Contains(output, "driver1") || !strings.Contains(output, "enum1") {
 		t.Fatal("enum aliases or import collision handling were lost")
 	}
-	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
 		t.Fatal(err)
 	}
 	write(t, dir, "bad.go", "package sample\ntype Invalid = DoesNotExist\n")
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "overlay") {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "overlay") {
 		t.Fatalf("unrelated declaration errors were suppressed: %v", err)
 	}
 }
 
 func TestInvalidDeclarationsDoNotWrite(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, source, want string }{
 		{"enum duplicate", "//foundry:enum\ntype Status string\nconst(A Status=\"same\";B Status=\"same\")", "duplicate serialized values"},
 		{"enum invalid utf8", "//foundry:enum\ntype Status string\nconst A Status=\"\\xff\"", "valid UTF-8"},
 		{"enum pointer integer", "//foundry:enum\ntype Status uintptr\nconst A Status=1", "string or integer underlying type"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, "package sample\n"+test.source+"\n")
-			if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("expected %q: %v", test.want, err)
 			}
 			if len(generatedSnapshot(t, dir)) != 0 {
@@ -185,6 +188,7 @@ func TestInvalidDeclarationsDoNotWrite(t *testing.T) {
 }
 
 func TestGeneratedSQLIntegerRangeAndExactContract(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:enum\ntype Huge uint64\nconst(Safe Huge=1;Excessive Huge=1<<63)\n")
 	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -198,33 +202,35 @@ func TestBoundary(t *testing.T){
  v:=Safe;if err:=v.Scan(int64(-1));err==nil||v!=Safe{t.Fatal("negative value wrapped into unsigned enum")}
 }
 `)
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", ".")
-	cmd.Dir = dir
-	if output, err := cmd.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "-mod=readonly", "."); err != nil {
 		t.Fatalf("generated codec behavior: %v\n%s", err, output)
 	}
 }
 
 func TestGenerationOwnershipAndEmptyPackages(t *testing.T) {
+	t.Parallel()
 	t.Run("orphaned generated output", func(t *testing.T) {
+		t.Parallel()
 		dir := fixture(t, sampleSource)
 		write(t, dir, "orphan_foundry.gen.go", generatedHeader+"\npackage sample\nvar broken = MissingType{}\n")
-		if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "unowned generated file") {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "unowned generated file") {
 			t.Fatalf("orphaned generated source was silently ignored: %v", err)
 		}
 	})
 	t.Run("empty", func(t *testing.T) {
+		t.Parallel()
 		dir := fixture(t, "package sample\n")
-		report, err := Generate(t.Context(), Options{Dir: dir})
+		report, err := generateFixture(t.Context(), Options{Dir: dir})
 		if err != nil || len(report.Written) != 0 || len(generatedSnapshot(t, dir)) != 0 {
 			t.Fatalf("empty package changed: %+v %v", report, err)
 		}
 	})
 	t.Run("unowned output", func(t *testing.T) {
+		t.Parallel()
 		dir := fixture(t, sampleSource)
 		manual := "package sample\n// handwritten file\n"
 		write(t, dir, "user_foundry.gen.go", manual)
-		if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "unowned") {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "unowned") {
 			t.Fatalf("unowned file replaced: %v", err)
 		}
 		if generatedSnapshot(t, dir)["user_foundry.gen.go"] != manual {
@@ -232,26 +238,29 @@ func TestGenerationOwnershipAndEmptyPackages(t *testing.T) {
 		}
 	})
 	t.Run("edited generated output", func(t *testing.T) {
+		t.Parallel()
 		dir := fixture(t, sampleSource)
-		if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 			t.Fatal(err)
 		}
 		snapshot := generatedSnapshot(t, dir)
 		write(t, dir, "user_foundry.gen.go", snapshot["user_foundry.gen.go"]+"\n// manual edit\n")
-		if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "edited outside") {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "edited outside") {
 			t.Fatalf("edited output overwritten: %v", err)
 		}
 	})
 	t.Run("unsafe manifest", func(t *testing.T) {
+		t.Parallel()
 		dir := fixture(t, sampleSource)
 		write(t, dir, manifestName, `{"version":1,"files":{"../outside.go":"`+strings.Repeat("0", 64)+`"}}`)
-		if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "invalid owned-file") {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "invalid owned-file") {
 			t.Fatalf("unsafe manifest accepted: %v", err)
 		}
 	})
 }
 
 func TestPublicationRollsBackFailuresAndCancellation(t *testing.T) {
+	t.Parallel()
 	for _, cancelMidway := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelMidway), func(t *testing.T) {
 			dir := t.TempDir()

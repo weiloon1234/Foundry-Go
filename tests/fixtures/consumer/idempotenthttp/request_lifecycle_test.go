@@ -19,6 +19,7 @@ import (
 )
 
 func TestIdempotentRequestLifecycleAndReplayResponse(t *testing.T) {
+	t.Parallel()
 	app := startApp(t, pgtest.Isolate(t), Hooks{}, nil)
 	store, err := app.app.Resources().Idempotency()
 	if err != nil {

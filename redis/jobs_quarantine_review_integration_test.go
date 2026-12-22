@@ -16,9 +16,11 @@ import (
 
 // Release F1: Lua must reject unknown keys before Go's case-insensitive decode.
 func TestRedisQuarantineRejectsFieldAliases(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"At", "AT", "State", "Attempt", "Retry", "Reason", "unknown"} {
 		for _, path := range []string{"list", "reserve"} {
 			t.Run("history/"+field+"/"+path, func(t *testing.T) {
+				t.Parallel()
 				f := newQuarantineFixture(t)
 				bad := f.enqueue(t)
 				f.at(t, bad.ID(), 1)
@@ -43,6 +45,7 @@ func TestRedisQuarantineRejectsFieldAliases(t *testing.T) {
 	for _, field := range []string{"ID", "History", "Available", "Expiry", "Created", "Finished", "Attempts", "Workflow", "Position", "unknown"} {
 		for _, path := range []string{"list", "reserve"} {
 			t.Run("record/"+field+"/"+path, func(t *testing.T) {
+				t.Parallel()
 				f := newQuarantineFixture(t)
 				e := f.enqueue(t)
 				f.edit(t, e.ID(), map[string]any{field: "bad"})
@@ -64,6 +67,7 @@ func TestRedisQuarantineRejectsFieldAliases(t *testing.T) {
 
 // Release F2: removal of both ownership fields still leaves the group authoritative.
 func TestRedisQuarantineIndividualDeletionRequiresProof(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"workflow", "both"} {
 		t.Run("forget/"+damage, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -132,6 +136,7 @@ func TestRedisQuarantineIndividualDeletionRequiresProof(t *testing.T) {
 }
 
 func TestRedisQuarantineWorkflowPositionMismatch(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"position", "workflow", "orphan"} {
 		t.Run(damage, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -160,6 +165,7 @@ func TestRedisQuarantineWorkflowPositionMismatch(t *testing.T) {
 
 // Release F3: retired G and newly admitted G must have distinct staged lifetimes.
 func TestRedisQuarantineRecreatedGroupUnderRetainedPressure(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	for range 2 {
 		e := f.enqueue(t)
@@ -194,8 +200,10 @@ func TestRedisQuarantineRecreatedGroupUnderRetainedPressure(t *testing.T) {
 
 // Release F4: group-owned terminal members never occupy an independent scan window.
 func TestRedisQuarantineTerminalMembersDoNotPinMaintenance(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"retention", "eviction"} {
 		t.Run(path, func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			count, batches := 128, 1
 			if path == "eviction" {
@@ -253,6 +261,7 @@ func TestRedisQuarantineTerminalMembersDoNotPinMaintenance(t *testing.T) {
 
 // Release F5: the greatest admitted timestamp must survive actual cjson and Go.
 func TestRedisQuarantineMaximumIntegerRoundTrip(t *testing.T) {
+	t.Parallel()
 	f := newQuarantineFixture(t)
 	e := f.enqueue(t)
 	f.edit(t, e.ID(), map[string]any{"created": maxJobInteger, "history": []any{map[string]any{"state": "waiting", "reason": "", "at": maxJobInteger, "attempt": 0, "retry": 0}}})
@@ -297,6 +306,7 @@ func TestRedisQuarantineMaximumIntegerRoundTrip(t *testing.T) {
 }
 
 func TestRedisQuarantineRejectsOutOfRangeNumbers(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"available", "created", "expiry", "finished", "history"} {
 		t.Run(field, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -329,6 +339,7 @@ func TestRedisQuarantineRejectsOutOfRangeNumbers(t *testing.T) {
 }
 
 func TestRedisQuarantineRollsBackBeforeWorkflowAndResponseFailure(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"workflow", "response"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -363,8 +374,10 @@ func TestRedisQuarantineRollsBackBeforeWorkflowAndResponseFailure(t *testing.T) 
 }
 
 func TestRedisQuarantineFullReadyWindowWithStagedEntries(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"dirty", "dirty-tie", "removed"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			var entries []jobs.Envelope
 			if state == "removed" {
@@ -429,6 +442,7 @@ func TestRedisQuarantineFullReadyWindowWithStagedEntries(t *testing.T) {
 }
 
 func TestRedisQuarantineCompletedProofExtendsAcrossByteBudget(t *testing.T) {
+	t.Parallel()
 	for _, remaining := range []int{2000, 1} {
 		t.Run(strconv.Itoa(remaining), func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -473,6 +487,7 @@ func TestRedisQuarantineCompletedProofExtendsAcrossByteBudget(t *testing.T) {
 // Second release review: every candidate role is checked before leasing, even
 // when its range, envelope and scheduling placement are otherwise valid.
 func TestRedisQuarantineReserveChecksSpecialMemberPositions(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{"completion", "catch", "finally"} {
 		t.Run(role, func(t *testing.T) {
 			f := newQuarantineFixture(t)
@@ -496,10 +511,12 @@ func TestRedisQuarantineReserveChecksSpecialMemberPositions(t *testing.T) {
 }
 
 func TestRedisQuarantineSignedZeroRoundTripsThroughReserveAndList(t *testing.T) {
+	t.Parallel()
 	fields := []string{"history.attempt", "history.retry", "history.at", "attempts", "exceptions", "abandoned", "retries", "available", "expiry", "created", "finished", "unique_until", "maximum", "version", "bytes"}
 	for _, field := range fields {
 		for _, path := range []string{"reserve", "list"} {
 			t.Run(field+"/"+path, func(t *testing.T) {
+				t.Parallel()
 				f := newQuarantineFixture(t)
 				bad, good := f.enqueue(t), f.enqueue(t)
 				f.at(t, bad.ID(), 0)
@@ -549,6 +566,7 @@ func TestRedisQuarantineSignedZeroRoundTripsThroughReserveAndList(t *testing.T) 
 	}
 	for _, path := range []string{"reserve", "list"} {
 		t.Run("position/"+path, func(t *testing.T) {
+			t.Parallel()
 			f := newQuarantineFixture(t)
 			group := f.workflow(t, false, 2, false)
 			member := group.Envelope().Steps()[0]
@@ -566,6 +584,7 @@ func TestRedisQuarantineSignedZeroRoundTripsThroughReserveAndList(t *testing.T) 
 }
 
 func TestRedisQuarantineAdmissionRejectsMarkerStagedInSameCall(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"independent", "workflow"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newQuarantineFixture(t)

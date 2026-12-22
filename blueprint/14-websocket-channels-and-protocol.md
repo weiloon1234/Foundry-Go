@@ -4,8 +4,6 @@
 
 Prerequisites: [03](03-generation-and-language-tooling.md), [08](08-http-validation-and-responses.md), [10](10-model-first-authentication-and-authorization.md). Give realtime its own typed transport and lifecycle, matching the breadth of Rust Foundry.
 
-Rust references: `src/websocket/mod.rs`, `src/kernel/websocket.rs`, `src/contract/mod.rs`; `tests/phase2_acceptance.rs`, `websocket_observability_acceptance.rs`; `docs/guides/websocket.md`. Inspect Starter's `src/realtime/mod.rs` for consumption patterns, not as an authorization implementation to copy blindly.
-
 ## Package boundaries and typed contracts
 
 The WebSocket package owns channel registration, protocol decoding, authorization integration, per-connection state and publishing. Distributed transport and replay are completed in [15](15-websocket-distributed-behavior.md).

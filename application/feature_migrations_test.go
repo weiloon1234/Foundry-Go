@@ -159,6 +159,7 @@ func TestEveryConditionalFeatureRetainsMigrationHistory(t *testing.T) {
 func TestConditionalFeatureMigrationsPostgres(t *testing.T) {
 	for _, feature := range migrationFeatures() {
 		t.Run(feature.name, func(t *testing.T) {
+			t.Parallel()
 			db := pgtest.Open(t)
 			schema := pgtest.Namespace(t, db)
 			s := featureMigrationSettings(schema)

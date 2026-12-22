@@ -1,3 +1,5 @@
+//go:build !race
+
 package orm
 
 import (
@@ -89,7 +91,7 @@ var allowedPhaseConversions = map[string]string{
 }
 
 func TestExportedTypesPreventPhaseConversions(t *testing.T) {
-	imp, _ := surfaceImporter(t, token.NewFileSet(), ".", ".", "./expr", "./rows")
+	imp, _ := surfaceImporter(t, token.NewFileSet(), ".")
 	var pkgs []*types.Package
 	for _, path := range []string{"database/orm", "database/orm/expr", "database/orm/rows"} {
 		pkg, err := imp.Import("github.com/weiloon1234/Foundry-Go/" + path)

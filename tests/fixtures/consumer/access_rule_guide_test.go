@@ -1,3 +1,5 @@
+//go:build !race
+
 package consumer_test
 
 import (
@@ -12,12 +14,14 @@ import (
 // mistake. The text must be what the compiler prints now, so a renamed type or a
 // changed signature cannot leave the guide teaching a message that no longer exists.
 func TestGuideQuotesWhatTheCompilerPrintsForAccessRuleMistakes(t *testing.T) {
+	t.Parallel()
 	guide, err := os.ReadFile("../../../docs/guides/authentication.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"access_rule_omitted", "access_rule_flat_scopes", "access_rule_configure_scopes", "access_route_type_as_constructor"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			cmd := exec.CommandContext(t.Context(), "go", "build", "-o", os.DevNull, "./testdata/compilefail/"+name)
 			cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
 			var out bytes.Buffer

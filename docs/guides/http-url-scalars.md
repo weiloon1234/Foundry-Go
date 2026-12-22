@@ -78,7 +78,7 @@ concurrent classification. [Bounded traversal](http-requests.md#typed-public-err
 prevents cyclic error chains from trapping classification. The native response
 writer stays outside the callback.
 
-## Verification scope
+## Related contracts
 
 [Endpoint adapters](http-endpoints.md),
 [scalar metadata](http-parameter-contracts.md) and [validation](validation.md)

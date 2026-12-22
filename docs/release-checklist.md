@@ -38,13 +38,12 @@ non-destructive test namespaces supply integration infrastructure. Record exact
 commands, source hashes, tool versions, failures/fixes and final results. A skipped
 required backend or editor check does not pass its acceptance requirement.
 
-Review [storage certification](guides/storage.md): the milestone 11 live AWS S3
-and Cloudflare R2 evidence covers that accepted source/provider configuration.
-The final source gate must either retain justified unchanged adapter evidence or
-repeat relevant certification after changes to signing, transport, multipart,
-ownership or provider behavior. Never claim a later account/provider check from
-historical evidence. Optional real-account email smoke sends remain unverified;
-local SMTP/TLS and provider contract fixtures are the recorded email evidence.
+Review [storage certification](guides/storage.md). Repeat the live provider cases
+after changes to signing, transport, multipart, ownership or provider behavior;
+otherwise state that no live provider check ran for this source. Never claim a
+later account or provider check from historical evidence. Real-account email sends
+are not part of the gate; local SMTP/TLS and provider contract fixtures are the
+email evidence.
 
 ## Retired-names baseline
 
@@ -178,9 +177,8 @@ Record any approved upgrade, its reason, compatibility impact and validation.
 
 Run `make publish-client-contracts` to refresh
 `tests/fixtures/consumer/clientcontracts/testdata/current-contracts` after a reviewed
-contract change. Review its artifacts, ownership manifests and provenance together.
-`make datatable-contracts` compares current generation with this baseline and checks
-its recorded hashes. Git tags retain release history; releases do not copy the baseline.
+contract change. Review its artifacts and ownership manifests together.
+`make datatable-contracts` compares current generation with this baseline. Git tags retain release history; releases do not copy the baseline.
 
 ## Final acceptance and handoff
 

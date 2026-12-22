@@ -12,6 +12,7 @@ import (
 )
 
 func TestClientDescriptorsPreserveExtremeMetadata(t *testing.T) {
+	t.Parallel()
 	tools := clientfixture.Load(t)
 	source, err := fixture(t).Manifest(t.Context())
 	if err != nil {

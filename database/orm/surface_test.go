@@ -1,3 +1,5 @@
+//go:build !race
+
 package orm
 
 import (
@@ -13,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -131,43 +134,94 @@ func surfacePackageIn(t *testing.T, dir, extra string) *types.Package {
 	pkg, _, _ := surfacePackageSources(t, dir, extra)
 	return pkg
 }
-func surfaceImporter(t *testing.T, fset *token.FileSet, dir string, paths ...string) (types.Importer, string) {
-	t.Helper()
-	args := append([]string{"list", "-export", "-deps", "-json"}, paths...)
-	command := exec.Command("go", args...)
-	command.Dir = dir
-	data, err := command.Output()
+
+type surfaceListed struct {
+	// exports maps an import path to its export data file.
+	exports map[string]string
+	// dirs maps a source directory to its import path.
+	dirs map[string]string
+}
+
+// surfaceListing lists every package the source analyses import, once.
+var surfaceListing = sync.OnceValues(func() (surfaceListed, error) {
+	listed := surfaceListed{exports: map[string]string{}, dirs: map[string]string{}}
+	data, err := exec.Command("go", "list", "-export", "-deps", "-json", ".", "./rows", "./expr", "../../internal/ormcore").Output()
 	if err != nil {
-		t.Fatal(err)
+		return listed, err
 	}
-	exports := map[string]string{}
-	absolute, err := filepath.Abs(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	packagePath := ""
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	for {
 		var pkg struct{ ImportPath, Export, Dir string }
 		err := decoder.Decode(&pkg)
 		if err == io.EOF {
-			break
+			return listed, nil
 		}
 		if err != nil {
-			t.Fatal(err)
+			return listed, err
 		}
-		exports[pkg.ImportPath] = pkg.Export
-		if pkg.Dir == absolute {
-			packagePath = pkg.ImportPath
-		}
+		listed.exports[pkg.ImportPath] = pkg.Export
+		listed.dirs[pkg.Dir] = pkg.ImportPath
 	}
-	return importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) { return os.Open(exports[path]) }), packagePath
+})
+
+// SurfaceExports returns the export data files of the analyzed packages and
+// their dependencies. Callers must not change the map.
+func SurfaceExports(t *testing.T) map[string]string {
+	t.Helper()
+	listed, err := surfaceListing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return listed.exports
 }
 
+func surfaceImporter(t *testing.T, fset *token.FileSet, dir string) (types.Importer, string) {
+	t.Helper()
+	listed, err := surfaceListing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) { return os.Open(listed.exports[path]) }), listed.dirs[absolute]
+}
+
+type surfaceChecked struct {
+	pkg   *types.Package
+	files []*ast.File
+	info  *types.Info
+}
+
+// surfaceSources keeps the checked result of each unmodified directory.
+var surfaceSources = struct {
+	sync.Mutex
+	byDir map[string]surfaceChecked
+}{byDir: map[string]surfaceChecked{}}
+
+// surfacePackageSources type-checks dir, with extra as an additional source
+// file. Results without extra are shared, so callers must only read them.
 func surfacePackageSources(t *testing.T, dir, extra string) (*types.Package, []*ast.File, *types.Info) {
 	t.Helper()
+	if extra != "" {
+		checked := checkSurfaceSources(t, dir, extra)
+		return checked.pkg, checked.files, checked.info
+	}
+	surfaceSources.Lock()
+	defer surfaceSources.Unlock()
+	checked, ok := surfaceSources.byDir[dir]
+	if !ok {
+		checked = checkSurfaceSources(t, dir, "")
+		surfaceSources.byDir[dir] = checked
+	}
+	return checked.pkg, checked.files, checked.info
+}
+
+func checkSurfaceSources(t *testing.T, dir, extra string) surfaceChecked {
+	t.Helper()
 	fset := token.NewFileSet()
-	imp, packagePath := surfaceImporter(t, fset, dir, ".", "github.com/weiloon1234/Foundry-Go/database/orm/rows")
+	imp, packagePath := surfaceImporter(t, fset, dir)
 	var files []*ast.File
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -197,7 +251,7 @@ func surfacePackageSources(t *testing.T, dir, extra string) (*types.Package, []*
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pkg, files, info
+	return surfaceChecked{pkg: pkg, files: files, info: info}
 }
 func checkSurface(pkg *types.Package) []string {
 	w := surfaceWalker{seen: map[types.Type]bool{}}

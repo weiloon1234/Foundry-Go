@@ -14,6 +14,7 @@ import (
 )
 
 func TestDetailedRejectionRollsBackAndReexecutes(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	var reject atomic.Bool
 	reject.Store(true)

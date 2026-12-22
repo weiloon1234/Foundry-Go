@@ -459,7 +459,7 @@ if err != nil {
 }
 ```
 
-Delete the selected members' lists.
+Delete the selected members' group sets.
 
 Inputs: `firstMember Member`, `secondMember Member`.
 

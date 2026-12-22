@@ -22,6 +22,9 @@ func TestRealGoplsConsumer(t *testing.T) {
 	if executable == "" {
 		t.Skip("real gopls acceptance requires FOUNDRY_TEST_GOPLS; no installation is automatic")
 	}
+	if raceEnabled {
+		t.Skip("gopls runs in a child process; race coverage of the client is in the protocol fixture tests")
+	}
 	if strings.ContainsRune(executable, filepath.Separator) && !filepath.IsAbs(executable) {
 		absolute, err := filepath.Abs(executable)
 		if err != nil {
@@ -389,7 +392,7 @@ func consumerEditorProbes() []consumerEditorInspection {
 		{"orm-report-count-field", "reporting/orders.go", "datatable.Column(wire.", "Count", []string{"MemberID", "Count", "Total"}, []string{"Binding[", "MemberTotal", "int64"}, "/reporting/member_total_foundry.gen.go"},
 		{"orm-report-aggregate", "reporting/orders.go", "expr.", "Sum", []string{"Sum", "Count", "Avg", "Min"}, []string{"NullableOrderedAggregate[", "Decimal"}, "/database/orm/expr/aggregate_fields.go"},
 		{"orm-report-compile", "expressionqueries/expressions_test.go", "rows.", "CompileRead", []string{"CompileRead", "PreflightRead", "EachRead"}, []string{"ReadSource[", "Statement", "error"}, "/database/orm/rows/read_terminal.go"},
-		{"datatable-report-compile", "reporting/editor_examples_test.go", "datatable.", "Compile", []string{"Compile", "Define", "New"}, []string{"Table[", "Config", "Request", "Statements", "error"}, "/datatable/compile.go"},
+		{"datatable-report-compile", "reporting/table_recipes.go", "datatable.", "Compile", []string{"Compile", "Define", "New"}, []string{"Table[", "Config", "Request", "Statements", "error"}, "/datatable/compile.go"},
 		{"orm-report-join", "reporting/orders.go", "rows.", "InnerJoin", []string{"InnerJoin", "LeftJoin", "On", "Scope"}, []string{"JoinOn[", "Source[", "InnerJoined["}, "/database/orm/rows/join.go"},
 		{"orm-report-nullable-text", "reporting/members.go", "datatable.", "NullableText", []string{"NullableText", "Text", "Number", "Enum"}, []string{"ColumnHandle[", "Nullable[", "ColumnRegistration["}, "/datatable/bound_columns.go"},
 		{"orm-report-primary-role", "reporting/models_foundry.gen.go", "orm.", "PrimaryOf", []string{"PrimaryOf", "TableOf", "SoftDeleteOf"}, []string{"Builder[", "Key[", "Primary["}, "/database/orm/column_role.go"},

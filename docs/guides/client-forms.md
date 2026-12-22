@@ -302,8 +302,8 @@ validated and are not published to controls. `numeric` tells how Go reads a
 number: an integer and a float bind to a number input (keeping intermediate
 typed text such as an empty field, a lone minus sign or a partial decimal,
 updating the bound value only when the text is a complete number, or empty for
-a text-backed field); a decimal travels as exact text and binds to `<Input>`
-as a text input with a decimal keyboard. Both 64-bit integers and decimals use
+a text-backed field); a decimal travels as exact text and binds to a
+text input with a decimal keyboard. Both 64-bit integers and decimals use
 `FieldBinding<string>` in TypeScript. The JSON encoder writes an exact integer
 token for an ordinary 64-bit integer and a JSON string for a decimal. Use a
 number input for integers and `<input type="text" inputMode="decimal">` for

@@ -1,13 +1,13 @@
 package generate
 
 import (
-	"os/exec"
 	"testing"
 )
 
 // Main packages are compiled with a special runtime package identity. Verify
 // an actual executable, not only a package compiled as part of go test.
 func TestDTOInExecutableMainPackage(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package main
 import (
  "context"
@@ -26,9 +26,7 @@ func main(){
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "go", "run", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "run", "."); err != nil {
 		t.Fatalf("generated main-package DTO failed: %v\n%s", err, output)
 	}
 }

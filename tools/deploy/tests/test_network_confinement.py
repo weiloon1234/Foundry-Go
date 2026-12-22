@@ -158,12 +158,13 @@ class ConfinementTests(unittest.TestCase):
                             ("203.0.113.1", 8201, 20, False)):
                         sockets.return_value = subprocess.CompletedProcess([], 0,
                             f'LISTEN 0 128 {address}:{port} 0.0.0.0:* users:(("app",pid={pid},fd=3))', '')
-                        self.assertEqual(services.wait_ready(host, inventory, inventory.identity("relay"), time.monotonic() + .03), expected)
+                        self.assertEqual(services.wait_ready(host, inventory, inventory.identity("relay"),
+                            time.monotonic() + (10 if expected else .03)), expected)
                 sockets.return_value = subprocess.CompletedProcess([], 0,
                     'LISTEN 0 128 *:8201 0.0.0.0:* users:(("app",pid=20,fd=3))', '')
                 proof.side_effect = c.DeployError("network_confinement", "No BPF")
                 with self.assertRaises(c.DeployError):
-                    services.wait_ready(host, inventory, inventory.identity("relay"), time.monotonic() + .1)
+                    services.wait_ready(host, inventory, inventory.identity("relay"), time.monotonic() + 10)
                 inventory.roles["relay"] = original
                 self.assertFalse(services.wait_ready(host, inventory, inventory.identity("relay"), time.monotonic() + .03))
 

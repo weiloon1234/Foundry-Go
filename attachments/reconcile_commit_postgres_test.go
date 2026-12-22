@@ -154,6 +154,7 @@ func managerWithReconcileObserver(t *testing.T, f attachmentFixture, state State
 
 func TestPostgresReconcileAfterCommitFailure(t *testing.T) {
 	t.Run("detach pending list", func(t *testing.T) {
+		t.Parallel()
 		f := openAttachments(t)
 		owner := member(t, 1)
 		added := addText(t, f, testSingle, owner, "retired")
@@ -178,6 +179,7 @@ func TestPostgresReconcileAfterCommitFailure(t *testing.T) {
 		{"settle absent object", Writing, Cleaned, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := openAttachments(t)
 			ctx := t.Context()
 			id := interruptedReconcile(t, f, tc.start, 0)

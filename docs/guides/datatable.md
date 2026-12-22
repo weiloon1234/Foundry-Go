@@ -1259,10 +1259,10 @@ table is held in memory; rows are never buffered beyond one chunk.
 ## Contract migration acceptance
 
 `make datatable-contracts` compares the generated manifest, OpenAPI, full and
-surface TypeScript entries, shared runtime modules and React/Vue adapters byte
-for byte with `testdata/current-contracts`. It checks both the existing client
+surface TypeScript entries and shared runtime modules byte for byte with
+`testdata/current-contracts`. It checks both the existing client
 fixture and a reporting fixture containing Members, Orders, Totals and the
-actual guarded query/download routes. Baseline provenance lives beside the
+actual guarded query/download routes. See the
 [current artifacts](../../tests/fixtures/consumer/clientcontracts/README.md).
 The gate never updates those artifacts automatically; use `make publish-client-contracts`
 after reviewing an intentional contract change.

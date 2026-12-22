@@ -3,7 +3,8 @@ name: Verify and security
 'on':
   pull_request:
   push:
-    branches-ignore: ['diag/**']
+    # Dependabot branches run through their pull request.
+    branches-ignore: ['diag/**', 'dependabot/**']
   workflow_dispatch:
   schedule:
     - cron: '27 3 * * 1'
@@ -12,16 +13,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
+  # Gates compare only the pushed commits, so a later push must not cancel an earlier one on main.
+  group: verify-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
   GOWORK: 'off'
   GOFLAGS: '-trimpath -gcflags=all=-dwarf=false'
-  FOUNDRY_TEST_POSTGRES_REQUIRED: '1'
-  FOUNDRY_TEST_REDIS_REQUIRED: '1'
   FOUNDRY_TEST_TYPESCRIPT_REQUIRED: '1'
-  FOUNDRY_TEST_REDIS_ADDR: '127.0.0.1:6379'
 
 jobs:
   changes:
@@ -55,7 +54,7 @@ jobs:
               schedule|workflow_dispatch) return 1 ;;
             esac
             case "$GITHUB_REF" in
-              refs/tags/*|refs/heads/release/*) return 1 ;;
+              refs/heads/release/*) return 1 ;;
             esac
             case "${GITHUB_HEAD_REF:-} ${GITHUB_BASE_REF:-}" in
               release/*|*\ release/*) return 1 ;;
@@ -86,10 +85,14 @@ jobs:
             go=false
             while IFS= read -r -d '' path; do
               case "$path" in
-                tools/deploy/*|tests/fixtures/deploy-acceptance/*|.github/*) deploy=true ;;
+                # Documentation and regenerated files change nothing the hosts would notice;
+                # verify checks both.
+                tools/deploy/*.md|tests/fixtures/deploy-acceptance/*.md) ;;
+                tests/fixtures/deploy-acceptance/*_foundry.gen.go|tests/fixtures/deploy-acceptance/*/.foundry-gen.json) ;;
+                tools/deploy/*|tests/fixtures/deploy-acceptance/*|.github/workflows/verify.yml) deploy=true ;;
               esac
               case "$path" in
-                tools/deploy/*) ;;
+                tools/deploy/*|*.md) ;;
                 *) go=true ;;
               esac
             done < "$changed"
@@ -250,9 +253,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  deploy-tools:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # One test compares against the v0.64.1 tools in the repository history.
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile the migration fixture before the timed tests use it
+        run: go build -o /dev/null ./tools/deploy/tests/fixtures/migration-status
+      - name: Deployment tool unit tests
+        run: make deploy-tools-check
+
   verify:
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      # The backends job requires both services on every Go change, with race detection.
+      # Weekly and manual runs also cover them here, without it.
+      WITH_SERVICES: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -260,8 +285,13 @@ jobs:
       - uses: ./.github/actions/setup-foundry
         with:
           profile: verify
-      - name: Full verification
-        run: make verify
+          services: ${{ env.WITH_SERVICES }}
+      - name: Source verification
+        env:
+          FOUNDRY_TEST_POSTGRES_REQUIRED: ${{ env.WITH_SERVICES == 'true' && '1' || '0' }}
+          FOUNDRY_TEST_REDIS_REQUIRED: ${{ env.WITH_SERVICES == 'true' && '1' || '0' }}
+          FOUNDRY_TEST_REDIS_ADDR: ${{ env.WITH_SERVICES == 'true' && '127.0.0.1:6379' || '' }}
+        run: make verify-source
       - uses: ./.github/actions/save-go-cache
 
   backends:
@@ -281,13 +311,15 @@ jobs:
         with:
           profile: backends
           cache-shard: ${{ matrix.shard }}-of-${{ strategy.job-total }}
-      - name: PostgreSQL and races
+      - name: PostgreSQL, Redis and races
         env:
+          FOUNDRY_TEST_POSTGRES_REQUIRED: '1'
+          FOUNDRY_TEST_REDIS_REQUIRED: '1'
+          FOUNDRY_TEST_REDIS_ADDR: '127.0.0.1:6379'
           TEST_POSTGRES_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          # The runner has few cores, so -p already keeps few packages on the server.
+          TEST_POSTGRES_BATCH_SIZE: '32'
         run: make test-postgres
-      - name: Redis acceptance
-        if: ${{ matrix.shard == 1 }}
-        run: make test-redis
       - uses: ./.github/actions/save-go-cache
 
   security:

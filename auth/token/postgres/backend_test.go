@@ -415,12 +415,16 @@ func TestTokenRefreshChecksExpiryAfterSubjectLock(t *testing.T) {
 		}
 	}()
 	held := make(chan error, 1)
+	var holder int // backend of the lock holder, read after locked is closed
 	go func() {
 		held <- s.db.Transaction(t.Context(), func(tx *database.Tx) error {
 			if _, err := tx.Exec(t.Context(), `SET LOCAL search_path TO "`+s.schema+`"`); err != nil {
 				return err
 			}
 			if _, err := orm.FirstLocked(t.Context(), tx, orm.Lock(tokenstore.Subjects.Query().Where(orm.Eq(tokenstore.Subjects.Key(), family.SubjectKey)))); err != nil {
+				return err
+			}
+			if err := database.ScanOne(t.Context(), tx, `SELECT pg_backend_pid()`, nil, &holder); err != nil {
 				return err
 			}
 			close(locked)
@@ -440,10 +444,29 @@ func TestTokenRefreshChecksExpiryAfterSubjectLock(t *testing.T) {
 	done := make(chan outcome, 1)
 	raw := refreshSecret(t, first)
 	go func() { issued, err := s.tokens.Refresh(t.Context(), raw); done <- outcome{issued, err} }()
-	select {
-	case result := <-done:
-		t.Fatal("refresh escaped lock", result.err)
-	case <-time.After(20 * time.Millisecond):
+	// The clock may advance only once Refresh is waiting on the holder's lock.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for blocked := false; !blocked; {
+		select {
+		case result := <-done:
+			t.Fatal("refresh escaped lock", result.err)
+		default:
+		}
+		if err := database.ScanOne(ctx, s.db, `SELECT EXISTS (
+SELECT FROM pg_catalog.pg_locks AS waiting WHERE NOT waiting.granted
+AND $1::integer = ANY(pg_catalog.pg_blocking_pids(waiting.pid)))`, []any{holder}, &blocked); err != nil {
+			t.Fatal("observe blocked refresh", err)
+		}
+		if !blocked {
+			select {
+			case <-ticker.C:
+			case <-ctx.Done():
+				t.Fatal("refresh never waited for the subject lock", ctx.Err())
+			}
+		}
 	}
 	s.clock.Advance(11 * time.Minute)
 	close(release)

@@ -105,6 +105,7 @@ func TestDocumentationQualifiedRetirementLedger(t *testing.T) {
 		for _, member := range members {
 			spelling := path.Base(owner) + "." + member
 			t.Run(spelling, func(t *testing.T) {
+				t.Parallel()
 				for _, check := range []func(string, []byte) error{CheckDocument, CheckApplicationDocument} {
 					for _, text := range []string{"Use " + spelling + ".", "Use `" + spelling + "`.", "```go\n" + spelling + "()\n```"} {
 						if err := check("AGENTS.md", []byte(text)); err == nil || !strings.Contains(err.Error(), "retired") {

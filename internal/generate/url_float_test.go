@@ -1,13 +1,13 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
 )
 
 func TestURLFloatGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import (
  "fmt"
@@ -82,9 +82,7 @@ func TestFloatConsumer(t *testing.T) {
  if response.Code!=204 || received.Latitude!=0.1 || received.Distance!=1e20 || received.Fraction!=0.5{t.Fatal("generated float path changed values")}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated float consumer failed: %v\n%s", err, output)
 	}
 }

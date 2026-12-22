@@ -352,6 +352,7 @@ func TestEpochChangeOnALiveStreamGivesOneResync(t *testing.T) {
 }
 
 func TestStreamLossClosesSocketsAndAResumeReceivesTheMissedEvents(t *testing.T) {
+	t.Parallel()
 	rig := newRig(t, "chain-loss", nil)
 	p := rig.hub.dial(t, false)
 	p.subscribe(t, "a", rig.orders.ID(), room("1"), &zero)

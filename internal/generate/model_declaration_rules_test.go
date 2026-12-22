@@ -12,6 +12,7 @@ import (
 )
 
 func TestModelDeclarationRules(t *testing.T) {
+	t.Parallel()
 	prefix := `package sample
 import (
  "github.com/weiloon1234/Foundry-Go/database/codec"
@@ -89,6 +90,7 @@ const Enabled State="enabled"
 	location := regexp.MustCompile(`models.go:\d+:\d+: \[generate-declaration\] model Account`)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			source := prefix + "\n//foundry:model table=accounts var=Accounts key=ID " + tc.options + "\ntype Account struct{" + tc.fields + "}\n" + tc.extra
 			dir := fixtures.fixture(t, source)
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
@@ -104,6 +106,7 @@ const Enabled State="enabled"
 }
 
 func TestModelColumnLimit(t *testing.T) {
+	t.Parallel()
 	typ := types.NewNamed(types.NewTypeName(token.NoPos, nil, "Account", nil), types.NewStruct(nil, nil), nil)
 	d := modelDeclaration{name: "Account", typ: typ}
 	for i := 0; i <= querycore.MaxExpressionNodes; i++ {

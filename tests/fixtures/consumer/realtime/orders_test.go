@@ -30,13 +30,12 @@ func (s *orderService) Inspect(_ context.Context, id model.ID[models.Order], rep
 	return nil
 }
 
-// kernel is a running consumer hub on a loopback address; stop drains it.
+// kernel is a running consumer hub on a loopback address, drained at cleanup.
 type kernel struct {
 	hub      *websocket.Hub
 	address  string
 	config   websocket.Config
 	upgrades *atomic.Int32
-	stop     func()
 }
 
 func startKernel(t *testing.T, service *orderService) kernel {
@@ -57,7 +56,8 @@ func startKernel(t *testing.T, service *orderService) kernel {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, cancel := context.WithCancel(t.Context())
+	// Not t.Context: it is canceled before cleanups close the clients.
+	run, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- app.Run(run, foundation.WebSocket) }()
 	ctx, timeout := context.WithTimeout(t.Context(), 5*time.Second)
@@ -67,7 +67,8 @@ func startKernel(t *testing.T, service *orderService) kernel {
 		cancel()
 		t.Fatal(err)
 	}
-	return kernel{hub: hub, address: address, config: config, upgrades: &upgrades, stop: func() {
+	// Registered before any client connects, so clients close before the drain.
+	t.Cleanup(func() {
 		cancel()
 		select {
 		case err := <-done:
@@ -77,7 +78,8 @@ func startKernel(t *testing.T, service *orderService) kernel {
 		case <-time.After(5 * time.Second):
 			t.Error("kernel did not drain")
 		}
-	}}
+	})
+	return kernel{hub: hub, address: address, config: config, upgrades: &upgrades}
 }
 
 func (k kernel) connect(t *testing.T) *client.Client {
@@ -88,7 +90,6 @@ func (k kernel) connect(t *testing.T) *client.Client {
 func TestWebSocketKernelUsesTypedConsumerAndNativeMiddleware(t *testing.T) {
 	service := &orderService{}
 	kernel := startKernel(t, service)
-	defer kernel.stop()
 	hub, config, upgrades := kernel.hub, kernel.config, kernel.upgrades
 	ctx, timeout := context.WithTimeout(t.Context(), 5*time.Second)
 	defer timeout()
@@ -169,7 +170,6 @@ func TestWebSocketKernelUsesTypedConsumerAndNativeMiddleware(t *testing.T) {
 // events arrive, and a position the hub does not retain is answered with resync.
 func TestWebSocketResumeContinuesFromTheLastProcessedEvent(t *testing.T) {
 	kernel := startKernel(t, &orderService{})
-	defer kernel.stop()
 	ctx, timeout := context.WithTimeout(t.Context(), 5*time.Second)
 	defer timeout()
 	order, err := model.NewIDAt[models.Order](time.Now())

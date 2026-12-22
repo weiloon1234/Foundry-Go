@@ -4,8 +4,6 @@
 
 Prerequisites: [05](05-typed-model-and-query-core.md), [06](06-relations-and-advanced-queries.md). Deliver Laravel-style model behavior with typed models, drafts and change sets.
 
-Rust references: `src/database/model.rs`, `query.rs`, `src/events/mod.rs`, `src/audit/mod.rs`, `src/foundation/app.rs`; `tests/event_transaction_acceptance.rs`, `audit_acceptance.rs`, `database_acceptance.rs`.
-
 ## Typed public contracts
 
 Native writes use typed `orm.Assignment[M]` values and `orm.Write[M]` drafts.
@@ -82,7 +80,7 @@ Acceptance must compile an independent consumer with contributions from two prov
 
 Normal model mutations run hooks. Explicit set-based bulk APIs skip per-model observers and advertise that behavior. Hook-aware per-row variants execute the ordinary mutation pipeline with bounded batches. Do not silently switch semantics based on affected-row count.
 
-Milestone 06's `CreateMany`, `UpsertMany` and SQL `Upsert` use this explicit set-based contract, including a one-input upsert. Hook-aware find/create/update alternatives must use the ordinary lifecycle pipeline and state their concurrency behavior; they must not pretend to provide the same single-statement conflict semantics while discovering an operation through extra reads.
+`InsertMany`, `UpsertMany` and `Upsert` use this explicit set-based contract, including a one-input upsert. Hook-aware find/create/update alternatives must use the ordinary lifecycle pipeline and state their concurrency behavior; they must not pretend to provide the same single-statement conflict semantics while discovering an operation through extra reads.
 
 Field mutators still apply once to explicitly supplied bulk/upsert draft inputs and literal conflict assignments, preserving Rust's tested transformation behavior without dispatching per-model observers. Copying the destination's own normalized proposed field must not run its mutator again. Other SQL expressions targeting a field with a Go mutator must fail explicitly before SQL rather than bypass that field behavior. Database defaults do not pass through Go field functions. Fields without mutators retain their full typed conflict-expression support.
 
@@ -116,7 +114,7 @@ Password mutators distinguish plaintext input from stored hashes; avoid accident
 
 Managed timestamps use the framework's existing write pipeline. The [consumer guide](../docs/guides/model-timestamps.md) documents these contracts:
 
-- Recognize the persisted Go fields `CreatedAt` and `UpdatedAt` as a pair. Each must use non-null `time.Time` or `temporal.DateTime`; column tags keep their existing mapping. The pair enables automatic timestamps by convention. `timestamps=false` leaves these fields ordinary; `timestamps=true` requires a valid pair. A lone field does not enable the pair implicitly.
+- Recognize the persisted Go fields `CreatedAt` and `UpdatedAt` as a pair. Each must use non-null `time.Time` or `temporal.DateTime`; column tags keep their existing mapping. Declare the pair with `role=created-at` and `role=updated-at`; a conventionally named pair without those roles is rejected unless the directive sets `timestamps=none` or one of the fields is tagged `role=column` or with a codec. A lone field does not enable the pair implicitly.
 - Creation supplies `CreatedAt` only when omitted and always sets `UpdatedAt`. Updates always set `UpdatedAt`, including an otherwise empty draft. Apply these conventions after before-write hooks and before field mutators, then validate final stored values. An explicit creation time remains subject to its ordinary codec and mutator. Automatic time fields require the same input and stored type when a custom mutator exists; Foundry cannot invent a distinct custom input.
 - Sample the owning application clock once for an executed write attempt, normalize UTC and truncate that framework-produced instant to PostgreSQL microsecond precision. Manually supplied values retain ordinary strict codec validation. Creation/update timestamps from one attempt use the same sampled instant. Do not sample during query/draft construction, reads, invalid declaration handling or an empty bulk operation.
 - Database modules inherit `foundation.Runtime.Clock()` before startup. Standalone pools default to `clock.System`; a database construction option can explicitly override the source. Keep clock dependencies separate from connection bounds and adapter credentials. Sessions, transactions, savepoints and custom transactor wrappers retain the actual owner's source. Real cancellation/acquisition/cleanup deadlines remain independent of application time. No process-global clock or new application service registry is introduced.
@@ -125,7 +123,7 @@ Managed timestamps use the framework's existing write pipeline. The [consumer gu
 
 ### Soft deletion and visibility
 
-The [soft-delete guide](../docs/guides/model-soft-deletes.md) defines the native ORM APIs. Persisted nullable `DeletedAt` enables managed deletion by convention, with explicit opt-in and opt-out directives. `Delete` changes one active model; `Restore` selects one deleted model while retaining explicit predicates; `ForceDelete` physically removes one model within its selected visibility. Special operations retain the separately specified callback stages and share automatic assignment/clock handling with managed timestamps. Captured changes expose an optional typed operation; standalone comparison does not invent an event.
+The [soft-delete guide](../docs/guides/model-soft-deletes.md) defines the native ORM APIs. Persisted nullable `DeletedAt` declared with `role=soft-delete` enables managed deletion; `softdeletes=none` keeps a conventionally named `DeletedAt` ordinary. `Delete` changes one active model; `Restore` selects one deleted model while retaining explicit predicates; `ForceDelete` physically removes one model within its selected visibility. Special operations retain the separately specified callback stages and share automatic assignment/clock handling with managed timestamps. Captured changes expose an optional typed operation; standalone comparison does not invent an event.
 
 One effective-predicate path applies automatic visibility to model SELECT and mutation compilation. Immutable visibility options preserve explicit predicates. Relation targets and pivots have independent scopes, which follow eager loading, aggregates and existence predicates. Record aliases, projections and advanced query sources retain their model filters; outer joins preserve unmatched rows. The ORM's special write helpers require the model's soft-delete metadata.
 

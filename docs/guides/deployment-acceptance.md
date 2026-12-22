@@ -13,10 +13,10 @@ Framework CI covers native amd64 in the
 each with `--fresh`, `--foreign --upgrade`, and `--fresh --feature-preview`,
 with fail-fast disabled and a 75-minute timeout per cell. The
 matrix runs on the weekly schedule, on manual dispatches, and on pushes that change
-a path under `tools/deploy/`, `tests/fixtures/deploy-acceptance/` or `.github/`
-(a push to a tag or `release/*` branch, a new or forced branch push, and a push whose
-changed files cannot be determined run it too). Pull requests skip these longer
-service runs.
+`tools/deploy/`, `tests/fixtures/deploy-acceptance/` or `.github/workflows/verify.yml`.
+Markdown and the fixture's generated files do not count. A push to a `release/*` branch,
+a new or forced branch push, and a push whose changed files cannot be determined run it
+too. Pull requests skip these longer service runs.
 Each job builds its own archive, avoiding an artifact transfer and keeping
 each cell self-contained. A native arm64 run of the same matrix is a
 maintainer-run check.
@@ -139,8 +139,9 @@ The `deploy-vm-amd64` jobs in `.github/workflows/verify.yml` run on the weekly
 schedule, on manual dispatches and on pushes that change a deployment path (the
 same rule as the container matrix; pull requests skip them), for Ubuntu 24.04 and 26.04. Per release, one `operator` job
 covers both topologies, and one `recovery` job runs per topology. Recovery has a
-90-minute job deadline and a 75-minute acceptance step. Operator retains its
-60-minute job deadline and 50-minute step. They boot the official Ubuntu
+130-minute job deadline and a 75-minute acceptance step; operator has a 105-minute job
+deadline and a 50-minute step. The extra job time covers the runner's package
+installation. They boot the official Ubuntu
 server cloud image with QEMU/KVM. [VM image inputs](../../tools/deploy/docker/vm-inputs.json)
 pin each release's serial, immutable URL and SHA-256; the runner checks the digest
 before boot.
@@ -241,7 +242,8 @@ the `DefaultEnvironment=FOUNDRY_DISPOSABLE_HOST=1` drop-in and re-executes the s
 login can overlap the re-execution; the runner then asserts that `systemctl show-environment` carries the
 variable. Each guest also runs a read-only, bounded diagnostic that writes marked `FOUNDRY-BOOT-DIAG`
 blocks (SSH socket and service state, SSH journal, effective sshd limits, account, cloud-init, load, manager
-re-execution, jobs, sessions and the user manager) to its serial console. A guest that never answers SSH is
+re-execution, jobs, sessions and the user manager) to its serial console. The runner stops it once SSH
+is ready. A guest that never answers SSH is
 booted once more from a fresh disk and seed; each failed attempt copies the redacted blocks into `steps.log`
 and keeps its serial log. CI uploads only its explicit public log allowlist on
 failure. Raw app/build output, keys, private inputs, seed and disk overlays are

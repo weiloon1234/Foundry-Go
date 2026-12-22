@@ -4,8 +4,6 @@
 
 Prerequisites: [07](07-model-lifecycle-events-and-audit.md), [10](10-model-first-authentication-and-authorization.md), [12](12-jobs-and-worker-kernel.md), [15](15-websocket-distributed-behavior.md), [16](16-email.md). Compose delivery channels around typed recipients and notification payloads.
 
-Rust references: `src/notifications`, `tests/notification_queue_acceptance.rs`, `phase2_acceptance.rs`, `docs/guides/email-and-notifications.md`, and framework notification WebSocket channel helpers.
-
 ## Contracts
 
 A notification descriptor binds its payload type, version and available channel renderers. A recipient descriptor preserves model type and key, supports route resolution and preferences, and scopes stored notifications and realtime rooms. Consumers do not manually convert model IDs into ambiguous polymorphic strings.

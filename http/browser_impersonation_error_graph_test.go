@@ -30,6 +30,7 @@ func (b *failingResumeBackend) List(ctx context.Context, address session.Address
 func TestStopImpersonatingContainsBackendErrorMatching(t *testing.T) {
 	for _, mode := range []string{"cycle", "panic", "goexit"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			var backend *failingResumeBackend
 			s := browserPrepareWithBackend(t, func(raw *sessionpg.Backend) session.Backend {
 				backend = &failingResumeBackend{Backend: raw}

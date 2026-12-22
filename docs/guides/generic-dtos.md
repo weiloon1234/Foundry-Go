@@ -87,9 +87,7 @@ their generated functions. As with `DefineJSONField`, handwritten metadata autho
 own agreement with native Go serialization; these helpers do not infer an arbitrary
 schema from sample data.
 
-The independent fixture covers typed HTTP, nested schemas, compiler rejection,
-strict TypeScript with real HTTP, and actual gopls completion. Generation is
-deterministic.
+Generation is deterministic.
 
 `BenchmarkGenericEnvelopeConstruction` and `BenchmarkGenericEnvelopeEncoding`
 in `tests/fixtures/consumer/genericdto/envelope_test.go` measure descriptor

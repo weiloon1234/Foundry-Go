@@ -8,6 +8,7 @@ import (
 )
 
 func TestRetiredDataLayerAbsent(t *testing.T) {
+	t.Parallel()
 	if err := Check("../.."); err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +89,7 @@ func writeSource(t *testing.T, root, path, source string) {
 }
 
 func TestRetirementDenialLedger(t *testing.T) {
+	t.Parallel()
 	denied, err := declarations()
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +97,7 @@ func TestRetirementDenialLedger(t *testing.T) {
 	for owner, names := range denied {
 		for _, name := range names {
 			t.Run(owner+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				writeSource(t, root, "go.mod", "module "+strings.TrimSuffix(framework, "/")+"\n")
 				source := "package sample; "

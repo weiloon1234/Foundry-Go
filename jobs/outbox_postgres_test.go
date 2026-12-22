@@ -449,6 +449,21 @@ func TestEnqueueManyRecordsEveryJobOrNone(t *testing.T) {
 		}
 		return count
 	}
+	// Fail one marked row in the database, in this test's own schema, so a later
+	// batch can fail after an earlier one was inserted.
+	if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+		for _, statement := range []string{
+			`CREATE FUNCTION reject_marked_job() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.payload::text LIKE '%reject-row%' THEN RAISE EXCEPTION 'marked job rejected'; END IF; RETURN NEW; END $$`,
+			`CREATE TRIGGER reject_marked_job BEFORE INSERT ON foundry_outbox FOR EACH ROW EXECUTE FUNCTION reject_marked_job()`,
+		} {
+			if _, err := tx.Exec(t.Context(), statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// More than one insert batch, through both kinds of producer.
 	want := 0
 	for _, producer := range []*jobs.Outbox{plain, scoped} {
@@ -461,7 +476,7 @@ func TestEnqueueManyRecordsEveryJobOrNone(t *testing.T) {
 			t.Fatalf("stored %d jobs, want %d", stored(), want)
 		}
 		// The caller may handle the error and still commit: no job may remain.
-		broken := append(capture(1000), jobs.Pending[payload]{})
+		broken := append(capture(1), jobs.Pending[payload]{})
 		if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
 			if err := jobs.EnqueueMany(t.Context(), tx, producer, broken); err == nil {
 				return errors.New("accepted an uncaptured job")
@@ -469,6 +484,20 @@ func TestEnqueueManyRecordsEveryJobOrNone(t *testing.T) {
 			return nil
 		}); err != nil || stored() != want {
 			t.Fatal("failed call left jobs behind", stored(), err)
+		}
+		// Row 1001 fails in the second batch; the first batch must not survive.
+		marked, err := definition.Capture(t.Context(), payload{Labels: map[string]string{"n": "reject-row"}}, jobs.Options[payload]{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejected := append(capture(1000), marked)
+		if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+			if err := jobs.EnqueueMany(t.Context(), tx, producer, rejected); err == nil {
+				return errors.New("accepted a rejected row")
+			}
+			return nil
+		}); err != nil || stored() != want {
+			t.Fatal("failed later batch left jobs behind", stored(), err)
 		}
 	}
 	if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {

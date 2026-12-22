@@ -140,6 +140,7 @@ func TestNotificationInboxOwnershipReadUnreadAndFreshEligibility(t *testing.T) {
 func TestNotificationPreferencesAndDeletedRecipientsAtDelivery(t *testing.T) {
 	for _, mode := range []string{"preference", "disabled", "deleted"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			a := newAuthority(t)
 			d := Define("notice", 1, textSchema[Input]())
 			var sent atomic.Int32
@@ -197,6 +198,7 @@ func TestNotificationRetryRechecksRevocation(t *testing.T) {
 func TestNotificationTransportAbnormalExitIsUncertainAndNeverRetried(t *testing.T) {
 	for _, mode := range []string{"error", "panic", "goexit", "unknown"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			a := newAuthority(t)
 			var calls atomic.Int32
 			c := Custom("custom", textSchema[InboxData](), func(_ context.Context, _ Member, _ DeliveryContext, p Input) (InboxData, error) {

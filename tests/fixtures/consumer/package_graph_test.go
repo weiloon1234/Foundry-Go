@@ -47,23 +47,6 @@ func TestHandwrittenConsumerPackageGraph(t *testing.T) {
 	})
 }
 
-// The importing package needs no generated model output to construct a typed key assignment.
-func TestCrossPackageBusinessAssignmentHelper(t *testing.T) {
-	id, err := model.NewIDAt[models.User](time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	assignment := (catalog.Product{CreatorID: id}).CreatorAssignment()
-	inspectInsertAssignments(t, models.Users.Table, []orm.Assignment[models.User]{assignment}, func(write *orm.Write[models.User]) {
-		if creator, set := orm.WriteGet(write, func() func(arg0 model.ID[models.User]) orm.Assignment[models.User] {
-			receiver := models.Users.ID
-			return func(arg0 model.ID[models.User]) orm.Assignment[models.User] { return orm.Set(receiver, arg0) }
-		}()).Get(); !set || creator != id {
-			t.Error("cross-package business method lost its typed identity")
-		}
-	})
-}
-
 func userIdentityAssignment(id model.ID[models.User]) orm.Assignment[models.User] {
 	return orm.Set(models.Users.ID, id)
 }

@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -58,6 +57,7 @@ func Descriptor()foundryhttp.Multipart[UploadForm]{return UploadFormDescriptor()
 `
 
 func TestFreshMultipartGenerationAndRuntime(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, multipartSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("fresh check: %v", err)
@@ -96,9 +96,7 @@ func TestFreshMultipartGenerationAndRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, dir, "multipart_runtime_test.go", multipartGeneratedRuntime)
-	command := exec.CommandContext(t.Context(), "go", "test", "-race", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated multipart consumer: %v\n%s", err, output)
 	}
 }
@@ -174,6 +172,7 @@ func TestGeneratedForm(t *testing.T){
 `
 
 func TestInvalidMultipartDeclarationsDoNotPublish(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, source := range map[string]string{
 		"options":                "//foundry:multipart guessed=true\ntype Form struct{}",
@@ -207,6 +206,7 @@ func TestInvalidMultipartDeclarationsDoNotPublish(t *testing.T) {
 		"validation-collision":   "//foundry:multipart\ntype Form struct{}\nfunc FormValidationFields(){}",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixtures.fixture(t, "package sample\n"+source)
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
 				t.Fatal("invalid multipart declaration generated")
@@ -219,6 +219,7 @@ func TestInvalidMultipartDeclarationsDoNotPublish(t *testing.T) {
 }
 
 func TestMultipartFieldChangesAndRejectedReplacement(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:multipart\ntype Form struct{Value string}")
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)

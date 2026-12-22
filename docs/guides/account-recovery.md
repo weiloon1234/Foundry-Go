@@ -285,10 +285,3 @@ return `auth.Unauthenticated`; operational failures remain errors. Public reques
 routes must use uniform responses, request/recipient throttling and stored-address
 only delivery. The current `Issue` result is in-process delivery data and does
 not claim crash-durable email publication. [Email adapters](email.md) and [durable job publication](jobs.md) provide separate delivery contracts.
-
-## Delivery requirements
-
-Email transport acceptance and durable job delivery retain their separate operational requirements.
-
-
-The ORM examples are checked against the [compiled guide examples](../../tests/fixtures/goway/guideadapters) and the linked consumer sources.

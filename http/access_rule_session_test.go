@@ -118,7 +118,7 @@ func TestSessionGuardRefusesAnyActorSigningOutOnEveryMethod(t *testing.T) {
 	}
 }
 
-// A guard built by token.New carries scope grants, so decisions 1 and 2 hold on it.
+// A guard built by token.New carries scope grants, so an open write is refused and signing out is accepted.
 func TestTokenGuardRefusesOpenWritesAndAcceptsSigningOut(t *testing.T) {
 	store, err := token.NewStore(tokenWireBackend{now: testkit.NewClock(time.Now())}, token.DefaultConfig(keyspace.Namespace{Application: "http-token-rule", Environment: "test"}))
 	if err != nil {

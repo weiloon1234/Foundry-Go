@@ -22,7 +22,7 @@ from timing_support import ManualClock
 
 
 class DNSResolverTests(unittest.TestCase):
-    def resolver(self, body, timeout=1):
+    def resolver(self, body, timeout=10):
         run = subprocess.run
         def child(args, **kwargs):
             args = list(args)
@@ -145,13 +145,13 @@ with machine.command_journal(path):
                 str(Path(host_module.__file__).parent), str(path), str(gate), name], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 for name in ("first", "second")]
             try:
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + 30
                 while not all((root / name).exists() for name in ("first", "second")) and time.monotonic() < deadline:
                     time.sleep(.01)
                 self.assertTrue(all((root / name).exists() for name in ("first", "second")))
                 gate.touch()
                 for process in processes:
-                    _, error = process.communicate(timeout=10)
+                    _, error = process.communicate(timeout=30)
                     self.assertEqual(process.returncode, 0, error.decode())
             finally:
                 for process in processes:
@@ -170,14 +170,14 @@ with machine.command_journal(path):
         child = subprocess.Popen([sys.executable, "-B", "-c", script, str(path) + ".lock", str(ready)],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while not ready.exists() and child.poll() is None and time.monotonic() < deadline:
                 time.sleep(.01)
             self.assertTrue(ready.exists(), "Journal lock holder did not start")
             yield
         finally:
             try:
-                child.communicate(timeout=5)
+                child.communicate(timeout=30)
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.communicate()

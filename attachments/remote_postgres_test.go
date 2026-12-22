@@ -266,6 +266,7 @@ func TestPostgresAttachmentRemoteFailuresReleaseAdmissionWithoutIntent(t *testin
 func TestPostgresAttachmentRemoteDownloadCancellationTimeoutAndShutdown(t *testing.T) {
 	for _, mode := range []string{"cancellation", "timeout", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			entered, ended := make(chan struct{}), make(chan struct{})
 			var requests atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

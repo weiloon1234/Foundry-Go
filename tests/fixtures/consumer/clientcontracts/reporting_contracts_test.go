@@ -131,6 +131,7 @@ func reportingContracts(t *testing.T) (*manifest.Manifest, *foundryhttp.Router) 
 // TestDatatableContractBytes compares generated artifacts against the current
 // unreleased contract cohort (testdata/current-contracts).
 func TestDatatableContractBytes(t *testing.T) {
+	t.Parallel()
 	for _, name := range contractCohorts {
 		t.Run(name, func(t *testing.T) {
 			source, selections := contractBaselineSource(t, name)
@@ -142,6 +143,17 @@ func TestDatatableContractBytes(t *testing.T) {
 			options.Check = true
 			if _, err := typescript.Generate(t.Context(), source, options); err != nil {
 				t.Fatal(err)
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owned := artifactNames(t, dir)
+			for _, file := range files {
+				// The publisher retains its advisory lock across publications.
+				if file.Name() != ".foundry-generate.guard" && !slices.Contains(owned, file.Name()) {
+					t.Fatalf("unexpected unowned output %s", file.Name())
+				}
 			}
 			expected := filepath.Join("testdata", "current-contracts", name)
 			assertContractBytes(t, dir, expected)
@@ -186,11 +198,12 @@ func assertContractBytes(t *testing.T, actual, baseline string) {
 		for _, file := range files {
 			result = append(result, filepath.Base(file))
 		}
+		result = append(result, ".foundry-gen.json")
 		slices.Sort(result)
 		return result
 	}
 	got, want := names(actual), names(baseline)
-	if len(want) == 0 || !slices.Equal(got, want) {
+	if len(want) < 2 || !slices.Equal(got, want) {
 		t.Fatalf("contract artifact set changed: got %v, want %v", got, want)
 	}
 	for _, name := range want {

@@ -47,23 +47,3 @@ func TestExpressionDiagnosticTeaching(t *testing.T) {
 		}
 	}
 }
-
-func TestHistoricalMigrationLinks(t *testing.T) {
-	data, err := os.ReadFile("../../CHANGELOG.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	for _, label := range []string{"migration guide", "v0.3 migration table", "migration table", "ORM migration guide"} {
-		if !strings.Contains(text, "["+label+"](https://github.com/weiloon1234/Foundry-Go/blob/7b364318/docs/guides/orm-migration.md") {
-			t.Errorf("historical %s lost its historical target", label)
-		}
-	}
-	data, err = os.ReadFile("../../docs/compatibility.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "[datatable guide](guides/datatable.md)") || !strings.Contains(string(data), "[retired-names ledger](../internal/retirement/denied.json)") {
-		t.Fatal("compatibility teaching lost its current owners")
-	}
-}

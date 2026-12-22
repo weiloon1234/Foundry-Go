@@ -602,10 +602,6 @@ The generator checks the complete proposed package in memory before publication 
 
 Once created, a scaffold belongs to the consumer. Edit it normally; it has no generated-file marker and never enters `.foundry-gen.json`. `foundry generate` leaves the implementation alone. Interrupted creation uses the creation-only journal defined in [`internal/generate/recover.go`](../../internal/generate/recover.go) and the ordinary `foundry generate --recover --dir package` command. Recovery preserves a fully published scaffold, clears an unpublished creation, and refuses to overwrite subsequent edits. There is no `--force` overwrite option.
 
-## Verification limits
-
-Protocol tests exercise apply-once history, drift, bounded history reads/growth, concurrent runners, lock timeout, partial commits, lost commit responses, connection disposal, seeder dependencies, and after-commit outcomes. Command tests cover service-free help/listing, drift exit errors, typed selection, progress on failure, and writer failure after commit. Scaffold tests compile a separate consumer, verify that unfinished work fails, and cover deterministic output, ownership, name/file collisions, exclusive creation, and recovery. Consumer metadata tests inspect declarations without SQL. Real PostgreSQL tests additionally run competing migration runners, verify read-only status, reject checksum drift, recover after a failed pending migration, and execute an explicitly repeatable seeder twice. Lost commit responses are tested through protocol fault injection, not a live network interruption.
-
 <a id="recipe-online-migration"></a>
 ## Concurrent indexes and nontransactional statements
 

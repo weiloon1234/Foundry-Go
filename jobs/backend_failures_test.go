@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/jobs"
@@ -80,66 +81,68 @@ func TestWorkerSurvivesBackendFailuresAndRetainsShutdownOwnership(t *testing.T) 
 		}
 		for _, mode := range modes {
 			t.Run(operation+"/"+mode, func(t *testing.T) {
-				handler := func(ctx context.Context, _ payload) error {
-					if operation == "renew" {
-						<-ctx.Done()
-						return ctx.Err()
+				synctest.Test(t, func(t *testing.T) {
+					handler := func(ctx context.Context, _ payload) error {
+						if operation == "renew" {
+							<-ctx.Done()
+							return ctx.Err()
+						}
+						return nil
 					}
-					return nil
-				}
-				f := newWorkerFixture(t, jobs.DefaultPolicy("default"), handler)
-				f.enqueue(t)
-				declaration, err := f.definition.Declare(handler)
-				if err != nil {
-					t.Fatal(err)
-				}
-				registry, err := jobs.NewRegistry(declaration)
-				if err != nil {
-					t.Fatal(err)
-				}
-				config := jobs.DefaultWorkerConfig(f.key.Namespace(), "default")
-				config.Concurrency, config.PollInterval, config.FailureBackoff = 1, time.Millisecond, 20*time.Millisecond
-				config.LeaseDuration, config.HeartbeatInterval, config.OperationTimeout = 150*time.Millisecond, 15*time.Millisecond, 30*time.Millisecond
-				cycle := &cyclicJobError{}
-				calls := &atomic.Int32{}
-				backend := failingWorkerBackend{Backend: f.backend, operation: operation, mode: mode, calls: calls}
-				if mode == "cycle" {
-					backend.failure = cycle
-				}
-				worker, err := jobs.NewWorker(backend, registry, config)
-				if err != nil {
-					t.Fatal(err)
-				}
-				done := make(chan error, 1)
-				go func() { done <- worker.Run(t.Context()) }()
-				deadline := time.Now().Add(3 * time.Second)
-				for calls.Load() < 2 && time.Now().Before(deadline) {
-					time.Sleep(time.Millisecond)
-				}
-				if calls.Load() < 2 {
-					t.Fatal("worker stopped retrying after a backend failure")
-				}
-				select {
-				case err := <-done:
-					t.Fatal("backend failure stopped the worker", err)
-				case <-worker.Done():
-					t.Fatal("backend failure closed the worker")
-				default:
-				}
-				stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				if err := worker.Stop(stop); err != nil {
-					t.Fatal(err)
-				}
-				if err := <-done; err != nil {
-					t.Fatal("stopped worker reported a failure", err)
-				}
-				if visits := cycle.visits.Load(); visits > 1024*(calls.Load()+2) {
-					t.Fatal("backend error traversal exceeded its bounded searches", visits)
-				}
-				if worker.Active() != 0 {
-					t.Fatal("backend failure retained reservation owner")
-				}
+					f := newWorkerFixture(t, jobs.DefaultPolicy("default"), handler)
+					f.enqueue(t)
+					declaration, err := f.definition.Declare(handler)
+					if err != nil {
+						t.Fatal(err)
+					}
+					registry, err := jobs.NewRegistry(declaration)
+					if err != nil {
+						t.Fatal(err)
+					}
+					config := jobs.DefaultWorkerConfig(f.key.Namespace(), "default")
+					config.Concurrency, config.PollInterval, config.FailureBackoff = 1, time.Millisecond, 20*time.Millisecond
+					config.LeaseDuration, config.HeartbeatInterval, config.OperationTimeout = 150*time.Millisecond, 15*time.Millisecond, 30*time.Millisecond
+					cycle := &cyclicJobError{}
+					calls := &atomic.Int32{}
+					backend := failingWorkerBackend{Backend: f.backend, operation: operation, mode: mode, calls: calls}
+					if mode == "cycle" {
+						backend.failure = cycle
+					}
+					worker, err := jobs.NewWorker(backend, registry, config)
+					if err != nil {
+						t.Fatal(err)
+					}
+					done := make(chan error, 1)
+					go func() { done <- worker.Run(t.Context()) }()
+					deadline := time.Now().Add(3 * time.Second)
+					for calls.Load() < 2 && time.Now().Before(deadline) {
+						time.Sleep(time.Millisecond)
+					}
+					if calls.Load() < 2 {
+						t.Fatal("worker stopped retrying after a backend failure")
+					}
+					select {
+					case err := <-done:
+						t.Fatal("backend failure stopped the worker", err)
+					case <-worker.Done():
+						t.Fatal("backend failure closed the worker")
+					default:
+					}
+					stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer cancel()
+					if err := worker.Stop(stop); err != nil {
+						t.Fatal(err)
+					}
+					if err := <-done; err != nil {
+						t.Fatal("stopped worker reported a failure", err)
+					}
+					if visits := cycle.visits.Load(); visits > 1024*(calls.Load()+2) {
+						t.Fatal("backend error traversal exceeded its bounded searches", visits)
+					}
+					if worker.Active() != 0 {
+						t.Fatal("backend failure retained reservation owner")
+					}
+				})
 			})
 		}
 	}

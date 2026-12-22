@@ -111,8 +111,7 @@ path.
 
 Some daemons accept a control port without accepting a listen address; obs-websocket
 is one example. Declare `"network": {"confinement": "loopback"}` on the role and
-`"wildcard": true` on each such private TCP listener. These declarations are
-available with clients and hosts at the protocol floor.
+`"wildcard": true` on each such private TCP listener.
 
 The following complete role is a small worked example of the same binding behavior.
 Add it alongside the required built-in `http` role in topology schema 2, and add

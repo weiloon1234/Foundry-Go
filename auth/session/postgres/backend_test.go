@@ -555,8 +555,7 @@ func TestSessionCorruptSubjectFailsClosed(t *testing.T) {
 	}
 }
 
-// Hold the same generated subject lock as the backend. Time advances while the
-// request waits; its pre-lock lifetime must never authorize a post-expiry lookup.
+// Holds the same generated subject lock as the backend.
 // Request authentication reads without a transaction or row lock, so it never
 // waits for issuance, listing, pruning or revocation holding the subject lock.
 // Expiry is still checked against the clock sampled after the read.

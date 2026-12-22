@@ -176,45 +176,47 @@ func TestTerminalQueueOrder(t *testing.T) {
 func TestExpiryUsesElapsedTimeWithFrozenApplicationClock(t *testing.T) {
 	const lifetime = 500 * time.Millisecond
 	const maxWait = lifetime + 5*time.Second
-	appClock := testkit.NewClock(time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC))
-	expires := appClock.Now().Add(lifetime)
-	_, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
+	synctest.Test(t, func(t *testing.T) {
+		appClock := testkit.NewClock(time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC))
+		expires := appClock.Now().Add(lifetime)
+		_, p, c := terminalHost(t, func(ctx context.Context, _ terminalSocket) error { <-ctx.Done(); return nil })
 
-	type frameRead struct {
-		data []byte
-		err  error
-		at   time.Time
-	}
-	frameCtx, cancelFrame := context.WithTimeout(t.Context(), maxWait)
-	defer cancelFrame()
-	reading := make(chan struct{})
-	frame := make(chan frameRead, 1)
-	go func() {
-		close(reading)
-		data, err := p.ReadText(frameCtx)
-		frame <- frameRead{data, err, time.Now()}
-	}()
-	<-reading
-	after := expires.Sub(appClock.Now())
-	started := time.Now()
-	if err := c.ExpireAfter(after, HeldDTO{"expired"}, 4001); err != nil {
-		t.Fatal(err)
-	}
-	read := <-frame
-	cancelFrame()
-	var got HeldDTO
-	if read.err != nil || json.Unmarshal(read.data, &got) != nil || got.Label != "expired" {
-		t.Fatalf("expected expired frame, got %s (%v)", read.data, read.err)
-	}
-	if elapsed := read.at.Sub(started); elapsed < lifetime || elapsed > maxWait {
-		t.Fatalf("expiry after %v, want between %v and %v", elapsed, lifetime, maxWait)
-	}
-	closeCtx, cancelClose := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelClose()
-	_, err := p.ReadText(closeCtx)
-	if code := hostkit.CloseStatus(err); code != 4001 {
-		t.Fatalf("close %d, want 4001 (%v)", code, err)
-	}
+		type frameRead struct {
+			data []byte
+			err  error
+			at   time.Time
+		}
+		frameCtx, cancelFrame := context.WithTimeout(t.Context(), maxWait)
+		defer cancelFrame()
+		reading := make(chan struct{})
+		frame := make(chan frameRead, 1)
+		go func() {
+			close(reading)
+			data, err := p.ReadText(frameCtx)
+			frame <- frameRead{data, err, time.Now()}
+		}()
+		<-reading
+		after := expires.Sub(appClock.Now())
+		started := time.Now()
+		if err := c.ExpireAfter(after, HeldDTO{"expired"}, 4001); err != nil {
+			t.Fatal(err)
+		}
+		read := <-frame
+		cancelFrame()
+		var got HeldDTO
+		if read.err != nil || json.Unmarshal(read.data, &got) != nil || got.Label != "expired" {
+			t.Fatalf("expected expired frame, got %s (%v)", read.data, read.err)
+		}
+		if elapsed := read.at.Sub(started); elapsed < lifetime || elapsed > maxWait {
+			t.Fatalf("expiry after %v, want between %v and %v", elapsed, lifetime, maxWait)
+		}
+		closeCtx, cancelClose := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancelClose()
+		_, err := p.ReadText(closeCtx)
+		if code := hostkit.CloseStatus(err); code != 4001 {
+			t.Fatalf("close %d, want 4001 (%v)", code, err)
+		}
+	})
 }
 
 func TestDeadlinePreparationOwnsPermitAndCredit(t *testing.T) {

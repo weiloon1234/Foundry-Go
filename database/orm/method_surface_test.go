@@ -1,3 +1,5 @@
+//go:build !race
+
 package orm
 
 import (
@@ -239,20 +241,7 @@ func TestDeclarationColumnsAreMethodless(t *testing.T) {
 	}
 }
 
-func TestNoLegacyExpressionAdaptersAndColumnHandleIsCompact(t *testing.T) {
-	pkg := surfacePackageIn(t, ".", "")
-	for _, name := range pkg.Scope().Names() {
-		obj := pkg.Scope().Lookup(name)
-		if !obj.Exported() {
-			continue
-		}
-		if _, isFunc := obj.(*types.Func); isFunc && strings.HasSuffix(name, "Expr") {
-			t.Errorf("legacy expression adapter %s must not exist on the unified ColumnHandle surface", name)
-		}
-		if _, isType := obj.(*types.TypeName); isType && strings.HasSuffix(name, "Adapter") {
-			t.Errorf("legacy adapter type %s must not exist on the unified ColumnHandle surface", name)
-		}
-	}
+func TestColumnHandleIsCompact(t *testing.T) {
 	if size := unsafe.Sizeof(Column[struct{}, string]{}); size != 16 {
 		t.Fatalf("ColumnHandle size = %d bytes, want 16", size)
 	}

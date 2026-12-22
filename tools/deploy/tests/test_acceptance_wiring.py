@@ -244,15 +244,19 @@ class AcceptanceWiringTests(unittest.TestCase):
             destination = Path(temporary) / 'archive.txt'
             target = Path(temporary) / 'missing'
             destination.symlink_to(target)
-            with self.assertRaisesRegex(ValueError, 'never overwritten'):
+            with patch.object(importlib.util, 'spec_from_file_location') as load, \
+                    self.assertRaisesRegex(ValueError, 'never overwritten'):
                 build_acceptance.build_fixture('arm64', destination)
+            load.assert_not_called()
             self.assertFalse(target.exists())
 
     def test_builder_requires_existing_parent_before_docker(self):
         with tempfile.TemporaryDirectory() as temporary:
             destination = Path(temporary) / 'missing/archive.txt'
-            with self.assertRaisesRegex(ValueError, 'existing parent'):
+            with patch.object(importlib.util, 'spec_from_file_location') as load, \
+                    self.assertRaisesRegex(ValueError, 'existing parent'):
                 build_acceptance.build_fixture('arm64', destination)
+            load.assert_not_called()
 
     def test_package_upgrade_runs_permanently_in_fresh_mode_only(self):
         runner = Path(__file__).with_name('run_acceptance.sh').read_text()

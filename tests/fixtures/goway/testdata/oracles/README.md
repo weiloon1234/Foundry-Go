@@ -29,14 +29,12 @@ records in its sibling goway module. Checkout and packaged consumer layouts use
 the same directory lookup. `FOUNDRY_ORACLE_READ` overrides the observation directory,
 not the reviewed backend census.
 
-The import guard parses every Go import, including escaped paths and build-tagged
-files. Its sole exception is `oldmodels/cursor_identity.go`, a handwritten ORM
-model at the original package path and type name. Only `reads_golden_test.go`
-imports that fixture; the cursor transport and statement tests share its typed
-alias. Keeping this identity proves a real consumer migration preserves existing
-cursor tokens. No generated code or legacy query declarations remain in that
-package. Recording-file and migration-before exceptions are retired. Migration
-"before" snippets are documentation-only; "after" snippets stay compiled.
+`oldmodels/cursor_identity.go` is a handwritten ORM model at the original package path
+and type name. Only `reads_golden_test.go` imports it; the cursor transport and statement
+tests share its typed alias. Keeping this identity proves a real consumer migration
+preserves existing cursor tokens. No generated code or legacy query declarations remain
+in that package. Migration "before" snippets are documentation-only; "after" snippets
+stay compiled.
 Legacy compile-fail programs are immutable text-only catalogue inputs and are
 excluded from compilation by their source-hash retirement registry. Legacy
 footprint numbers are frozen measurements, not new performance claims or ceilings.

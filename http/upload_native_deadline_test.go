@@ -17,12 +17,14 @@ import (
 )
 
 func TestNativeUploadBodyTimeoutThroughCompressionAndETags(t *testing.T) {
+	t.Parallel()
 	for _, encrypted := range []bool{false, true} {
 		name := "http"
 		if encrypted {
 			name = "tls"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			pool := claimedUploadTestPool(t, 1, DefaultEndpointLimits().Multipart.Bytes)
 			endpoint := admittedEndpoint(t, pool)
 			endpoint.route = ConfigureRoute(endpoint.route, Timeout(300*time.Millisecond))

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/testkit"
@@ -101,14 +102,21 @@ func TestMakeHeavyPackagesExistInListedModules(t *testing.T) {
 	// runtime.GOROOT is empty in -trimpath builds; use the go command on PATH, as the tool's default does.
 	goBinary := "go"
 	t.Setenv("GOWORK", "off")
-	var packages []string
-	for _, dir := range testModuleDirectories(true) {
-		listed, err := listPackages(t.Context(), goBinary, filepath.Join(root, dir), os.Environ())
-		if err != nil {
-			t.Fatal(dir, err)
-		}
-		packages = append(packages, listed...)
+	directories := testModuleDirectories(true)
+	listed, failures := make([][]string, len(directories)), make([]error, len(directories))
+	var listing sync.WaitGroup
+	for i, dir := range directories {
+		listing.Go(func() {
+			listed[i], failures[i] = listPackages(t.Context(), goBinary, filepath.Join(root, dir), os.Environ())
+		})
 	}
+	listing.Wait()
+	for i, err := range failures {
+		if err != nil {
+			t.Fatal(directories[i], err)
+		}
+	}
+	packages := slices.Concat(listed...)
 	for index, pkg := range heavy {
 		if slices.Index(heavy, pkg) != index {
 			t.Error("duplicate RACE_HEAVY_PACKAGES entry", pkg)

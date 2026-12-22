@@ -78,8 +78,8 @@ body zero/false values. Generated field references retain that source through
 the endpoint's validation adapter; errors use paths such as `/body/label`,
 `/query/label` and `/body/tags/1`.
 
-This guide covers JSON and query transport. [Multipart presence and upload
-cleanup](http-uploads.md) are also delivered.
+This guide covers JSON and query transport. For multipart presence and upload
+cleanup, see [multipart uploads](http-uploads.md).
 
 <a id="recipe-patch-query"></a>
 ## Declare PATCH and query inputs

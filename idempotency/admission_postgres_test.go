@@ -236,6 +236,7 @@ func TestAutomaticPruningLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.config.PruneInterval = 10 * time.Millisecond // below the public minimum so the first sweep is prompt
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -273,7 +274,7 @@ func TestAutomaticPruningLifecycle(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("automatic pruning did not remove expired outcomes")
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	if countOutcomes(t, db, digest, "retained") != 1 || countOutcomes(t, db, other.namespaceDigest(), "pruned") != 1 {
 		t.Fatal("pruning removed unexpired or foreign outcomes")

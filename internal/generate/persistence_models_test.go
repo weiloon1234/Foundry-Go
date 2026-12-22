@@ -19,6 +19,7 @@ func (fakeType) String() string         { return "fakeType" }
 // Both recognition inputs, export-data package scopes and complete source
 // checks, fail closed with the position, package and object being walked.
 func TestPersistenceModelsFailsClosedOnUnhandledTypeKind(t *testing.T) {
+	t.Parallel()
 	pkg := types.NewPackage("foundry.test/fake", "fake")
 	pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Unknown", fakeType{}))
 	err := newPersistenceRecognizer(token.NewFileSet()).packageScope(pkg)
@@ -46,6 +47,7 @@ func makeDAGChain() string {
 }
 
 func TestNativePersistenceModelsCannotBecomeTransportDTOs(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	define := `store.Define("accounts", func(b store.Builder[Account], a *Account) store.Table[Account,int] { return store.TableOf(b, &a.ID) })`
 	for shape, tables := range map[string]string{
@@ -163,6 +165,7 @@ var Y AliasTwice[Item2]`,
 				"map_key":  "Values map[Account]string",
 			} {
 				t.Run(shape+"/"+name+map[bool]string{false: "_local", true: "_imported"}[imported], func(t *testing.T) {
+					t.Parallel()
 					accountDecl := "type Account struct { ID int }"
 					imports := `import store "github.com/weiloon1234/Foundry-Go/database/orm"`
 					if shape == "lib_holder" || shape == "cross_pkg_method" || shape == "cross_pkg_box2" {
@@ -222,8 +225,10 @@ func Register[M any]() { var _ store.Table[M, int] }
 }
 
 func TestRetiredPersistenceDirectivesAreActionable(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"projection"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, "package sample\n//foundry:"+kind+"\ntype Item struct {ID int}\n")
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
 			if err == nil || !strings.Contains(err.Error(), "generation is retired") {
@@ -234,11 +239,13 @@ func TestRetiredPersistenceDirectivesAreActionable(t *testing.T) {
 }
 
 func TestNativeTableEnumCapabilitiesWaitForGeneratedDescriptor(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []struct{ name, prefix string }{
 		{"embedded", "orm."},
 		{"dot_import", ""},
 	} {
 		t.Run(shape.name, func(t *testing.T) {
+			t.Parallel()
 			source := `package sample
 import "github.com/weiloon1234/Foundry-Go/database/orm"
 //foundry:enum
@@ -267,6 +274,7 @@ type Response struct { Status Status }
 // Contract declarations must retain every original field during analysis, even
 // when an embedded table handle resembles a persistence namespace.
 func TestDTOWithTableHandleStillChecksItsOwnFields(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "github.com/weiloon1234/Foundry-Go/database/orm"
 type Account struct {ID int}
@@ -282,8 +290,10 @@ type Response struct { orm.Table[Account,int]; Callback func() }
 }
 
 func TestNestedDTOWithTableHandleRetainsCompleteShape(t *testing.T) {
+	t.Parallel()
 	for _, unsupported := range []bool{false, true} {
 		t.Run(map[bool]string{false: "retained_field", true: "rejected_callback"}[unsupported], func(t *testing.T) {
+			t.Parallel()
 			callback := ""
 			if unsupported {
 				callback = "; Callback func()"
@@ -324,6 +334,7 @@ type Response struct { Content Envelope }
 // key already fails discovery as an unsupported key; that package's import
 // closure does not contain the sibling declaration, so it keeps that diagnostic.
 func TestPersistenceModelsFromSiblingPackagesAreDeterministic(t *testing.T) {
+	t.Parallel()
 	for name, shape := range map[string]struct{ field, diagnostic string }{
 		"field":    {"Account models.Account", "persistence models cannot become DTO fields"},
 		"embedded": {"models.Account", "persistence models cannot be embedded into DTOs"},
@@ -331,6 +342,7 @@ func TestPersistenceModelsFromSiblingPackagesAreDeterministic(t *testing.T) {
 	} {
 		field := shape.field
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, "package sample\nimport \"foundry.test/generator/models\"\n//foundry:dto\ntype Response struct { "+field+" }\n")
 			for directory, source := range map[string]string{
 				"models": "package models\ntype Account struct { ID int }\n",
@@ -369,6 +381,7 @@ var Accounts = orm.Define[models.Account]("accounts", func(b orm.Builder[models.
 // Recognition must not pull initializers or method bodies into the declaration
 // pass, where they can reference output that does not exist yet.
 func TestPersistenceRecognitionKeepsValidPackagesGenerating(t *testing.T) {
+	t.Parallel()
 	union := `//foundry:dto
 type Card struct{ Token string ` + "`json:\"token\"`" + ` }
 //foundry:dto
@@ -428,6 +441,7 @@ type Response struct { Status Status }
 `,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, source)
 			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 				t.Fatal(err)
@@ -442,6 +456,7 @@ type Response struct { Status Status }
 // A persistence handle whose model argument is not a named type is reported
 // at its source position instead of being skipped.
 func TestPersistenceModelArgumentsMustBeNamed(t *testing.T) {
+	t.Parallel()
 	for name, declaration := range map[string]string{
 		"pointer":   "var Tables store.Table[*Account, int]",
 		"anonymous": "var Tables store.Table[struct{ ID int }, int]",
@@ -451,6 +466,7 @@ func TestPersistenceModelArgumentsMustBeNamed(t *testing.T) {
 		"wrapper_slice":   "func register[M any]() { var _ store.Table[M, int] }; func init() { register[[]Account]() }",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, "package sample\nimport store \"github.com/weiloon1234/Foundry-Go/database/orm\"\ntype Account struct { ID int }\n"+declaration+"\n//foundry:dto\ntype Response struct { Name string }\n")
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
 			if err == nil || !strings.Contains(err.Error(), "models.go:4:") || !strings.Contains(err.Error(), "persistence-model recognition in foundry.test/generator") || !strings.Contains(err.Error(), "is not a named type") {
@@ -467,12 +483,14 @@ func TestPersistenceModelArgumentsMustBeNamed(t *testing.T) {
 // own complete source still names the persistence model, even though output
 // it references does not exist yet.
 func TestPersistenceModelDiagnosticPrecedesItsShape(t *testing.T) {
+	t.Parallel()
 	for name, shape := range map[string]struct{ field, diagnostic, original string }{
 		"field":    {"Account Account", "persistence models cannot become DTO fields", "unsupported DTO field type"},
 		"embedded": {"Account", "persistence models cannot be embedded into DTOs", "unsupported DTO field type"},
 		"map_key":  {"Values map[Account]string", "persistence models cannot become DTO map keys", "custom DTO map keys require a typed JSONKeyContract value method"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, `package sample
 import "github.com/weiloon1234/Foundry-Go/database/orm"
 type Account struct { ID int; Updates chan int }

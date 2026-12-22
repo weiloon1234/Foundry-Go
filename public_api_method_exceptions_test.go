@@ -1,8 +1,8 @@
 package foundry_test
 
-// These are the exact pre-existing methods outside expr/datatable. The lead will
-// decide their visibility separately. Entries do not exempt future methods or
-// receivers; the guard also rejects stale entries.
+// Exported methods on private or alias receivers that the v1 surface already has,
+// outside expr/datatable. Entries do not exempt other methods or receivers; the
+// guard rejects stale entries.
 var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Repeated-statement test logger implements slog.Handler.
 	"testkit/dbassert.statementLogHandler": "Enabled Handle WithAttrs WithGroup",
@@ -14,35 +14,34 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"console.childFailure": "Error",
 	// Lifecycle logger implements slog.Handler.
 	"application.lifecycleHandler": "Enabled Handle WithAttrs WithGroup",
-	// Existing schema transaction adapter; outside the approved DSL migration.
+	// Existing schema transaction adapter.
 	"application.schemaTransactor": "Transaction",
-	// Existing slot API implementations and owned-reader adapters; lead review deferred.
+	// Existing slot API implementations and owned-reader adapters.
 	"attachments.manySlot":       "Format",
 	"attachments.oneSlot":        "Format",
 	"attachments.verifiedReader": "Close Read",
-	// Existing audit metadata interface implementation; lead review deferred.
-	// Existing typed error adapters; outside the approved DSL migration.
+	// Existing typed error adapters.
 	"auth.failure": "Error Is Unwrap",
-	// Existing availability error adapter; outside the approved DSL migration.
+	// Existing availability error adapter.
 	"auth/lockout.unavailable": "Error Is Unwrap",
-	// Existing error and typed codec adapters; outside the approved DSL migration.
+	// Existing error and typed codec adapters.
 	"auth/oauth.failureCode":  "Error",
 	"auth/oauth.pendingCodec": "Format Parse",
-	// Existing scoped cache interface adapters; lead review deferred.
+	// Existing scoped cache interface adapters.
 	"cache.snapshotAccess": "Add Exists Expire Forget Get Increment Put",
 	"cache.taggedAccess":   "Add Exists Expire Forget Get Increment Put PutLeased",
-	// Existing container/heap implementation; outside the approved DSL migration.
+	// Existing container/heap implementation.
 	"cache/memory.expiryHeap": "Len Less Pop Push Swap",
-	// Existing io.Writer implementation; outside the approved DSL migration.
+	// Existing io.Writer implementation.
 	"cli.helpWriter": "Write",
-	// Existing database row and encryption adapters; lead review deferred.
+	// Existing database row and encryption adapters.
 	"database.collectedRow": "FieldEncryption Scan",
-	// Existing transaction, clock, executor, and audit codec adapters; lead review deferred.
+	// Existing transaction, clock, executor, and audit codec adapters.
 	"database/orm.auditKeyCodec":   "Bind Decode",
 	"database/orm.eachTransaction": "Transaction",
 	"database/orm.fixedNow":        "Now",
 	"database/orm.readExecutor":    "Query",
-	// Existing database/sql and pgx protocol adapters; lead review deferred.
+	// Existing database/sql and pgx protocol adapters.
 	"database/postgres.arrayGetter":         "Dimensions Index IndexType",
 	"database/postgres.arraySetter":         "ScanIndex ScanIndexType SetDimensions",
 	"database/postgres.checkedValuer":       "Value",
@@ -69,24 +68,24 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"database/postgres.registrationPlan":    "Encode",
 	"database/postgres.scanNativePlan":      "Scan",
 	"database/postgres.scanValuePlan":       "Scan",
-	// Existing bounded io.Reader implementations; outside the approved DSL migration.
+	// Existing bounded io.Reader implementations.
 	"datatable/importer.budgetReader": "Close Read",
 	"datatable/importer.csvGuard":     "Read",
 	"datatable/importer.csvInput":     "Read",
-	// Existing io.Writer implementation; outside the approved DSL migration.
+	// Existing io.Writer implementation.
 	"devserver.prefixWriter": "Write",
-	// Existing bounded buffer and MIME io.Writer implementations; lead review deferred.
+	// Existing bounded buffer and MIME io.Writer implementations.
 	"email.boundedBuffer":   "String Write WriteString",
 	"email.childPartWriter": "Write",
-	// Existing net/smtp.Auth implementations; outside the approved DSL migration.
+	// Existing net/smtp.Auth implementations.
 	"email/smtp.loginAuth": "Next Start",
 	"email/smtp.xoauth2":   "Next Start",
-	// Existing plugin provider and task-name adapters; lead review deferred.
+	// Existing plugin provider and task-name adapters.
 	"foundation.pluginProvider": "Boot Dependencies ID Register",
 	"foundation.taskName":       "String",
 	// CLI kernel context overrides context.Context.Value.
 	"foundation.cliKernelContext": "Value",
-	// Existing HTTP, codec, body, diagnostic, and response-controller adapters; lead review deferred.
+	// Existing HTTP, codec, body, diagnostic, and response-controller adapters.
 	// Runtime proxy adapters implement io.Closer and native response control.
 	// Strict transport implements native response controls; callback cancellation hides request values.
 	"http.routerContinuation":      "ServeHTTP",
@@ -135,18 +134,18 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"http.signedURLError":          "Error",
 	"http.stringPathCodec":         "Format FoundryAdapter Parse",
 	"http.textPathCodec":           "Format Parse",
-	// Existing endpoint and cursor codec adapters; lead review deferred.
+	// Existing endpoint and cursor codec adapters.
 	"http/pagination.cursorCodec": "Format Parse",
-	// Existing bounded io.Writer and image protocol adapters; lead review deferred.
+	// Existing bounded io.Writer and image protocol adapters.
 	"imaging.boundedOutput": "Write",
 	"imaging.rgbaPNGFrame":  "Opaque",
 	"imaging.webpOutput":    "Write",
-	// Existing error classification adapters; outside the approved DSL migration.
+	// Existing error classification adapters.
 	"jobs.payloadError":   "Error Unwrap",
 	"jobs.permanentError": "Error Unwrap",
-	// Existing container/heap implementation; outside the approved DSL migration.
+	// Existing container/heap implementation.
 	"lease/memory.expiryHeap": "Len Less Pop Push Swap",
-	// Existing slog.Handler, io.Writer, and connection adapters; lead review deferred.
+	// Existing slog.Handler, io.Writer, and connection adapters.
 	"logging.correlationHandler": "Enabled Handle WithAttrs WithGroup",
 	"logging.customHandler":      "Enabled Handle WithAttrs WithGroup",
 	"logging.rotatingFile":       "Close Write",
@@ -154,43 +153,42 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"logging.severityWriter":     "Write",
 	"logging.stackHandler":       "Enabled Handle WithAttrs WithGroup",
 	"logging.syslogConnection":   "Close",
-	// Existing typed metadata slot implementation; lead review deferred.
+	// Existing typed metadata slot implementation.
 	"metadata.valueSlot": "Format",
-	// Existing handler error adapter; outside the approved DSL migration.
+	// Existing handler error adapter.
 	"pubsub.handlerFailure": "Error Unwrap",
-	// Existing stream interface implementation; lead review deferred.
+	// Existing stream interface implementation.
 	"pubsub/memory.stream": "Close Done Err FoundryAdapter Next",
-	// Existing container/heap implementation; outside the approved DSL migration.
+	// Existing container/heap implementation.
 	"ratelimit/memory.expiries": "Len Less Pop Push Swap",
-	// Existing stream and TLS protocol adapters; lead review deferred.
+	// Existing stream and TLS protocol adapters.
 	"redis.containedTLSConn": "Close Read Write",
 	"redis.subscription":     "Close Done Err FoundryAdapter Next",
 	"redis.tlsReader":        "Read",
 	"redis.tlsSessionCache":  "Get Put",
 	"redis.tlsSigner":        "Public Sign SignMessage",
 	"redis.tlsWriter":        "Write",
-	// Existing typed data-handle implementation; lead review deferred.
-	// Existing bounded I/O implementations; outside the approved DSL migration.
+	// Existing bounded I/O implementations.
 	"sanitize.boundedOutput": "Write",
 	"sanitize.contextInput":  "Read",
-	// Existing owned io.Reader implementations; outside the approved DSL migration.
+	// Existing owned io.Reader implementations.
 	"storage.ownedReader": "Close Read",
 	"storage.putReader":   "Read",
 	"storage.seekReader":  "Close Read Seek",
-	// Existing heap and io.ReadCloser implementations; outside the approved DSL migration.
+	// Existing heap and io.ReadCloser implementations.
 	"storage/local.candidates":   "Len Less Pop Push Swap",
 	"storage/local.objectReader": "Close Read",
-	// Existing multipart io.Writer implementation; outside the approved DSL migration.
+	// Existing multipart io.Writer implementation.
 	"storage/s3.multipartWriter": "Write",
-	// Existing fault-injection io.Reader implementation; outside the approved DSL migration.
+	// Existing fault-injection io.Reader implementation.
 	"testkit/storage.brokenReader": "Read",
-	// Existing typed translation slot implementation; lead review deferred.
+	// Existing typed translation slot implementation.
 	"translations.textSlot": "Format",
-	// Existing JSON encoding io.Writer implementation; outside the approved DSL migration.
+	// Existing JSON encoding io.Writer implementation.
 	"value.jsonOutput": "Write",
-	// Existing failure sink implementation; lead review deferred.
+	// Existing failure sink implementation.
 	"webhook/outbound.deliverySink": "RecordFailure",
-	// Existing delivery error adapters; outside the approved DSL migration.
+	// Existing delivery error adapters.
 	"websocket.clusterError": "Error Unwrap",
 	"websocket.notPublished": "Error Unwrap",
 	// Cluster upgrade implements native HTTP response and hijack interfaces.

@@ -211,6 +211,7 @@ func TestResetAndVerificationOwnPurposeAndCurrentModel(t *testing.T) {
 func TestResetFailureRollsBackPasswordAndLeavesLinkUsable(t *testing.T) {
 	for _, failure := range []string{"error", "panic", "goexit", "cancel", "expiry"} {
 		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
 			s := prepare(t)
 			issued := issue(t, s)
 			next := plain(t, "replacement password")

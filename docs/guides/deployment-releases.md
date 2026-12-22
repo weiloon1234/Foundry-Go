@@ -214,9 +214,7 @@ exists can leave some maps missing.
 
 The map helper acts with the application account's authority inside that account's
 own data directory. It retains the host lock through exit, including if the
-manager dies, and uses the same deadline. Upgrade from v0.65.0 with
-`ACTION=tools-plan` and then `ACTION=tools-apply`. The next eligible deploy
-can start draining the copied-map backlog.
+manager dies, and uses the same deadline.
 
 Keep direct deploy and recovery archives outside release storage. Release lifetime
 protection covers same-instance paths in managed launches. Concurrent planning and

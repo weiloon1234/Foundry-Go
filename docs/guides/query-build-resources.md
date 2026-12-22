@@ -25,8 +25,9 @@ it compiles the package and counts defined functions, total defined symbols and
 export-archive bytes. Each of the three has its own ceiling, the recorded
 measurement times 1.15 rounded up. The probes are `model_type`, `model_isolated`,
 `model_assignments`, `endpoint_plain`, `endpoint_ordinary`,
-`endpoint_authenticated`, `dto_validated` and `error_details`. A failure means a
-method or field on a model or endpoint type probably reaches a framework generic
+`endpoint_authenticated`, `dto_validated`, `error_details`, `datatable_one`,
+`datatable_many`, `job_one` and `websocket_one`. A failure on a model or endpoint
+probe means a method or field on such a type probably reaches a framework generic
 (query engine, signed/idempotent endpoint) again.
 
 See [typed field computations](typed-field-computations.md) and the [model projection guide](model-projections.md).

@@ -257,6 +257,7 @@ func TestConfiguredMaintenanceAllowsMatchTheTrustedProxyClient(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		_, _ = io.Copy(io.Discard, response.Body)
 		_ = response.Body.Close()
 		return response.StatusCode
 	}

@@ -83,7 +83,8 @@ func exerciseLimitKeys[K comparable](t *testing.T, sqlType string, keys []K, arg
 	}
 	p, c := defineLimitedKeyTables[K]()
 	// Three populated keys have zero, two and many children; a fourth local key is NULL.
-	for i, n := range []int{0, 2, 100000} {
+	const many = 10000
+	for i, n := range []int{0, 2, many} {
 		if n == 0 {
 			continue
 		}
@@ -91,7 +92,8 @@ func exerciseLimitKeys[K comparable](t *testing.T, sqlType string, keys []K, arg
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec(ctx, `UPDATE limit_children SET deleted_at=now() WHERE id=300000`); err != nil {
+	// Soft delete the last child of the third key; its ids start after 200000.
+	if _, err := db.Exec(ctx, `UPDATE limit_children SET deleted_at=now() WHERE id=$1`, int64(200000+many)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO limit_children VALUES (400000,$1,99999,NULL)`, arguments[2]); err != nil {
@@ -119,7 +121,7 @@ func exerciseLimitKeys[K comparable](t *testing.T, sqlType string, keys []K, arg
 		}
 	}
 	chosen, _ := loaded[2].Children.Get()
-	if chosen[0].ID != 299998 || chosen[1].ID != 299999 {
+	if chosen[0].ID != 200000+many-2 || chosen[1].ID != 200000+many-1 {
 		t.Fatalf("order/tie/visibility: %v", chosen)
 	}
 	filtered, err := orm.LoadFrom(ctx, db, p.Query().With(rel.Where(orm.Lt(c.Rank, int64(3)))), parents[2:3])
@@ -191,13 +193,20 @@ func exerciseLimitKeys[K comparable](t *testing.T, sqlType string, keys []K, arg
 }
 
 func TestLimitedRelationKeyTypes(t *testing.T) {
+	t.Parallel()
+	// Each key type runs in its own isolated schema.
 	t.Run("bigint", func(t *testing.T) {
+		t.Parallel()
 		exerciseLimitKeys(t, "bigint", []int64{1, 2, 3}, []any{int64(1), int64(2), int64(3)})
 	})
 	for _, kind := range []string{"varchar", "limit_enum", "limit_domain", "citext"} {
-		t.Run(kind, func(t *testing.T) { exerciseLimitKeys(t, kind, []string{"a", "b", "c"}, []any{"a", "b", "c"}) })
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			exerciseLimitKeys(t, kind, []string{"a", "b", "c"}, []any{"a", "b", "c"})
+		})
 	}
 	t.Run("uuid", func(t *testing.T) {
+		t.Parallel()
 		var keys []model.ID[limitedParent[int64]]
 		var args []any
 		for i := 1; i <= 3; i++ {

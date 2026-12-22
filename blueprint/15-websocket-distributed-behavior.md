@@ -4,8 +4,6 @@
 
 Prerequisites: [09](09-redis-cache-and-coordination.md), [12](12-jobs-and-worker-kernel.md), [14](14-websocket-channels-and-protocol.md). Reach current Rust realtime feature parity with clear limits on delivery and replay.
 
-Rust references: `src/websocket/mod.rs`, `src/kernel/websocket.rs`, `src/redis`, `src/logging/diagnostics.rs`; `tests/distributed_runtime_acceptance.rs`, `websocket_observability_acceptance.rs`; `blueprints/14-websocket-system.md`.
-
 ## Public capability additions
 
 Add validated heartbeat/rate/queue/connection limits, distributed publication, typed client-event relay, acknowledgements, bounded replay options, connection/subject disconnect commands and diagnostics. Presence helpers return typed member records and counts.

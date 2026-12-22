@@ -37,6 +37,7 @@ func TestDTOScaffoldTransportFlags(t *testing.T) {
 func TestModelScaffoldDeclarationWorkflow(t *testing.T) {
 	for _, slots := range []bool{false, true} {
 		t.Run(fmt.Sprint(slots), func(t *testing.T) {
+			t.Parallel()
 			dir := scaffoldModuleFixture(t)
 			if err := os.WriteFile(filepath.Join(dir, "models.go"), []byte("package sample\n"), 0600); err != nil {
 				t.Fatal(err)

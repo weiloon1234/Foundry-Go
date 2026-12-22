@@ -48,8 +48,7 @@ Each numbered copy receives its own tree and seeds.
 Release review includes every member's declaration and source digest. Rollback
 prepares the target release's tree. Backup retains the selected release and private
 secret snapshots; recovery renders a fresh tree. Runtime edits and local seed state
-remain outside backup coverage. Config trees and single-file declarations share
-the protocol host and client floor.
+remain outside backup coverage.
 
 Placeholders have these forms:
 
@@ -218,8 +217,7 @@ indicators, and Unicode in the private value cannot add YAML keys or lines.
 
 ## Release-carried artifacts
 
-Archive build, artifact verification and service bundle activation support this
-source. Service views use the verified release inventory digest for release-carried
+Service views use the verified release inventory digest for release-carried
 bundles, with the same platform, ABI, ownership and read-only mount checks as
 downloaded bundles.
 

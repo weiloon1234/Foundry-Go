@@ -57,7 +57,7 @@ AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(waiting.pid)))
 			}
 		}
 		// VALUES already evaluated the original expiry by the time Put is blocked.
-		timer := time.NewTimer(2 * ttl)
+		timer := time.NewTimer(ttl + 100*time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-timer.C:
@@ -126,7 +126,7 @@ AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(waiting.pid)))
 			}
 		}
 		// VALUES already evaluated the new expiry by the time Add is blocked.
-		timer := time.NewTimer(2 * ttl)
+		timer := time.NewTimer(ttl + 100*time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-timer.C:

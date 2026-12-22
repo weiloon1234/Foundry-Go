@@ -170,6 +170,9 @@ func TestRetrievalDispatchFailuresDiscardResults(t *testing.T) {
 							t.Fatal("panic/Goexit escaped callback isolation", err)
 						}
 					}
+					if mode == "callback-error" && (!errors.Is(err, cause) || factories != 1 || callbacks != 1) {
+						t.Fatal("callback failure lost its cause or was repeated", err, factories, callbacks)
+					}
 					if mode == "cancel" && !errors.Is(err, context.Canceled) {
 						t.Fatal("callback cancellation was hidden", err)
 					}

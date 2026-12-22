@@ -70,7 +70,9 @@ func TestLeaseLossCancelsOnlyItsHandlerAndKeepsOtherLoops(t *testing.T) {
 		name    string
 		failure error
 	}{{"lost", nil}, {"renewal-error", errors.New("renewal failed")}} {
-		t.Run(scenario.name, func(t *testing.T) { checkLeaseLossAdmission(t, scenario.failure) })
+		t.Run(scenario.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { checkLeaseLossAdmission(t, scenario.failure) })
+		})
 	}
 }
 

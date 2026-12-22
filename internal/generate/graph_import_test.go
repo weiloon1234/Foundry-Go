@@ -89,6 +89,7 @@ func TestGraphRejectsImportOptionsBeforeExportSubprocess(t *testing.T) {
 }
 
 func TestGraphImportPreflightKeepsCgoAndPlatformPackagesExcluded(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	for name, source := range map[string]string{
 		"native":       "package native\nimport \"C\"\nfunc Version() int { return 1 }\n",
@@ -110,6 +111,7 @@ func TestGraphImportPreflightKeepsCgoAndPlatformPackagesExcluded(t *testing.T) {
 }
 
 func TestGraphListsValidImportsWithMissingGeneratedTypes(t *testing.T) {
+	t.Parallel()
 	source := strings.Replace(sampleSource, "package sample", "package sample\nimport \"bytes\"\nvar buffer bytes.Buffer", 1)
 	dir := fixture(t, source)
 	g, err := listGraph(t.Context(), dir, false, "strings")

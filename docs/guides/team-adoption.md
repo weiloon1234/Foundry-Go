@@ -16,10 +16,8 @@ omitted). Date helpers, schedules, logs and report presentation share it; see
 ## Pin the runtime and development tool together
 
 Use the Go requirement in the selected framework's [go.mod](../../go.mod).
-Choose a version your team has made available through its repository or module
-proxy. A local candidate version in an acceptance report is not a published tag.
-The framework owner must make the reviewed source available before ordinary
-remote installation can work; see [release checks](../release-checklist.md).
+Choose a published release tag that your team can reach through the repository or
+its module proxy; see [release checks](../release-checklist.md).
 
 From a new project directory:
 

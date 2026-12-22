@@ -30,52 +30,6 @@ See [model declarations](../docs/guides/model-declarations.md) and
 - Explicit registration and constructor injection; no process-global application singleton, magic runtime discovery, or exported map-based service locator.
 - Needed dependencies are preauthorized by the user. Reuse existing libraries and do not add a different repository for an already-covered function; keep fixture module requirements aligned.
 
-## Consumer startup delivery
-
-This table owns continuation status. Subsystem contracts live under
-`blueprint/consumer-startup/`; the original foundation milestone numbering remains unchanged.
-
-| ID | Contract | Status |
-| --- | --- | --- |
-| C01 | [Typed configuration and generation](consumer-startup/01-typed-configuration.md) | Complete |
-| C02 | [Named services and defaults](consumer-startup/02-named-services.md) | Complete |
-| C03 | [Application and HTTP assembly](consumer-startup/03-application-assembly.md) | Complete |
-| C04 | [Supporting services](consumer-startup/04-supporting-services.md) | Complete |
-| C05 | [Acceptance and final audit](consumer-startup/05-acceptance.md) | Complete |
-
-## Typed API delivery
-
-The [typed API series](typed-api/README.md) contains seven milestones. This table alone
-owns their status; authoring these contracts does not imply runtime implementation.
-
-| ID | Contract | Prerequisites | Status |
-| --- | --- | --- | --- |
-| T01 | [Generic DTO schema generation](typed-api/01-generic-dto-generation.md) | Accepted foundation and C01–C05 | Complete |
-| T02 | [Discriminated unions](typed-api/02-discriminated-unions.md) | T01 | Complete |
-| T03 | [Forms and request lifecycle](typed-api/03-forms-and-request-lifecycle.md) | T01–T02 | Complete |
-| T04 | [Nested scoped model binding](typed-api/04-scoped-model-binding.md) | T01–T03 | Complete |
-| T05 | [Isolated HTTP database tests](typed-api/05-isolated-http-tests.md) | T01–T04 | Complete |
-| T06 | [Inbound idempotent operations](typed-api/06-inbound-idempotency.md) | T01–T05 | Complete |
-| T07 | [Acceptance and final re-audit](typed-api/07-acceptance-and-audit.md) | T01–T06 accepted | Complete |
-
-All seven typed API milestones are complete.
-
-## Model extension slot delivery
-
-Model-level declaration of translated text,
-attachments and typed schemaless values over milestone 18's extension stores is
-similar to Laravel model traits. Slots are typed model fields with generated
-bindings. Handwritten policies declare owners, handles, registrations and cleanup. Runtime injection is explicit and bind-once. The [series](model-extension-slots/README.md) owns design. This table
-alone owns status; authoring these contracts does not imply runtime implementation.
-
-| ID | Contract | Prerequisites | Status |
-| --- | --- | --- | --- |
-| E01 | [Slot declarations and generation](model-extension-slots/01-slot-declarations-and-generation.md) | Accepted milestones 06, 07, 18 and 20 | Complete |
-| E02 | [Slot loading and reads](model-extension-slots/02-slot-loading-and-reads.md) | E01 | Complete |
-| E03 | [Slot writes and HTTP input](model-extension-slots/03-slot-writes-and-http-input.md) | E01–E02 | Complete |
-| E04 | [Consumer fixture, tooling and documentation](model-extension-slots/04-consumer-tooling-and-documentation.md) | E01–E03 | Complete |
-| E05 | [Integrated acceptance and final re-audit](model-extension-slots/05-acceptance-and-audit.md) | E01–E04 accepted | Complete |
-
 ## Go-way data layer
 
 The Go-way data-layer program is complete and shipped: models are declared once with `//foundry:model`, the typed ORM and shared SQL core own queries and writes, and the former generated query/draft system is removed. DTO, enum and transport generation remain. The [model declaration guide](../docs/guides/model-declarations.md) and the [ORM README](../database/orm/README.md) own the current contracts, including the compile-footprint rules.
@@ -114,58 +68,6 @@ Numbering is the default implementation order. A prerequisite is a gate, not per
 | 25 | [Deferred extensions](25-deferred-extensions.md) | Separate future work | Deferred |
 
 Foundation introduces the extension lifecycle and core test harness. Every feature contributes a registration interface, tests, and contract metadata as it is built. Milestones 21–24 assemble those capabilities; they do not postpone typing, testing, plugin compatibility, or observability until the end.
-
-## Rust module coverage
-
-Inventory source: `src/lib.rs`, `src/public.rs`, public guides, and acceptance tests. Each row maps to current Go source, guides and acceptance sources. A mapping alone does not assert runtime equivalence or new verification.
-
-| Rust module | Go destination | Owning milestone(s) |
-| --- | --- | --- |
-| `foundation` | `foundation`, root application assembly | 02 |
-| `config` | `config` and feature-owned configuration structs | 02 |
-| `kernel` | Kernel interfaces plus each owning feature's runtime | 02, 08, 12–15, 23 |
-| `logging` | `logging`, `observability`, `tracing`, `health`, `maintenance`, protected `diagnostics` | 02, 24 |
-| `support` | `model` IDs, `value`, `clock`, `temporal`, `collection`, cryptographic and coordination packages | 02, 09, 20 |
-| `app_enum` | `enum`, generated named values, codecs and enum descriptors | 03, 20 |
-| `database` | `database` and its query/model/driver subpackages | 04–07 |
-| `events` | `events` and transaction-aware integration | 07, 12 |
-| `audit` | `audit` using typed mutation snapshots | 07 |
-| `http` | `http` | 08 |
-| `validation` | `validation` | 08 |
-| `redis` | Redis adapter and shared backend contracts | 09 |
-| `cache` | `cache`, shared `keyspace` namespace/codecs | 09 |
-| `support::lock` | `lease`, `lease/memory`, Redis owner-checked adapter; cancellation-aware heartbeat and owned cleanup replace detached drop behavior | 09 |
-| `auth` | `auth`, providers, credentials and policies | 10 |
-| `storage` | `storage` with local and S3/R2 adapters | 11 |
-| `jobs` | `jobs` | 12 |
-| `scheduler` | `schedule` | 13 |
-| `websocket` | `websocket` | 14, 15 |
-| `email` | `email` and driver packages | 16 |
-| `notifications` | `notifications` | 17 |
-| `imaging` | `imaging` | 18 |
-| `attachments` | `attachments` | 18 |
-| `metadata` | `metadata` | 18 |
-| `translations` | `translations`; locale infrastructure shared with `i18n` | 18, 20 |
-| `settings` | `settings` | 18 |
-| `countries` | `countries` reference model/data | 18 |
-| `datatable` | `datatable` | 19 |
-| `i18n` | `i18n` | 20 |
-| `http_client` | `httpclient` around standard HTTP transports | 20 |
-| `contract` | `contract`, normalized manifest | 03, 21 |
-| `openapi` | OpenAPI adapter over the manifest | 21 |
-| `typescript` | TypeScript generator and SDK transport | 21 |
-| `plugin` | `plugin` and typed feature contributions | 02, 22 |
-| `cli` | Framework CLI runtime and `cmd/foundry` developer tool | 02, 23 |
-| `testing` | `testkit` plus external fixtures | Every milestone, 23 |
-| `prelude`, `public` | Explicit Go package exports and root assembly | 01, 02; no Go prelude |
-
-Rust's `__private` and `__reexports` are implementation mechanisms, not consumer features. Map `foundry-macros` and `foundry-build` into the generator; map `tools/foundry-agent` into gopls tooling; replace `foundry-api-doc` with Go package documentation and compiled examples. Include `examples`, acceptance tests, consumer/plugin fixtures, and release checks as evidence sources.
-
-## Usage lessons to preserve
-
-Rust Foundry-Starter demonstrates small kernel bootstrap functions, domain-owned models and invariants, service orchestration, thin HTTP DTO boundaries, centralized semantic identifiers, and generated frontend contracts. Preserve those responsibilities without copying Rust module syntax or application-specific business code.
-
-Improve string-based lifecycle field inspection, repeated relation metadata, runtime guard/model mismatches, and duplicate authenticated-model loading. Avoid promising that a language change alone fixes storage: prove the provider contracts in milestone 11.
 
 ## Cross-cutting acceptance
 

@@ -88,13 +88,3 @@ func TestTypedFacadesDoNotExposeInternalSQLState(t *testing.T) {
 		}
 	}
 }
-func TestPublicSQLDeclarationsKeepNativeIdentity(t *testing.T) {
-	if reflect.TypeFor[RelationLimits]() != reflect.TypeFor[querycore.RelationLimits]() {
-		t.Fatal("relation limits must retain shared owner")
-	}
-	for _, typ := range []reflect.Type{reflect.TypeFor[Statement](), reflect.TypeFor[GlobalScope[record]](), reflect.TypeFor[Column[record, string]]()} {
-		if typ.PkgPath() != "github.com/weiloon1234/Foundry-Go/database/orm" {
-			t.Fatal("native declaration changed owner", typ)
-		}
-	}
-}

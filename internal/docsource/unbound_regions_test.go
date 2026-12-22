@@ -130,10 +130,10 @@ func TestUnboundRegionScanCountsOnlyBindableSourceFiles(t *testing.T) {
 	root := t.TempDir()
 	for i := range maxScannedSources {
 		writeApplicationFile(t, root, fmt.Sprintf("internal/source/f%04d.go", i), "package source\n")
-		writeApplicationFile(t, root, fmt.Sprintf("web/public/asset%04d.png", i), "x")
 	}
+	writeApplicationFile(t, root, "web/public/asset.png", "x")
 	if _, err := LoadDocuments(ApplicationPolicy(), root, nil, nil); err != nil {
-		t.Fatalf("%d source files and as many assets: %v", maxScannedSources, err)
+		t.Fatalf("%d source files and an asset: %v", maxScannedSources, err)
 	}
 	writeApplicationFile(t, root, "web/extra.ts", "export const extra = 1;\n")
 	_, err := LoadDocuments(ApplicationPolicy(), root, nil, nil)

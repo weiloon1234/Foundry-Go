@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+// Protocol tests re-execute this binary as the server. A race-built child waits
+// atexit_sleep_ms before exiting unless told not to; this process has already
+// read its own options.
+func TestMain(m *testing.M) {
+	os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+	os.Exit(m.Run())
+}
+
 // This is a protocol fixture, not evidence of real gopls acceptance.
 func TestInspectProtocolAndProcessLifecycle(t *testing.T) {
 	for _, operation := range []string{"complete", "hover", "definition"} {
@@ -76,6 +84,7 @@ func TestMissingServerDoesNotInstall(t *testing.T) {
 }
 
 func TestInspectAllowsSlowServerShutdown(t *testing.T) {
+	t.Parallel()
 	options, _ := inspectionFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

@@ -57,10 +57,8 @@ func TestLimitedAggregateRefused(t *testing.T) {
 	}
 }
 
-// These texts follow main at 62001eee49dced20da8d492a2e332763b16c6529:
-// relation_loading.go, relation_join_plan.go, query_core.go, soft_delete_scope.go
-// and relation_join.go, inspected with git show main:<path>.
-func TestUnlimitedRelationBatchSQLFromMain(t *testing.T) {
+// A relation without Limit keeps the exact v1 batch SQL.
+func TestUnlimitedRelationBatchSQL(t *testing.T) {
 	p := people()
 	for _, tc := range []struct {
 		name string

@@ -21,14 +21,14 @@ import (
 // same snapshot with one extra query per page instead of failing at 4096 rows.
 func TestPostgresTranslationLoadPagesBeyondOnePage(t *testing.T) {
 	fixture := extensiontest.Open(t, Migrations())
-	const owners = 830
+	const owners = 230
 	if err := fixture.Store.Write(t.Context(), func(ctx context.Context, tx *database.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO extension_members (id) SELECT generate_series(21,$1::bigint)`, owners)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	locales, err := i18n.NewLocaleSet("en", "en", "ms", "zh", "ta", "fr")
+	locales, err := i18n.NewLocaleSet("en", "en", "fr", "de", "it", "es", "ms", "zh", "ja", "ko", "ru", "ar", "pt", "nl", "pl", "th", "vi", "id", "tr")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestPostgresTranslationLoadPagesBeyondOnePage(t *testing.T) {
 	references := make([]model.Reference[extensiontest.Member, int64], owners)
 	for i := range references {
 		references[i] = extensionidentity.ORMIdentity(extensiontest.Members).Reference(int64(i + 1))
-		assignments := make([]Assignment[extensiontest.Member, int64], 0, 5)
+		assignments := make([]Assignment[extensiontest.Member, int64], 0, len(locales.Locales()))
 		for _, locale := range locales.Locales() {
 			assignments = append(assignments, name.SetValue(locale, string(locale)))
 		}
@@ -53,13 +53,14 @@ func TestPostgresTranslationLoadPagesBeyondOnePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One owner SELECT plus two keyset pages for 4150 rows.
+	// One owner SELECT plus two keyset pages for 4140 rows.
 	if got := fixture.Queries.Load(); got != 3 {
 		t.Fatal("unexpected query count", got)
 	}
-	for _, reference := range []model.Reference[extensiontest.Member, int64]{references[0], references[owners/2], references[owners-1]} {
+	// Pages follow the row digests, so any owner's rows can span both pages.
+	for _, reference := range references {
 		values, err := batch.Get(reference)
-		if err != nil || len(values.Entries()) != 5 {
+		if err != nil || len(values.Entries()) != len(locales.Locales()) {
 			t.Fatal("paged batch lost rows", err, len(values.Entries()))
 		}
 	}

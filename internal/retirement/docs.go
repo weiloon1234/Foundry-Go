@@ -10,15 +10,21 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
 
 var proseSelector = regexp.MustCompile(`[A-Za-z_][A-Za-z_0-9]*(\(\))?(\.[A-Za-z_][A-Za-z_0-9]*(\(\))?)+`)
 
+// The ledger is embedded and a checker without a cache is immutable, so each
+// rule set is compiled once per process.
+var frameworkChecker = sync.OnceValues(func() (*DocumentChecker, error) { return NewDocumentChecker(true, nil) })
+var applicationChecker = sync.OnceValues(func() (*DocumentChecker, error) { return NewDocumentChecker(false, nil) })
+
 // CheckDocument rejects retired spellings in active documentation without historical exemptions.
 func CheckDocument(name string, data []byte) error {
-	checker, err := NewDocumentChecker(true, nil)
+	checker, err := frameworkChecker()
 	if err != nil {
 		return err
 	}
@@ -28,7 +34,7 @@ func CheckDocument(name string, data []byte) error {
 // CheckApplicationDocument checks framework teaching in application instructions.
 // Bare names alone do not establish framework ownership.
 func CheckApplicationDocument(name string, data []byte) error {
-	checker, err := NewDocumentChecker(false, nil)
+	checker, err := applicationChecker()
 	if err != nil {
 		return err
 	}

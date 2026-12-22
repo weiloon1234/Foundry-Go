@@ -3,8 +3,10 @@ package generate
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +61,26 @@ func fixture(t *testing.T, source string) string {
 	return dir
 }
 
+// Parallel tests share these slots, so they do not all link at once.
+var childGo = make(chan struct{}, max(2, runtime.NumCPU()/4))
+
+// runFixtureGo runs a go command on a generated fixture. The outer race detector
+// cannot see into a child, and the run without it covers these commands, so under
+// race nothing runs: ran is false and err is nil.
+func runFixtureGo(t *testing.T, dir string, args ...string) (out []byte, ran bool, err error) {
+	t.Helper()
+	if raceEnabled {
+		return nil, false, nil
+	}
+	childGo <- struct{}{}
+	defer func() { <-childGo }()
+	command := exec.CommandContext(t.Context(), "go", args...)
+	command.Dir = dir
+	command.Env = append(os.Environ(), "GOWORK=off")
+	out, err = command.CombinedOutput()
+	return out, true, err
+}
+
 // Rejection cases share only module inputs. Each case owns its source and any
 // unexpected output, so its no-publication assertion still observes real files.
 type rejectionFixtures struct {
@@ -92,6 +114,7 @@ func (fixtures rejectionFixtures) write(t *testing.T, dir, name, source string) 
 }
 
 func TestRejectionFixturesKeepCasesIsolated(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	source := "package sample\nimport \"foundry.test/generator/lib\"\n//foundry:dto\ntype Response struct{ Value lib.Value }\n"
 	valid := fixtures.fixture(t, source)

@@ -2,21 +2,7 @@
 
 This suite specifies the **Foundry-Go framework**. It does not specify or create a starter application. Consumer fixtures are framework tests, not application templates. Foundry-Go source and tests are the authority for new work.
 
-Start with [00 — Master architecture and parity](00-master-architecture-and-parity.md). It owns milestone status, dependency order, scope decisions, and module mapping. Each numbered document owns the design and acceptance criteria for its subsystem; link to those contracts instead of copying them.
-
-The [consumer startup continuation](consumer-startup/README.md) builds configured,
-typed application assembly on the delivered foundation. Its status is also owned
-by the master.
-
-The [typed API continuation](typed-api/README.md) addresses generic DTOs, unions,
-forms/request hooks, nested binding, isolated HTTP tests and inbound idempotency.
-
-The [security hardening continuation](security-hardening/README.md) implements the
-confirmed cache issue and all four additional review items.
-
-The [model extension slot continuation](model-extension-slots/README.md) lets
-models declare translated text, attachments and typed schemaless values as typed
-fields over the delivered extension stores. Its status is also owned by the master.
+Start with [00 — Master architecture and parity](00-master-architecture-and-parity.md). It owns milestone status, dependency order, and scope decisions. Each numbered document owns the design and acceptance criteria for its subsystem; link to those contracts instead of copying them.
 
 The Go-way data-layer program delivered native typed queries and retired the former
 query/draft generator. Current [model directives](../docs/guides/model-declarations.md) generate typed ORM
@@ -33,7 +19,7 @@ tables and identities; projections, queries and business behavior stay handwritt
 
 ## Reading the examples
 
-Except where explicitly identified as delivered, examples in this suite are **planned API contracts**, not APIs currently available for import. Expression fragments omit imports and surrounding application definitions. Naming and signatures must be made concrete and compile-checked when their milestone begins; changes to an accepted contract must update its owning blueprint and affected examples together.
+Milestones 01-24 are delivered. Their examples record the design at the time and may differ from current signatures; the consumer guides and compiled fixtures own current API usage. Only [25 (deferred extensions)](25-deferred-extensions.md) describes unavailable API.
 
 Available APIs are documented in the consumer guides; the master roadmap records verified implementation status. No database, HTTP server, ORM, authentication, storage, or WebSocket runtime is implied by the existence of a blueprint.
 
@@ -42,12 +28,12 @@ Available APIs are documented in the consumer guides; the master roadmap records
 - Public APIs compile in an independent consumer module using only public imports.
 - Behavioral tests cover the documented guarantees and failures.
 - Type errors promised by the API have compile-fail coverage.
-- Generation is deterministic and current, once generation exists.
+- Generation is deterministic and current.
 - Existing fixtures stay green; guides, package documentation, and changelog match delivered behavior.
 - Resource ownership, cancellation, concurrency, and shutdown are explicit for every long-running subsystem.
 - Test data is isolated without wiping databases or resetting existing state.
 
-Older numbered documents retain historical external source mappings. Links in new continuation blueprints are relative to this repository. New implementation and verification must work from Foundry-Go alone.
+Older numbered documents retain historical external source mappings. New implementation and verification must work from Foundry-Go alone.
 
 ## Implementation and verification cadence
 

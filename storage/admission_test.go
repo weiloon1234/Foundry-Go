@@ -40,36 +40,38 @@ func readerBackend() *backend {
 }
 
 func TestStreamsUseTheirOwnQueuedPool(t *testing.T) {
-	disk := streamDisk(t, readerBackend(), func(c *storage.Config) { c.MaxActive, c.MaxStreams = 1, 1 })
-	reader, _, err := disk.Open(t.Context(), testKey(t), storage.ReadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := disk.Stat(t.Context(), testKey(t), storage.ReadOptions{}); err != nil {
-		t.Fatal("a slow download blocked metadata work", err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	_, _, err = disk.Open(ctx, testKey(t), storage.ReadOptions{})
-	var failure *storage.Error
-	if !errors.Is(err, fault.Overloaded) || !errors.As(err, &failure) || failure.Code() != storage.Unavailable || failure.Outcome() != storage.Unchanged {
-		t.Fatal("exhausted stream capacity is not a retryable overload", err)
-	}
-	waited := make(chan error, 1)
-	go func() {
-		body, _, err := disk.Open(t.Context(), testKey(t), storage.ReadOptions{})
-		if err == nil {
-			err = body.Close()
+	synctest.Test(t, func(t *testing.T) {
+		disk := streamDisk(t, readerBackend(), func(c *storage.Config) { c.MaxActive, c.MaxStreams = 1, 1 })
+		reader, _, err := disk.Open(t.Context(), testKey(t), storage.ReadOptions{})
+		if err != nil {
+			t.Fatal(err)
 		}
-		waited <- err
-	}()
-	time.Sleep(10 * time.Millisecond)
-	if err := reader.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-waited; err != nil {
-		t.Fatal("queued stream was not admitted after release", err)
-	}
+		if _, err := disk.Stat(t.Context(), testKey(t), storage.ReadOptions{}); err != nil {
+			t.Fatal("a slow download blocked metadata work", err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		_, _, err = disk.Open(ctx, testKey(t), storage.ReadOptions{})
+		var failure *storage.Error
+		if !errors.Is(err, fault.Overloaded) || !errors.As(err, &failure) || failure.Code() != storage.Unavailable || failure.Outcome() != storage.Unchanged {
+			t.Fatal("exhausted stream capacity is not a retryable overload", err)
+		}
+		waited := make(chan error, 1)
+		go func() {
+			body, _, err := disk.Open(t.Context(), testKey(t), storage.ReadOptions{})
+			if err == nil {
+				err = body.Close()
+			}
+			waited <- err
+		}()
+		synctest.Wait()
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-waited; err != nil {
+			t.Fatal("queued stream was not admitted after release", err)
+		}
+	})
 }
 
 func TestIdleStreamIsCancelledButProgressKeepsItOpen(t *testing.T) {
@@ -101,43 +103,45 @@ func TestIdleStreamIsCancelledButProgressKeepsItOpen(t *testing.T) {
 }
 
 func TestOperationsQueueForCapacity(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	b := &backend{put: func(_ context.Context, k storage.ObjectKey, r io.Reader, _ storage.PutOptions) (storage.ObjectInfo, error) {
-		data, err := io.ReadAll(r)
-		if err != nil {
-			return storage.ObjectInfo{}, err
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		b := &backend{put: func(_ context.Context, k storage.ObjectKey, r io.Reader, _ storage.PutOptions) (storage.ObjectInfo, error) {
+			data, err := io.ReadAll(r)
+			if err != nil {
+				return storage.ObjectInfo{}, err
+			}
+			if string(data) == "first" {
+				close(entered)
+				<-release
+			}
+			return metadata(k, int64(len(data))), nil
+		}}
+		disk := diskFor(t, b, 1)
+		first := make(chan error, 1)
+		go func() {
+			_, err := disk.PutBytes(t.Context(), testKey(t), []byte("first"), storage.PutOptions{})
+			first <- err
+		}()
+		<-entered
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		if _, err := disk.PutBytes(ctx, testKey(t), []byte("second"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) {
+			t.Fatal("capacity wait did not end as overload", err)
 		}
-		if string(data) == "first" {
-			close(entered)
-			<-release
+		second := make(chan error, 1)
+		go func() {
+			_, err := disk.PutBytes(t.Context(), testKey(t), []byte("second"), storage.PutOptions{})
+			second <- err
+		}()
+		synctest.Wait()
+		close(release)
+		if err := <-first; err != nil {
+			t.Fatal(err)
 		}
-		return metadata(k, int64(len(data))), nil
-	}}
-	disk := diskFor(t, b, 1)
-	first := make(chan error, 1)
-	go func() {
-		_, err := disk.PutBytes(t.Context(), testKey(t), []byte("first"), storage.PutOptions{})
-		first <- err
-	}()
-	<-entered
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := disk.PutBytes(ctx, testKey(t), []byte("second"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) {
-		t.Fatal("capacity wait did not end as overload", err)
-	}
-	second := make(chan error, 1)
-	go func() {
-		_, err := disk.PutBytes(t.Context(), testKey(t), []byte("second"), storage.PutOptions{})
-		second <- err
-	}()
-	time.Sleep(10 * time.Millisecond)
-	close(release)
-	if err := <-first; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-second; err != nil {
-		t.Fatal("queued operation failed instead of waiting", err)
-	}
+		if err := <-second; err != nil {
+			t.Fatal("queued operation failed instead of waiting", err)
+		}
+	})
 }
 
 func TestCapabilityCombinationsAreExplicit(t *testing.T) {

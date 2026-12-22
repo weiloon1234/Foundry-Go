@@ -8,7 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
@@ -71,41 +71,44 @@ func TestNestedResolverFailureAndCancellationRemainOwned(t *testing.T) {
 	})
 	for _, mode := range []string{"error", "panic", "goexit", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
-			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			nested := modelbinding.Then(parent, func(context.Context, path, member) (value.Optional[string], error) {
-				switch mode {
-				case "error":
-					return value.Set("partial"), errors.New("failed child")
-				case "panic":
-					panic("failed child")
-				case "goexit":
-					runtime.Goexit()
-				case "cancel":
-					close(entered)
-					<-release
+			synctest.Test(t, func(t *testing.T) {
+				entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				nested := modelbinding.Then(parent, func(context.Context, path, member) (value.Optional[string], error) {
+					switch mode {
+					case "error":
+						return value.Set("partial"), errors.New("failed child")
+					case "panic":
+						panic("failed child")
+					case "goexit":
+						runtime.Goexit()
+					case "cancel":
+						close(entered)
+						<-release
+					}
+					return value.Set("child"), nil
+				})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				go func() {
+					defer close(done)
+					got, err := modelbinding.Resolve(nested, ctx, path{42})
+					if err == nil || got.Parent.ID != 0 || got.Child != "" {
+						t.Error("failed child published partial result")
+					}
+				}()
+				if mode == "cancel" {
+					<-entered
+					cancel()
+					synctest.Wait()
+					select {
+					case <-done:
+						t.Fatal("callback was abandoned")
+					default:
+					}
+					close(release)
 				}
-				return value.Set("child"), nil
+				<-done
 			})
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			go func() {
-				defer close(done)
-				got, err := modelbinding.Resolve(nested, ctx, path{42})
-				if err == nil || got.Parent.ID != 0 || got.Child != "" {
-					t.Error("failed child published partial result")
-				}
-			}()
-			if mode == "cancel" {
-				<-entered
-				cancel()
-				select {
-				case <-done:
-					t.Fatal("callback was abandoned")
-				case <-time.After(20 * time.Millisecond):
-				}
-				close(release)
-			}
-			<-done
 		})
 	}
 	if modelbinding.ValidateResolver(modelbinding.Then(parent, (func(context.Context, path, member) (value.Optional[string], error))(nil))) == nil {

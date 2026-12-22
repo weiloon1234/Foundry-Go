@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
@@ -333,37 +334,39 @@ func TestDetailedErrorCancelledContextAndFormatting(t *testing.T) {
 		t.Fatal("lost cause identity")
 	}
 	for _, expired := range []bool{false, true} {
-		var cancel context.CancelFunc
-		router, err := NewRouter(ConfigureEndpoint(errorEndpoint("registry.create", "/registry"), Errors(declaration)).Handle(func(ctx context.Context, _ Input[NoPath, NoQuery, NoBody]) (NoContent, error) {
+		synctest.Test(t, func(t *testing.T) {
+			var cancel context.CancelFunc
+			router, err := NewRouter(ConfigureEndpoint(errorEndpoint("registry.create", "/registry"), Errors(declaration)).Handle(func(ctx context.Context, _ Input[NoPath, NoQuery, NoBody]) (NoContent, error) {
+				if expired {
+					<-ctx.Done()
+				} else {
+					cancel()
+				}
+				want := context.Canceled
+				if expired {
+					want = context.DeadlineExceeded
+				}
+				if ctx.Err() != want {
+					t.Errorf("handler context: %v", ctx.Err())
+				}
+				return NoContent{}, failure
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ctx context.Context
 			if expired {
-				<-ctx.Done()
+				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
 			} else {
-				cancel()
+				ctx, cancel = context.WithCancel(t.Context())
 			}
-			want := context.Canceled
-			if expired {
-				want = context.DeadlineExceeded
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest("GET", "/registry", nil).WithContext(ctx))
+			cancel()
+			if response.Code != 409 || !strings.Contains(response.Body.String(), `"details":{"existing_registry_id":"private-payload-marker"}`) {
+				t.Fatal("cancelled response downgraded", response.Code, response.Body)
 			}
-			if ctx.Err() != want {
-				t.Errorf("handler context: %v", ctx.Err())
-			}
-			return NoContent{}, failure
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var ctx context.Context
-		if expired {
-			ctx, cancel = context.WithTimeout(t.Context(), time.Second)
-		} else {
-			ctx, cancel = context.WithCancel(t.Context())
-		}
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest("GET", "/registry", nil).WithContext(ctx))
-		cancel()
-		if response.Code != 409 || !strings.Contains(response.Body.String(), `"details":{"existing_registry_id":"private-payload-marker"}`) {
-			t.Fatal("cancelled response downgraded", response.Code, response.Body)
-		}
+		})
 	}
 
 }
@@ -595,50 +598,52 @@ func TestErrorLocalizationAfterContextEnds(t *testing.T) {
 	for _, detailed := range []bool{false, true} {
 		for _, end := range []string{"healthy", "cancelled", "expired"} {
 			t.Run(fmt.Sprintf("detailed=%v/%s", detailed, end), func(t *testing.T) {
-				declaration := registryError()
-				var option ErrorDeclarationOption = declaration
-				var failure error = declaration.New(RegistryErrorDetails{ExistingRegistryID: "registry-123"})
-				if !detailed {
-					plain := DefineError("registry_exists", 409, "Registry already exists.")
-					option, failure = plain, plain
-				}
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				router, err := NewRouter(ConfigureEndpoint(errorEndpoint("registry.create", "/registry"), Errors(option)).Handle(func(ctx context.Context, _ Input[NoPath, NoQuery, NoBody]) (NoContent, error) {
-					if end == "cancelled" {
-						cancel()
-					} else if end == "expired" {
-						<-ctx.Done()
+				synctest.Test(t, func(t *testing.T) {
+					declaration := registryError()
+					var option ErrorDeclarationOption = declaration
+					var failure error = declaration.New(RegistryErrorDetails{ExistingRegistryID: "registry-123"})
+					if !detailed {
+						plain := DefineError("registry_exists", 409, "Registry already exists.")
+						option, failure = plain, plain
 					}
-					if end != "healthy" && ctx.Err() == nil {
-						t.Error("context still live")
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					router, err := NewRouter(ConfigureEndpoint(errorEndpoint("registry.create", "/registry"), Errors(option)).Handle(func(ctx context.Context, _ Input[NoPath, NoQuery, NoBody]) (NoContent, error) {
+						if end == "cancelled" {
+							cancel()
+						} else if end == "expired" {
+							<-ctx.Done()
+						}
+						if end != "healthy" && ctx.Err() == nil {
+							t.Error("context still live")
+						}
+						return NoContent{}, failure
+					}))
+					if err != nil {
+						t.Fatal(err)
 					}
-					return NoContent{}, failure
-				}))
-				if err != nil {
-					t.Fatal(err)
-				}
-				handler, err := ApplyMiddleware(router, Locale(detailedErrorCatalog(t)))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if end == "expired" {
-					var expire context.CancelFunc
-					ctx, expire = context.WithTimeout(ctx, 10*time.Millisecond)
-					defer expire()
-				}
-				request := httptest.NewRequestWithContext(ctx, "GET", "/registry", nil)
-				request.Header.Set("Accept-Language", "ms")
-				response := httptest.NewRecorder()
-				handler.ServeHTTP(response, request)
-				want := `{"status":409,"error_code":"registry_exists","message":"Pendaftaran sudah wujud."`
-				if detailed {
-					want += `,"details":{"existing_registry_id":"registry-123"}`
-				}
-				want += "}\n"
-				if response.Code != 409 || response.Body.String() != want || response.Header().Get("Content-Language") != "ms" {
-					t.Fatal("language lost", response.Code, response.Body, response.Header())
-				}
+					handler, err := ApplyMiddleware(router, Locale(detailedErrorCatalog(t)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if end == "expired" {
+						var expire context.CancelFunc
+						ctx, expire = context.WithTimeout(ctx, 10*time.Millisecond)
+						defer expire()
+					}
+					request := httptest.NewRequestWithContext(ctx, "GET", "/registry", nil)
+					request.Header.Set("Accept-Language", "ms")
+					response := httptest.NewRecorder()
+					handler.ServeHTTP(response, request)
+					want := `{"status":409,"error_code":"registry_exists","message":"Pendaftaran sudah wujud."`
+					if detailed {
+						want += `,"details":{"existing_registry_id":"registry-123"}`
+					}
+					want += "}\n"
+					if response.Code != 409 || response.Body.String() != want || response.Header().Get("Content-Language") != "ms" {
+						t.Fatal("language lost", response.Code, response.Body, response.Header())
+					}
+				})
 			})
 		}
 	}

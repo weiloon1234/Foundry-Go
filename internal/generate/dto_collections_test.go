@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -23,6 +22,7 @@ var pageWire = PageJSON[string]
 // value.List encodes nil as [] and rejects null, while ordinary slices keep
 // Go's nullable default.
 func TestNonNullListsEncodeEmptyAndRejectNull(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, nonNullCollectionSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -53,14 +53,13 @@ func TestNonNullLists(t *testing.T) {
  if !found{t.Fatal("generic page lost its non-null list")}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("non-null lists failed: %v\n%s", err, output)
 	}
 }
 
 func TestByteListIsRejected(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\nimport \"github.com/weiloon1234/Foundry-Go/value\"\n//foundry:dto\ntype Input struct{ Data value.List[byte] `json:\"data\"` }")
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "value.List of bytes") {
 		t.Fatal("byte list generated", err)

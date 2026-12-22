@@ -144,25 +144,27 @@ func TestHandlerReturningNilIsSucceededAfterStopOrPreventRetry(t *testing.T) {
 }
 
 func TestLocalEnqueueWakesIdleWorker(t *testing.T) {
-	ran := make(chan struct{}, 1)
-	f := newWorkerFixture(t, jobs.DefaultPolicy("default"), nil)
-	f = withWorker(t, f, func(context.Context, payload) error { ran <- struct{}{}; return nil }, func(c *jobs.WorkerConfig) {
-		c.PollInterval, c.MaxPollInterval = 10*time.Second, 10*time.Second
-		c.LeaseDuration, c.HeartbeatInterval, c.OperationTimeout = 60*time.Second, time.Second, time.Second
-	})
-	runWorker(t, f)
-	// Let the worker observe an empty queue and start its long idle wait.
-	time.Sleep(50 * time.Millisecond)
-	started := time.Now()
-	f.enqueue(t)
-	select {
-	case <-ran:
-		if elapsed := time.Since(started); elapsed > 2*time.Second {
-			t.Fatal("enqueue did not wake the idle worker", elapsed)
+	synctest.Test(t, func(t *testing.T) {
+		ran := make(chan struct{}, 1)
+		f := newWorkerFixture(t, jobs.DefaultPolicy("default"), nil)
+		f = withWorker(t, f, func(context.Context, payload) error { ran <- struct{}{}; return nil }, func(c *jobs.WorkerConfig) {
+			c.PollInterval, c.MaxPollInterval = 10*time.Second, 10*time.Second
+			c.LeaseDuration, c.HeartbeatInterval, c.OperationTimeout = 60*time.Second, time.Second, time.Second
+		})
+		runWorker(t, f)
+		// Let the worker observe an empty queue and start its long idle wait.
+		synctest.Wait()
+		started := time.Now()
+		f.enqueue(t)
+		select {
+		case <-ran:
+			if elapsed := time.Since(started); elapsed > 2*time.Second {
+				t.Fatal("enqueue did not wake the idle worker", elapsed)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("idle worker was not woken")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("idle worker was not woken")
-	}
+	})
 }
 
 func TestRetryJitterIsProportionalToDelay(t *testing.T) {

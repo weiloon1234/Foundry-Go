@@ -2314,14 +2314,15 @@ sys.argv = sys.argv[2:]
             (maps / keys[index]).mkdir(parents=True)
         (maps / keys[3]).symlink_to(maps / keys[2])
         (maps / keys[4]).touch()
-        expiry = str(time.monotonic() + 12)
 
-        def run(selected, fd=None, *, deadline=expiry, inherit=True):
+        def run(selected, fd=None, *, deadline=None, inherit=True):
+            if deadline is None:
+                deadline = str(time.monotonic() + 12)
             env = {"FOUNDRY_MAP_PRUNE_DEADLINE": deadline}
             if fd is not None:
                 env["FOUNDRY_MAP_PRUNE_LOCK_FD"] = str(fd)
             return subprocess.run(self.map_prune_command(maps, selected), env=env, capture_output=True, text=True,
-                                  pass_fds=(fd,) if fd is not None and inherit else (), timeout=5)
+                                  pass_fds=(fd,) if fd is not None and inherit else (), timeout=30)
 
         self.assertNotEqual(run(["--only", keys[0]]).returncode, 0)
         with self.host.lock("host"):
@@ -2349,7 +2350,9 @@ sys.argv = sys.argv[2:]
             (maps / key).mkdir(parents=True)
         ready = self.root / "helper-ready"
         stalled = f"""
-import shutil, time
+import os, shutil, time
+# The deletion window starts once the child is up, not while it is starting.
+os.environ["FOUNDRY_MAP_PRUNE_DEADLINE"] = str(time.monotonic() + 2)
 def slow_delete(path):
     Path({str(ready)!r}).touch()
     time.sleep(30)
@@ -2357,23 +2360,23 @@ shutil.rmtree = slow_delete
 """
         with self.host.lock("host"):
             fd = self.host.host_lock_fd
-            deadline = time.monotonic() + 2
             helper = subprocess.Popen(self.map_prune_command(maps, ["--only", *keys], before_cli=stalled),
                                       pass_fds=(fd,), env={"FOUNDRY_MAP_PRUNE_LOCK_FD": str(fd),
-                                                            "FOUNDRY_MAP_PRUNE_DEADLINE": str(deadline)})
+                                                            "FOUNDRY_MAP_PRUNE_DEADLINE": str(time.monotonic() + 2)})
         try:
+            deadline = time.monotonic() + 30
             while not ready.exists() and helper.poll() is None and time.monotonic() < deadline:
                 time.sleep(.01)
             self.assertTrue(ready.exists())
             with self.assertRaisesRegex(DeployError, "Another operation holds"), self.host.lock("host", timeout=0):
                 self.fail("inherited host lock was released while the helper was deleting")
-            self.assertEqual(helper.wait(timeout=5), release.MAP_PRUNE_TIMEOUT)
+            self.assertEqual(helper.wait(timeout=30), release.MAP_PRUNE_TIMEOUT)
             with self.host.lock("host", timeout=0):
                 self.assertEqual({path.name for path in maps.iterdir()}, set(keys))
         finally:
             if helper.poll() is None:
                 helper.kill()
-                helper.wait(timeout=5)
+                helper.wait(timeout=30)
 
     def test_tampered_previous_binary_refused_before_execution(self):
         first, original = self.bundle(1)

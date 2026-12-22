@@ -29,14 +29,11 @@ func TestDeployCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			goBinary := filepath.Join(t.TempDir(), "go")
-			script := "#!/bin/sh\nprintf '%s\\n' '" + string(metadata) + "'\n"
+			script := "printf '%s\\n' '" + string(metadata) + "'\n"
 			if mode == "go-failure" {
-				script = "#!/bin/sh\nprintf '%s\\n' 'private tool output'\nexit 1\n"
+				script = "printf '%s\\n' 'private tool output'\nexit 1\n"
 			}
-			if err := os.WriteFile(goBinary, []byte(script), 0755); err != nil {
-				t.Fatal(err)
-			}
+			goBinary := fakeGo(t, script)
 			python := filepath.Join(t.TempDir(), "python")
 			if mode != "missing-python" {
 				if err := os.WriteFile(python, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {

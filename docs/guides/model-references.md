@@ -81,7 +81,7 @@ exports only the tagged key representation. SQL NULL and malformed or oversized
 keys fail; the complete encoded key is limited to 4096 bytes. Ordinary formatting
 of a reference, identity or origin omits its captured data.
 
-At a transport boundary, restore the concrete model and key types. Restore an exported identity with `UserIdentity.Parse(identity)`.
+At a transport boundary, restore the concrete model and key types. Restore an exported identity in the model package with `usersIdentity.Parse(identity)`.
 
 Restoration checks the expected model namespace and database codec. A value must
 round trip without changing its persisted representation. It performs no query

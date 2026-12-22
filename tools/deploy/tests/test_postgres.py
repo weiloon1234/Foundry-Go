@@ -917,6 +917,12 @@ work_mem = '4MB'
                 "    kill_after = float(args[1].rstrip('s'))\n"
                 "    args = args[2:]\n"
                 "secs = float(args[0].rstrip('s'))\n"
+                # Whole seconds are the hook's smallest limit; scale here: short for a hung systemctl, generous otherwise.
+                f"state = open({str(state_file)!r}).read()\n"
+                "hung = 'HANG=1' in state or 'IGNORE_TERM=1' in state\n"
+                "secs = 0.3 if hung else 30.0\n"
+                "if hung and kill_after is not None:\n"
+                "    kill_after = 0.3\n"
                 "proc = subprocess.Popen(args[1:], start_new_session=True)\n"
                 "try:\n"
                 "    sys.exit(proc.wait(timeout=secs))\n"

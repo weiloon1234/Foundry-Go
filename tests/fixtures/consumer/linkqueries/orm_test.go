@@ -1,9 +1,7 @@
 package linkqueries_test
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -16,17 +14,6 @@ import (
 
 func TestORMDeclarationsAndReadParity(t *testing.T) {
 	if err := orm.Check(linkqueries.Members, linkqueries.Groups, linkqueries.Memberships, linkqueries.NaturalLinks, linkqueries.NullableLinks, linkqueries.Friendships, linkqueries.Archives); err != nil {
-		t.Fatal(err)
-	}
-	frozen, err := os.ReadFile("testdata/legacy-read.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var old struct {
-		SQL  string          `json:"sql"`
-		Args json.RawMessage `json:"args"`
-	}
-	if err := json.Unmarshal(frozen, &old); err != nil {
 		t.Fatal(err)
 	}
 	statement, err := orm.Compile(linkqueries.Members.Query().Where(orm.Eq(linkqueries.Members.Name, "Ada")).OrderBy(orm.Asc(linkqueries.Members.Name)).Limit(5))
@@ -48,8 +35,8 @@ func TestORMDeclarationsAndReadParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if statement.SQL() != old.SQL || !bytes.Equal(args, old.Args) || !oracleEqual(t, "consumer/linkqueries/orm_test/1", oracle.Snapshot([]any{statement.SQL(), json.RawMessage(args)})) {
-		t.Fatalf("read SQL or bindings changed: old=%s new=%s", old.SQL, statement.SQL())
+	if !oracleEqual(t, "consumer/linkqueries/orm_test/1", oracle.Snapshot([]any{statement.SQL(), json.RawMessage(args)})) {
+		t.Fatalf("read SQL or bindings changed: %s", statement.SQL())
 	}
 	for _, relation := range []orm.Relation[linkqueries.Member]{linkqueries.MemberLinks.Groups, linkqueries.MemberLinks.NamedGroups, linkqueries.MemberLinks.AliasGroups, linkqueries.MemberLinks.Friends} {
 		if _, err := orm.Compile(linkqueries.Members.Query().With(relation)); err != nil {

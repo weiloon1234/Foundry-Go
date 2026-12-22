@@ -229,6 +229,7 @@ func TestPostgresMFARetirementSharesOuterRollbackAndAcceptsDisabledAccounts(t *t
 	}
 }
 func TestPostgresMFARejectionObservationCannotAuthorizeOrLeakSuccess(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"error", "panic", "goexit"} {
 		t.Run(mode, func(t *testing.T) {
 			s := mfaSetup(t)

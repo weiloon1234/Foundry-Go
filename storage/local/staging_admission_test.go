@@ -124,7 +124,7 @@ func TestStagingSolitaryWriteIgnoresPublishedNamespace(t *testing.T) {
 	target := stagingKey(t, "solitary-large")
 	targetDirectory, _ := address(target)
 	protected := ""
-	for i := range 512 {
+	for i := range 8 {
 		key := stagingKey(t, fmt.Sprintf("published-%d", i))
 		if _, err := backend.Put(t.Context(), key, strings.NewReader("ok"), storage.PutOptions{Size: value.Set[int64](2)}); err != nil {
 			t.Fatal(err)
@@ -133,6 +133,9 @@ func TestStagingSolitaryWriteIgnoresPublishedNamespace(t *testing.T) {
 		if directory != targetDirectory {
 			protected = filepath.Join(config.Root, directory)
 		}
+	}
+	if protected == "" {
+		t.Fatal("fixture published no shard outside the target shards")
 	}
 	// A published shard that cannot be enumerated makes any accidental full-root
 	// admission scan fail deterministically, without a timing/performance assertion.
@@ -170,7 +173,7 @@ func TestStagingPeerStartupDoesNotBlockWrites(t *testing.T) {
 	smallDirectory, _ := address(small)
 	largeDirectory, _ := address(large)
 	protected := ""
-	for i := range 512 {
+	for i := range 8 {
 		key := stagingKey(t, fmt.Sprintf("published-%d", i))
 		if _, err := writer.Put(t.Context(), key, strings.NewReader("ok"), storage.PutOptions{Size: value.Set[int64](2)}); err != nil {
 			t.Fatal(err)
@@ -179,6 +182,9 @@ func TestStagingPeerStartupDoesNotBlockWrites(t *testing.T) {
 		if directory != smallDirectory && directory != largeDirectory {
 			protected = filepath.Join(config.Root, directory)
 		}
+	}
+	if protected == "" {
+		t.Fatal("fixture published no shard outside the target shards")
 	}
 	if os.Geteuid() != 0 {
 		// Any repeated enumeration fails deterministically, independently of

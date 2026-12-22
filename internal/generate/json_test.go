@@ -7,6 +7,7 @@ import (
 )
 
 func TestJSONPathNamesSeparateSegments(t *testing.T) {
+	t.Parallel()
 	for _, pair := range [][2]string{{"A_B", "A__B"}, {"_", "__"}, {"Name", "Name"}} {
 		if got := jsonPathName(pair[0]); got != pair[1] {
 			t.Fatalf("%q: %q", pair[0], got)
@@ -18,6 +19,7 @@ func TestJSONPathNamesSeparateSegments(t *testing.T) {
 }
 
 func TestDTOValidationPathNamingIsStable(t *testing.T) {
+	t.Parallel()
 	source := `package sample
  type Left_Node struct { Value string ` + "`json:\"left\"`" + ` }
  type Right struct { Value string ` + "`json:\"right\"`" + ` }
@@ -46,6 +48,7 @@ func TestDTOValidationPathNamingIsStable(t *testing.T) {
 }
 
 func TestDTOJSONLocalsDoNotShadowPayloadTypes(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
  type key int
  type p struct{ Entries map[key]string }
@@ -61,6 +64,7 @@ func TestDTOJSONLocalsDoNotShadowPayloadTypes(t *testing.T) {
 }
 
 func TestDTOJSONRejectsMalformedTagName(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:dto\ntype Payload struct { Name string `json:\"odd'path\"` }\n")
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil {
 		t.Fatal("malformed name accepted")

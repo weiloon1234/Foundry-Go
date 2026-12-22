@@ -716,15 +716,19 @@ class RemovalTests(unittest.TestCase):
             self.tree(i)
         synced = []
         sync = admission._fsync_directory
+        now = time.monotonic
+        elapsed = 0
 
         def slow(path):
+            nonlocal elapsed
             self.assertIsNotNone(self.host.host_lock_fd)
             if path == self.canonical:
-                time.sleep(0.65)
+                elapsed = retention.PASS_SECONDS + 1
             sync(path)
             synced.append(path)
 
-        with patch.object(retention, "PASS_SECONDS", 0.5), patch.object(admission, "_fsync_directory", side_effect=slow):
+        with patch.object(time, "monotonic", side_effect=lambda: now() + elapsed), \
+                patch.object(admission, "_fsync_directory", side_effect=slow):
             response = self.collect()["release_retention"]
         self.assertEqual(synced, [self.detached, self.canonical])
         self.assertEqual(response, dict(removed=1, remaining_removable=1, detached=0, inventory_incomplete=True,

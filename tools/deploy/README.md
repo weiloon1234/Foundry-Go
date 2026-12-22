@@ -160,12 +160,14 @@ and lifecycle call the network implementation through `lib/feature_network.py`.
 Run the local tests and documentation checks from the worktree root:
 
 ```sh
-python3 -B -m unittest discover -s tools/deploy/tests
+make deploy-tools-check
 bash -n tools/deploy/tests/run_acceptance.sh tools/deploy/tests/run_ci_acceptance.sh
 make docs-check
 ```
 
-The default suite uses temporary instance state and process/service fakes.
+The default suite uses temporary instance state and process/service fakes. It runs one
+process per test file, several at a time; `python3 -B -m unittest test_services` from
+`tools/deploy/tests` runs a single file.
 To reproduce a readiness test that fails only on a slow or loaded runner, run
 `python3 -B readiness_stress.py --repeat 4 --output /tmp/readiness-stress test_services`
 from `tools/deploy/tests`. The script splits the repetitions across four tasks in a
@@ -174,12 +176,14 @@ at least 4 and `--output` must name a directory that does not exist yet.
 Real-systemd contracts are opt-in locally and run in framework CI.
 The same [Verify and security workflow](../../.github/workflows/verify.yml) runs
 container acceptance on native amd64 Ubuntu 24.04 runners for pushes that change
-`tools/deploy`, the acceptance fixture or `.github`, for the weekly schedule and for
-manual dispatches. Pull requests skip this matrix. Its six cells cover Ubuntu
+`tools/deploy`, the acceptance fixture or `verify.yml` (Markdown and generated fixture
+files do not count), for the weekly schedule and for manual dispatches. Pull requests skip this matrix. Its six cells cover Ubuntu
 24.04 and 26.04, each with `--fresh`, `--foreign --upgrade`, and
 `--fresh --feature-preview`.
 Each cell builds one archive, has a 75-minute timeout, and runs independently
-with fail-fast disabled. Failure artifacts retain only top-level `.log`, `.txt`,
+with fail-fast disabled. The same trigger also runs six real-SSH VM jobs
+(`tests/run_vm_acceptance.sh`: operator and recovery scenarios on Ubuntu 24.04 and 26.04).
+Failure artifacts retain only top-level `.log`, `.txt`,
 and `.out` files for 14 days. Private files and directories are excluded, and
 the runner still cleans up its containers, volumes, and private material.
 
@@ -253,9 +257,9 @@ Shared registry/profile/topology readers dispatch through the frozen feature
 parsers. Provisioning and lifecycle calls use the integrated package, artifact and
 network owners without changing app declarations.
 
-Feature deployments use the topology-2, profile-3 and archive-2 contracts. Single
-instance custom services receive typed argv, hardened units, local probes,
-per-start configuration and protected bundle views. Wrappers (`wrapper`, `instances`)
+Feature deployments use the topology-2, profile-3 and archive-2 contracts. Every placed copy of a custom
+service (see [numbered copies](../../docs/guides/host-capabilities-copies.md)) receives typed
+argv, a hardened unit, local probes, per-start configuration and protected bundle views. Wrappers (`wrapper`, `instances`)
 and UDP listeners are refused with `unsupported_capability`. Topology-schema-1
 applications keep their paths on supported hosts.
 

@@ -14,4 +14,4 @@ declared. Relation declarations and the row projection are handwritten.
 Complete-record CTE streaming uses `rows.EachRead`. Its offset/limit window,
 closed bounded batches, per-batch factory counts, nested SQL during delivery and
 error identity on early stop retain the original assertions. All retrieval tests
-now use one ORM observer family; the temporary legacy registration bridge is gone.
+use one ORM observer family.

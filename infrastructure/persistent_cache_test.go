@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/cache"
@@ -117,110 +118,114 @@ func TestNullCacheDriverRetainsNothing(t *testing.T) {
 // Application shutdown drains a store's in-flight Flexible refresh before the
 // cache backend closes.
 func TestShutdownWaitsForInFlightCacheRefresh(t *testing.T) {
-	plan, err := infrastructure.Configure(memorySettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := plan.Register(foundation.NewBuilder()).Build(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := app.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	store, err := services(t, app).Caches.Store("second")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bound, err := values.Bind(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) { return "old", nil }); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(5 * time.Millisecond)
-	entered, release := make(chan struct{}), make(chan struct{})
-	var exited atomic.Bool
-	value, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) {
-		close(entered)
-		<-release // ignores cancellation, like a slow loader
-		exited.Store(true)
-		return "new", nil
+	synctest.Test(t, func(t *testing.T) {
+		plan, err := infrastructure.Configure(memorySettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := plan.Register(foundation.NewBuilder()).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		store, err := services(t, app).Caches.Store("second")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := values.Bind(store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) { return "old", nil }); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var exited atomic.Bool
+		value, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) {
+			close(entered)
+			<-release // ignores cancellation, like a slow loader
+			exited.Store(true)
+			return "new", nil
+		})
+		if err != nil || value != "old" {
+			t.Fatal(value, err)
+		}
+		<-entered
+		stopped := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			stopped <- app.Shutdown(ctx)
+		}()
+		select {
+		case err := <-stopped:
+			t.Fatal("shutdown finished while a cache refresh was running", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		close(release)
+		if err := <-stopped; err != nil {
+			t.Fatal(err)
+		}
+		if !exited.Load() {
+			t.Fatal("shutdown returned before the refresh exited")
+		}
 	})
-	if err != nil || value != "old" {
-		t.Fatal(value, err)
-	}
-	<-entered
-	stopped := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		stopped <- app.Shutdown(ctx)
-	}()
-	select {
-	case err := <-stopped:
-		t.Fatal("shutdown finished while a cache refresh was running", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(release)
-	if err := <-stopped; err != nil {
-		t.Fatal(err)
-	}
-	if !exited.Load() {
-		t.Fatal("shutdown returned before the refresh exited")
-	}
 }
 
 // Shutdown keeps dependencies owned until admitted work exits: a refresh that
 // outlives the shutdown budget must keep the application from reporting Done.
 func TestShutdownBudgetDoesNotFinishWhileCacheRefreshRuns(t *testing.T) {
-	plan, err := infrastructure.Configure(memorySettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := plan.Register(foundation.NewBuilder(foundation.WithShutdownTimeout(20 * time.Millisecond))).Build(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := app.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	store, err := services(t, app).Caches.Store("second")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bound, err := values.Bind(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) { return "old", nil }); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(5 * time.Millisecond)
-	entered, release := make(chan struct{}), make(chan struct{})
-	var exited atomic.Bool
-	if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) {
-		close(entered)
-		<-release // ignores cancellation, like a slow loader
-		exited.Store(true)
-		return "new", nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	<-entered
-	stopped := make(chan error, 1)
-	go func() { stopped <- app.Shutdown(context.Background()) }()
-	select {
-	case <-app.Done():
-		t.Error("application finished while a cache refresh was still running")
-	case <-time.After(500 * time.Millisecond):
-	}
-	close(release)
-	if err := <-stopped; !errors.Is(err, fault.Timeout) {
-		t.Errorf("shutdown returned %v after exceeding its budget, want fault.Timeout", err)
-	}
-	if !exited.Load() {
-		t.Fatal("shutdown returned before the refresh exited")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		plan, err := infrastructure.Configure(memorySettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := plan.Register(foundation.NewBuilder(foundation.WithShutdownTimeout(20 * time.Millisecond))).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		store, err := services(t, app).Caches.Store("second")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := values.Bind(store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) { return "old", nil }); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var exited atomic.Bool
+		if _, err := bound.Flexible(t.Context(), "refreshed", time.Millisecond, time.Hour, func(context.Context) (string, error) {
+			close(entered)
+			<-release // ignores cancellation, like a slow loader
+			exited.Store(true)
+			return "new", nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		stopped := make(chan error, 1)
+		go func() { stopped <- app.Shutdown(context.Background()) }()
+		select {
+		case <-app.Done():
+			t.Error("application finished while a cache refresh was still running")
+		case <-time.After(500 * time.Millisecond):
+		}
+		close(release)
+		if err := <-stopped; !errors.Is(err, fault.Timeout) {
+			t.Errorf("shutdown returned %v after exceeding its budget, want fault.Timeout", err)
+		}
+		if !exited.Load() {
+			t.Fatal("shutdown returned before the refresh exited")
+		}
+	})
 }

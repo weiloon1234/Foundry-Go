@@ -17,8 +17,8 @@ import (
 	"time"
 )
 
-const compilerBatchSize = 12
-const compilerBatchTimeout = 2 * time.Minute
+const compilerBatchSize = 96
+const compilerBatchTimeout = 10 * time.Minute
 const compilerBatchOutputBytes = 8 << 20
 const compilerPackagePrefix = "foundry.test/goway/testdata/compilefail/"
 
@@ -32,6 +32,9 @@ type compilerOutcome struct {
 }
 
 func TestInvalidPublicContractsFailCompilation(t *testing.T) {
+	if raceEnabled {
+		t.Skip("spawned compiler runs without -race; make fixture-check checks this catalogue")
+	}
 	testkit.TrackExternalInputs(t)
 	checkCompilerCases(t, compilerCases(), runCompilerBatches)
 }

@@ -41,13 +41,15 @@ func(u User)Validate()error{return UserJSON().Validate()}
 }
 
 func TestGraphCrashRecoveryIsOneDecisionAcrossPackages(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
 	for _, after := range []int{3, 4} {
 		t.Run(strconv.Itoa(after), func(t *testing.T) {
+			t.Parallel()
 			dir := graphFixture(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPublicationCrashHelper$", "--", "--generate-graph-crash", dir, strconv.Itoa(after))
 			output, err := cmd.StdoutPipe()
@@ -106,6 +108,7 @@ func TestGraphCrashRecoveryIsOneDecisionAcrossPackages(t *testing.T) {
 }
 
 func TestGraphRecoveryRejectsSymlinkDirectoriesAndEscapingJournal(t *testing.T) {
+	t.Parallel()
 	if !automaticRecovery {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
@@ -180,6 +183,7 @@ func graphSnapshot(t *testing.T, dir string) map[string]string {
 }
 
 func TestFreshGraphGenerationAndDependentValidation(t *testing.T) {
+	t.Parallel()
 	dir := graphFixture(t)
 	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true, Recursive: true}); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("fresh check = %v", err)
@@ -219,6 +223,7 @@ func TestFreshGraphGenerationAndDependentValidation(t *testing.T) {
 }
 
 func TestGraphCyclesRejectPublication(t *testing.T) {
+	t.Parallel()
 	cycle := graphFixture(t)
 	write(t, filepath.Join(cycle, "state"), "cycle.go", "package state\nimport \"foundry.test/generator/domain\"\nvar User domain.User\n")
 	if _, err := Generate(t.Context(), Options{Dir: cycle, Recursive: true}); err == nil || !strings.Contains(err.Error(), "cycle") {
@@ -230,6 +235,7 @@ func TestGraphCyclesRejectPublication(t *testing.T) {
 }
 
 func TestGraphSkipsNestedModulesAndDetectsNewPackages(t *testing.T) {
+	t.Parallel()
 	dir := graphFixture(t)
 	nested := filepath.Join(dir, "separate")
 	if err := os.Mkdir(nested, 0755); err != nil {
@@ -259,6 +265,7 @@ func TestGraphSkipsNestedModulesAndDetectsNewPackages(t *testing.T) {
 }
 
 func TestGraphFailureRollsBackAllPackages(t *testing.T) {
+	t.Parallel()
 	dir := graphFixture(t)
 	g, err := listGraph(t.Context(), dir, true)
 	if err != nil {
@@ -286,6 +293,7 @@ func TestGraphFailureRollsBackAllPackages(t *testing.T) {
 }
 
 func TestGraphRefusesChangedModuleFiles(t *testing.T) {
+	t.Parallel()
 	dir := graphFixture(t)
 	g, err := listGraph(t.Context(), dir, true)
 	if err != nil {

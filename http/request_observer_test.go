@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/logging"
@@ -136,36 +137,38 @@ func TestAdmittedCompletionRetainsRequestCapacity(t *testing.T) {
 }
 
 func TestCapacityWaitAdmitsQueuedRequestWhenASlotFrees(t *testing.T) {
-	owner := newHandlerLifetime()
-	config := DefaultServerConfig()
-	config.MaxConcurrentRequests = 1
-	entered, release := make(chan struct{}), make(chan struct{})
-	var first atomic.Bool
-	handler := owner.wrap(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-		if first.CompareAndSwap(false, true) {
-			close(entered)
-			<-release
+	synctest.Test(t, func(t *testing.T) {
+		owner := newHandlerLifetime()
+		config := DefaultServerConfig()
+		config.MaxConcurrentRequests = 1
+		entered, release := make(chan struct{}), make(chan struct{})
+		var first atomic.Bool
+		handler := owner.wrap(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			if first.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+			w.WriteHeader(204)
+		}), slog.New(slog.NewTextHandler(io.Discard, nil)), config)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+		}()
+		<-entered
+		go func() { synctest.Wait(); close(release) }()
+		queued := httptest.NewRecorder()
+		handler.ServeHTTP(queued, httptest.NewRequest("GET", "/", nil))
+		<-done
+		if queued.Code != 204 {
+			t.Fatal("queued request was not admitted after the slot freed", queued.Code)
 		}
-		w.WriteHeader(204)
-	}), slog.New(slog.NewTextHandler(io.Discard, nil)), config)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
-	}()
-	<-entered
-	go func() { time.Sleep(20 * time.Millisecond); close(release) }()
-	queued := httptest.NewRecorder()
-	handler.ServeHTTP(queued, httptest.NewRequest("GET", "/", nil))
-	<-done
-	if queued.Code != 204 {
-		t.Fatal("queued request was not admitted after the slot freed", queued.Code)
-	}
-	owner.seal()
-	<-owner.done
-	sealed := httptest.NewRecorder()
-	handler.ServeHTTP(sealed, httptest.NewRequest("GET", "/", nil))
-	if sealed.Code != 503 {
-		t.Fatal("sealed kernel admitted a request", sealed.Code)
-	}
+		owner.seal()
+		<-owner.done
+		sealed := httptest.NewRecorder()
+		handler.ServeHTTP(sealed, httptest.NewRequest("GET", "/", nil))
+		if sealed.Code != 503 {
+			t.Fatal("sealed kernel admitted a request", sealed.Code)
+		}
+	})
 }

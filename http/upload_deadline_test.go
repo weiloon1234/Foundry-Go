@@ -67,6 +67,7 @@ func uploadDeadlineServer(t *testing.T, handler stdhttp.Handler, kernel time.Dur
 }
 
 func TestUploadDeadlineInterruptsTricklingMultipartAndReleasesAdmission(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		kernel      time.Duration
@@ -83,6 +84,7 @@ func TestUploadDeadlineInterruptsTricklingMultipartAndReleasesAdmission(t *testi
 		{"compressed-trailer-disconnect", 5 * time.Second, true, "disconnect"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			pool := uploadTestPool(t, 1, DefaultEndpointLimits().Multipart.Bytes)
 			endpoint := admittedEndpoint(t, pool)
 			endpoint.route = ConfigureRoute(endpoint.route, Timeout(300*time.Millisecond))

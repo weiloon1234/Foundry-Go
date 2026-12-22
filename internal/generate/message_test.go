@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,6 +21,7 @@ const(ProjectStatusDraft ProjectStatus="draft";ProjectStatusInReview ProjectStat
 `
 
 func TestMessageGenerationSharesDTOContractAndTypedArguments(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, messageSource)
 	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
@@ -57,9 +57,7 @@ func TestGeneratedMessage(t *testing.T){
  key,err=sample.ProjectStatusDraft.EnumDescriptor().LabelKey(sample.ProjectStatusDraft);if err!=nil||key!="projects.status.draft"{t.Fatal(key,err)}
 }
 `)
-	command := exec.CommandContext(t.Context(), "go", "test", ".")
-	command.Dir = dir
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated message failed: %v\n%s", err, output)
 	}
 	write(t, dir, "models.go", strings.Replace(messageSource, "key=cart.items", "key=cart.lines", 1))
@@ -72,6 +70,7 @@ func TestGeneratedMessage(t *testing.T){
 }
 
 func TestMessageGenerationRejectsInvalidParametersWithoutPublishing(t *testing.T) {
+	t.Parallel()
 	fixtures := newRejectionFixtures(t)
 	for name, source := range map[string]string{
 		"missing key":       "//foundry:message\ntype Args struct{}",

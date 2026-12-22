@@ -300,8 +300,9 @@ and a shared maximum of 10,000 fetched rows and 10,000 attached values across th
 whole tree. Query overrides apply to every branch, pagination and each chunk
 window. Invalid graphs fail before parent SQL; budget/cardinality/decoding errors
 publish no partial collected parents. Singular relations reject multiple matches.
-Relation `Limit`/`Offset` is unavailable: a global batch limit would truncate
-collections across parents. Target ordering appends the primary key as a tie-breaker.
+`HasMany.Limit(n)` loads at most n targets for each parent; see
+[newest N per parent](../../docs/guides/model-relations.md#newest-n-per-parent).
+Relations have no `Offset`. Target ordering appends the primary key as a tie-breaker.
 
 For a statement-count regression, install one detector on the pool and begin a
 scope around the read. Set a threshold appropriate to the expected batch count:

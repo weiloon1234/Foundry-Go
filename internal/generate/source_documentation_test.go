@@ -18,6 +18,7 @@ import (
 )
 
 func TestOriginalFieldHelpCommentForms(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		source string
 		want   string
@@ -76,6 +77,7 @@ func documentationSource(t *testing.T, text string) *packageInput {
 }
 
 func TestOriginalFieldHelpPreservesSourceLinkMeaning(t *testing.T) {
+	t.Parallel()
 	p := documentationSource(t, `package sample
 import clock "time"
 type Display string
@@ -141,6 +143,7 @@ func generatedHelp(t *testing.T, data string) map[string]string {
 }
 
 func TestGeneratedOriginalDTOHelpFollowsEveryFieldUse(t *testing.T) {
+	t.Parallel()
 	input := `package sample
 import "github.com/weiloon1234/Foundry-Go/value"
 //foundry:dto
@@ -155,7 +158,7 @@ func (u User) AccessEmail() (string,error) { return u.Email,nil }
 func (User) MutateEmail(v string)(string,error) { return v,nil }
 `
 	dir := fixture(t, input)
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	first := generatedSnapshot(t, dir)
@@ -171,13 +174,13 @@ func (User) MutateEmail(v string)(string,error) { return v,nil }
 		}
 	}
 	for range 2 {
-		if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(first, generatedSnapshot(t, dir)) {
 			t.Fatal("repeat generation changed original generated help")
 		}
-		if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err != nil {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -187,10 +190,10 @@ func (User) MutateEmail(v string)(string,error) { return v,nil }
 			updated = strings.Replace(updated, "// Email reaches the member.\n", "", 1)
 		}
 		write(t, dir, "models.go", updated)
-		if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), string(StaleComments)) {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), string(StaleComments)) {
 			t.Fatalf("original help edit was not reported as comments: %v", err)
 		}
-		if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 			t.Fatal(err)
 		}
 		next := generatedSnapshot(t, dir)["user_foundry.gen.go"]
@@ -205,13 +208,14 @@ func (User) MutateEmail(v string)(string,error) { return v,nil }
 		} else if !strings.Contains(docs["UserValidationFieldSet.Email"], replacement) {
 			t.Fatal("edited source help did not reach draft")
 		}
-		if report, err := Generate(t.Context(), Options{Dir: dir}); err != nil || len(report.Written) != 0 {
+		if report, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil || len(report.Written) != 0 {
 			t.Fatalf("repeat original-help generation: %+v %v", report, err)
 		}
 	}
 }
 
 func TestGeneratedConfigurationHelpFollowsDeclarationChains(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "foundry.test/generator/sourcepath"
 type time string
@@ -341,6 +345,7 @@ type GeneratedLocal struct {
 }
 
 func TestGeneratedHelpKeepsDotImportsAndDestinationAliasesDistinct(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import (
  . "foundry.test/generator/first"
@@ -400,6 +405,7 @@ type Settings struct {
 }
 
 func TestOriginalHelpReachesDTOAndValidationFields(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import (
  "github.com/weiloon1234/Foundry-Go/value"
@@ -531,7 +537,7 @@ type GeneratedJSON struct {
 }
 type GeneratedAlias = []Payload
 `)
-	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	output := generatedSnapshot(t, dir)
@@ -555,12 +561,13 @@ type GeneratedAlias = []Payload
 		}
 
 	}
-	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err != nil {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDocumentationReadsRejectStalePublicationAndCheckResults(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import "foundry.test/help"
 //foundry:config
@@ -656,6 +663,7 @@ type Settings struct {
 }
 
 func TestDocumentationReadersUseIndependentGraphStateAndOverlays(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n")
 	for _, child := range []string{"shared", "left", "right"} {
 		if err := os.Mkdir(filepath.Join(dir, child), 0755); err != nil {
@@ -704,11 +712,13 @@ func TestDocumentationReadersUseIndependentGraphStateAndOverlays(t *testing.T) {
 }
 
 func TestJSONHelpTracksPromotedGeneratedOrigin(t *testing.T) {
+	t.Parallel()
 	for name, child := range map[string]string{
 		"anonymous": "struct { Text string }",
 		"named":     "HandwrittenChild",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := fixture(t, `package sample
 type HandwrittenChild struct {
  // Original child display text.

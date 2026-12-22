@@ -4,8 +4,6 @@
 
 Prerequisite: [01](01-repository-and-toolchain.md). Establish the lifecycle all five kernels and every feature share.
 
-Rust references: `src/foundation/app.rs`, `provider.rs`, `container.rs`, `background_tasks.rs`, `shutdown_drain.rs`; `src/kernel`; `src/config/mod.rs`; `src/logging`; `tests/acceptance.rs`, `logging_initialization_acceptance.rs`, `testing_layer_acceptance.rs`.
-
 ## Boundaries and public contracts
 
 - `foundation` owns kernel/provider contracts and lifecycle coordination. It must not import concrete database, HTTP, auth, or storage packages.

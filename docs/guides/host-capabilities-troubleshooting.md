@@ -101,9 +101,10 @@ configuration:
    maintenance holds. They do not leave all roles stopped merely because cleanup
    stopped them. Use a new operation UUID rather than replaying the failed deploy.
 
-A tool upgrade installs the library without changing `runtime_v1.py` or
-requiring an exact-bytes bridge. Existing invocations keep their pinned
-bundle. The next reviewed deployment installs units pinned to the installed library.
+A tool upgrade never rewrites an installed `runtime_v1.py`; a bundle whose copy
+differs from the installed one refuses with `runtime_mismatch`. Existing invocations
+keep their pinned bundle. The next reviewed deployment installs units pinned to
+the installed library.
 
 ## Diagnose a stale release review
 

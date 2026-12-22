@@ -2,7 +2,7 @@
 
 Application logging is structured through Go's `slog`. The default is JSON on
 stderr at INFO level. Select a file destination to get automatic rotation and
-retention; selecting a file gives automatic rotation and retention without a separate rotation service.
+retention without a separate rotation service.
 
 <a id="agent-entry"></a>
 ## Agent entry

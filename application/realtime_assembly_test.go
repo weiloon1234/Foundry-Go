@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,6 +90,7 @@ func TestSharedRealtimeServesUpgradesOnTheHTTPListener(t *testing.T) {
 	if event, err := peer.Receive(dial); err != nil || event.MessageID != id {
 		t.Fatal("managed publisher did not reach the shared hub", event, err)
 	}
+	closing := readUntilClosed(dial, peer)
 	cancel()
 	select {
 	case err := <-done:
@@ -98,6 +100,23 @@ func TestSharedRealtimeServesUpgradesOnTheHTTPListener(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("shared realtime did not drain")
 	}
+	closing.Wait()
+}
+
+// readUntilClosed reads each peer so it answers the server's close frame, which
+// a client does only inside a read.
+func readUntilClosed(ctx context.Context, peers ...*client.Client) *sync.WaitGroup {
+	closing := &sync.WaitGroup{}
+	for _, peer := range peers {
+		closing.Go(func() {
+			for {
+				if _, err := peer.Receive(ctx); err != nil {
+					return
+				}
+			}
+		})
+	}
+	return closing
 }
 
 // A configured application resumes from the history its channel retains: every
@@ -204,6 +223,7 @@ func TestConfiguredRealtimeResumesFromRetainedHistoryAndAnswersEverySubscribe(t 
 	if reply, err := old.Receive(dial); err != nil || reply.Type != websocket.ErrorResponse || reply.Code != websocket.UnsupportedVersion {
 		t.Fatal("a version 1 request must answer unsupported_version", reply, err)
 	}
+	closing := readUntilClosed(dial, second, third, old)
 	cancel()
 	select {
 	case err := <-done:
@@ -213,6 +233,7 @@ func TestConfiguredRealtimeResumesFromRetainedHistoryAndAnswersEverySubscribe(t 
 	case <-time.After(10 * time.Second):
 		t.Fatal("realtime did not drain")
 	}
+	closing.Wait()
 }
 
 func TestShutdownBudgetMustContainListenerDrainAndStopDelay(t *testing.T) {

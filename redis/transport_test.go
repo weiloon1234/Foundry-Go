@@ -250,6 +250,7 @@ func TestLostMutationReplyNeverRetries(t *testing.T) {
 	}
 }
 func TestStalledResponseHonorsDeadline(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	var pings atomic.Int64
 	c := transportServer(t, func(conn net.Conn, args []string, done <-chan struct{}) {

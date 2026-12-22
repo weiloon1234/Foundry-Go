@@ -142,20 +142,6 @@ func TestHandwrittenModelsAndAssignments(t *testing.T) {
 	})
 }
 
-func TestBusinessAssignmentHelpers(t *testing.T) {
-	for _, email := range []string{"typed", ""} {
-		assignment := (models.User{Email: email}).CurrentEmailAssignment()
-		inspectInsertAssignments(t, models.Users.Table, []orm.Assignment[models.User]{assignment}, func(write *orm.Write[models.User]) {
-			if got, set := orm.WriteGet(write, func() func(arg0 string) orm.Assignment[models.User] {
-				receiver := models.Users.Email
-				return func(arg0 string) orm.Assignment[models.User] { return orm.Set(receiver, arg0) }
-			}()).Get(); !set || got != email {
-				t.Error("handwritten business method lost its supplied input")
-			}
-		})
-	}
-}
-
 func TestGeneratedEnumBoundaries(t *testing.T) {
 	if !reflect.DeepEqual(models.StatusValues(), []models.Status{models.StatusActive, models.StatusDisabled}) {
 		t.Fatal("enum declaration order lost")

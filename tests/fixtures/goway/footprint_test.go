@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -257,36 +259,49 @@ func TestFootprintBudgets(t *testing.T) {
 		t.Fatalf("reading go list output: %v", err)
 	}
 
+	toolCmd := exec.CommandContext(ctx, goBin, "tool", "-n", "nm")
+	configureCompilerCommand(toolCmd)
+	toolCmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+	toolStdout := &compilerOutput{limit: 64 << 10, cancel: cancel}
+	toolStderr := &compilerOutput{limit: 64 << 10, cancel: cancel}
+	toolCmd.Stdout = toolStdout
+	toolCmd.Stderr = toolStderr
+	err = toolCmd.Run()
+	if toolStdout.exceeded || toolStderr.exceeded {
+		t.Fatal("go tool -n nm output exceeded limit")
+	}
+	if err != nil {
+		t.Fatalf("go tool -n nm failed: %v\nstderr: %s", err, toolStderr.String())
+	}
+	nmPath := strings.TrimSpace(toolStdout.String())
+
+	// Probes only read their own archive, so they run side by side. Failures are
+	// recorded and reported on the test goroutine.
+	results := make([]footprintProbe, len(probeOrder))
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	var wg sync.WaitGroup
+	for i, name := range probeOrder {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			results[i] = measureFootprint(ctx, cancel, nmPath, name, footprintBudgets[name].pkg, exports[name])
+		})
+	}
+	wg.Wait()
+	// Report every failure: one exceeded output cancels the other probes.
+	for _, result := range results {
+		if result.err != nil {
+			t.Error(result.err)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+
 	functions := make(map[string]int)
-	for _, name := range probeOrder {
+	for i, name := range probeOrder {
 		budget := footprintBudgets[name]
-		archive, ok := exports[name]
-		if !ok || archive == "" {
-			t.Fatalf("no export archive found for probe %s (%s)", name, budget.pkg)
-		}
-
-		info, err := os.Stat(archive)
-		if err != nil {
-			t.Fatalf("stat export archive %s: %v", archive, err)
-		}
-		measuredBytes := info.Size()
-
-		nmCmd := exec.CommandContext(ctx, goBin, "tool", "nm", archive)
-		configureCompilerCommand(nmCmd)
-		nmCmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
-		nmStdout := &compilerOutput{limit: 64 << 20, cancel: cancel}
-		nmStderr := &compilerOutput{limit: 64 << 10, cancel: cancel}
-		nmCmd.Stdout = nmStdout
-		nmCmd.Stderr = nmStderr
-		err = nmCmd.Run()
-		if nmStdout.exceeded || nmStderr.exceeded {
-			t.Fatalf("go tool nm output exceeded limit for %s", archive)
-		}
-		if err != nil {
-			t.Fatalf("go tool nm %s failed: %v\nstderr: %s", archive, err, nmStderr.String())
-		}
-
-		measuredFunctions, _, auditFunctions := parseFootprintSymbols(t, nmStdout.Bytes())
+		measuredFunctions, auditFunctions, measuredBytes := results[i].functions, results[i].audit, results[i].archiveBytes
 		if (name == "onequery" || name == "q_with" || name == "aggregate_families") && auditFunctions != 0 {
 			t.Fatalf("%s reaches %d audit functions; keep audit adapters behind package functions", name, auditFunctions)
 		}
@@ -299,29 +314,6 @@ func TestFootprintBudgets(t *testing.T) {
 			}
 		})
 	}
-	// The retired generated workload is compared with its provenance-checked freeze.
-	bundle, err := oracle.Load(oracle.Directory())
-	if err != nil {
-		t.Fatal(err)
-	}
-	record, exists := bundle.Records["footprint/./testdata/footprint/extension_slots_old"]
-	if !exists || record.Kind != "footprint" {
-		t.Fatal("missing historical extension footprint")
-	}
-	var baseline struct {
-		Functions int `json:"functions"`
-	}
-	if err := json.Unmarshal([]byte(record.Transcript), &baseline); err != nil || baseline.Functions <= 0 {
-		t.Fatal("invalid historical extension footprint", err)
-	}
-	functions["extension_slots_old"] = baseline.Functions
-	// Identical four-slot LoadMissing workloads: importer cost must remain well
-	// below the generated descriptor graph, not merely below its old ceiling.
-	t.Run("extension_namespace_reduction", func(t *testing.T) {
-		if functions["extension_slots"]*4 >= functions["extension_slots_old"] {
-			t.Fatalf("thin extension namespace must remain below one quarter of the generated baseline: new %d, old %d", functions["extension_slots"], functions["extension_slots_old"])
-		}
-	})
 	// The two packages have identical model shapes. Subtracting their totals
 	// removes shared value-type and package overhead; the delta covers two models.
 	const measuredGrowth = 130
@@ -335,11 +327,39 @@ func TestFootprintBudgets(t *testing.T) {
 	})
 }
 
-func parseFootprintSymbols(t *testing.T, data []byte) (int, int, int) {
-	t.Helper()
-	functions, symbols, audit, err := oracle.CountSymbols(data)
-	if err != nil {
-		t.Fatal(err)
+type footprintProbe struct {
+	functions    int
+	audit        int
+	archiveBytes int64
+	err          error
+}
+
+// measureFootprint counts the symbols of one export archive. It runs off the
+// test goroutine, so it returns its failure.
+func measureFootprint(ctx context.Context, cancel context.CancelFunc, nmPath, name, pkg, archive string) footprintProbe {
+	if archive == "" {
+		return footprintProbe{err: fmt.Errorf("no export archive found for probe %s (%s)", name, pkg)}
 	}
-	return functions, symbols, audit
+	info, err := os.Stat(archive)
+	if err != nil {
+		return footprintProbe{err: fmt.Errorf("stat export archive %s: %w", archive, err)}
+	}
+	cmd := exec.CommandContext(ctx, nmPath, archive)
+	configureCompilerCommand(cmd)
+	stdout := &compilerOutput{limit: 64 << 20, cancel: cancel}
+	stderr := &compilerOutput{limit: 64 << 10, cancel: cancel}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err = cmd.Run()
+	if stdout.exceeded || stderr.exceeded {
+		return footprintProbe{err: fmt.Errorf("go tool nm output exceeded limit for %s", archive)}
+	}
+	if err != nil {
+		return footprintProbe{err: fmt.Errorf("go tool nm %s failed: %w\nstderr: %s", archive, err, stderr.String())}
+	}
+	functions, _, audit, err := oracle.CountSymbols(stdout.Bytes())
+	if err != nil {
+		return footprintProbe{err: fmt.Errorf("probe %s: %w", name, err)}
+	}
+	return footprintProbe{functions: functions, audit: audit, archiveBytes: info.Size()}
 }

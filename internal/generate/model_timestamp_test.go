@@ -2,8 +2,6 @@ package generate
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -11,6 +9,7 @@ import (
 // Each accepted declaration and each correction advertised by a rejection is
 // compiled together and checked by the real ORM, without opening a database.
 func TestModelTimestampConventions(t *testing.T) {
+	t.Parallel()
 	type correction struct{ fields, options string }
 	type scenario struct {
 		name, fields, options, message string
@@ -115,11 +114,16 @@ func mutateTime(v temporal.DateTime)(temporal.DateTime,error){return v,nil}
 		tables = append(tables, name+"s")
 	}
 	for _, tc := range cases {
+		// Accepted source is collected here, in case order, so the subtests share nothing.
+		if tc.message == "" {
+			accept(correction{tc.fields, tc.options})
+			continue
+		}
+		for _, fix := range tc.fixes {
+			accept(fix)
+		}
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.message == "" {
-				accept(correction{tc.fields, tc.options})
-				return
-			}
+			t.Parallel()
 			dir := fixtures.fixture(t, imports+source("Account", tc.fields, tc.options))
 			_, err := generateFixture(t.Context(), Options{Dir: dir})
 			if err == nil || !strings.Contains(err.Error(), tc.message) {
@@ -135,9 +139,6 @@ func mutateTime(v temporal.DateTime)(temporal.DateTime,error){return v,nil}
 					}
 				}
 			}
-			for _, fix := range tc.fixes {
-				accept(fix)
-			}
 		})
 	}
 	dir := fixture(t, accepted.String())
@@ -147,11 +148,11 @@ func mutateTime(v temporal.DateTime)(temporal.DateTime,error){return v,nil}
 	write(t, dir, "timestamps_test.go", `package sample
 import("testing";"github.com/weiloon1234/Foundry-Go/database/orm")
 func TestDeclarations(t *testing.T){if err:=orm.Check(`+strings.Join(tables, ",")+`);err!=nil{t.Fatal(err)}}`)
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-p", "4", "-run", "^TestDeclarations$", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, ran, err := runFixtureGo(t, dir, "test", "-count=1", "-p", "4", "-run", "^TestDeclarations$", ".")
+	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	t.Logf("ORM checked %d accepted declarations and suggested corrections", len(tables))
+	if ran {
+		t.Logf("ORM checked %d accepted declarations and suggested corrections", len(tables))
+	}
 }

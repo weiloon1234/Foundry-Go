@@ -199,7 +199,9 @@ func TestCSPStaticFallbackAndConcurrentNonceRequests(t *testing.T) {
 }
 
 func TestCSPNestedPoliciesShareRequestNonce(t *testing.T) {
+	reached := false
 	leaf := stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		reached = true
 		n, ok := CSPNonceFromContext(r.Context())
 		if !ok {
 			t.Error("nested nonce missing")
@@ -221,6 +223,9 @@ func TestCSPNestedPoliciesShareRequestNonce(t *testing.T) {
 		t.Fatal(err)
 	}
 	outer.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	if !reached {
+		t.Fatal("nested policies never reached the handler")
+	}
 }
 
 func FuzzCSPHostSource(f *testing.F) {

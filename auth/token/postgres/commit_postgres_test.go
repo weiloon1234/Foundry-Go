@@ -310,6 +310,7 @@ func TestTokenRevocationsMatchCommitOutcome(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name+"/committed then after-commit failure", func(t *testing.T) {
+			t.Parallel()
 			var failing atomic.Bool
 			cause := errors.New("token revocation after-commit failure")
 			var decl lifecycle.Declaration
@@ -349,6 +350,7 @@ func TestTokenRevocationsMatchCommitOutcome(t *testing.T) {
 		})
 
 		t.Run(tc.name+"/rolled back at commit", func(t *testing.T) {
+			t.Parallel()
 			s := prepareObserved(t)
 			issued, consumed := seed(t, s, tc.name, tc.seedCount)
 			var events []auth.Event

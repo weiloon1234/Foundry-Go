@@ -172,7 +172,7 @@ identifier existence, SQL types and aggregate semantics remain database checks.
 Statements that render a raw fragment are opaque to the N+1 detector: diagnostics
 contain a keyed fingerprint, never a trusted SQL shape or the fragment text.
 
-Projects can enforce D11 in CI with the existing Foundry CLI:
+Projects can forbid raw SQL calls in CI with the existing Foundry CLI:
 
 ```sh
 foundry lint --no-raw ./...
@@ -278,7 +278,7 @@ this adds no manifest, OpenAPI or TypeScript schema source.
 
 ## Text, temporal, interval, geographic and trigram calculations
 
-Scalar functions use the same SQL compiler and codecs as the shared `internal/querycore` compiler.
+Scalar functions use the shared `internal/querycore` SQL compiler and codecs.
 Pass `expr.Value(column)` (or `expr.At(scope, column)`) to row functions; promote
 with `expr.AsSelected` for `rows.MapSelected`. The `Value` suffixed variants accept
 selected values, including aggregates and windows. They never become WHERE

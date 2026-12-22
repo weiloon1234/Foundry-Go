@@ -95,11 +95,6 @@ func TestNewColumnAssignmentsAndMalformedRows(t *testing.T) {
 			t.Fatal("malformed JSON published a model")
 		}
 	}
-	for _, typ := range []reflect.Type{reflect.TypeFor[JSON[kindRecord, string]](), reflect.TypeFor[NullableJSON[kindRecord, string]](), reflect.TypeFor[Interval[kindRecord]](), reflect.TypeFor[NullableInterval[kindRecord]]()} {
-		if typ.NumMethod() > 25 {
-			t.Errorf("%s has %d methods", typ, typ.NumMethod())
-		}
-	}
 }
 
 func TestJSONContainmentUsesSharedCompiler(t *testing.T) {

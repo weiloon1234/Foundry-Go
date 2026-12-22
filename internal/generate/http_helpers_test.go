@@ -10,6 +10,7 @@ import (
 )
 
 func TestHTTPHelperSelection(t *testing.T) {
+	t.Parallel()
 	p := &packageInput{fset: token.NewFileSet()}
 	for _, role := range []string{"", dtoResponseRole} {
 		for _, explicit := range []string{"", "body", "response", "both"} {
@@ -39,6 +40,7 @@ func TestHTTPHelperSelection(t *testing.T) {
 }
 
 func TestHTTPNoneIsNotADirectiveValue(t *testing.T) {
+	t.Parallel()
 	for _, directive := range []string{"dto", "multipart"} {
 		dir := fixture(t, "package sample\n//foundry:"+directive+" http=none\ntype SaveRequest struct{}\n")
 		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "http") {
@@ -48,6 +50,7 @@ func TestHTTPNoneIsNotADirectiveValue(t *testing.T) {
 }
 
 func TestConcreteHTTPHelpersPreserveDeclarations(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 //foundry:dto http=both
 type SaveRequest struct { Name string `+"`json:\"name\"`"+` }
@@ -80,6 +83,7 @@ type Nested struct { Count int `+"`json:\"count\"`"+` }
 }
 
 func TestHTTPHelperNameCollisions(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		"//foundry:dto http=body\ntype SaveRequest struct{}\nfunc SaveBody(){}",
 		"//foundry:dto http=body\ntype SaveRequest struct{}\n//foundry:dto http=body\ntype SaveResource struct{}",
@@ -95,6 +99,7 @@ func TestHTTPHelperNameCollisions(t *testing.T) {
 }
 
 func TestExplicitOnlyDefaultAndMultipartDirectoryHelper(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, `package sample
 import h "`+framework+`/http"
 //foundry:dto
@@ -121,6 +126,7 @@ type UploadRequest struct { File h.UploadedFile `+"`form:\"file\"`"+` }
 }
 
 func TestHTTPHelperTestSymbolCollisions(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, source string
 		collision    bool
@@ -154,6 +160,7 @@ func TestHTTPHelperTestSymbolCollisions(t *testing.T) {
 }
 
 func TestFrameworkPackagesDoNotEmitHTTPHelpers(t *testing.T) {
+	t.Parallel()
 	p := &packageInput{fset: token.NewFileSet(), frameworkPackage: true}
 	if mode, err := p.httpMode(token.NoPos, "", "", false); err != nil || mode != "none" {
 		t.Fatal(mode, err)
@@ -164,6 +171,7 @@ func TestFrameworkPackagesDoNotEmitHTTPHelpers(t *testing.T) {
 }
 
 func TestTestCollisionInputsAreGuarded(t *testing.T) {
+	t.Parallel()
 	dir := fixture(t, "package sample\n//foundry:dto http=body\ntype SaveRequest struct{}\n")
 	write(t, dir, "helper_test.go", "package sample\nfunc unrelated(){}\n")
 	graph, err := listGraph(t.Context(), dir, false)
@@ -184,6 +192,7 @@ func TestTestCollisionInputsAreGuarded(t *testing.T) {
 }
 
 func TestErrorDTORejectsAmbiguousDeclarations(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, fields, methods string }{
 		{"wrong type", "Code string `json:\"code\"`", ""},
 		{"optional", "Code h.ErrorCode `json:\"code,omitempty\"`", ""},

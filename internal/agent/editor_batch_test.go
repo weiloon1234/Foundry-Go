@@ -36,6 +36,7 @@ func closedEditorPipe(err error) bool {
 }
 
 func TestEditorChunkRetriesOnlyEarlyServerDeath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode                string
 		attempts, completed int
@@ -53,6 +54,7 @@ func TestEditorChunkRetriesOnlyEarlyServerDeath(t *testing.T) {
 		{"rpcerror", 1, 0},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
 			options, _ := batchFixture(t)
 			attempts := 0
 			results, err := retryEditorChunk(t, t.Context(), func() ([]Result, bool, error, error) {

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -140,42 +141,45 @@ func TestModelLookupFailureNeverPublishesPartialModels(t *testing.T) {
 }
 
 func TestModelResolverOwnsCanceledLookupUntilReturn(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	started := make(chan struct{})
-	release := make(chan struct{})
-	finished := make(chan error, 1)
-	resolver := modelbinding.Define(func(context.Context, path) (value.Optional[member], error) {
-		close(started)
-		<-release
-		return value.Set(member{ID: 42}), nil
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		finished := make(chan error, 1)
+		resolver := modelbinding.Define(func(context.Context, path) (value.Optional[member], error) {
+			close(started)
+			<-release
+			return value.Set(member{ID: 42}), nil
+		})
+		go func() {
+			m, err := modelbinding.Resolve(resolver, ctx, path{42})
+			if m.ID != 0 {
+				err = errors.New("published canceled model")
+			}
+			finished <- err
+		}()
+		<-started
+		cancel()
+		synctest.Wait()
+		select {
+		case <-finished:
+			t.Fatal("abandoned active lookup")
+		default:
+		}
+		close(release)
+		select {
+		case err := <-finished:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("lookup did not finish")
+		}
+		if _, err := modelbinding.Resolve(resolver, nil, path{42}); !errors.Is(err, fault.Invalid) {
+			t.Fatal("nil context accepted")
+		}
 	})
-	go func() {
-		m, err := modelbinding.Resolve(resolver, ctx, path{42})
-		if m.ID != 0 {
-			err = errors.New("published canceled model")
-		}
-		finished <- err
-	}()
-	<-started
-	cancel()
-	select {
-	case <-finished:
-		t.Fatal("abandoned active lookup")
-	default:
-	}
-	close(release)
-	select {
-	case err := <-finished:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatal(err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("lookup did not finish")
-	}
-	if _, err := modelbinding.Resolve(resolver, nil, path{42}); !errors.Is(err, fault.Invalid) {
-		t.Fatal("nil context accepted")
-	}
 }
 
 type neverExecutor struct{}

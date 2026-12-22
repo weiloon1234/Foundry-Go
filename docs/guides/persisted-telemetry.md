@@ -100,7 +100,7 @@ a loop. An engine assembled directly with `telemetry.New` keeps capture and
 persistence on `Close`, including short-lived commands. Only `KernelModule`
 applies the kernel selection rule before scheduling its loop or cleanup.
 
-## Migrations and adoption
+## Migrations
 
 `telemetry.Migrations()` returns immutable definitions under origin
 `foundry.telemetry`. They create `foundry_telemetry_controls`,
@@ -122,16 +122,8 @@ For example, an application's command adapter can run
 `telemetry.Migrations()` to `migrate.New` and selects the same schema in the
 PostgreSQL runner and `telemetry.Dependencies.Schema`.
 
-Adoption starts with empty framework tables. Application-owned telemetry tables are not read; there is no copy, rename, bridge migration, or
-legacy-format reader. Existing application control and log-operation tables
-remain application-owned. Preserve historical migration definitions, checksums,
-and the deployment's migration-history namespace. Application wire DTOs need
-explicit mapping if their existing IDs or enums have different owners.
-
-A rollback stops the new writer and restores the application's previous wiring.
-It does not copy new telemetry back into old tables. Disabling the feature leaves
-its stored rows in place. Application acknowledgement records and historical
-migration definitions remain intact; rollback does not require dropping tables.
+The reader and writer use only these framework tables; rows in application-owned
+telemetry tables are not imported. Disabling the feature leaves stored rows in place.
 
 ## Configuration bounds
 

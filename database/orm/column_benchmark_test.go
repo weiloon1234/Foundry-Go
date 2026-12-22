@@ -7,8 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 )
 
-// BenchmarkInsertCompile measures the private compile boundary. The independent
-// consumer's identically named benchmark cannot access it and deliberately skips.
+// BenchmarkInsertCompile measures the private compile boundary.
 func BenchmarkInsertCompile(b *testing.B) {
 	type item struct {
 		ID     int64

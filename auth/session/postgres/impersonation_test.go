@@ -64,6 +64,7 @@ func resumptionSessions(t *testing.T, s *setup, backend *resumptionBackend) *ses
 func TestSessionResumeRevalidatesActorAndRollsBackConsumption(t *testing.T) {
 	for _, mode := range []string{"revoked", "rotated", "expired", "creation failed", "expires before commit"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			s := prepare(t)
 			backend := &resumptionBackend{Backend: s.backend}
 			sessions := resumptionSessions(t, s, backend)

@@ -818,24 +818,3 @@ test helper pattern. It does not add a production storage-pin accessor.
 
 For application reads inside deferred HTTP sources, use the
 [storage HTTP error mapper](storage.md#http-and-links) after handling domain errors.
-
-
-The ORM examples are checked against the [compiled guide examples](../../tests/fixtures/goway/guideadapters) and the linked consumer sources.
-
-## Large attachments
-
-For a 512 MiB opaque collection, set both policy ceilings, provision the private
-spool volume, and keep Prepare outside the caller transaction. Use AddIn or
-ReplaceIn with that prepared value inside the domain transaction. Apply the
-forward original-size migration before enabling the policy. Historical large
-rows, including cleaned tombstones, prevent rollback to an older runtime.
-
-Full Open verifies size and SHA-256 only after EOF. Closing early makes no whole-
-content integrity claim. OpenSeek pins object identity across range reopens and
-is suitable for HTTP HEAD, 206, 416 and If-Range handling. ReadBytes and image/
-variant processing retain their bounded in-memory limits. Fallback reconciliation
-and explicit settlement stream the original; cancellation or incomplete evidence
-must leave the intent unresolved.
-
-R2 supports conditional multipart create and replace up to `MaxObjectBytes`.
-Attachment upload policies and disk object-size limits still apply.

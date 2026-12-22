@@ -91,11 +91,4 @@ A stable keyset position prevents an insertion before that position from shiftin
 
 Any query, count, row-decode, lookahead-decode, eager-load, cleanup or token-generation failure returns a zero page, discarding all partial items and metadata. Context cancellation propagates through the database runtime. Returned row count is bounded by page size, with one additional decoded row for simple/cursor lookahead; individual row/field sizes remain separate database/adapter constraints.
 
-## Verification
-
-Unit and protocol tests cover offset overflow, ambiguity rejection, bound SQL, scope mismatches, typed cursor decoding, cancellation, count errors and partial-result disposal. Targeted fuzzing exercises the bounded token parser. Real PostgreSQL consumer tests cover page totals, empty/beyond-last pages, natural keys, ties, nullable/mixed-direction sorts, exact decimals, temporal/UUID boundaries, forward/backward traversal, changed query/model rejection and insertion before/after an existing boundary. Compiler assertions reject incompatible cursor owners/requests and partial response records used as write drafts. gopls exposes the package functions `orm.Paginate`, `orm.SimplePaginate` and `orm.CursorPaginate`.
-
-Simple/projection acceptance additionally checks query counts, exactly full last pages, eager lookahead exclusion, failed related reads, malformed lookahead records, grouped/distinct/join/set totals, nested CTE/set limits, window evaluation and complete result types. Unit checks verify immutable windows, cleared lookahead references, count overflow and failure ordering. Negative compilation checks retain model/projection ownership and nullable result types, and reject totals on simple pages.
-
-
 The ORM examples are checked against the [compiled guide examples](../../tests/fixtures/goway/guideadapters) and the linked consumer sources.

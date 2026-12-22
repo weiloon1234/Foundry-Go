@@ -267,22 +267,6 @@ func TestDocsRenderWritesOnlyBoundBlocks(t *testing.T) {
 	}
 }
 
-func TestDocsRenderRefusesWithoutWriting(t *testing.T) {
-	b := newBoundApplication(t)
-	putDocumentation(t, b.app, "internal/pages/page.go", "package pages\n\n// doc-example:begin page\nfunc Page() int { return 2 }\n// doc-example:end page\n")
-	putDocumentation(t, b.app, ".claude/skills/other/SKILL.md", "<!-- compiled-source: internal/missing.go#x -->\n```go\n```\n")
-	before := documentationSnapshot(t, b.app)
-	var stdout bytes.Buffer
-	if err := renderDocs(t.Context(), b.app, b.goBinary, false, &stdout); err == nil || !strings.Contains(err.Error(), "other/SKILL.md:2: [doc-marker] compiled source cannot be read") {
-		t.Fatal(err)
-	}
-	for name, value := range documentationSnapshot(t, b.app) {
-		if before[name] != value {
-			t.Fatalf("%s changed although a document was refused", name)
-		}
-	}
-}
-
 func TestDocsRenderRefusesGoFileNoPackageCompiles(t *testing.T) {
 	b := newBoundApplication(t)
 	putDocumentation(t, b.app, "internal/pages/page.go", "package pages\n\n// doc-example:begin page\nfunc Page() int { return 2 }\n// doc-example:end page\n")
@@ -311,7 +295,7 @@ func TestDocsRenderIsAllOrNothing(t *testing.T) {
 		{"empty worked-example", ".claude/skills/other/SKILL.md", "# Other\n\n" + exampleBegin + exampleEnd, "[doc-worked-example] worked-example region is empty"},
 		{"vague worked-example", ".claude/skills/other/SKILL.md", "# Other\n\n" + exampleBegin + "Soon.\n" + exampleEnd, "[doc-worked-example] worked-example region neither binds a block"},
 		{"path outside the policy", ".claude/skills/other/SKILL.md", "<!-- compiled-source: portals.go#x -->\n```go\n```\n", "[doc-marker] source \"portals.go\" is not bindable"},
-		{"missing source", ".claude/skills/other/SKILL.md", "<!-- compiled-source: internal/missing.go#x -->\n```go\n```\n", "[doc-marker] compiled source cannot be read"},
+		{"missing source", ".claude/skills/other/SKILL.md", "<!-- compiled-source: internal/missing.go#x -->\n```go\n```\n", "other/SKILL.md:2: [doc-marker] compiled source cannot be read"},
 		{"unbound source region", "internal/pages/unused.go", "package pages\n// doc-example:begin unused\nfunc Unused() {}\n// doc-example:end unused\n", "unused.go:2: [doc-example-unbound]"},
 		{"present-state prose", ".claude/skills/other/SKILL.md", "# Other\n\nThe newest entry is last.\n", `other/SKILL.md:3: [doc-present-state] "newest" describes what is true at the time of writing`},
 	} {

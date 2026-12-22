@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	h "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/idempotency"
 	"github.com/weiloon1234/Foundry-Go/internal/contractmeta"
-	"github.com/weiloon1234/Foundry-Go/validation"
 )
 
 type ManifestFailure struct {
@@ -45,61 +43,22 @@ func strictManifestRoute(t *testing.T, name string, target h.ErrorDeclaration) h
 		})
 }
 
-// v14Operation matches the operation accepted by the reader before strict
-// presentation. All other fields use the same v14 document declarations.
-type v14Operation struct {
-	TableOperation    *contract.TableOperationBinding `json:"table_operation,omitempty"`
-	Route             h.RouteInfo                     `json:"route"`
-	Name              string                          `json:"name"`
-	Path              []Parameter                     `json:"path"`
-	Query             []Parameter                     `json:"query"`
-	Headers           []Parameter                     `json:"headers"`
-	Body              *Payload                        `json:"body,omitempty"`
-	Response          *Payload                        `json:"response,omitempty"`
-	Status            int                             `json:"status"`
-	Statuses          []int                           `json:"statuses,omitempty"`
-	Redirect          bool                            `json:"redirect,omitempty"`
-	FileTransferBytes int64                           `json:"file_transfer_bytes,omitempty"`
-	Limits            h.EndpointLimits                `json:"limits"`
-	Idempotency       *h.IdempotencyInfo              `json:"idempotency,omitempty"`
-	Preparation       bool                            `json:"preparation,omitempty"`
-	Validation        *validation.Description         `json:"validation,omitempty"`
-	Errors            []h.ErrorCode                   `json:"errors,omitempty"`
-	RefreshCookie     *h.RefreshCookieInfo            `json:"refresh_cookie,omitempty"`
-}
-
-func readPrePolicyV14(data []byte) error {
-	var doc struct {
-		Document
-		HTTP []v14Operation `json:"http"`
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&doc); err != nil {
-		return err
-	}
-	if doc.Version != 14 {
-		return invalid("unsupported manifest version")
-	}
-	return nil
-}
-
 func TestStrictErrorManifestReadersAndProjection(t *testing.T) {
 	target := h.DefineError("try_again", 429, "Try again.")
 	second := h.DefineError("try_later", 503, "Try later.")
 	ordinary := errorDetailsRoute(t, "ordinary", h.GET)
 	defaultSource := errorDetailsManifest(t, ordinary)
 	defaultBytes, _ := defaultSource.JSON()
-	if err := readPrePolicyV14(defaultBytes); err != nil {
-		t.Fatal(err)
+	if bytes.Contains(defaultBytes, []byte(`"error_presentation"`)) {
+		t.Fatal("manifest without an error policy carries policy fields")
 	}
 	if _, err := Decode(defaultBytes); err != nil {
 		t.Fatal(err)
 	}
 	full := errorDetailsManifest(t, ordinary, strictManifestRoute(t, "first", target), strictManifestRoute(t, "second", second))
 	raw, _ := full.JSON()
-	if err := readPrePolicyV14(raw); err == nil || !strings.Contains(err.Error(), `unknown field "error_presentation"`) {
-		t.Fatal("pre-policy reader accepted the strict extension", err)
+	if !bytes.Contains(raw, []byte(`"error_presentation"`)) {
+		t.Fatal("strict error policy missing from the manifest")
 	}
 	decoded, err := Decode(raw)
 	if err != nil {

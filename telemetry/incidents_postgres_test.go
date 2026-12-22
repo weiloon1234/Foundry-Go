@@ -76,6 +76,7 @@ func observeIncidentTraffic(t *testing.T, c *Collector, route http.RouteID, coun
 func TestPostgresTelemetryAllIncidentRulesSustainAndRecoverCaptures(t *testing.T) {
 	for _, rule := range RuleValues() {
 		t.Run(string(rule), func(t *testing.T) {
+			t.Parallel()
 			s, db, schema, wall := postgresStorage(t, collectorConfig(), incidentConfig(rule))
 			c := s.collector
 			writeFailures := float64(0)
@@ -145,6 +146,7 @@ func TestPostgresTelemetryHTTPIncidentsExcludeMonitoringAndPreserveLowTraffic(t 
 		{"monitoring-only", 0, 500, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			cc := collectorConfig()
 			cc.Routes.ExcludedPrefixes = []string{"monitor."}
 			config := incidentConfig(RuleLatency, RuleHTTPErrors)
@@ -210,6 +212,7 @@ func TestPostgresTelemetryLogCounterResetDoesNotBroadenTheRule(t *testing.T) {
 func TestPostgresTelemetryIncidentProgressCommitsOnceAcrossUnknownOutcomes(t *testing.T) {
 	for _, rollback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rollback-%v", rollback), func(t *testing.T) {
+			t.Parallel()
 			s, db, schema, _ := postgresStorage(t, collectorConfig(), incidentConfig(RulePoolPressure))
 			faultDB, armed := commitAckDatabase(t, schema, rollback)
 			s.transact = faultDB.Primary().Transaction

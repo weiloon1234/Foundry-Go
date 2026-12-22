@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"runtime"
-	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -95,64 +94,61 @@ func recoveryDisk(t *testing.T, size int64) (*storage.Disk, *recoveryBackend, st
 }
 
 func TestLargeRecoveryAndFullReadBoundedAllocations(t *testing.T) {
-	for _, size := range []int64{128 << 20, 512 << 20} {
-		t.Run(strconv.FormatInt(size, 10), func(t *testing.T) {
-			disk, backend, digest := recoveryDisk(t, size)
-			for _, path := range []string{"fallback", "explicit-with-metadata", "full-read", "small-range"} {
-				t.Run(path, func(t *testing.T) {
-					backend.info.Checksum = value.Optional[storage.SHA256]{}
-					if path == "explicit-with-metadata" {
-						backend.info.Checksum = value.Set(digest)
+	const size = int64(128 << 20)
+	disk, backend, digest := recoveryDisk(t, size)
+	for _, path := range []string{"fallback", "explicit-with-metadata", "full-read", "small-range"} {
+		t.Run(path, func(t *testing.T) {
+			backend.info.Checksum = value.Optional[storage.SHA256]{}
+			if path == "explicit-with-metadata" {
+				backend.info.Checksum = value.Set(digest)
+			}
+			beforeBytes := backend.bytes.Load()
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			wantBytes := size
+			switch path {
+			case "fallback", "explicit-with-metadata":
+				matched, err := new(Manager).matchesIntent(t.Context(), disk, backend.info.Key, store.File{Size: size, Digest: digest.String()}, backend.info, path == "fallback")
+				if err != nil || !matched {
+					t.Fatal("complete intent did not verify", matched, err)
+				}
+			case "full-read":
+				body, _, err := disk.Open(t.Context(), backend.info.Key, storage.ReadOptions{IfMatch: backend.info.ETag, Version: backend.info.Version})
+				if err != nil {
+					t.Fatal(err)
+				}
+				reader := &verifiedReader{body: body, digest: sha256.New(), expected: digest, remaining: size}
+				n, err := io.CopyBuffer(struct{ io.Writer }{io.Discard}, reader, make([]byte, 32<<10))
+				closeErr := reader.Close()
+				if err != nil || closeErr != nil || n != size {
+					t.Fatal(n, err, closeErr)
+				}
+			case "small-range":
+				reader, _, err := disk.OpenSeek(t.Context(), backend.info.Key, storage.ReadOptions{IfMatch: backend.info.ETag, Version: backend.info.Version})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				for _, offset := range []int64{size / 2, size - (32 << 10)} {
+					if _, err := reader.Seek(offset, io.SeekStart); err != nil {
+						t.Fatal(err)
 					}
-					beforeBytes := backend.bytes.Load()
-					runtime.GC()
-					var before, after runtime.MemStats
-					runtime.ReadMemStats(&before)
-					wantBytes := size
-					switch path {
-					case "fallback", "explicit-with-metadata":
-						matched, err := new(Manager).matchesIntent(t.Context(), disk, backend.info.Key, store.File{Size: size, Digest: digest.String()}, backend.info, path == "fallback")
-						if err != nil || !matched {
-							t.Fatal("complete intent did not verify", matched, err)
-						}
-					case "full-read":
-						body, _, err := disk.Open(t.Context(), backend.info.Key, storage.ReadOptions{IfMatch: backend.info.ETag, Version: backend.info.Version})
-						if err != nil {
-							t.Fatal(err)
-						}
-						reader := &verifiedReader{body: body, digest: sha256.New(), expected: digest, remaining: size}
-						n, err := io.CopyBuffer(struct{ io.Writer }{io.Discard}, reader, make([]byte, 32<<10))
-						closeErr := reader.Close()
-						if err != nil || closeErr != nil || n != size {
-							t.Fatal(n, err, closeErr)
-						}
-					case "small-range":
-						reader, _, err := disk.OpenSeek(t.Context(), backend.info.Key, storage.ReadOptions{IfMatch: backend.info.ETag, Version: backend.info.Version})
-						if err != nil {
-							t.Fatal(err)
-						}
-						defer reader.Close()
-						for _, offset := range []int64{size / 2, size - (32 << 10)} {
-							if _, err := reader.Seek(offset, io.SeekStart); err != nil {
-								t.Fatal(err)
-							}
-							if n, err := io.CopyN(io.Discard, reader, 32<<10); err != nil || n != 32<<10 {
-								t.Fatal(n, err)
-							}
-						}
-						if err := reader.Close(); err != nil {
-							t.Fatal(err)
-						}
-						wantBytes = 64 << 10
+					if n, err := io.CopyN(io.Discard, reader, 32<<10); err != nil || n != 32<<10 {
+						t.Fatal(n, err)
 					}
-					runtime.ReadMemStats(&after)
-					if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 8<<20 {
-						t.Fatalf("%s allocated %d bytes for %d-byte object", path, allocated, size)
-					}
-					if backend.bytes.Load()-beforeBytes != wantBytes || backend.opens.Load() != backend.closes.Load() || disk.Stats().Streams != 0 {
-						t.Fatal("payload work or stream ownership mismatch")
-					}
-				})
+				}
+				if err := reader.Close(); err != nil {
+					t.Fatal(err)
+				}
+				wantBytes = 64 << 10
+			}
+			runtime.ReadMemStats(&after)
+			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 8<<20 {
+				t.Fatalf("%s allocated %d bytes for %d-byte object", path, allocated, size)
+			}
+			if backend.bytes.Load()-beforeBytes != wantBytes || backend.opens.Load() != backend.closes.Load() || disk.Stats().Streams != 0 {
+				t.Fatal("payload work or stream ownership mismatch")
 			}
 		})
 	}

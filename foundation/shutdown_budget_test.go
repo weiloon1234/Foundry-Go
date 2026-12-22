@@ -148,8 +148,14 @@ func TestStopDelayKeepsKernelsServingWhileStopping(t *testing.T) {
 func TestShutdownBudgetCoversKernelDrainAndCleanup(t *testing.T) {
 	budget := 400 * time.Millisecond
 	var remaining atomic.Int64
+	entered := make(chan struct{})
 	app, err := foundation.NewBuilder(foundation.WithShutdownTimeout(budget)).Register(
-		kernelModule(foundation.HTTP, func(ctx context.Context) error { <-ctx.Done(); time.Sleep(150 * time.Millisecond); return ctx.Err() }),
+		kernelModule(foundation.HTTP, func(ctx context.Context) error {
+			close(entered)
+			<-ctx.Done()
+			time.Sleep(150 * time.Millisecond)
+			return ctx.Err()
+		}),
 		foundation.Module{Name: "resource", OnBoot: func(_ context.Context, r *foundation.Runtime) error {
 			return r.OnShutdown("pool", func(ctx context.Context) error {
 				deadline, ok := ctx.Deadline()
@@ -167,7 +173,7 @@ func TestShutdownBudgetCoversKernelDrainAndCleanup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() { result <- app.Run(ctx, foundation.HTTP) }()
-	time.Sleep(20 * time.Millisecond)
+	await(t, entered)
 	cancel()
 	if err := await(t, result); err != nil {
 		t.Fatalf("drain within budget must not report a pending shutdown: %v", err)

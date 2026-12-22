@@ -7,4 +7,4 @@ pagination use ORM/rows. `record_distinct_postgres_test.go` keeps the joined
 complete-model DISTINCT ON assertion through `rows.DistinctOnRecord`, preserving
 input-scope ordering and the complete model decoder.
 
-PostgreSQL sources remain opt-in; the lead runs the live service gate.
+PostgreSQL cases are opt-in (`make test-postgres`).
