@@ -56,7 +56,9 @@ runs:
         prefix="go-$RUNNER_OS-$RUNNER_ARCH-$FOUNDRY_SETUP_PROFILE-"
         if [ -n "$FOUNDRY_CACHE_SHARD" ]; then
           [[ "$FOUNDRY_CACHE_SHARD" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo 'Invalid cache shard' >&2; exit 1; }
-          prefix="${prefix}shard-$FOUNDRY_CACHE_SHARD-"
+          # The shard comes before the profile: restore-keys match by prefix and take the newest
+          # cache, so a job without a shard would otherwise restore a shard's smaller cache.
+          prefix="go-$RUNNER_OS-$RUNNER_ARCH-shard-$FOUNDRY_CACHE_SHARD-$FOUNDRY_SETUP_PROFILE-"
         fi
         {
           echo "FOUNDRY_GO_CACHE_STARTED=$(date +%s)"
