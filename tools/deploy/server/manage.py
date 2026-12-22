@@ -236,7 +236,10 @@ def execute(host, action, request):
     if action == "status":
         state = release.public_state(host.load_state(entry))
         version = release.current_version(host, entry)
-        live = maintenance.status(host, entry, release.release_path(host, entry, version)) if version else None
+        try:
+            live = maintenance.status(host, entry, release.release_path(host, entry, version)) if version else None
+        except DeployError:
+            live = None  # An interrupted operation can leave no configuration that the application runs with.
         from host import wall_clock_budget
         from report import REPORT_BUDGET, ReportBudgetExceeded, observe_shared_services, problem as report_problem, services_document
         observations = release.services(host, entry)
@@ -245,7 +248,8 @@ def execute(host, action, request):
         findings = []
         if "deployment_selection" in entry:
             from admission import use
-            from feature_lifecycle import load
+            from feature_lifecycle import load, unfinished_releases
+            result["release_unfinished"] = version in unfinished_releases(host, entry)
             try:
                 result["admission_use"] = use(host, entry["profile"]["instance_id"], load(host, entry)[2])
             except Exception:

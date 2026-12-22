@@ -174,7 +174,7 @@ If opening fails after provider updates, cleanup closes the workloads and the
 report includes `managed_dns_public_admission_pending`, with the operation UUID,
 prior and desired records, and fresh provider outcomes. DNS read-back alone does
 not clear this phase or restart the service. For a
-[closed health failure](host-capabilities-troubleshooting.md#recover-a-closed-health-failure),
+[failed operation](host-capabilities-troubleshooting.md#recover-from-a-failed-or-interrupted-operation),
 `ACTION=reconcile` reads back writes still recorded as `pending`. When none stays
 `pending` or `conflict` and closure is proven, it ends the operation with
 `public_admission: "failed"`, leaves the instance stopped, and requires a newly

@@ -134,10 +134,9 @@ When a new release does not become ready, a standard instance switches back to
 the previous release and starts it; a first release has none to return to. A
 feature instance does not switch back. Cleanup stops the services of the deploy,
 and they stay stopped until you
-[reconcile the failure](host-capabilities-troubleshooting.md#recover-a-closed-health-failure)
-and then roll back or deploy again. A failure before the start, such as a failed
-migration, cannot be reconciled on a feature instance; the same section says what
-remains.
+[reconcile the failure](host-capabilities-troubleshooting.md#recover-from-a-failed-or-interrupted-operation)
+and then deploy a corrected release or roll back. The same holds for a failure
+before the start, such as a failed migration.
 
 The nonroot report can read systemd state and HTTP readiness, but Linux may deny
 access to another account's executable link. In that case it reports
@@ -151,7 +150,9 @@ operation UUID. The local CLI asks for an unset `TARGET` and takes an unset
 `.deploy/operations/` and prints its ID before sending the request. A feature
 rollback can replay the same intent and UUID while its request and result remain
 together. After that trail retires, a new feature rollback requires a fresh UUID. Changing the intent refuses. Rollback selects code
-and does not reverse database migrations. `ACTION=reconcile` inspects interrupted
+and does not reverse database migrations. A feature rollback refuses a target that
+lacks an applied migration, has a pending one, or never completed its own migrations
+and seeding. `ACTION=reconcile` inspects interrupted
 operations and requires process identity evidence before adopting a live release.
 An unproven outcome remains blocked for reconciliation.
 

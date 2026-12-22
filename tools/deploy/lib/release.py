@@ -677,6 +677,28 @@ def _check_migration_json_limit(response):
             "migration_status_too_large", "Migration status response exceeds the JSON size limit.")
 
 
+MIGRATION_HISTORY_REFUSALS = {
+    "definition_missing": ("The database has migrations that this release does not contain: {}. "
+                           "Deploy a release that contains them."),
+    "definition_changed": ("This release changes migrations that the database has already applied: {}. "
+                           "Keep them as they were applied, and put the change in a new migration."),
+}
+
+
+def _history_refusal(target):
+    """Name the migrations of the two ordinary mistakes; anything else needs the full status."""
+    problems = target.get("problems") if isinstance(target, dict) else None
+    named = {}
+    for item in problems if isinstance(problems, list) else []:
+        key = item.get("key") if isinstance(item, dict) else None
+        names = [item.get("code"), key.get("origin"), key.get("id")] if isinstance(key, dict) else [None]
+        if all(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name) for name in names):
+            named.setdefault(names[0], []).append("/".join(names[1:]))
+    sentences = [text.format(", ".join(named[code][:5]) + (", …" if len(named[code]) > 5 else ""))
+                 for code, text in MIGRATION_HISTORY_REFUSALS.items() if code in named]
+    return " ".join(sentences) or "Migration history needs reconciliation; inspect artisan migrate:status on the host."
+
+
 def _validate_migration_document(stdout, *, collect_failure=False):
     """Single owner of migrate:status output validation.
 
@@ -698,9 +720,7 @@ def _validate_migration_document(stdout, *, collect_failure=False):
     pending, targets = False, []
     for target in report["targets"]:
         if not (isinstance(target, dict) and isinstance(target.get("migrations"), list) and not target.get("problems")):
-            error = DeployError(
-                "migration_reconciliation",
-                "Migration history needs reconciliation; inspect artisan migrate:status on the host.")
+            error = DeployError("migration_reconciliation", _history_refusal(target))
             if not collect_failure:
                 raise error
             structural_invalid = (
@@ -755,9 +775,15 @@ def _validate_migration_document(stdout, *, collect_failure=False):
 
 
 def migration_report(host, entry, release, env_file=None, timeout=MIGRATION_STATUS_TIMEOUT):
-    stdout = app(host, entry, release, "migrate:status", env_file=env_file,
-                 extra=("--database", "primary"), timeout=timeout).stdout
-    status = _validate_migration_document(stdout)
+    result = app(host, entry, release, "migrate:status", env_file=env_file,
+                 extra=("--database", "primary"), timeout=timeout, check=False)
+    if result.returncode:
+        # The command also ends with a failure after a complete report of a history that needs reconciliation.
+        _, reason, error, _ = _validate_migration_document(result.stdout, collect_failure=True)
+        if reason == "reconciliation_required":
+            raise error
+        host.check_result(result)
+    status = _validate_migration_document(result.stdout)
     return {
         "pending": status["pending"],
         "targets": [{"schema": target["schema"], "disabled_pending": target["disabled_pending"]}
@@ -825,7 +851,8 @@ def diagnose_migrations(host, entry, timeout=MIGRATION_STATUS_TIMEOUT):
             entry, version, "command_unavailable",
             DeployError("command_unavailable", "Required host command failed to start or exceeded its deadline."), started)
 
-    if result.returncode != 0:
+    status, reason, error, raw_targets = _validate_migration_document(result.stdout, collect_failure=True)
+    if result.returncode != 0 and reason != "reconciliation_required":
         command = Path(result.args[0]).name if getattr(result, "args", None) else "artisan"
         error = DeployError("command_failed", f"Host operation failed ({command}); inspect it privately on the host.")
         return _migration_failure(
@@ -836,7 +863,6 @@ def diagnose_migrations(host, entry, timeout=MIGRATION_STATUS_TIMEOUT):
                 "stdout": _bounded_tail(result.stdout),
             })
 
-    status, reason, error, raw_targets = _validate_migration_document(result.stdout, collect_failure=True)
     if reason is None:
         elapsed = _elapsed_seconds(started)
         response = {
@@ -857,9 +883,9 @@ def diagnose_migrations(host, entry, timeout=MIGRATION_STATUS_TIMEOUT):
         "exit_code": result.returncode,
         "stderr": _bounded_tail(result.stderr),
     }
-    if reason == "invalid_output":
+    if reason == "invalid_output" or result.returncode != 0:
         extra["stdout"] = _bounded_tail(result.stdout)
-    elif reason == "reconciliation_required":
+    if reason == "reconciliation_required":
         extra["targets"] = _extract_target_problems(raw_targets or [])
     return _migration_failure(entry, version, reason, error, started, extra=extra)
 
@@ -1080,18 +1106,24 @@ def services(host, entry):
     executable = release_path(host, entry, selected) / "artisan" if selected else None
     inventory, held, enabled = None, set(), set()
     if "deployment_selection" in entry:
-        from feature_lifecycle import load
-        _, selection, inventory, _ = load(host, entry)
-        held = set(unit_selection_identities(inventory.profile.instance_id, selection.maintenance_holds))
-        enabled = set(enabled_roles(host, entry))
+        # The registry entry names the units below. After a failed operation the private selection can be ahead of it.
+        from feature_lifecycle import load_resolution
+        selection = entry["deployment_selection"]
+        inventory = load_resolution(host, entry, selection["selected_resolution_id"])[0]
+        held = set(unit_selection_identities(inventory.profile.instance_id, selection["maintenance_holds"]))
+        try:
+            enabled = set(enabled_roles(host, entry))
+        except DeployError:
+            enabled = None  # That operation can also have ended before it installed the unit of a new role.
     for role, unit in instance_units(entry).items():
         if inventory is not None:
-            executable = host.paths.p(inventory.specs[role].executable)
+            # Older tools registered the selection of a failed operation beside the topology of the release before it.
+            executable = host.paths.p(inventory.specs[role].executable) if role in inventory.specs else None
         try:
             observed = service(host, unit)
             if inventory is not None:
                 observed["maintenance_held"] = role in held
-                observed["enabled"] = role in enabled
+                observed["enabled"] = None if enabled is None else role in enabled
             observed["executable_matches"] = bool(executable and _matches_executable(observed, executable))
             observed.pop("process", None)
             result[role] = observed

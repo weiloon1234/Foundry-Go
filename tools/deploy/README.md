@@ -344,9 +344,10 @@ and a message naming the operation (`UNSUPPORTED` in `lib/feature_lifecycle.py`)
 - Reprovisioning a selected feature instance when its profile, package requirements
   or owned network/boot files have changed (`provision.py`); unchanged bootstrap
   remains inspectable.
-- Reconciliation other than of a failed start (phase `health`): `ACTION=reconcile` releases
-  only that state (`operation_reconcile_unavailable` otherwise), and a request that
-  meets an interrupted operation refuses (`feature_lifecycle.py` `request_operation`).
+- Reconciliation of an interrupted replacement-host recovery: `ACTION=reconcile` releases
+  every other operation that failed or was interrupted (`operations.py` `reconcile`;
+  `operation_reconcile_unavailable` otherwise), and until then each request that meets
+  the unresolved operation refuses (`feature_lifecycle.py` `request_operation`).
 - Helper-bundle pruning: automatic retention returns the `helper_bundles_retained`
   notice and retains every bundle and upgrade journal (`upgrades.py` `prune_tools`),
   and a direct pruning run refuses (`_prune_bundles`). Each
@@ -380,8 +381,8 @@ cleanup even after executor death. Activation verifies the loaded cleanup owner
 before effects. Without a durable success receipt matching committed admission,
 the selected registry record and the operation journal, cleanup withdraws exposure,
 stops every transition workload and proves exit and closure. Its durable unresolved
-record blocks subsequent starts, including validation starts; only closed health-phase
-cleanup is reconciled. An ingress-only observation never counts as complete closure.
+record blocks subsequent starts, including validation starts, until `ACTION=reconcile`
+releases it. An ingress-only observation never counts as complete closure.
 
 Artifact/release staging lives in `/opt/foundry/<instance>/operations/<operation>`
 outside the release inventory. Verified completion removes only that operation's

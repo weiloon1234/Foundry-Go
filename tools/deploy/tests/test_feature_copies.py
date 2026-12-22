@@ -253,6 +253,8 @@ class FeatureCopiesTests(FeatureWiringFixture):
                 patch.object(lifecycle, "record_removed_copy_enablement") as record, self.assertRaises(c.DeployError):
             self.apply_copies(request, review)
         record.assert_not_called()
+        # The registry still names the copy that the pending selection dropped.
+        self.assertTrue(report.collect_report(self.host)["projects"][0]["instances"])
         self.assertIn(inventory.units[removed], self.host.enabled)
         self.assertTrue(self.host.paths.p("/etc/systemd/system/" + inventory.units[removed]).exists())
         self.assertTrue(self.host.paths.p(services.ServicePaths.for_unit(removed, inventory.resolution.id).base).exists())
@@ -439,6 +441,56 @@ class FeatureCopiesTests(FeatureWiringFixture):
         self.request("activate", **request, plan_token=review["plan_token"], confirm=True)
         self.assertEqual(self.request("status")["state"]["status"], "healthy")
         self.assertEqual(len(self.host.running), 3)
+
+    def failed_scaling(self, count, owner, step):
+        """A release that only changes the number of copies, and fails before its seeding."""
+        _, inventory = self.deploy_copies(3, independent=True)
+        kept = {name: self.host.running[unit][0] for name, unit in inventory.units.items() if name != inventory.identity("relay", 3)}
+        current = dict(self.profile)
+        self.build_archive(copies=count, independent=True, application_content=b"unchanged application", version="20261115T000000Z-abcdef12")
+        self.profile = current
+        request = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "operation_id": str(uuid.uuid4())}
+        review = self.request("release-plan", **request)
+        with patch.object(owner, step, side_effect=c.DeployError("injected_failure", "Injected.")), self.assertRaises(c.DeployError) as refused:
+            self.request("activate", **request, plan_token=review["plan_token"])
+        self.assertIn("ACTION=reconcile", refused.exception.detail)
+        self.profile = self.host.read_registry()["instances"][self.profile["instance_id"]]["profile"]
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["release_unfinished"]), ("degraded", True))
+        self.profile = result["profile_update"]
+        _, entry = self.host.require_identity(self.project, self.profile)
+        scaled = lifecycle.load(self.host, entry)[2]
+        self.assertEqual(len(scaled.copies("relay")), count)
+        self.assertLessEqual(kept.items(), {name: self.host.running[scaled.units[name]][0] for name in kept}.items())
+        self.assertEqual({path.name for path in self.host.paths.p("/etc/systemd/system").glob("foundry-app-*")},
+                         {unit for unit in scaled.units.values() if unit.startswith("foundry-app-")})
+        return request, scaled
+
+    def test_reconcile_releases_a_failed_growth_and_keeps_the_running_copies(self):
+        request, scaled = self.failed_scaling(4, lifecycle, "install_units")
+        running = dict(self.host.running)
+        for action, options in (("restart", {}), ("config-set", {"secrets": {"configuration": {"APP__TEST__TOKEN": "canary"}}})):
+            with self.subTest(action), self.assertRaises(c.DeployError) as refused:
+                self.request(action, confirm=True, **options)
+            self.assertEqual(refused.exception.code, "release_unfinished")
+            self.assertEqual(self.host.running, running, "a refused action stops nothing")
+        request["operation_id"] = str(uuid.uuid4())
+        review = self.request("release-plan", **request)
+        self.apply_copies(request, review)
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
+        self.assertEqual(set(self.host.running), set(scaled.units.values()))
+
+    def test_reconcile_completes_a_failed_shrink(self):
+        self.failed_scaling(2, lifecycle, "remove_copy_runtime")
+        state = self.host.load_state(self.host.require_identity(self.project, self.profile)[1])
+        arguments = {"target": state["previous"]["version"], "expected_current": state["current"]["version"],
+                     "operation_id": str(uuid.uuid4())}
+        review = self.request("release-plan", **arguments)
+        result = self.request("rollback", **arguments, plan_token=review["plan_token"], confirm=True)
+        self.profile = result["profile_update"]
+        _, entry = self.host.require_identity(self.project, self.profile)
+        self.assertEqual(len(lifecycle.load(self.host, entry)[2].copies("relay")), 3)
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
 
     def test_reconcile_refuses_a_partial_closure_of_other_units(self):
         inventory = self.failed_copy_restart()

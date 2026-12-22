@@ -495,7 +495,8 @@ def read_configuration_revision(host, entry, identifier):
     require(record.get("schema") == 1 and record.get("id") == identifier
             and record.get("instance_id") == entry["profile"]["instance_id"]
             and record.get("revision") == entry["configuration_revision"] + 1
-            and digest(directory / "app.env") == record.get("previous_sha256"),
+            # An interrupted publication of this same intent may already have written the file.
+            and digest(directory / "app.env") in (record.get("previous_sha256"), record.get("sha256")),
             "stale_plan", "Configuration changed after private review.")
     content = _read_value_file(host, entry, record["path"])
     require(digest(Path(record["path"])) == record["sha256"], "stale_plan", "Private configuration intent changed.")

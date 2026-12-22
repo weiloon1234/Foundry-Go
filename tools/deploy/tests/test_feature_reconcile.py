@@ -1,0 +1,1205 @@
+"""ACTION=reconcile after an operation that ended in any phase: publish what it had reviewed, start nothing."""
+from contextlib import contextmanager, redirect_stderr
+import io
+import json
+import os
+import shutil
+import subprocess
+import uuid
+from unittest.mock import Mock, patch
+
+from test_feature_wiring import (TOOLS, FeatureWiringFixture, admission, c, edge, feature_network, lifecycle, manager,
+                                 operations, release, services, shared_directories, upgrades)
+import feature_maintenance
+import report
+import runtime_config
+import vm_acceptance
+
+LIVE, FAILED, CORRECTED = (f"2026111{day}T000000Z-abcdef12" for day in (6, 7, 8))
+SECRET, TOKEN = "FOUNDRY_SERVICE_SECRET__RELAY_TOKEN", "APP__TEST__TOKEN"
+
+
+class PowerLoss(BaseException):
+    """The executor and its cleanup are gone, as after a reset of the host."""
+
+
+@contextmanager
+def failing(owner, name, when=lambda *args, **options: True, error=c.DeployError("injected_failure", "Injected.")):
+    """Fail the first matching call only, so that cleanup and reconciliation meet a working host."""
+    original, spent = getattr(owner, name), []
+    def call(*args, **options):
+        if not spent and when(*args, **options):
+            spent.append(True)
+            raise error
+        return original(*args, **options)
+    with patch.object(owner, name, side_effect=call, **({"autospec": True} if isinstance(owner, type) else {})):
+        yield
+
+
+class ReconcileFixture(FeatureWiringFixture):
+    def registered(self):
+        return self.host.read_registry()["instances"][self.profile["instance_id"]]
+
+    def request(self, action, **kwargs):
+        # As the local command: the host's profile, whatever the last build has placed.
+        entry = self.host.read_registry()["instances"].get(self.profile["instance_id"]) if self.host.paths.registry.exists() else None
+        if entry is not None:
+            self.profile = entry["profile"]
+        return super().request(action, **kwargs)
+
+    def build(self, version, **options):
+        """The release before the failed one has a worker. The failed one drops it and adds a scheduler."""
+        self.build_archive(version=version, independent=True, application_content=version.encode(),
+                           **{"worker": version == LIVE, "scheduler": version != LIVE, **options})
+
+    def live(self, *, public=False, configuration=None, **options):
+        self.build(LIVE, public=public, **options)
+        if public:
+            self.configure_firewall()
+        self.bootstrap(**({"secrets": {"configuration": configuration}} if configuration else {}))
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def bootstrap(self, **arguments):
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True, **arguments)
+
+    def deploy(self, **arguments):
+        return self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive), **arguments)
+
+    def migrating(self, version):
+        """This release has a pending migration. The one before it accepts the resulting schema."""
+        run, applied = self.host.run, []
+        def command(args, **options):
+            result = run(args, **options)
+            if "migrate" in args:
+                applied.append(True)
+            return result
+        self.enterContext(patch.object(self.host, "run", side_effect=command))
+        self.enterContext(patch.object(release, "migration_status",
+                                       side_effect=lambda host, entry, path, **options: path.name == version and not applied))
+        self.enterContext(patch.object(release, "backup_database", return_value="dump"))
+
+    def command(self, *words, **options):
+        """One failing application command."""
+        return failing(self.host, "run", lambda args, **kwargs: set(words) <= set(args), **options)
+
+    def second_revision(self, *error):
+        """Fail between the environment file of a new configuration and its registry entry."""
+        return failing(self.host, "journal", lambda registry, entry=None: entry is not None and entry["configuration_revision"] == 2, *error)
+
+    def failed_deploy(self, failure):
+        with failure, redirect_stderr(io.StringIO()):
+            return self.refused("injected_failure", "activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+
+    def reviewed(self, **secrets):
+        """Review the built release with the secret it needs; return the arguments of its activation."""
+        arguments = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), "operation_id": str(uuid.uuid4())}
+        plan = self.request("release-plan", **arguments, secrets={"configuration": secrets})
+        return {**arguments, "plan_token": plan["plan_token"]}
+
+    def refused(self, code, action, **arguments):
+        with self.assertRaises(c.DeployError) as refusal:
+            self.request(action, **arguments)
+        self.assertEqual(refusal.exception.code, code)
+        return refusal.exception.detail
+
+    def store(self):
+        return admission.AdmissionStore(self.host, self.profile["instance_id"])
+
+    def state(self):
+        return self.host.load_state(self.registered())
+
+    def attempt(self):
+        return self.state()["last_attempt"]
+
+    def owner(self):
+        return self.store().cleanup_records()[self.attempt()["operation_id"]]["status"]
+
+    def running(self):
+        return {identity.role for _, _, identity in self.host.running.values()}
+
+    def configure(self, key, value):
+        with patch.object(release.backup, "archive_keys"):
+            return self.request("config-set", secrets={"configuration": {key: value}}, confirm=True)
+
+    def setting(self, key):
+        return c.parse_env((self.host.paths.instance_config(self.registered()["name"]) / "app.env").read_text()).get(key)
+
+    def observable(self):
+        """Every command that only looks answers for an instance that waits for its reconcile."""
+        observed = self.request("status")
+        self.assertEqual(observed["instance"].get("deployment_selection"), self.registered().get("deployment_selection"))
+        self.assertTrue(all(row["ActiveState"] in ("active", "inactive") for item in observed["services"].values()
+                            for row in item.get("copies", [item])), observed["services"])
+        self.assertTrue(self.request("logs")["logs"])
+        self.assertTrue(report.collect_report(self.host)["projects"][0]["instances"])
+        return observed
+
+    def reboot(self, refusal="admission_pending", *, nginx=True):
+        """A new kernel boot: every process and everything below /run is gone, and boot starts what it may."""
+        self.host.running.clear()
+        shutil.rmtree(self.host.paths.p(edge.RUNTIME) / self.profile["instance_id"])
+        shutil.rmtree(self.store().runtime)
+        self.host.owned_write(self.host.paths.p("/proc/sys/kernel/random/boot_id"), str(uuid.uuid4()))
+        feature_network.prepare_boot(self.host)
+        boot, opener = services.admission_units(self.profile["instance_id"])
+        with patch.object(self.host, "nginx", nginx):
+            self.run_coordinator(boot, refusal=None if nginx else refusal)
+            self.run_coordinator(opener, refusal=refusal)
+
+    def rollback(self, target):
+        current = self.request("status")["live_version"]
+        arguments = {"target": target, "expected_current": current, "operation_id": str(uuid.uuid4())}
+        plan = self.request("release-plan", **arguments)
+        return self.request("rollback", **arguments, plan_token=plan["plan_token"], confirm=True)
+
+    def reconcile(self, version, *, unfinished=False, status="stopped"):
+        """Reconcile, and prove that it published the release without a start or an application command."""
+        before, started = len(self.host.commands), len(self.host.started)
+        kept = dict(self.host.running)
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["version"], result["release_unfinished"]), (status, version, unfinished))
+        self.assertEqual(self.owner(), "complete")
+        self.assertEqual(self.host.running, kept if status != "stopped" else {})
+        self.assertEqual(len(self.host.started), started)
+        for command in self.host.commands[before:]:
+            self.assertFalse({"start", "restart", "migrate", "migrate:status", "db:seed", "down", "up"} & set(command), command)
+        self.published(version)
+        return result
+
+    def published(self, version):
+        """The registry, the live link, the units and their enablement all name one release."""
+        entry = self.registered()
+        _, selection, inventory, _ = lifecycle.load(self.host, entry)
+        self.assertEqual(entry["deployment_selection"], c.record_document(selection))
+        self.assertEqual(entry["profile"], inventory.profile.projection())
+        self.assertEqual(entry["configuration_revision"], inventory.resolution.private_revision)
+        self.assertEqual(release.current_version(self.host, entry), version)
+        self.assertEqual(self.state()["current"]["version"], version)
+        generations = services.installed_generations(self.host, entry)
+        units = {unit: generation.resolution for unit, generation in generations.items() if "-admission-" not in unit}
+        self.assertEqual(set(units), set(inventory.units.values()))
+        origins = self.store()._retained_records(inventory.resolution)
+        for name, unit in inventory.units.items():
+            self.assertEqual(units[unit], origins.get(name, {}).get("resolution_id", inventory.resolution.id))
+        self.assertEqual({unit for unit in self.host.enabled if unit in units},
+                         {inventory.units[name] for name in c.unit_selection_identities(inventory.profile.instance_id, selection.enabled_roles)})
+        self.assertFalse(any(unit in self.host.enabled for unit in self.host.enabled - set(units)
+                             if unit.startswith(("foundry-http@", "foundry-worker@", "foundry-scheduler@", "foundry-app-"))))
+        self.assertNotIn("network_selection", {item["code"] for item in report.collect_report(self.host)["problems"]})
+
+
+class FailedDeployTests(ReconcileFixture):
+    """A deploy that fails at each of its steps, and the way back to the release before it."""
+
+    def failed_step(self, phase, failure):
+        self.live(public=True)
+        self.migrating(FAILED)
+        self.build(FAILED, public=True)
+        detail = self.failed_deploy(failure)
+        self.assertIn(f"failed in phase {phase} and stopped its services", detail)
+        self.assertIn("run ACTION=reconcile", detail)
+        self.assertEqual((self.attempt()["phase"], self.owner(), self.running()), (phase, "closed", set()))
+        self.observable()
+        self.assertIn("ACTION=reconcile", self.refused("operation_cleanup_pending", "restart"))
+        complete = phase in ("switch", "health")
+        self.reconcile(FAILED, unfinished=not complete)
+        self.assertTrue(self.request("reconcile", confirm=True)["unchanged"])
+        if complete:
+            self.assertEqual(self.request("restart")["status"], "healthy")
+            self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+        else:
+            self.assertIn("migrations and seeding", self.refused("release_unfinished", "restart"))
+        self.assertEqual(self.rollback(LIVE)["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.published(LIVE)
+        self.assertEqual((self.state()["previous"] or {}).get("version"), FAILED if complete else None)
+        commands = len(self.host.commands)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        # A deploy that ended before its seeding owes it still; a complete one is only selected again.
+        self.assertEqual(any("db:seed" in command for command in self.host.commands[commands:]), not complete)
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+        self.published(FAILED)
+
+    def test_withdrawal(self):
+        self.failed_step("validation", failing(feature_network, "withdraw"))
+
+    def test_stop(self):
+        self.failed_step("validation", failing(lifecycle, "stop_units"))
+
+    def test_shared_directories(self):
+        self.failed_step("validation", failing(shared_directories, "discard"))
+
+    def test_closure(self):
+        self.failed_step("validation", failing(feature_network, "close"))
+
+    def test_redis_grants(self):
+        self.failed_step("redis", failing(release, "widen_redis_grants"))
+
+    def test_removal_of_a_dropped_role(self):
+        self.failed_step("redis", failing(lifecycle, "remove_copy_runtime"))
+
+    def test_unit_installation(self):
+        self.failed_step("redis", failing(lifecycle, "install_units"))
+
+    def test_backup(self):
+        self.failed_step("backup", failing(release, "backup_database"))
+
+    def test_migration(self):
+        self.failed_step("migration", self.command("migrate"))
+
+    def test_seeding(self):
+        self.failed_step("seed", self.command("db:seed"))
+
+    def test_selection_history(self):
+        self.failed_step("switch", failing(lifecycle, "record_selection"))
+
+    def test_live_link(self):
+        self.failed_step("switch", failing(release, "switch_to"))
+
+    def test_enablement(self):
+        self.failed_step("switch", failing(lifecycle, "apply_enablement"))
+
+    def test_start(self):
+        self.failed_step("health", failing(self.host, "start"))
+
+
+class NextReleaseTests(ReconcileFixture):
+    """What may follow a reconciled deploy."""
+
+    def failed(self, failure, *, unfinished=True):
+        self.live()
+        self.migrating(FAILED)
+        self.build(FAILED)
+        self.failed_deploy(failure)
+        self.reconcile(FAILED, unfinished=unfinished)
+
+    def test_a_corrected_release(self):
+        self.failed(self.command("migrate"))
+        self.build(CORRECTED)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+        self.published(CORRECTED)
+        # The release that never ran is not the one to go back to.
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+        self.refused("release_unfinished", "release-plan", target=FAILED, expected_current=CORRECTED, operation_id=str(uuid.uuid4()))
+        self.assertEqual(self.rollback(LIVE)["status"], "healthy")
+
+    @contextmanager
+    def history(self, version, *, missing=None, pending=None):
+        """What the status command of this release says of one migration. After a problem it ends with a failure."""
+        origin, name = (missing or pending).split("/")
+        key = {"origin": origin, "id": name}
+        target = {"schema": "public", "migrations": [{"key": key, "state": "pending"}] if pending else [],
+                  "problems": [{"code": "definition_missing", "key": key}] if missing else []}
+        run = self.host.run
+        def command(args, **options):
+            if "migrate:status" not in args or version not in os.path.realpath(args[args.index("migrate:status") - 1]):
+                return run(args, **options)
+            result = subprocess.CompletedProcess(args, 1 if missing else 0, json.dumps({"targets": [target]}), "")
+            return self.host.check_result(result, check=options.get("check", True))
+        with patch.object(self.host, "run", side_effect=command):
+            yield
+
+    def test_a_rollback_past_an_applied_migration(self):
+        """An earlier migration of the failed release was applied: the way on is a release that contains it."""
+        self.failed(self.command("migrate"))
+        with self.history(LIVE, missing="app/002_applied"):
+            detail = self.refused("migration_reconciliation", "release-plan", target=LIVE, expected_current=FAILED,
+                                  operation_id=str(uuid.uuid4()))
+        self.assertIn("does not contain: app/002_applied. Deploy a release that contains them.", detail)
+        self.published(FAILED)
+        self.assertFalse(self.host.running)
+        self.build(CORRECTED)
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def test_the_step_of_the_real_host_acceptance(self):
+        """That step needs a virtual machine. Here it meets the answers of the same tools on the fixture host."""
+        versions, sources, refusals = {"unmigrated": FAILED, "corrected": CORRECTED}, [], []
+        self.live()
+        self.migrating(FAILED)
+        builder = self.host.paths.root / "snapshot/internal/app/builder.go"
+        builder.parent.mkdir(parents=True)
+        original = (vm_acceptance.FIXTURE / "internal/app/builder.go").read_text()
+        builder.write_text(original)
+
+        def build(label):
+            sources.append(builder.read_text())
+            self.build(versions[label])
+            return versions[label]
+
+        def invoke(command, action, *, label, fails=None, refusal=None, **options):
+            if label == "deploy-unmigrated":
+                with self.command("migrate"), redirect_stderr(io.StringIO()):
+                    detail = self.refused("injected_failure", "activate", archive=str(self.archive),
+                                          archive_sha256=c.digest(self.archive), operation_id=options["OPERATION"])
+                self.assertRegex("command_failed: " + detail, fails)
+            elif label == "rollback-unmigrated":
+                with self.history(options["TARGET"], missing="deploy-acceptance/000002_added"):
+                    self.refused(refusal, "release-plan", target=options["TARGET"], expected_current=options["EXPECTED_CURRENT"],
+                                 operation_id=options["OPERATION"])
+            elif refusal:
+                self.refused(refusal, action)
+            elif action == "deploy":
+                return json.dumps(self.deploy())
+            else:
+                with self.history(FAILED, pending="deploy-acceptance/000003_added"):
+                    return json.dumps(self.request(action, confirm=True))
+            refusals.append(label)
+
+        step = vm_acceptance.Run(self.host.paths.root, self.host.paths.root)
+        step.mode = "feature"
+        with patch.object(step, "remote") as remote:
+            target = step.failed_migration(self.host.paths.root / "snapshot", build, invoke,
+                                           lambda label, version: self.request("status"), LIVE)
+        self.assertIn("/var/log/postgresql/postgresql-*-foundry.log", remote.call_args.args[1])
+        self.assertEqual((target, refusals), (CORRECTED, ["deploy-unmigrated", "restart-unmigrated", "rollback-unmigrated"]))
+        self.assertEqual(builder.read_text(), original)
+        first, second = (source.split('"000003_added"')[0] for source in sources)
+        self.assertEqual(first, second, "the corrected release keeps the migration that was applied")
+        self.assertNotEqual(*sources)
+
+    def test_one_failed_release_after_another(self):
+        self.enterContext(patch.object(release, "ATTEMPT_HISTORY", 1))
+        self.failed(self.command("migrate"))
+        self.build(CORRECTED)
+        self.failed_deploy(self.command("db:seed"))
+        self.reconcile(CORRECTED, unfinished=True)
+        for version in (FAILED, CORRECTED):
+            self.refused("release_unfinished", "release-plan", target=version, expected_current=CORRECTED, operation_id=str(uuid.uuid4()))
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+        self.assertEqual(lifecycle.unfinished_releases(self.host, self.registered()), {FAILED})
+
+    def test_the_same_release_again(self):
+        self.failed(self.command("migrate"))
+        for failure in (self.command("db:seed"), None):
+            commands = len(self.host.commands)
+            if failure:
+                self.failed_deploy(failure)
+                self.reconcile(FAILED, unfinished=True)
+            else:
+                self.assertEqual(self.deploy()["status"], "healthy")
+            self.assertTrue(any("migrate" in command or "db:seed" in command for command in self.host.commands[commands:]))
+        self.published(FAILED)
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_only_a_deploy_or_a_rollback_runs_an_unfinished_release(self):
+        self.failed(self.command("db:seed"))
+        for action in ("restart", "stop", "down", "up"):
+            for scope in ({}, {"role": "relay"}) if action in ("restart", "stop") else ({},):
+                self.refused("release_unfinished", action, confirm=True, **scope)
+        self.assertFalse(self.host.running)
+        self.assertFalse(getattr(self.host, "maintenance_down", False), "a refused pause changes nothing")
+
+    def test_repeating_the_live_release_keeps_it_ready_when_only_its_seeding_fails(self):
+        self.live()
+        self.failed_deploy(self.command("db:seed"))
+        self.assertEqual(self.attempt()["phase"], "seed")
+        self.reconcile(LIVE)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.build(CORRECTED)
+        self.deploy()
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+
+    def test_deliberately_disabled_roles_stay_disabled(self):
+        self.live()
+        self.request("stop", role="relay")
+        self.request("stop", role="worker")
+        self.migrating(FAILED)
+        self.build(FAILED)
+        self.failed_deploy(self.command("migrate"))
+        self.reconcile(FAILED, unfinished=True)
+        self.rollback(LIVE)
+        self.assertEqual(self.running(), {"http"})
+        self.published(LIVE)
+        self.deploy()
+        self.assertEqual(self.running(), {"http", "scheduler"})
+
+    def paused(self, failure, *, unfinished, down):
+        self.live()
+        self.migrating(FAILED)
+        self.request("down", confirm=True)
+        self.assertEqual(self.running(), {"http"})
+        # The application can also have ended its pause without the deploy command.
+        self.host.maintenance_down = down
+        self.build(FAILED)
+        self.failed_deploy(failure)
+        self.assertEqual(self.running(), set())
+        self.observable()
+        self.reconcile(FAILED, unfinished=unfinished)
+        if unfinished:
+            with patch.object(release.backup, "archive_keys"):
+                self.refused("release_unfinished", "config-set", secrets={"configuration": {TOKEN: "stored"}}, confirm=True)
+        self.assertEqual(self.host.maintenance_down, down, "reconcile changed the pause of the application")
+        self.build(CORRECTED)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+        if down:
+            self.assertEqual(self.running(), {"http"})
+            self.request("up", confirm=True)
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def test_a_paused_application(self):
+        self.paused(self.command("migrate"), unfinished=True, down=True)
+
+    def test_a_pause_that_ended_before_the_registry_changed(self):
+        self.paused(failing(feature_network, "close"), unfinished=True, down=False)
+
+    def test_a_pause_that_ended_before_the_start(self):
+        self.paused(failing(self.host, "start"), unfinished=False, down=False)
+
+    def first_release(self, failure, phase, *, secrets):
+        self.migrating(FAILED)
+        self.build(FAILED)
+        self.bootstrap()
+        self.build(FAILED, secrets=secrets)
+        arguments = self.reviewed(**({SECRET: "review-canary"} if secrets else {}))
+        with failure, patch.object(release.backup, "archive_keys"), redirect_stderr(io.StringIO()):
+            self.refused("injected_failure", "activate", **arguments)
+        self.assertEqual((self.attempt()["phase"], self.owner()), (phase, "closed"))
+        self.observable()
+        self.reconcile(FAILED, unfinished=phase == "migration")
+        self.build(CORRECTED, secrets=secrets)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def test_a_first_release_that_fails_in_its_migration(self):
+        self.first_release(self.command("migrate"), "migration", secrets=False)
+
+    def test_a_first_release_with_a_reviewed_secret_that_does_not_start(self):
+        self.first_release(failing(self.host, "start"), "health", secrets=True)
+
+    def test_a_failed_redis_narrowing_does_not_block_the_next_release(self):
+        self.live()
+        self.build(FAILED)
+        grants = release.reconcile_redis_grants
+        with patch.object(release, "narrow_redis_grants", side_effect=lambda *arguments: ["redis_grants_not_narrowed"]):
+            self.deploy()
+        self.assertTrue(self.attempt()["redis_pending"])
+        grants.reset_mock()
+        self.build(CORRECTED)
+        self.deploy()
+        # Resume the pending change, widen for the new release, then narrow to it.
+        self.assertEqual(grants.call_count, 3)
+        self.assertFalse(self.attempt()["redis_pending"])
+
+
+class ConfigurationTests(ReconcileFixture):
+    def unconfigured(self, code, key, value):
+        with self.assertRaises(c.DeployError) as refused:
+            self.configure(key, value)
+        self.assertEqual(refused.exception.code, code)
+        return refused.exception.detail
+
+    def test_a_setting_that_the_seeder_needs_is_stored_without_a_start(self):
+        self.live()
+        self.migrating(FAILED)
+        self.build(FAILED)
+        self.failed_deploy(self.command("db:seed"))
+        self.assertIn("ACTION=reconcile", self.unconfigured("reconciliation_required", TOKEN, "first"))
+        self.reconcile(FAILED, unfinished=True)
+        # However many operations follow, the release stays unfinished until a deploy completes it.
+        self.enterContext(patch.object(release, "ATTEMPT_HISTORY", 1))
+        self.enterContext(patch.object(admission, "ATTEMPT_HISTORY", 0))
+        for value in ("first", "second"):
+            detail = self.unconfigured("release_unfinished", TOKEN, value)
+            self.assertIn("The settings are stored, and nothing was started", detail)
+            self.assertIn(FAILED, detail)
+            self.assertNotIn("ACTION=reconcile", detail)
+            self.assertEqual((self.setting(TOKEN), self.owner(), self.running()), (value, "complete", set()))
+            self.assertEqual((self.attempt()["outcome"], self.attempt()["error"]), ("failed_applied", "release_unfinished"))
+            self.published(FAILED)
+            self.observable()
+            self.refused("release_unfinished", "restart")
+        self.assertNotIn("deploy", {attempt["action"] for attempt in (*self.state()["history"], *self.store()._operations().values())})
+        self.assertTrue(self.request("status")["release_unfinished"])
+        self.reboot()
+        self.assertFalse(self.host.running)
+        commands = len(self.host.commands)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertTrue(any("db:seed" in command for command in self.host.commands[commands:]))
+        self.assertFalse(self.request("status")["release_unfinished"])
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+        self.assertEqual((self.setting(TOKEN), self.state()["previous"]["version"]), ("second", LIVE))
+        self.assertFalse((self.store().durable / "configuration-hold.json").exists())
+        self.assertEqual(self.configure(TOKEN, "third")["status"], "healthy")
+
+    def test_the_release_before_it_can_follow_a_stored_setting(self):
+        self.live()
+        self.build(FAILED, copies=2)
+        self.failed_deploy(self.command("db:seed"))
+        self.reconcile(FAILED, unfinished=True)
+        self.unconfigured("release_unfinished", TOKEN, "stored")
+        self.assertEqual(self.rollback(LIVE)["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.assertEqual(self.setting(TOKEN), "stored")
+
+    def test_a_setting_that_the_start_needs_starts_what_should_run(self):
+        self.live(secrets=True, configuration={SECRET: "bootstrap-canary"})
+        self.request("stop", role="worker")
+        self.build(FAILED, secrets=True, worker=True)
+        self.failed_deploy(failing(self.host, "start"))
+        self.reconcile(FAILED)
+        # One role reads this secret, but no role may keep the configuration of the failed deploy.
+        self.assertEqual(self.configure(SECRET, "corrected-canary")["status"], "degraded")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+        self.build(CORRECTED, secrets=True)
+        self.deploy()
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def reviewed_secret(self, phase, failure, *, unfinished=True):
+        self.live()
+        self.migrating(FAILED)
+        self.build(FAILED, secrets=True)
+        arguments = self.reviewed(**{SECRET: "review-canary"})
+        with failure, redirect_stderr(io.StringIO()):
+            self.refused("injected_failure", "activate", **arguments)
+        self.assertEqual((self.attempt()["phase"], self.owner()), (phase, "closed"))
+        self.observable()
+        self.reconcile(FAILED, unfinished=unfinished)
+        self.assertEqual(self.registered()["configuration_revision"], 2)
+        self.assertEqual(set(runtime_config.service_secret_snapshot(self.host, self.registered())), {"relay-token"})
+        self.assertEqual((self.deploy() if unfinished else self.request("restart"))["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def test_a_reviewed_secret_before_its_first_write(self):
+        self.reviewed_secret("configuration", failing(runtime_config, "select_service_secrets"))
+
+    def test_a_reviewed_secret_after_the_environment(self):
+        self.reviewed_secret("configuration", self.second_revision())
+
+    def test_a_reviewed_secret_before_the_storage_selection(self):
+        self.reviewed_secret("configuration", failing(c, "select_runtime_storage"))
+
+    def test_a_reviewed_secret_and_a_failed_migration(self):
+        self.reviewed_secret("migration", self.command("migrate"))
+
+    def test_a_reviewed_secret_and_a_failed_key_archive(self):
+        # Keys are archived after the seeding, so this release has everything it needs.
+        self.reviewed_secret("backup", failing(release.backup, "archive_keys"), unfinished=False)
+
+    def test_a_change_that_fails_before_its_publication_is_published(self):
+        self.live()
+        with failing(runtime_config, "publish_configuration_revision"):
+            self.unconfigured("injected_failure", TOKEN, "new-canary")
+        self.assertEqual((self.attempt()["phase"], self.owner()), ("configuration", "closed"))
+        self.assertIsNone(self.setting(TOKEN))
+        self.reconcile(LIVE)
+        self.assertEqual(self.setting(TOKEN), "new-canary")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_an_applied_change_leaves_startable_units(self):
+        self.live()
+        with failing(lifecycle, "install_units"):
+            self.unconfigured("injected_failure", TOKEN, "new-canary")
+        self.assertEqual((self.attempt()["outcome"], self.owner()), ("failed_applied", "complete"))
+        self.published(LIVE)
+        # Even when the unit files cannot be written at all, a correction is still possible.
+        with patch.object(lifecycle, "install_units", side_effect=c.DeployError("injected_failure", "Injected.")):
+            for value in ("first", "second"):
+                self.unconfigured("injected_failure", TOKEN, value)
+                self.assertEqual(self.owner(), "complete")
+        self.configure(TOKEN, "corrected")
+        self.published(LIVE)
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_conflicting_storage_binding_is_refused_before_anything_stops(self):
+        self.live()
+        running = dict(self.host.running)
+        with failing(c, "runtime_storage", error=c.DeployError("storage_binding_conflict", "Injected.")):
+            self.unconfigured("storage_binding_conflict", TOKEN, "new-canary")
+        self.build(FAILED, secrets=True)
+        arguments = self.reviewed(**{SECRET: "review-canary"})
+        with failing(c, "runtime_storage", error=c.DeployError("storage_binding_conflict", "Injected.")):
+            self.refused("storage_binding_conflict", "activate", **arguments)
+        self.assertEqual(self.host.running, running)
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
+        self.configure(TOKEN, "new-canary")
+
+    def test_a_configuration_hold_does_not_survive_a_later_release(self):
+        self.live()
+        with failing(self.host, "start"), redirect_stderr(io.StringIO()):
+            self.unconfigured("injected_failure", TOKEN, "held-canary")
+        hold = self.store().durable / "configuration-hold.json"
+        self.assertEqual(c.read_json(hold)["private_revision"], 2)
+        self.build(FAILED, secrets=True)
+        arguments = self.reviewed(**{SECRET: "review-canary"})
+        with failing(self.host, "start"), patch.object(release.backup, "archive_keys"), redirect_stderr(io.StringIO()):
+            self.refused("injected_failure", "activate", **arguments)
+        self.assertTrue(hold.exists())
+        self.reconcile(FAILED)
+        self.assertFalse(hold.exists())
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+
+class MaintenanceTests(ReconcileFixture):
+    def test_a_command_that_the_application_refuses_changes_nothing(self):
+        self.live(public=True)
+        for action in ("down", "up"):
+            with self.subTest(action):
+                running = dict(self.host.running)
+                with self.command(action):
+                    self.refused("maintenance_unavailable", action, confirm=True)
+                self.assertEqual(self.host.running, running)
+                self.assertEqual((self.attempt()["outcome"], self.owner()), ("failed", "complete"))
+                self.assertEqual(self.state()["status"], "healthy")
+                if action == "down":
+                    self.request("down", confirm=True)
+        self.request("up", confirm=True)
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def failed_pause(self, failure, action):
+        """A pause that failed before it reached the registry leaves every command usable."""
+        self.live()
+        with failure:
+            self.refused("injected_failure", "down", confirm=True)
+        self.assertEqual((self.attempt()["outcome"], self.owner()), ("failed", "complete"))
+        self.published(LIVE)
+        if action == "deploy":
+            self.assertEqual(self.deploy()["version"], LIVE)
+        else:
+            self.assertTrue(self.request(action, confirm=True)["ok"])
+        if action != "up":
+            self.assertEqual(self.running(), {"http"}, "the application is still paused")
+            self.request("up", confirm=True)
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_restart_follows_a_pause_that_failed_to_stop(self):
+        self.failed_pause(failing(lifecycle, "stop_units"), "restart")
+
+    def test_a_deploy_follows_a_pause_that_failed_to_close(self):
+        self.failed_pause(failing(feature_network, "close"), "deploy")
+
+    def test_an_up_follows_a_pause_that_failed_to_install(self):
+        self.failed_pause(failing(lifecycle, "install_units"), "up")
+
+    def test_an_unproven_closure_is_released_by_reconcile(self):
+        self.live(public=True)
+        with patch.object(feature_network, "close", side_effect=c.DeployError("network_old_workers", "Still draining")):
+            self.assertIn("did not prove", self.refused("network_old_workers", "down", confirm=True))
+            self.assertEqual(self.owner(), "pending")
+            self.refused("network_old_workers", "reconcile", confirm=True)
+            self.assertEqual(self.owner(), "pending")
+            # When the application ends its pause by itself, looking still works and changes nothing.
+            self.host.maintenance_down = False
+            self.observable()
+            self.refused("operation_cleanup_pending", "restart")
+            self.assertEqual((self.owner(), self.running()), ("pending", {"http"}))
+            self.host.maintenance_down = True
+        # The pause took effect: its background roles are stopped, as after a successful one.
+        self.reconcile(LIVE, status="healthy")
+        self.assertEqual(self.running(), {"http"})
+        self.request("up", confirm=True)
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
+
+    def test_a_pause_that_older_tools_left_unresolved_is_released(self):
+        # They stopped the background roles of a pause that the application had refused.
+        self.live()
+        with self.command("down"):
+            self.refused("maintenance_unavailable", "down", confirm=True)
+        entry, store = self.registered(), self.store()
+        state = self.host.load_state(entry)
+        state["status"] = "failed"
+        state["last_attempt"]["error"] = "maintenance_readiness"
+        self.host.save_state(entry, state)
+        store.record_operation(state["last_attempt"])
+        path = store.durable / "cleanup" / (state["last_attempt"]["operation_id"] + ".json")
+        c.atomic_json(path, {**c.read_json(path), "status": "pending"}, mode=0o600)
+        inventory = lifecycle.load(self.host, entry)[2]
+        self.host.run(["systemctl", "stop", inventory.units[inventory.identity("relay")]])
+        self.reconcile(LIVE, status="degraded")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+
+class OtherOperationTests(ReconcileFixture):
+    def failed_rollback(self, failure):
+        self.live()
+        self.build(FAILED)
+        self.deploy()
+        with failure, self.assertRaises(c.DeployError):
+            self.rollback(LIVE)
+        self.assertEqual(self.owner(), "closed")
+        # A rollback runs no migration and no seeding, so its release has everything it needs.
+        self.reconcile(LIVE)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.published(LIVE)
+
+    def test_a_rollback_that_failed_to_stop(self):
+        self.failed_rollback(failing(lifecycle, "stop_units"))
+
+    def test_a_rollback_that_failed_to_switch(self):
+        self.failed_rollback(failing(release, "switch_to"))
+
+    def test_a_named_operation_keeps_the_other_units(self):
+        self.live()
+        for action, step in (("restart", "install_units"), ("stop", "record_selection")):
+            with self.subTest(action):
+                with failing(lifecycle, step):
+                    self.refused("injected_failure", action, role="relay")
+                self.assertEqual((self.owner(), self.running()), ("closed", {"http", "worker"}))
+                self.reconcile(LIVE, status="degraded")
+                relay = lifecycle.load(self.host, self.registered())[2]
+                self.assertEqual(relay.units[relay.identity("relay")] in self.host.enabled, action == "restart")
+                self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_a_stop_ends_stopped_and_disabled(self):
+        self.live()
+        with failing(lifecycle, "stop_units"):
+            self.refused("injected_failure", "stop")
+        self.reconcile(LIVE)
+        self.assertFalse(self.host.enabled & set(lifecycle.load(self.host, self.registered())[2].units.values()))
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+
+class InterruptedOperationTests(ReconcileFixture):
+    """The executor and its cleanup end together, so only the durable records are left."""
+
+    def interrupted(self, failure, action="activate", **arguments):
+        if action == "activate":
+            arguments = {"archive": str(self.archive), "archive_sha256": c.digest(self.archive), **arguments}
+        with failure, redirect_stderr(io.StringIO()), self.assertRaises(PowerLoss):
+            self.request(action, operation_id=str(uuid.uuid4()), **arguments)
+        [record] = [value for value in self.store().cleanup_records().values() if value["status"] != "complete"]
+        self.observable()
+        self.assertIn("ACTION=reconcile", self.refused("operation_cleanup_pending", "restart", confirm=True))
+        return record
+
+    def deploy_that_never_began(self, failure, status):
+        self.live()
+        self.build(FAILED)
+        running = dict(self.host.running)
+        record = self.interrupted(failure)
+        self.assertEqual(record["status"], status)
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["version"], result["release_unfinished"]), ("healthy", LIVE, False))
+        self.assertEqual(self.host.running, running)
+        state = self.state()
+        self.assertEqual((state["current"]["version"], state["previous"], state["status"]), (LIVE, None, "healthy"))
+        self.published(LIVE)
+        return record["operation_id"], running
+
+    def test_a_deploy_before_its_first_change(self):
+        self.deploy_that_never_began(failing(operations, "bind_transition", error=PowerLoss()), "armed")
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def test_a_deploy_that_systemd_had_not_accepted(self):
+        operation, running = self.deploy_that_never_began(failing(operations, "launch", error=PowerLoss()), "reserved")
+        # A start that systemd delivers late finds a released owner and changes nothing.
+        pin = {**c.read_json(operations.directory(self.host, operation) / "owner.json"),
+               "boot_id": admission.boot_id(self.host), "invocation_id": "f" * 32}
+        with patch.dict(os.environ, INVOCATION_ID="f" * 32), self.assertRaises(c.DeployError):
+            operations.run("operation", pin)
+        self.assertEqual(self.host.running, running)
+
+    def test_a_deploy_that_never_began_on_an_unfinished_release(self):
+        self.live()
+        self.migrating(FAILED)
+        self.build(FAILED)
+        self.failed_deploy(self.command("migrate"))
+        self.reconcile(FAILED, unfinished=True)
+        self.build(CORRECTED)
+        self.interrupted(failing(operations, "bind_transition", error=PowerLoss()))
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["version"], result["release_unfinished"]), ("stopped", FAILED, True))
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+
+    def ends_stopped(self, phase, failure):
+        self.live(public=True)
+        self.migrating(FAILED)
+        self.build(FAILED, public=True)
+        self.interrupted(failure)
+        complete = phase == "health"
+        self.reconcile(FAILED, unfinished=not complete)
+        self.assertEqual(self.attempt()["phase"], phase)
+        self.assertEqual((self.request("restart") if complete else self.rollback(LIVE))["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler" if complete else "worker"})
+
+    def test_a_deploy_between_the_selection_writes(self):
+        self.ends_stopped("validation", failing(admission.AdmissionStore, "_write", lambda store, path, value:
+            path.name == "resolution.json" and value.id != self.registered()["deployment_selection"]["selected_resolution_id"], PowerLoss()))
+
+    def test_a_first_release_between_the_selection_writes(self):
+        self.build(FAILED)
+        self.bootstrap()
+        self.interrupted(failing(admission.AdmissionStore, "_write", lambda store, path, value: path.name == "resolution.json", PowerLoss()))
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["version"], result["release_unfinished"]), ("never_deployed", None, False))
+        self.build(CORRECTED)
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def test_a_record_that_was_being_written(self):
+        """atomic_write leaves its temporary file behind when the process dies before the rename."""
+        self.live()
+        self.migrating(FAILED)
+        self.build(FAILED)
+        operation = self.interrupted(self.command("migrate", error=PowerLoss()))["operation_id"]
+        directories = [self.store().durable / name for name in ("operations", "cleanup")]
+        for directory in directories:
+            c.atomic_json(directory / f".{operation}.json.a1_b2c3d", {}, mode=0o600)
+        self.observable()
+        for directory in directories:
+            unknown = directory / f"{operation}.json.a1_b2c3d"
+            c.atomic_json(unknown, {}, mode=0o600)
+            self.refused("admission_journal" if directory.name == "operations" else "operation_cleanup", "reconcile", confirm=True)
+            unknown.unlink()
+        self.reconcile(FAILED, unfinished=True)
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def unrecorded(self, outcome):
+        """The executor dies after the state has the result and before the journal has it."""
+        return failing(admission.AdmissionStore, "record_operation", lambda store, attempt: attempt["outcome"] == outcome, PowerLoss())
+
+    def test_a_result_that_the_journal_does_not_have(self):
+        self.live()
+        with failing(operations, "bind_transition"):
+            self.interrupted(self.unrecorded("failed"), "config-set", secrets={"configuration": {TOKEN: "first"}}, confirm=True)
+        self.assertEqual(self.request("reconcile", confirm=True)["status"], "healthy")
+        with failing(self.host, "start"):
+            self.interrupted(self.unrecorded("failed_applied"), "config-set", secrets={"configuration": {TOKEN: "second"}}, confirm=True)
+        self.request("reconcile", confirm=True)
+        self.configure(TOKEN, "third")
+        with failing(lifecycle, "stop_units"):
+            self.interrupted(self.unrecorded("failed"), "down", confirm=True)
+        # Only the executor died: its cleanup completes the pause, and the opposite command follows.
+        pin = self.host.operation_pin
+        with patch.dict(os.environ, INVOCATION_ID=pin["invocation_id"]):
+            self.assertEqual(operations.run("operation-cleanup", pin), 0)
+        self.request("up", confirm=True)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_a_reconcile_that_ends_before_its_journal(self):
+        self.live()
+        self.build(FAILED)
+        self.interrupted(failing(operations, "bind_transition", error=PowerLoss()))
+        with self.unrecorded("failed"), self.assertRaises(PowerLoss):
+            self.request("reconcile", confirm=True)
+        self.assertEqual(self.request("reconcile", confirm=True)["status"], "healthy")
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def test_a_journal_that_older_tools_left_behind(self):
+        # Their cleanup released the operation, and the next deploy refused only after it had stopped everything.
+        self.live()
+        with failing(operations, "bind_transition"):
+            self.refused("injected_failure", "restart")
+        earlier = {**self.attempt(), "outcome": "running", "finished_at": None, "error": None}
+        self.store().record_operation(earlier)
+        self.build(FAILED)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        # The same on a host where that next deploy has already failed.
+        self.build(CORRECTED)
+        self.failed_deploy(failing(self.host, "start"))
+        self.store().record_operation(earlier)
+        self.reconcile(CORRECTED)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_a_deploy_before_its_closure(self):
+        self.ends_stopped("validation", failing(feature_network, "close", error=PowerLoss()))
+
+    def test_a_deploy_in_its_migration(self):
+        self.ends_stopped("migration", self.command("migrate", error=PowerLoss()))
+
+    def test_a_deploy_before_its_start(self):
+        self.ends_stopped("health", failing(self.host, "start", error=PowerLoss()))
+
+    def test_a_deploy_after_its_commit(self):
+        self.ends_stopped("health", failing(release, "narrow_redis_grants", error=PowerLoss()))
+
+    def test_a_deploy_before_its_receipt(self):
+        self.ends_stopped("health", failing(operations, "atomic_json", lambda path, *rest, **options:
+                                            path.name == "complete.json", PowerLoss()))
+
+    def test_a_pause_before_its_first_stop(self):
+        self.pause(failing(admission.AdmissionStore, "begin", error=PowerLoss()), "up")
+
+    def test_a_pause_that_the_next_command_completes(self):
+        self.pause(failing(lifecycle, "stop_units", error=PowerLoss()), "status")
+
+    def pause(self, failure, action):
+        self.live()
+        self.interrupted(failure, "down", confirm=True)
+        self.assertTrue(self.host.maintenance_down)
+        self.assertTrue(self.request("reconcile", confirm=True)["cleanup_reconciled"])
+        self.request(action, confirm=True)
+        if action == "status":
+            self.assertEqual(self.running(), {"http"})
+            self.request("up", confirm=True)
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.published(LIVE)
+
+    def test_a_configuration_change(self):
+        self.live()
+        self.interrupted(self.second_revision(PowerLoss()), "config-set",
+                         secrets={"configuration": {TOKEN: "new-canary"}}, confirm=True)
+        self.reconcile(LIVE)
+        self.assertEqual(self.setting(TOKEN), "new-canary")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_a_reconcile_that_stops_at_any_step_continues(self):
+        self.live(public=True)
+        self.migrating(FAILED)
+        self.build(FAILED, public=True)
+        self.failed_deploy(failing(feature_network, "withdraw"))
+        for owner, name in ((shared_directories, "discard"), (lifecycle, "select_deployment"), (lifecycle, "extend_redis_grants"),
+                            (lifecycle, "record_removed_copy_enablement"), (lifecycle, "remove_copy_runtime"), (lifecycle, "install_units"),
+                            (release, "switch_to"), (lifecycle, "apply_enablement"), (release, "finish"),
+                            (admission.AdmissionStore, "cleanup_status")):
+            with self.subTest(name), patch.object(owner, name, side_effect=c.DeployError("injected_failure", "Injected.")):
+                self.refused("injected_failure", "reconcile", confirm=True)
+            self.assertEqual((self.owner(), self.running()), ("closed", set()))
+        self.reconcile(FAILED, unfinished=True)
+        self.assertEqual(self.rollback(LIVE)["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def reboot_before_reconcile(self, failure, error, *, unfinished):
+        self.live(public=True)
+        self.migrating(FAILED)
+        self.build(FAILED, public=True)
+        with failure, redirect_stderr(io.StringIO()), self.assertRaises(error):
+            self.deploy()
+        self.reboot()
+        self.observable()
+        self.reconcile(FAILED, unfinished=unfinished)
+        self.reboot()
+        self.assertEqual((self.deploy() if unfinished else self.request("restart"))["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def test_a_reboot_after_a_failed_migration(self):
+        self.reboot_before_reconcile(self.command("migrate"), c.DeployError, unfinished=True)
+
+    def test_a_reboot_in_the_start(self):
+        self.reboot_before_reconcile(failing(self.host, "start", error=PowerLoss()), PowerLoss, unfinished=False)
+
+    def rebooted_before_its_first_change(self):
+        """Boot starts nothing for an unresolved operation, also when that operation had stopped nothing."""
+        self.live()
+        self.build(FAILED)
+        with failing(operations, "bind_transition", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.deploy()
+        self.reboot(refusal="operation_cleanup_pending")
+        self.assertEqual(self.running(), set())
+        self.reconcile(LIVE)
+
+    def test_a_deploy_after_a_reboot_starts_every_role(self):
+        self.rebooted_before_its_first_change()
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def test_a_configuration_change_after_a_reboot_starts_every_role(self):
+        self.rebooted_before_its_first_change()
+        self.assertEqual(self.configure(TOKEN, "corrected")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_partial_change_after_a_reboot_names_the_step_before_it(self):
+        self.rebooted_before_its_first_change()
+        for action, arguments in (("restart", {"role": "relay"}), ("stop", {"role": "relay"}), ("down", {"confirm": True}), ("up", {"confirm": True})):
+            with self.subTest(action):
+                self.assertIn("plain ACTION=restart", self.refused("admission_pending", action, **arguments))
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_stopped_role_stays_stopped_after_a_reboot(self):
+        self.live()
+        self.request("stop", role="relay")
+        self.build(FAILED)
+        with failing(operations, "bind_transition", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.deploy()
+        self.reboot(refusal="operation_cleanup_pending")
+        self.reconcile(LIVE)
+        self.assertEqual(self.deploy()["status"], "degraded")
+        self.assertEqual(self.running(), {"http", "scheduler"})
+
+    def test_a_deploy_after_a_boot_without_nginx_starts_every_role(self):
+        self.live()
+        self.reboot(refusal="boot_nginx_unavailable", nginx=False)
+        self.build(CORRECTED)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def rebooted_with_only_held_roles(self):
+        """Boot had nothing to start: the pause holds the only role that is enabled."""
+        self.live(worker=False)
+        self.request("stop", role="http")
+        self.request("down", confirm=True)
+        self.reboot(refusal=None)
+        self.assertEqual(self.running(), set())
+
+    def test_an_up_after_a_reboot_with_only_held_roles(self):
+        self.rebooted_with_only_held_roles()
+        self.request("up", confirm=True)
+        self.assertEqual(self.running(), {"relay"})
+
+    def test_a_pause_that_the_application_ended_after_a_reboot_with_only_held_roles(self):
+        self.rebooted_with_only_held_roles()
+        self.host.maintenance_down = False
+        self.request("status")
+        self.assertEqual(self.running(), {"relay"})
+
+    def paused_reboot(self, down, action):
+        """A reboot in a change of the maintenance state leaves the roles and the application apart."""
+        self.live()
+        if not down:
+            self.request("down", confirm=True)
+        with failing(admission.AdmissionStore, "begin", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.request("down" if down else "up", confirm=True)
+        self.assertEqual(self.host.maintenance_down, down)
+        self.reboot(refusal="operation_cleanup_pending")
+        self.observable()
+        self.reconcile(LIVE)
+        self.observable()
+        self.assertTrue(self.deploy() if action == "deploy" else self.request(action))
+        self.assertEqual(self.running(), {"http"} if down else {"http", "relay", "worker"})
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
+        if down:
+            self.request("up", confirm=True)
+            self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_restart_after_a_reboot_in_a_pause(self):
+        self.paused_reboot(True, "restart")
+
+    def test_a_deploy_after_a_reboot_in_a_pause(self):
+        self.paused_reboot(True, "deploy")
+
+    def test_a_restart_after_a_reboot_at_the_end_of_a_pause(self):
+        self.paused_reboot(False, "restart")
+
+    def test_a_deploy_after_a_reboot_at_the_end_of_a_pause(self):
+        self.paused_reboot(False, "deploy")
+
+
+class SurroundingsTests(ReconcileFixture):
+    def stuck(self, **options):
+        self.live()
+        self.migrating(FAILED)
+        self.build(FAILED, **options)
+        self.failed_deploy(failing(feature_network, "withdraw"))
+
+    def test_new_tools_can_be_installed_before_the_reconcile(self):
+        self.stuck()
+        with self.updated_tools() as bundle:
+            self.reconcile(FAILED, unfinished=True)
+            self.assertEqual(self.installed_bundles(), {bundle})
+            self.assertEqual(self.rollback(LIVE)["status"], "healthy")
+
+    def test_new_tools_can_be_installed_between_the_selection_writes(self):
+        self.live()
+        self.build(FAILED)
+        with failing(admission.AdmissionStore, "_write", lambda store, path, value: path.name == "resolution.json", PowerLoss()), \
+                self.assertRaises(PowerLoss):
+            self.deploy()
+        with self.updated_tools() as bundle:
+            self.assertNotIn(bundle, self.installed_bundles())
+            self.reconcile(FAILED, unfinished=True)
+            self.assertEqual(self.installed_bundles(), {bundle})
+            self.assertEqual(self.deploy()["status"], "healthy")
+
+    def installed_bundles(self):
+        return {value.bundle for value in services.installed_generations(self.host, self.registered()).values()}
+
+    @contextmanager
+    def updated_tools(self):
+        candidate = self.host.paths.root / "candidate"
+        shutil.copytree(TOOLS, candidate, ignore=shutil.ignore_patterns("__pycache__"))
+        changed = candidate / "lib/services.py"
+        changed.write_text(changed.read_text() + "\n# reviewed upgrade fixture\n")
+        plan = upgrades.plan_upgrade(self.host, candidate)
+        self.assertEqual(upgrades.apply_upgrade(self.host, candidate, plan["plan_token"], str(uuid.uuid4()))["outcome"], "succeeded")
+        self.envelope = upgrades.protocol_metadata(candidate)
+        with patch.object(manager, "__file__", str(candidate / "server/manage.py")), \
+                patch.object(lifecycle, "__file__", str(candidate / "lib/feature_lifecycle.py")):
+            yield upgrades.tool_bundle(candidate)[2]
+
+    def test_a_registry_that_older_tools_left_half_changed(self):
+        """Their cleanup registered the selection of the failed deploy, and kept the topology of the release before it."""
+        self.stuck()
+        registry = self.host.read_registry()
+        entry = registry["instances"][self.profile["instance_id"]]
+        entry["deployment_selection"] = c.record_document(self.store()._selection()[0])
+        self.host.journal(registry, entry)
+        self.observable()
+        self.reconcile(FAILED, unfinished=True)
+        self.assertEqual(self.rollback(LIVE)["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_commit_that_older_tools_closed(self):
+        # Their cleanup stopped and closed the units but left the selection committed, in the registry as well.
+        self.live()
+        self.build(FAILED)
+        self.failed_deploy(failing(release, "narrow_redis_grants"))
+        registry, path = self.host.read_registry(), self.store().durable / "selection.json"
+        committed = c.read_json(path)
+        committed["admission"]["disposition"] = "committed"
+        c.atomic_json(path, committed, mode=0o600)
+        entry = registry["instances"][self.profile["instance_id"]]
+        entry["deployment_selection"] = committed
+        self.host.journal(registry, entry)
+        self.reconcile(FAILED)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
+    def test_the_local_command_accepts_a_placement_that_the_failed_release_changes(self):
+        from test_local import cli
+        self.live()
+        self.build(FAILED, copies=2)
+        local = json.loads(json.dumps(self.profile))
+        self.host.owned_write(self.host.paths.root / "deploy/topology.json", json.dumps(self.topology.projection()))
+        self.failed_deploy(failing(feature_network, "withdraw"))
+        self.assertNotEqual(self.registered()["profile"], local)
+        calls = []
+        def request(action, request, *rest):
+            calls.append(action)
+            return manager.execute(self.host, action, {**request, **self.envelope})
+        ssh = Mock()
+        ssh.request.side_effect = request
+        with patch.object(cli, "SSH", return_value=ssh), patch.object(cli, "ROOT", self.host.paths.root), \
+                patch.object(cli, "confirm"), patch.object(cli, "say"), patch.object(cli, "display") as display, \
+                patch.object(cli, "save_profile") as save:
+            for action, expected in (("status", ["sync", "status"]), ("logs", ["sync", "status", "logs"]),
+                                     ("reconcile", ["sync", "status", "reconcile", "status"])):
+                with self.subTest(action), patch.dict(os.environ, ACTION=action):
+                    calls.clear()
+                    cli.deploy(self.project, json.loads(json.dumps(local)), {})
+                    self.assertEqual(calls, expected)
+        self.assertTrue(display.call_args.args[0]["release_unfinished"])
+        self.assertEqual(self.registered()["profile"], local)
+        save.assert_not_called()
+
+    def test_reconcile_refuses_a_host_recovery_and_more_than_one_operation(self):
+        self.stuck()
+        path = operations.directory(self.host, self.attempt()["operation_id"]) / "request.json"
+        original = path.read_bytes()
+        c.atomic_json(path, {**c.read_json(path), "action": "recover-activate"}, mode=0o600)
+        self.assertIn("host recovery", self.refused("operation_reconcile_unavailable", "reconcile", confirm=True))
+        path.write_bytes(original)
+        other = str(uuid.uuid4())
+        self.store().cleanup_status(other, "f" * 32, "closed")
+        self.refused("operation_cleanup_pending", "reconcile", confirm=True)
+        self.store().cleanup_status(other, "f" * 32, "complete")
+        self.reconcile(FAILED, unfinished=True)
+
+    def test_a_running_operation_is_never_reconciled(self):
+        self.live()
+        self.build(FAILED)
+        seen = []
+        def inside(*arguments, **options):
+            # The operation holds both locks; without them its live unit still refuses.
+            unit = services.unit_state
+            with patch.object(services, "unit_state", side_effect=lambda host, name: {**unit(host, name), **(
+                    {"ActiveState": "active", "MainPID": "4242", "ControlGroup": ""} if name.startswith("foundry-operation-") else {})}), \
+                    self.assertRaises(c.DeployError) as refused:
+                operations.reconcile(self.host, self.host.read_registry(), self.registered())
+            seen.append(refused.exception.code)
+            raise c.DeployError("injected_failure", "Injected.")
+        with patch.object(feature_maintenance, "publish_markers", side_effect=inside):
+            self.refused("injected_failure", "activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertEqual(seen, ["feature_stop_unverified"])
+        self.assertEqual(self.running(), {"http", "relay", "worker"})

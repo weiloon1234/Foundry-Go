@@ -437,6 +437,16 @@ def unpack_recovery(archive, destination, private_values):
     return files
 
 
+def with_migrations(source, *statements):
+    """Declare more migrations after the one of the fixture's own builder source."""
+    end = "value text NOT NULL)`},\n\t\t}}}"
+    if source.count(end) != 1:
+        raise Failure("Fixture migration declaration no longer matches the failure recipe")
+    added = "".join(f", {{\n\t\t\tKey: migrate.Key{{Origin: \"deploy-acceptance\", ID: \"{number:06}_added\"}}, Version: \"v1\",\n"
+                    f"\t\t\tSQL: []string{{`{statement}`}},\n\t\t}}" for number, statement in enumerate(statements, 2))
+    return source.replace(end, end.removesuffix("}}") + added + "}}")
+
+
 def recovery_fixture(snapshot):
     """Add a database marker endpoint only to the task-owned build copy."""
     path = snapshot / "internal/app/builder.go"
@@ -617,7 +627,7 @@ def interactive_command(argv, *, env, stream, feature, before_confirm, timeout):
             os.close(slave)
 
 
-def failed_deploy_state(output, mode, failed, good, operation):
+def failed_deploy_state(output, mode, failed, good, operation, phase="health"):
     """Reject unrelated failures, ambiguous identities and unproven recovery."""
     try:
         state = json.loads(output)["state"]
@@ -626,13 +636,13 @@ def failed_deploy_state(output, mode, failed, good, operation):
         expected = ("unknown", "needs_reconciliation", "operation_cleanup_pending", failed) if mode == "feature" else (
             "rolled_back", "failed", "readiness_failed", good)
         if (state["status"], attempt["outcome"], attempt["error"], current) != expected or (
-                attempt["action"], attempt["phase"], attempt["release"]) != ("deploy", "health", failed):
+                attempt["action"], attempt["phase"], attempt["release"]) != ("deploy", phase, failed):
             raise ValueError
         if mode == "feature" and attempt["operation_id"] != operation:
             raise ValueError
         return current
     except (ValueError, KeyError, TypeError):
-        raise Failure("Failed deploy status does not prove the expected health failure/recovery") from None
+        raise Failure(f"Failed deploy status does not prove the expected {phase} failure/recovery") from None
 
 
 def apt_update_retry_script(refresh_command):
@@ -1132,7 +1142,7 @@ class Run:
                 self.values.extend(value.values())
             env["FOUNDRY_SECRET_" + name.upper() + "_FILE"] = str(path)
 
-        def invoke(command, action, *, label=None, delay=False, fails=False, refusal=None, refusal_line=None, **extra):
+        def invoke(command, action, *, label=None, delay=False, fails=None, refusal=None, refusal_line=None, **extra):
             # Entry point and normal process exit are exercised, including CLI
             # validation, plans, upload and every real SSH/sudo request.
             name = label or action
@@ -1163,9 +1173,9 @@ class Run:
                     env=environment, timeout=1800, delayed=paused,
                     check=not (fails or refusal or refusal_line), combined=bool(fails or refusal or refusal_line),
                     publish=action not in ("logs", "build"), cli_refusal=action == "build")
-            if fails and (code != 1 or not re.search(r"(?m)^Deployment stopped: readiness_failed: ", output)
+            if fails and (code != 1 or not re.search(rf"(?m)^Deployment stopped: {fails}", output)
                           or "Traceback (most recent call last)" in output):
-                raise Failure("Bad release did not exit with the designed readiness_failed refusal")
+                raise Failure("Bad release did not exit with the designed failure: " + fails)
             if refusal or refusal_line:
                 check_cli_refusal(code, output, refusal_line or refusal, exact=refusal_line is not None)
             return output
@@ -1236,7 +1246,7 @@ class Run:
         finally:
             configuration.write_text(original)
         operation = str(uuid.uuid4())
-        invoke("deploy", "deploy", label="deploy-unready", RELEASE=failed, OPERATION=operation, fails=True)
+        invoke("deploy", "deploy", label="deploy-unready", RELEASE=failed, OPERATION=operation, fails="readiness_failed: ")
         observed = invoke("deploy", "status", label="status-failed")
         current = failed_deploy_state(observed, self.mode, failed, versions[1], operation)
         self.note(f"== {self.scenario}/{self.mode}: reconcile-failed-deploy ==")
@@ -1262,6 +1272,8 @@ class Run:
         if self.mode == "feature":
             self.note(f"PASS {self.scenario}/{self.mode}: delayed interactive recovery rollback after all CLI SSH sessions expired")
         self.note(f"PASS {self.scenario}/{self.mode}: failed deploy, reconcile, rollback, healthy roles, logs and report")
+        if self.mode == "feature":
+            target = self.failed_migration(snapshot, build, invoke, healthy, target)
         plan = json.loads(invoke("deploy", "tools-plan"))
         if self.mode == "feature":
             if (plan.get("retention", {}).get("code") != "helper_bundles_retained"
@@ -1269,9 +1281,47 @@ class Run:
                 raise Failure("Feature host tools plan must retain helper bundles and journals with a retention notice")
         if plan["upgrade"] is not None or plan["prune_bundles"] or plan["prune_upgrade_journals"]:
             invoke("deploy", "tools-apply", PLAN_TOKEN=plan["plan_token"], OPERATION=str(uuid.uuid4()))
-        self.note(f"PASS {self.scenario}/{self.mode}: real CLI bootstrap, three rebuilt releases, recovery and tools plan")
+        self.note(f"PASS {self.scenario}/{self.mode}: real CLI bootstrap, rebuilt releases, recovery and tools plan")
         if self.mode == "feature":
             self.reboot_serving(healthy, target, list(units.values()), profile["instance_id"], profile["domain"])
+
+    def failed_migration(self, snapshot, build, invoke, healthy, good):
+        """The first new migration is applied and the second fails; a corrected release follows on the same host."""
+        builder = snapshot / "internal/app/builder.go"
+        original = builder.read_text()
+
+        def release(label, second):
+            try:
+                builder.write_text(with_migrations(original, "CREATE TABLE acceptance_added (name text PRIMARY KEY)", second))
+                return build(label)
+            finally:
+                builder.write_text(original)
+
+        failed = release("unmigrated", "ALTER TABLE acceptance_absent ADD COLUMN value text")
+        operation = str(uuid.uuid4())
+        invoke("deploy", "deploy", label="deploy-unmigrated", RELEASE=failed, OPERATION=operation,
+               fails="command_failed: .* failed in phase migration and stopped its services")
+        failed_deploy_state(invoke("deploy", "status", label="status-unmigrated"), self.mode, failed, good, operation, "migration")
+        # The CLI never shows the output of the application, so the guide names this log for the reason.
+        self.remote("reason-unmigrated", "sudo -n sh -c \"grep -h 'STATEMENT:.*acceptance_absent' /var/log/postgresql/postgresql-*-foundry.log\"",
+                    timeout=60)
+        reconciled = json.loads(invoke("deploy", "reconcile", label="reconcile-unmigrated"))
+        expected = {"ok": True, "status": "stopped", "version": failed, "cleanup_reconciled": True, "release_unfinished": True}
+        if {key: reconciled.get(key) for key in expected} != expected:
+            raise Failure("Reconcile did not release the instance after its failed migration")
+        migrations = json.loads(invoke("deploy", "migrate-status", label="migrate-status-unmigrated"))
+        if migrations.get("available") is not True or migrations["pending"] is not True:
+            raise Failure("The failed migration is not the pending one")
+        invoke("deploy", "restart", label="restart-unmigrated", refusal="release_unfinished")
+        invoke("deploy", "rollback", label="rollback-unmigrated", TARGET=good, EXPECTED_CURRENT=failed,
+               OPERATION=str(uuid.uuid4()), refusal="migration_reconciliation")
+        corrected = release("corrected", "ALTER TABLE acceptance_added ADD COLUMN value text")
+        invoke("deploy", "deploy", label="deploy-corrected", RELEASE=corrected)
+        status = healthy("corrected", corrected)
+        if status.get("release_unfinished") is not False or status["state"]["previous"]["version"] != good:
+            raise Failure("The corrected release does not follow the last complete one")
+        self.note(f"PASS {self.scenario}/{self.mode}: failed migration, reconcile, refused restart and rollback, corrected release")
+        return corrected
 
     def reboot_serving(self, healthy, version, workloads, instance, domain):
         """Reboot the guest for real and require the serving instance back with no management action."""

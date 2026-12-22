@@ -56,6 +56,8 @@ class FixturePaths:
 
 
 class FixtureHost:
+    check_result = Host.check_result
+
     def __init__(self, root):
         self.paths = FixturePaths(root)
         from test_contracts import registry

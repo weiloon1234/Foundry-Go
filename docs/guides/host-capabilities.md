@@ -35,7 +35,7 @@ Read the row for your task and the file it names. Each file works alone and link
 | Task | File |
 | --- | --- |
 | What is supported or refused; server-action matrix; prepare and operate the host; maintenance holds | [host-capabilities-operations.md](host-capabilities-operations.md) |
-| Recover a closed health failure; diagnose a helper refusal; start-receipt bounds | [host-capabilities-troubleshooting.md](host-capabilities-troubleshooting.md) |
+| Recover from a failed or interrupted operation, such as a failed migration; diagnose a helper refusal; start-receipt bounds | [host-capabilities-troubleshooting.md](host-capabilities-troubleshooting.md) |
 | Back up and recover a feature instance onto a replacement host | [host-capabilities-recovery.md](host-capabilities-recovery.md) |
 | Declare the app and relay; load bindings in the application | [host-capabilities-declarations.md](host-capabilities-declarations.md) |
 | Look up a topology or profile field | [host-capabilities-reference.md](host-capabilities-reference.md) |

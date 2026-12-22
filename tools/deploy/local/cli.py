@@ -1339,7 +1339,8 @@ def deploy(project, profile, settings):
             confirm(f"{action} for {instance_name(project, profile)}")
             display(ssh.request(action, {**request, **arguments, "confirm": True}))
             return
-        if action in ("deploy", "rollback") and profile.get("schema") == 3:
+        if action in ("deploy", "rollback", "reconcile", "status", "logs") and profile.get("schema") == 3:
+            # The local profile can already describe the next release, or still an earlier one.
             canonical = ssh.request("sync", {**request, **pin})
             request["profile"] = canonical["profile"]
         status = ssh.request("status", {**request, **pin})
@@ -1452,7 +1453,10 @@ def deploy(project, profile, settings):
             from contracts import copy_key
             scope = copy_key(request["role"], ordinal) if ordinal is not None else request.get("role", "all roles")
             confirm(f"{action.capitalize()} {scope} for {instance_name(project, profile)}")
-            display(ssh.request(action, {**request, "confirm": True, **({"copy": ordinal} if ordinal is not None else {})}))
+            result = ssh.request(action, {**request, "confirm": True, **({"copy": ordinal} if ordinal is not None else {})})
+            display(result)
+            if result.get("profile_update"):
+                request["profile"] = result["profile_update"]
             remember_releases(profile, ssh.request("status", request))
 
 

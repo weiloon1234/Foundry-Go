@@ -148,6 +148,12 @@ class OperationTests(unittest.TestCase):
     def context(self):
         transition = lifecycle.transition_request(self.entry, self.inventory, OPERATION)
         operations.bind_transition(self.host, self.entry, self.inventory, transition)
+        resolution, selected = self.inventory.resolution, c.DeploymentSelection.parse(selection())
+        c.atomic_json(self.host.paths.opt(self.entry["name"]) / "runtime" / resolution.id / "launch.json",
+                      {"deployment": c.record_document(self.inventory.deployment)}, mode=0o600)
+        c.atomic_json(self.store.durable / "resolution.json", c.record_document(resolution), mode=0o600)
+        c.atomic_json(self.store.durable / "selection.json", c.record_document(replace(selected, admission=replace(
+            selected.admission, deployment_sha256=resolution.deployment_sha256))), mode=0o600)
         stage = operations.staging(self.host, self.entry, OPERATION)
         admission.protected_directory(self.host, stage / "artifacts", 0o700)
         (stage / "artifacts/unpublished").write_text("retained")
@@ -475,6 +481,27 @@ class HistoryTriggerTests(unittest.TestCase):
         with patch.object(lifecycle, "record_selection_versions") as owner:
             lifecycle.record_selection(self.host, self.entry, self.state, self.release_name(1))
         owner.assert_called_once_with(self.host, self.entry, {self.release_name(1)})
+
+    def test_an_unfinished_release_is_not_selected_until_a_deploy_completes_it(self):
+        version = self.release_name(1)
+        self.state["current"] = {"version": version}
+        self.assertEqual({version}, lifecycle.selected_releases(self.host, self.entry, self.state))
+        (self.host.paths.opt(self.entry["name"]) / "releases" / version).mkdir(parents=True)
+        lifecycle.record_unfinished_release(self.host, self.entry, self.state, version)
+        self.assertEqual({version}, lifecycle.unfinished_releases(self.host, self.entry))
+        self.assertEqual(set(), lifecycle.selected_releases(self.host, self.entry, self.state))
+        lifecycle.record_selection(self.host, self.entry, self.state, version)
+        self.assertEqual(set(), lifecycle.unfinished_releases(self.host, self.entry))
+        self.assertEqual({version}, lifecycle.selected_releases(self.host, self.entry, self.state))
+
+    def test_a_removed_configuration_attempt_proves_no_release(self):
+        self.seed(60)
+        changed = next(iter(sorted(self.store._operations().values(), key=lambda value: value["started_at"])))
+        changed.update(action="config", configuration_revision=2, configuration_sha256="a" * 64, previous_configuration_sha256="b" * 64)
+        self.store.record_operation(changed)
+        self.trigger()
+        recorded = json.loads((self.store.durable / "selected-releases.json").read_text())
+        self.assertEqual([self.release_name(n) for n in range(2, 11)], recorded)
 
     def test_no_failure_of_the_pass_fails_the_trigger_and_each_leaves_a_fixed_reason(self):
         for label, reason, patcher in (

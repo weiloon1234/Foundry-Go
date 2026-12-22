@@ -379,6 +379,11 @@ def reserve_runtime_storage(registry, entry, values, read_value):
     return bind_storage(registry, entry, runtime_storage(values, read_value), pending=True)
 
 
+def check_runtime_storage(registry, entry, values, read_value):
+    """Refuse a storage conflict of these values without recording anything."""
+    return check_storage_bindings(registry, entry, storage_bindings(runtime_storage(values, read_value)))
+
+
 def select_runtime_storage(registry, entry, values, read_value):
     bindings = bind_storage(registry, entry, runtime_storage(values, read_value))
     entry.pop("pending_storage_bindings", None)
@@ -581,6 +586,11 @@ def atomic_write(path, data, mode=0o644, owner=None, group=None):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def unfinished_write(path):
+    """A file that atomic_write had not published when its process was killed. Its record never took effect."""
+    return re.fullmatch(r"\..+\.[a-z0-9_]{8}", path.name) is not None
 
 
 def atomic_json(path, value, mode=0o644, owner=None, group=None):

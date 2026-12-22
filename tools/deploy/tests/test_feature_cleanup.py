@@ -183,7 +183,7 @@ class FeatureCleanupTests(FeatureWiringFixture):
                 patch.object(cli, "confirm"), patch.object(cli, "say"), patch.object(cli, "display") as display, \
                 patch.dict(os.environ, ACTION="reconcile"):
             cli.deploy(self.project, self.profile, {})
-        self.assertEqual(calls, ["status", "reconcile", "status"])
+        self.assertEqual(calls, ["sync", "status", "reconcile", "status"])
         self.assertTrue(display.call_args.args[0]["cleanup_reconciled"])
         self.assertFalse(self.host.running)
 
@@ -192,20 +192,19 @@ class FeatureCleanupTests(FeatureWiringFixture):
         closure = c.read_json(self.root / "cleanup-closure.json")
         cleanup = c.read_json(self.cleanup_path)
         state = self.host.load_state(self.entry)
-        for change in ({"outcome": "failed"}, {"error": "feature_transition_pending"}, {"phase": "migration"},
+        for change in ({"outcome": "succeeded"}, {"error": "feature_transition_pending"}, {"phase": "migration"},
                        {"recovery_mode": "takeover"}, {"maintenance_action": "up"}):
             with self.subTest(attempt_change=change):
                 self.host.save_state(self.entry, {**state, "last_attempt": {**state["last_attempt"], **change}})
                 try:
                     with self.assertRaises(c.DeployError) as raised:
                         self.request("reconcile", confirm=True)
-                    self.assertEqual(raised.exception.code, "operation_reconcile_unavailable")
+                    self.assertEqual(raised.exception.code, "operation_cleanup_evidence")
                     self.assertEqual(c.read_json(self.cleanup_path), cleanup)
                 finally:
                     self.host.save_state(self.entry, state)
         transition = c.read_json(self.root / "transition.json")
         cases = (
-            (self.cleanup_path, {**cleanup, "status": "armed"}, "operation_cleanup_pending"),
             (self.root / "cleanup-closure.json", {**closure, "operation_id": str(uuid.uuid4())}, "operation_cleanup_evidence"),
             (self.root / "cleanup-closure.json", {**closure, "stage": c.ClosureStage.INGRESS_WITHDRAWN.value}, "operation_cleanup_evidence"),
             (self.root / "cleanup-closure.json", {**closure, "backend_exit_sha256": None}, "invalid_contract"),
@@ -274,12 +273,14 @@ class FeatureCleanupTests(FeatureWiringFixture):
             return close(*args, **options)
         return cannot
 
-    def test_a_failure_before_the_start_says_that_reconcile_cannot_release_it(self):
-        self.failed_migration("Cleanup stopped the services of this operation")
+    def test_a_failure_before_the_start_says_that_reconcile_releases_it(self):
+        self.failed_migration("The operation failed in phase migration and stopped its services.")
+        self.release_failed_migration()
 
     def test_an_unproven_closure_is_not_reported_as_stopped_services(self):
         with patch.object(feature_network, "close", side_effect=self.unproven(feature_network.close)):
-            self.failed_migration("cleanup did not prove that the services of this operation are stopped and closed")
+            self.failed_migration("cleanup did not prove that its services are stopped and closed to the network")
+        self.release_failed_migration()
 
     def failed_migration(self, services_state):
         self.prepared()
@@ -292,10 +293,12 @@ class FeatureCleanupTests(FeatureWiringFixture):
             self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         self.assertEqual(failed.exception.code, "command_failed")
         self.assertIn(services_state, failed.exception.detail)
-        self.assertIn("this operation failed in phase migration", failed.exception.detail)
-        with self.assertRaises(c.DeployError) as refused:
-            self.request("reconcile", confirm=True)
-        self.assertEqual(refused.exception.code, "operation_reconcile_unavailable")
+        self.assertIn("The operation failed in phase migration", failed.exception.detail)
+        self.assertIn("run ACTION=reconcile: it starts nothing and leaves application data as it is", failed.exception.detail)
+
+    def release_failed_migration(self):
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["release_unfinished"], result["version"]), ("stopped", True, self.version))
 
     def test_reconcile_requires_the_incident_attempt(self):
         self.prepared()

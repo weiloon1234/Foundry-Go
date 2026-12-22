@@ -300,9 +300,11 @@ def _template(tools_dir, name, entry, *, postgres_unit=""):
 
 
 def _install_unit(host, registry, entry, tools_dir, *, http_only=False):
+    from admission import AdmissionStore
     from feature_lifecycle import load, install_units
     if is_feature(entry):
-        if "deployment_selection" in entry:
+        # The reconciliation of an interrupted selection installs its units.
+        if "deployment_selection" in entry and not AdmissionStore(host, entry["profile"]["instance_id"]).selection_interrupted():
             _, _, inventory, launch = load(host, entry)
             install_units(host, registry, entry, inventory, launch, tools_dir)
         return

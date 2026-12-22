@@ -142,6 +142,7 @@ remain in the selected module, and local state remains in the application direct
 | `ACTION=logs ROLE=worker FOLLOW=yes make deploy` | Stream the selected role's journal until Ctrl-C |
 | `ACTION=migrate-status make deploy` | Read migration status or a bounded failure diagnosis for the selected instance |
 | `ACTION=deploy make deploy` | Select or build a release, then request activation |
+| `ACTION=reconcile make deploy` | Settle an operation that failed or was interrupted without a proven result; [on a feature instance](host-capabilities-troubleshooting.md#recover-from-a-failed-or-interrupted-operation) it starts nothing |
 | `ACTION=config make deploy` | Submit up to 16 related configuration values together |
 | `ACTION=report make deploy` | Read the public host report without sudo |
 | `ACTION=sync make deploy` | Show the local profile and topology diff against the registry |

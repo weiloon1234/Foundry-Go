@@ -294,7 +294,8 @@ def copy_report_details(host, entry, observations, selected, network, problems, 
             continue
         item.update(enabled=item.get("enabled"), held=item.get("held"), admission=None, process=None,
                     readiness=None, listeners=None, confinement=None, shared_directories=None, persistent_state_paths=None)
-        if inventory is None:
+        # While an operation changes the copies, the registry can still name one that the selection dropped.
+        if inventory is None or identity not in inventory.specs:
             continue
         role = inventory.roles[identity.role]
         paths = services.ServicePaths.for_unit(identity, inventory.resolution.id)

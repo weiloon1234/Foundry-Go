@@ -14,7 +14,8 @@ import runtime_config
 import services
 from contracts import unit_selection_names
 from contracts import (Deployment, DeployError, RELEASE_REGISTRY_OBSERVATION, ReleaseDeclaration, RuntimeResolution,
-                       atomic_json, canonical_digest, contract_uuid, digest, read_json, release_registry_digest, require)
+                       atomic_json, canonical_digest, check_runtime_storage, contract_uuid, digest, read_json,
+                       release_registry_digest, require)
 from topology import parse_profile, parse_topology
 
 
@@ -121,6 +122,8 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                     "stale_current", "Review an explicit rollback target against the current release.")
             require(not configuration and archive is None and checksum is None,
                     "invalid_rollback", "Rollback retains current credentials; private restoration is a separate operation.")
+            require(target not in lifecycle.unfinished_releases(host, entry), "release_unfinished",
+                    "The deploy of this release ended before its migrations and seeding were complete. Deploy it again instead of rolling back to it.")
             manifest, declaration, target_path, roots, checksum = retained_release(host, entry, target, fresh_review=True)
         else:
             request = {"operation_id": operation_id, "archive": str(archive), "archive_sha256": checksum}
@@ -297,7 +300,8 @@ def reviewed(host, registry, entry, request, *, pin=None):
     runtime_config.read_service_secret_intent(host, entry, public["private_intent_id"], topology, profile)
     configuration = public["configuration_intent_id"]
     if configuration:
-        runtime_config.read_configuration_revision(host, entry, configuration)
+        _, values = runtime_config.read_configuration_revision(host, entry, configuration)
+        check_runtime_storage(registry, entry, values, lambda value: runtime_config._read_value_file(host, entry, value))
     inventory = services.UnitInventory(entry["name"], topology, profile,
         Deployment.parse(launch["deployment"]), RuntimeResolution.parse(launch["resolution"]))
     import release

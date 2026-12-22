@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import tarfile
@@ -144,6 +145,25 @@ class FailureStateTests(unittest.TestCase):
         for mode, expected in (("feature", "bad"), ("standard", "good")):
             self.assertEqual(vm.failed_deploy_state(json.dumps(self.status(mode)), mode,
                                                    "bad", "good", "operation"), expected)
+
+    def test_closed_feature_migration_failure(self):
+        data = self.status("feature")
+        arguments = ("feature", "bad", "good", "operation", "migration")
+        with self.assertRaisesRegex(vm.Failure, "migration failure"):
+            vm.failed_deploy_state(json.dumps(data), *arguments)
+        data["state"]["last_attempt"]["phase"] = "migration"
+        self.assertEqual(vm.failed_deploy_state(json.dumps(data), *arguments), "bad")
+
+    def test_added_migrations_follow_the_one_of_the_fixture(self):
+        original = (vm.FIXTURE / "internal/app/builder.go").read_text()
+        source = vm.with_migrations(original, "SELECT 1", "SELECT 2")
+        self.assertEqual(subprocess.run(["gofmt"], input=source, text=True, capture_output=True, check=True, timeout=60).stdout, source)
+        added = [line.strip() for line in source.splitlines() if line not in original.splitlines()]
+        self.assertEqual([line for line in added if line.startswith(("Key:", "SQL:"))], [
+            'Key: migrate.Key{Origin: "deploy-acceptance", ID: "000002_added"}, Version: "v1",', "SQL: []string{`SELECT 1`},",
+            'Key: migrate.Key{Origin: "deploy-acceptance", ID: "000003_added"}, Version: "v1",', "SQL: []string{`SELECT 2`},"])
+        with self.assertRaisesRegex(vm.Failure, "no longer matches"):
+            vm.with_migrations(original.replace("value text", "other text"), "SELECT 1")
 
     def test_rejects_wrong_release_phase_outcome_error_and_operation(self):
         for mode in ("feature", "standard"):
@@ -1505,4 +1525,4 @@ class RebootMeasurementTests(unittest.TestCase):
         source = inspect.getsource(vm.Run.operator)
         self.assertIn('if self.mode == "feature":\n            self.reboot_serving(', source)
         self.assertLess(source.index('"tools-apply"'), source.index("self.reboot_serving("))
-        self.assertLess(source.index("real CLI bootstrap, three rebuilt releases"), source.index("self.reboot_serving("))
+        self.assertLess(source.index("real CLI bootstrap, rebuilt releases"), source.index("self.reboot_serving("))

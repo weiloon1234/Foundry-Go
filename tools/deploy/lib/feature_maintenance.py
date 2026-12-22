@@ -4,7 +4,7 @@ import os
 import admission
 import services
 from contracts import unit_selection_names, unit_selection_identities
-from contracts import HOST_PATHS, atomic_json, atomic_write, record_document, require
+from contracts import HOST_PATHS, DeployError, atomic_json, atomic_write, require
 from topology import EndpointBinding
 
 
@@ -115,17 +115,17 @@ def selection(host, entry, inventory, enabled, running, action, *, allow_start=T
     return holds & inventory.units.keys(), running, value
 
 
-def restore_failed_holds(host, entry, inventory, previous, operation):
+def restore_failed_holds(host, inventory, previous, operation):
     """Independent cleanup retains released holds if startup never completed."""
     from dataclasses import replace
     import operations
     path = operations.directory(host, operation) / "maintenance-intent.json"
     if not path.exists():
-        return False
+        return
     intent = admission.read_owned(host, path, lambda value: value)
     released = set(unit_selection_identities(inventory.profile.instance_id, intent.get("restore_holds", ())))
     if not released:
-        return False
+        return
     holds = set(unit_selection_identities(inventory.profile.instance_id, intent["holds"])) | released
     publish_markers(host, previous, holds)
     publish_markers(host, inventory, holds)
@@ -134,8 +134,6 @@ def restore_failed_holds(host, entry, inventory, previous, operation):
     selected, resolution = store._selection()
     selected = replace(selected, maintenance_holds=tuple(sorted(unit_selection_names(holds & inventory.units.keys()))))
     store._write(store.durable / "selection.json", selected)
-    entry["deployment_selection"] = record_document(selected)
-    return True
 
 
 def publish_markers(host, inventory, holds):
@@ -189,11 +187,18 @@ def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=No
             return  # A drill/inspection/stop cannot restore workloads as a side effect.
         saved = record(host, entry)
         _, _, inventory, _ = lifecycle.load(host, entry)
+        if lifecycle.unstarted_units(host, entry, store, inventory):
+            return  # Nothing runs that a pause could hold; the next operation on the whole instance follows the application.
         expected = set(inventory.select(roles=tuple(stopped_roles(inventory.topology) & inventory.roles.keys()))) if observed["down"] else set()
         actual = set(unit_selection_identities(inventory.profile.instance_id, saved["holds"])) & inventory.units.keys() if saved else set()
         if not allow_start:
             expected |= actual
         if actual == expected:
             return
-    lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile,
-        outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
+    try:
+        lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile,
+            outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
+    except DeployError as error:
+        # ACTION=reconcile comes first. A change refuses by itself then, and an observation still has to answer.
+        if error.code != "operation_cleanup_pending":
+            raise

@@ -23,8 +23,8 @@ import time
 from host import HistoryPaths, INTENT_DIRECTORIES, retiring_operation_trails, revision_path
 from contracts import (ATTEMPT_HISTORY, AdmissionDisposition, ClosureEvidence, ClosureStage, DeployError,
                        DeploymentSelection, HelperInvocation, RuntimeResolution,
-                       UnitIdentity, ValidationPermit, atomic_json, atomic_write,
-                       contract_uuid, read_json, record_document, require, valid_uuid, validate_attempt)
+                       UnitIdentity, ValidationPermit, atomic_json, atomic_write, contract_uuid, read_json,
+                       record_document, require, unfinished_write, valid_uuid, validate_attempt)
 
 VALIDATION_PHASES = frozenset({"health"})
 TERMINAL_OUTCOMES = frozenset({"succeeded", "failed", "failed_applied", "reconciled"})
@@ -235,6 +235,15 @@ def remove_tree(path):
                 writable(name, dir_fd=parent)
     shutil.rmtree(path)
     _fsync_directory(path.parent)
+
+
+def completed_release(attempt):
+    """The release whose migrations and seeding this attempt proves complete, or None.
+
+    A deploy reaches these phases only after both. A configuration change passes them for any release."""
+    if attempt.get("phase") in ("switch", "health") and attempt.get("action") != "config":
+        return attempt.get("release")
+    return None
 
 
 def history_pins(entry, state, keep):
@@ -485,7 +494,7 @@ class AdmissionStore:
     def _operations(self):
         directory = protected_path(self.host, self.durable / "operations", "directory")
         require(directory.exists(), "admission_journal", "Admission requires operation evidence.")
-        paths = list(directory.iterdir())
+        paths = [path for path in directory.iterdir() if not unfinished_write(path)]
         require(len(paths) <= MAX_OPERATION_RECORDS, "admission_journal", self._bound_refusal("operation records", len(paths)))
         result = {}
         for path in paths:
@@ -516,7 +525,7 @@ class AdmissionStore:
         directory = protected_path(self.host, self.durable / "cleanup", "directory")
         if not directory.exists():
             return {}
-        paths = list(directory.iterdir())
+        paths = [path for path in directory.iterdir() if not unfinished_write(path)]
         require(len(paths) <= MAX_OPERATION_RECORDS, "operation_cleanup", self._bound_refusal("cleanup owners", len(paths)))
         records = {}
         for path in paths:
@@ -525,12 +534,15 @@ class AdmissionStore:
                 records[value["operation_id"]] = value
         return records
 
+    def unresolved_cleanup(self):
+        """Cleanup owners that refuse every other operation of the instance until they are complete."""
+        return tuple(value for value in self.cleanup_records().values() if value["status"] != "complete")
+
     def require_cleanup_clear(self, validation_operation=None):
-        for value in self.cleanup_records().values():
-            require(value["status"] == "complete" or
-                    value["status"] in ("reserved", "armed") and value["operation_id"] == validation_operation,
-                    "operation_cleanup_pending", "The cleanup of an earlier operation is unresolved, so nothing can start. Inspect ACTION=status; "
-                    "ACTION=reconcile releases a failed start (phase health).")
+        for value in self.unresolved_cleanup():
+            require(value["status"] in ("reserved", "armed") and value["operation_id"] == validation_operation,
+                    "operation_cleanup_pending", "An earlier operation of this instance is running, or ended without proving its result, "
+                    "so nothing else can start. Inspect ACTION=status. When no operation is running, run ACTION=reconcile.")
 
     # Durable request history and its reference inventory, scoped to this instance.
 
@@ -603,6 +615,11 @@ class AdmissionStore:
         except (KeyError, TypeError, ValueError, OSError):
             return None, False
         return selection.admission.operation_id, True
+
+    def begun(self, operation):
+        """Whether admission moved to this operation. Before that, no operation has stopped or published anything."""
+        selected, readable = self._selected_operation()
+        return selected == operation or not readable
 
     def trail_instance(self, entry, identifier, trail):
         """Instance claiming this host-wide trail, or None when it cannot be attributed.
@@ -1069,7 +1086,7 @@ class AdmissionStore:
                 continue
             candidates.append((occupied, item))
             planned.update(occupied)
-            if item.attempt and item.attempt.get("phase") in ("switch", "health") and item.attempt.get("release"):
+            if item.attempt and completed_release(item.attempt):
                 versions.add(item.attempt["release"])
         if candidates:
             require(views_removable(), "admission_unsafe_removal", "This Python cannot remove history safely.")
@@ -1243,6 +1260,21 @@ class AdmissionStore:
             self._write(self.durable / "selection.json", selection)
             self._write(self.durable / "resolution.json", resolution)
 
+    def reopen(self, operation, resolution):
+        """Give an ended operation its pending selection back when it crashed between two of the selection writes."""
+        with self._lock():
+            selection = read_owned(self.host, self.durable / "selection.json", DeploymentSelection.parse)
+            require(selection.admission.operation_id == operation, "admission_selection",
+                    "The selection belongs to another operation.")
+            pending = replace(selection, admission=replace(selection.admission, disposition=AdmissionDisposition.PENDING))
+            self._matching(pending, resolution)
+            path = self.durable / "resolution.json"
+            # The first release of an instance has no earlier one.
+            if not path.exists() or read_owned(self.host, path, RuntimeResolution.parse) != resolution:
+                self._write(path, resolution)
+            if pending != selection:
+                self._write(self.durable / "selection.json", pending)
+
     def record_boot_closure(self, evidence):
         with self._lock():
             self._record_boot_closure_locked(evidence)
@@ -1266,7 +1298,12 @@ class AdmissionStore:
 
     def maintainable(self):
         """Maintenance needs a completed selection, or its own failed attempt to retry."""
-        selected, _ = self._selection()
+        try:
+            selected, _ = self._selection()
+        except DeployError as error:
+            if error.code != "admission_selection":
+                raise
+            return False  # A crash between the two selection writes, which ACTION=reconcile completes.
         return (selected.admission.disposition is AdmissionDisposition.COMMITTED
                 or self._failed_maintenance(self._operations().get(selected.admission.operation_id, {})))
 
@@ -1394,6 +1431,17 @@ class AdmissionStore:
         self._matching(selection, resolution)
         return selection, resolution
 
+    def selection_interrupted(self):
+        """The selected operation ended between the writes of its selection. Its cleanup or reconciliation completes them."""
+        try:
+            self._selection()
+        except DeployError as error:
+            selected, _ = self._selected_operation()
+            if error.code != "admission_selection" or all(value["operation_id"] != selected for value in self.unresolved_cleanup()):
+                raise
+            return True
+        return False
+
     def commit(self):
         """Publish only after the lifecycle owner durably records successful completion."""
         with self._lock():
@@ -1520,6 +1568,12 @@ class AdmissionStore:
                 require(claim.exists() and claim.read_text() == invocation.process.invocation_id,
                         "admission_allowance_used", "Preparation must use its already-claimed allowance.")
             yield resolution
+
+    def admitted_since_boot(self):
+        """Whether a unit of this instance holds a start receipt. No receipt survives a boot."""
+        root = protected_path(self.host, self.runtime / "admitted", "directory")
+        return any(RECEIPT_ENTRY.fullmatch(path.name) for directory in _entries(root)
+                   for path in _entries(protected_path(self.host, directory, "directory")))
 
     def _receipt_entries(self, unit):
         directory = protected_path(self.host, self.runtime / "admitted" / unit.record_key, "directory")

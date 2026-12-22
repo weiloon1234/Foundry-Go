@@ -728,6 +728,13 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(64, len(problems))
         self.assertLessEqual(len(json.dumps(problems[0], separators=(",", ":")).encode("utf-8")), 1024)
         self.assertEqual({"code": "changed", "key": {"origin": "app", "id": "001"}}, problems[1])
+        # The status command itself ends with a failure after such a report.
+        failed = subprocess.CompletedProcess(["runuser"], 1, json.dumps(payload), "conflict")
+        with patch.object(self.host, "run", return_value=failed):
+            rejected = manager.execute(self.host, "migrate-status", self.request)
+        self.assertEqual(("reconciliation_required", 1, problems, "conflict"),
+                         (rejected["reason"], rejected["exit_code"], rejected["targets"][0]["problems"], rejected["stderr"]))
+        self.assertTrue(json.dumps(payload).endswith(rejected["stdout"]))
 
     def test_migrate_status_truncates_oversized_text_and_strips_control_characters(self):
         self._prepare_current_release()

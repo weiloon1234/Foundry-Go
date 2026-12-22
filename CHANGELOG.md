@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.3.3 — 2026-12-23
+
+Corrections of the deploy tools only. The Go packages, generated code and configuration keys are unchanged, and there is no migration. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+
+What needs a look before the upgrade:
+
+- **Blocked server fix.** On a server with host features, a deploy that failed before its start, for example in a database migration, stopped the application, and then no command could release the instance: only a replacement server could. The same happened to any operation that failed in its first steps, or that a crash, power loss or reboot interrupted. `ACTION=reconcile` releases the instance after a failure in any phase. It starts nothing, runs no migration and restores no backup. Then deploy a corrected release or the same one again, or roll back when the failed release applied no migration. A server that the older tools left blocked is released the same way after `ACTION=tools-apply`. See [recover from a failed or interrupted operation](docs/guides/host-capabilities-troubleshooting.md#recover-from-a-failed-or-interrupted-operation).
+- **Behaviour change.** After such a deploy, `restart`, `stop`, `down` and `up` refuse with `release_unfinished` until a deploy or a rollback succeeds, because the database can lack what the release needs. `ACTION=config` stores the setting, starts nothing and ends with that error. `ACTION=status` and `ACTION=reconcile` report `release_unfinished`.
+- **Behaviour change.** After a reconciled failed start, `ACTION=config` starts every role that should run. It left them stopped, or refused a change of only a service secret.
+- **Behaviour change.** A feature rollback refuses a release whose migrations and seeding never completed on the instance. `previous` in `ACTION=status` is the release that the last successful operation left live, not one that failed after it.
+- **Behaviour change.** A release that does not fit the database is refused with `migration_reconciliation` and the names of the migrations that it does not contain or has changed. The refusal was `command_failed` without a cause. `ACTION=migrate-status` returns the reason `reconciliation_required` with the problems of each target, as its guide says; it returned `command_failed`.
+
+Corrected behaviour, on a server with host features:
+
+- `ACTION=status` answers after a deploy that failed while it removed or added a role. `maintenance` is null when the interrupted operation left no usable configuration.
+- A first release that brings a service secret can be reconciled when it does not start.
+- `ACTION=config`, and a deploy that brings a new service secret, refuse settings whose storage belongs to another instance before they stop anything.
+- A process that was killed, or a server that lost power, while it wrote the record of an operation left a temporary file or a record without a result. Every later command refused because of it, or the next deploy failed after it had stopped the application. Neither blocks anything, also when older tools left it.
+- After a boot that started nothing, for example because nginx was not ready, a deploy, a rollback or `ACTION=config` starts every role that should run. It took them for roles that you had stopped, and left them stopped. `down`, `up` and a change of one role refuse at once and name what comes first; they waited for the stopped roles and then failed.
+- `ACTION=report` answers while a release removes copies or a role, and after it failed.
+- `ACTION=reconcile`, `ACTION=status` and `ACTION=logs` work when the local profile already describes the next release.
+
 ## v1.3.2 — 2026-12-22
 
 Corrections only, from a check of the whole codebase against its own documentation: every guide, comment, example and skill was compared with the source, and the defects found on the way are fixed. No migration, no exported API change and no new configuration key. Pin, regenerate and rebuild the client as for any release. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.

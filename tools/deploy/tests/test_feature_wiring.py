@@ -148,7 +148,7 @@ class WiringHost(Host):
 
     def nginx_config(self):
         paths = [self.paths.p("/etc/nginx/nginx.conf"), self.paths.p(edge.STREAM_INCLUDE)]
-        paths += list(self.paths.p("/etc/nginx/sites-available").glob("*"))
+        paths += list(self.paths.p("/etc/nginx/sites-available").glob("[!.]*"))
         paths += list(self.paths.p(edge.RUNTIME).glob("*/*.conf"))
         result = []
         for path in paths:
@@ -262,7 +262,7 @@ class WiringHost(Host):
         elif args[0] == "systemd-run":
             operation = args[-2]
             owner = c.read_json(operations.directory(self, operation) / "owner.json")
-            pin = {**owner, "boot_id": BOOT, "invocation_id": uuid.uuid4().hex}
+            pin = {**owner, "boot_id": admission.boot_id(self), "invocation_id": uuid.uuid4().hex}
             self.operation_pin = pin
             self.proc(os.getpid(), pin["invocation_id"])
             with patch.dict(os.environ, INVOCATION_ID=pin["invocation_id"]):
@@ -625,6 +625,36 @@ class FeatureWiringFixture(unittest.TestCase):
             self.assertTrue(reviewed["ok"])
             kwargs["plan_token"] = reviewed["plan_token"]
         return manager.execute(self.host, action, {**self.envelope, "project": self.project, "profile": self.profile, **kwargs})
+
+    @contextmanager
+    def trampoline(self, unit):
+        """runtime-v1's actual generation/pinning boundary, with only its machine paths and root ownership mapped."""
+        module_spec = importlib.util.spec_from_file_location("test_runtime_coordinator", TOOLS / "server/runtime_v1.py")
+        runtime = importlib.util.module_from_spec(module_spec)
+        module_spec.loader.exec_module(runtime)
+        self.host.owned_write(self.host.paths.p("/proc/self/cgroup"), "0::/system.slice/" + unit)
+        self.host.owned_write(self.host.paths.p("/proc/self/stat"), "22 (coordinator) " + " ".join(["S"] + ["0"] * 18 + ["42"]))
+        def mapped(value):
+            path = Path(value)
+            return self.host.paths.p(str(path)) if path.is_absolute() and not path.is_relative_to(self.host.paths.root) else path
+        with patch.object(runtime, "ROOT", self.host.paths.p("/usr/local/lib/foundry")), \
+                patch.object(runtime, "STATE", self.host.paths.state / "admission"), \
+                patch.object(runtime, "PINS", self.host.paths.p("/run/foundry/runtime-pins")), \
+                patch.object(runtime, "Path", side_effect=mapped), \
+                patch.object(runtime, "owned", side_effect=lambda path: admission.protected_path(self.host, path, "file" if path.is_file() else "directory")), \
+                patch.object(runtime, "pin_directory", side_effect=lambda path: admission.protected_directory(self.host, path)), \
+                patch.object(runtime, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0})), \
+                patch("host.Host", return_value=self.host):
+            yield runtime
+
+    def run_coordinator(self, unit, *, refusal=None):
+        content = self.host.paths.p("/etc/systemd/system/" + unit).read_text()
+        arguments = shlex.split(next(line.split("=", 1)[1] for line in content.splitlines() if line.startswith("ExecStart=")))[3:]
+        with self.trampoline(unit) as runtime, patch.dict(os.environ, INVOCATION_ID=uuid.uuid4().hex):
+            with patch("sys.stderr", new_callable=io.StringIO) as message:
+                self.assertEqual(runtime.main(arguments), 1 if refusal else 0, message.getvalue())
+                if refusal:
+                    self.assertEqual(message.getvalue().strip(), f"feature_runtime_refused: {arguments[0]}: {refusal}")
 
 
 class FeatureWiringTests(FeatureWiringFixture):
@@ -1376,36 +1406,6 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.assertNotIn("replacement-canary", public)
         self.assertNotIn(hashlib.sha256(b"replacement-canary\n").hexdigest(), public)
         self.assertNotIn("replacement-canary", json.dumps(self.host.commands))
-
-    @contextmanager
-    def trampoline(self, unit):
-        """runtime-v1's actual generation/pinning boundary, with only its machine paths and root ownership mapped."""
-        module_spec = importlib.util.spec_from_file_location("test_runtime_coordinator", TOOLS / "server/runtime_v1.py")
-        runtime = importlib.util.module_from_spec(module_spec)
-        module_spec.loader.exec_module(runtime)
-        self.host.owned_write(self.host.paths.p("/proc/self/cgroup"), "0::/system.slice/" + unit)
-        self.host.owned_write(self.host.paths.p("/proc/self/stat"), "22 (coordinator) " + " ".join(["S"] + ["0"] * 18 + ["42"]))
-        def mapped(value):
-            path = Path(value)
-            return self.host.paths.p(str(path)) if path.is_absolute() and not path.is_relative_to(self.host.paths.root) else path
-        with patch.object(runtime, "ROOT", self.host.paths.p("/usr/local/lib/foundry")), \
-                patch.object(runtime, "STATE", self.host.paths.state / "admission"), \
-                patch.object(runtime, "PINS", self.host.paths.p("/run/foundry/runtime-pins")), \
-                patch.object(runtime, "Path", side_effect=mapped), \
-                patch.object(runtime, "owned", side_effect=lambda path: admission.protected_path(self.host, path, "file" if path.is_file() else "directory")), \
-                patch.object(runtime, "pin_directory", side_effect=lambda path: admission.protected_directory(self.host, path)), \
-                patch.object(runtime, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0})), \
-                patch("host.Host", return_value=self.host):
-            yield runtime
-
-    def run_coordinator(self, unit, *, refusal=None):
-        content = self.host.paths.p("/etc/systemd/system/" + unit).read_text()
-        arguments = shlex.split(next(line.split("=", 1)[1] for line in content.splitlines() if line.startswith("ExecStart=")))[3:]
-        with self.trampoline(unit) as runtime, patch.dict(os.environ, INVOCATION_ID=uuid.uuid4().hex):
-            with patch("sys.stderr", new_callable=io.StringIO) as message:
-                self.assertEqual(runtime.main(arguments), 1 if refusal else 0, message.getvalue())
-                if refusal:
-                    self.assertEqual(message.getvalue().strip(), f"feature_runtime_refused: {arguments[0]}: {refusal}")
 
     def start_through_trampoline(self, unit):
         """One systemd start of an executable unit: admit, prepare and running all enter through runtime-v1."""

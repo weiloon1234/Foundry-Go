@@ -631,8 +631,9 @@ def _transition_scope(host, entry, transition, resolution, units):
     require(transition.instance_id == inventory.profile.instance_id
             and transition.candidate_resolution_id == resolution.id
             and (transition.current_private_revision == old.resolution.private_revision or
-                 "deployment_selection" not in entry and old.resolution.id == resolution.id
-                 and transition.current_private_revision == entry["configuration_revision"])
+                 # A first release whose review brought a secret starts one revision below its only resolution.
+                 old.resolution.id == resolution.id
+                 and transition.current_private_revision + 1 == resolution.private_revision)
             and entry["configuration_revision"] in (transition.current_private_revision, resolution.private_revision)
             and transition.plan_sha256 == resolution.deployment_sha256 and inventory.resolution == resolution
             and isinstance(units, dict) and units in (scoped, all_units)

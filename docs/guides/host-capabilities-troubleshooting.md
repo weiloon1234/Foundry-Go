@@ -1,6 +1,6 @@
 # Host capabilities: troubleshooting a feature instance
 
-Recovering a closed health failure, diagnosing a runtime helper refusal, and the bounds on start receipts. Operators read it when a feature deploy, rollback or restart refuses.
+Recovering from a failed or interrupted operation, diagnosing a runtime helper refusal, and the bounds on start receipts. Operators read it when a feature deploy, rollback or restart refuses.
 
 ## Diagnose boot admission
 
@@ -32,41 +32,127 @@ copy, or a reviewed deploy. A deploy can commit with `ok=true` and still report
 `degraded` for a currently failed coordinator or opener. The caller checks the units after completion.
 An unavailable observation or a replay returns the original success receipt.
 
-## Recover a closed health failure
+<a id="recover-a-closed-health-failure"></a>
+## Recover from a failed or interrupted operation
 
-An activation failure during `health` can leave the services of the operation
-stopped and its cleanup record `closed`, or `pending` when cleanup could not prove
-closure. The admission owner blocks that record, so
-same-host deploy, rollback, and restart refuse until cleanup is reconciled.
-`ACTION=reconcile` handles this specific state. The last attempt
-must have `outcome: needs_reconciliation`, `error: operation_cleanup_pending`,
-and `phase: health`.
-The selected release, runtime resolution, transition, and `cleanup-closure.json`
-must agree. The closure receipt must prove backend exit and old-reference
-isolation. Reconciliation checks every affected unit and the operation unit for
-main processes, control processes, queued jobs, and cgroup members. It then
-rechecks network closure through the network owner. A `pending` record can lack the
-receipt; these checks then prove closure for the first time. When they fail, the
-refusal names the cause: `network_old_workers` means that open sessions, also of
-other instances, still hold an old nginx worker. Run `ACTION=reconcile` again when
-the cause is gone.
+When a deploy, rollback, restart, stop, configuration change, `down` or `up` of a
+feature instance fails after it began to stop units, its cleanup stops the units of
+that operation and closes them to the network. The command names the phase that failed.
+Every change to the instance then refuses with `operation_cleanup_pending` until this
+command releases it:
 
-Other unresolved cleanup owners, incomplete or mismatched evidence, and
-uncertain DNS writes refuse reconciliation. Reconciliation reads
-back managed DNS writes recorded as `pending`; a write that stays `pending` or
-`conflict` keeps the refusal. An unfinished
+```sh
+ENVIRONMENT=production ACTION=reconcile CONFIRM=yes make deploy
+```
+
+A crash, a power loss or a reboot in the middle of an operation blocks the instance in
+the same way, even when nothing had stopped yet. A boot then starts nothing.
+
+[The commands](#the-commands) lists every step from the failure to the next release.
+`ACTION=status`, `report`, `logs` and `migrate-status` keep working, and the host tools
+can be updated. After a failure, `ACTION=status` shows a `last_attempt` with
+`outcome: needs_reconciliation` and `error: operation_cleanup_pending`. After a crash
+it can still show that attempt as `running`, or only the attempt before it.
+
+A failure that the command reports before anything stopped, for example in the
+configuration check, changes nothing and needs no reconciliation. These release the
+instance by themselves when their closure is proven:
+
+- a configuration change that failed after it stored the setting (`failed_applied`):
+  correct the setting;
+- `down` or `up` (`failed`): repeat the command;
+- the first release of an instance, when it failed before its validation was complete:
+  correct it and deploy;
+- a deploy whose DNS change the provider
+  [rejected](host-capabilities-public-listeners.md#managed-cloudflare-dns): deploy or
+  roll back after you corrected the cause.
+
+`ACTION=reconcile` goes forward and works after a failure in any phase. It proves
+that the operation ended and that its units are stopped and closed to the network. A
+`cleanup-closure.json` receipt of the cleanup is checked again, and a cleanup that
+could not prove closure (`pending`) is completed. Then it selects the release and the
+settings of that operation: live release link, unit files, Redis grants and registry.
+It starts nothing and runs no migration, seeder or other application command. It
+leaves the database and the application data as they are: it restores no backup and
+reverses no migration.
+
+| `ACTION=reconcile` returns | What had happened | What can follow |
+| --- | --- | --- |
+| The status from before, for example `healthy` | The operation had stopped nothing | Any operation |
+| `stopped` | It had stopped the whole instance, or the host was restarted | `ACTION=restart` with no role or copy, a deploy or a rollback |
+| `degraded` | It had stopped some of the units: a named restart or stop, `down` or `up`, or a release that only changes copies | The same as above |
+| `release_unfinished: true`, with either status | A deploy ended before its migrations and seeding were complete | The same release again, a corrected release, or a rollback |
+
+Go by `release_unfinished`, not by the phase. It marks a release that never completed
+its migrations and seeding on this instance, and `ACTION=status` shows it too.
+`restart`, `stop`, `down` and `up` refuse such a release with that code, because its
+database can lack what the release needs. What follows starts every role that should
+run, also the ones that the cleanup stopped. It honours the systemd enablement and
+maintenance holds.
+
+### After a failed migration
+
+The deploy does not show the reason, because the output of an application command can
+contain private data. The PostgreSQL log on the server has the SQL error and its
+statement:
+
+```sh
+sudo sh -c 'tail -n 40 /var/log/postgresql/postgresql-*-foundry.log'
+```
+
+Each ordinary migration runs in its own transaction. One that fails leaves nothing
+behind, and the ones before it stay applied. After `ACTION=reconcile`,
+`ACTION=migrate-status` shows how many migrations of the failed release are applied
+and pending.
+
+- **Corrected release.** Keep every applied migration exactly as it was, correct the
+  one that failed, then build and deploy. The deploy applies only what is pending.
+- **Rollback.** It works when the failed release applied no migration, because a
+  rollback runs no migration and never reverses one. The target must contain exactly
+  the migrations that the database has.
+
+The review refuses with `migration_reconciliation` before anything changes, and names
+the migrations, when the release lacks or changes an applied one.
+
+A nontransactional migration is the exception. When it stops in the middle, every
+release refuses until its checkpoint is reconciled. No deploy action does that: it
+needs [the Go call](migrations-and-seeding.md#concurrent-indexes-and-nontransactional-statements),
+run against that database. Do not edit the migration: keep it as it is, and put the
+corrected SQL in a new one.
+
+A feature instance serves nothing between the failure and the next successful deploy
+or rollback. Test the migrations of a release against a copy of the production data
+before you deploy it.
+
+### After a failure caused by a setting
+
+`ACTION=config` corrects it once the instance is reconciled. When the release had
+completed its migrations and seeding, the command starts every role that should run.
+For an unfinished release it stores the setting, starts nothing and ends with the
+error `release_unfinished`; the next deploy or rollback runs with the stored setting.
+It refuses while other roles of an unfinished release still run (`degraded`).
+
+### When reconcile refuses
+
+A refusal keeps the instance blocked. Remove the cause and run the same command again;
+repeating it is safe.
+
+| Code | Cause |
+| --- | --- |
+| `feature_stop_unverified` | A unit, or the operation itself, still has a process, a queued job or a cgroup member. |
+| `network_old_workers` | Open sessions, also of other instances, still hold an old nginx worker. |
+| `dns_reconciliation` | A managed DNS write is still `pending` or `conflict` after it was read back. |
+| `operation_cleanup_evidence` | The records on the host do not describe one closed operation. Keep them and inspect `ACTION=status` and `ACTION=report`. |
+| `operation_cleanup_pending` | More than one operation is unresolved. |
+| `stale_plan` | `app.env` on the server was edited after the operation was reviewed. Put its earlier content back. |
+| `storage_binding_conflict` | A setting of the operation names a storage location that another instance uses. Change that instance first. |
+| `operation_reconcile_unavailable` | No operation waits for it, or the operation is a [replacement-host recovery](host-capabilities-recovery.md), which it does not release. |
+
+An unfinished
 [DNS public admission](host-capabilities-public-listeners.md#managed-cloudflare-dns)
 whose writes are resolved is closed as `failed`, so `restart`, `down`, `up` and
 configuration changes refuse with `dns_review_required` until a reviewed release or
 rollback succeeds.
-A failure after the services stopped and before `health` (for example in `backup`,
-`migration`, `seed` or `switch`), an operation that a host crash interrupted, and an
-interrupted replacement-host recovery are outside this path: `ACTION=reconcile` refuses with
-`operation_reconcile_unavailable` and retains the blocker. No other action
-releases such an instance. Recover it on a
-[replacement host](host-capabilities-recovery.md) from its last complete backup.
-Test the migrations of a release against a copy of the production data before you
-deploy it to a feature instance.
 
 A named restart, or a release that only changes copies, affects some of the
 units. When one does not become ready, cleanup stops the affected units and leaves
@@ -76,44 +162,48 @@ Then run a plain `ACTION=restart`, a deploy or a rollback soon. Until one
 succeeds, named restarts, `down` and `up` refuse, and a kept unit that stops or a
 reboot is not followed by a start.
 
-To recover an affected production instance, use the application's deploy
-configuration:
+### The commands
 
-1. Pin a Foundry-Go release whose deploy tools support `ACTION=reconcile`, then
-   review the host tool upgrade.
+Use the application's deploy configuration:
+
+1. Update the host tools when they are older than the pinned Foundry-Go release.
+   Older tools refuse to reconcile an operation that failed before its start. Updating
+   them starts and stops nothing. Review the plan:
 
    ```sh
    ENVIRONMENT=production ACTION=tools-plan make deploy
    ```
 
-2. Apply that plan with its token and a fresh operation UUID:
+   Apply it with its token and a fresh operation UUID:
 
    ```sh
    ENVIRONMENT=production ACTION=tools-apply PLAN_TOKEN='<reviewed-token>' \
      OPERATION='<new-uuid-v4>' CONFIRM=yes make deploy
    ```
 
-3. Inspect the failed attempt and retained cleanup evidence:
+2. Inspect the failed attempt and the retained evidence:
 
    ```sh
    ENVIRONMENT=production ACTION=status make deploy
    ENVIRONMENT=production ACTION=report make deploy
    ```
 
-4. Reconcile the closed cleanup:
+3. Release the instance:
 
    ```sh
    ENVIRONMENT=production ACTION=reconcile CONFIRM=yes make deploy
    ```
 
-   The response reports `cleanup_reconciled: true` and `status: stopped`, or
-   `degraded` when the operation covered only some units. The
-   cleanup owner becomes `complete`, and the attempt becomes `failed` with
-   `error: operation_cleanup_reconciled`. Admission remains pending. Reconciliation
-   starts no roles and does not claim that the failed release passed health.
-   Repeating this command is safe, including after an interrupted reconciliation.
+   The response reports `cleanup_reconciled: true`, the `status`, the selected
+   `version` and `release_unfinished`. The cleanup owner becomes `complete`. The attempt
+   becomes `failed` with `error: operation_cleanup_reconciled`, or
+   `feature_validation_failed` when it had stopped nothing. After a stop, admission
+   remains pending until the next operation succeeds: reconciliation does not claim that
+   the release passed health.
 
-5. Review and roll back to an exact retained release:
+4. Build the corrected release with `ENVIRONMENT=production make release`, then run
+   `ENVIRONMENT=production ACTION=deploy make deploy`. Or roll back to an exact
+   retained release:
 
    ```sh
    ENVIRONMENT=production ACTION=rollback TARGET='<previous-release>' \
@@ -121,11 +211,7 @@ configuration:
    ENVIRONMENT=production ACTION=status make deploy
    ```
 
-   Alternatively, build the corrected release with `ENVIRONMENT=production make
-   release`, then run `ENVIRONMENT=production ACTION=deploy make deploy`. Both
-   paths use the recorded intended running set, the systemd enablement, and
-   maintenance holds. They do not leave all roles stopped merely because cleanup
-   stopped them. Use a new operation UUID rather than replaying the failed deploy.
+   Use a new operation UUID rather than replaying the failed deploy.
 
 A tool upgrade never rewrites an installed `runtime_v1.py`; a bundle whose copy
 differs from the installed one refuses with `runtime_mismatch`. Existing invocations
@@ -366,8 +452,9 @@ To recover a host that reached the bound under those tools, follow these steps.
 
 1. `ACTION=tools-apply` of the bundle that carries this cleanup. It starts and stops
    nothing, and renders every feature unit with that bundle's helper.
-2. `ACTION=reconcile` when the last attempt is `needs_reconciliation` (see the closed
-   health failure above); skip it when the last attempt is already `failed` or `reconciled`.
+2. `ACTION=reconcile` when the last attempt is `needs_reconciliation` (see
+   [above](#recover-from-a-failed-or-interrupted-operation)); skip it when the last attempt is
+   already `failed` or `reconciled`.
 3. A whole-instance deploy or rollback. A named restart is refused while the selection is
    pending. The first start of each unit removes its exited receipts, views and pins,
    then admits.
