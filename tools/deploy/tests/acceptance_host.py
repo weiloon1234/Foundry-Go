@@ -132,6 +132,8 @@ def certificate_renewal(host):
     from certificates import _timer
     entries = list(host.read_registry()["instances"].values())
     selected = entries[0]
+    calendars = host.run(["systemctl", "show", *(_timer(entry) + ".timer" for entry in entries), "-p", "TimersCalendar", "--value"])
+    assert not calendars.stdout.strip(), "The clock can start a renewal between two steps; see HELD_TIMERS"
     def served(entry):
         context = ssl.create_default_context()
         with socket.create_connection(("127.0.0.1", 443), timeout=5) as raw:

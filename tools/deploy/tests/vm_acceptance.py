@@ -675,6 +675,8 @@ done
              "content": 'Defaults:acceptance-operator env_keep += "FOUNDRY_DISPOSABLE_HOST FOUNDRY_ACCEPTANCE_SYNTHETIC_CERT"\n'},
             # pgBackRest verifies only DNS names, so the runner's S3 stand-in needs one.
             {"path": "/etc/hosts", "append": True, "content": "\n10.0.2.2 s3\n"},
+            *({"path": path, "owner": "root:root", "permissions": "0644", "content": content}
+              for path, content in containers.HELD_TIMERS.items()),
         ],
         "manage_etc_hosts": False,
         # why: a manager re-execution that overlaps the first login's user-manager start leaves every login

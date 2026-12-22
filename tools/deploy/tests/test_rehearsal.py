@@ -450,8 +450,12 @@ refresh_packages() { :; }
                 self.assertEqual([call.args[0] for call in run.call_args_list], [
                     ["docker", "start", "recovery-host"],
                     ["docker", "exec", "recovery-host", "test", "-S", "/run/systemd/private"],
+                    *(["docker", "exec", "-i", "recovery-host", "sh", "-c", 'mkdir -p "${1%/*}" && cat >"$1"', "sh", path]
+                      for path in containers.HELD_TIMERS),
                     ["docker", "exec", "recovery-host", "systemctl", "start", "multi-user.target"],
                 ])
+                self.assertEqual([call.kwargs["input"] for call in run.call_args_list if "input" in call.kwargs],
+                                 list(containers.HELD_TIMERS.values()))
 
     def test_application_host_boot_retains_synthetic_ca_setup(self):
         with patch.object(containers, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:

@@ -1009,17 +1009,23 @@ class FeatureWiringTests(FeatureWiringFixture):
         # kernel fake exposes the transient service only once systemd-run owns it.
         machine_run = self.host.run
         scheduled_unit = "foundry-backup-diff-cluster.service"
+        scheduled_timer = scheduled_unit.removesuffix(".service") + ".timer"
         scheduled = {"LoadState": "loaded", "ActiveState": "inactive", "SubState": "dead",
                      "MainPID": "0", "UnitFileState": "static", "FragmentPath": "/etc/systemd/system/" + scheduled_unit,
-                     "Type": "oneshot", "Transient": "no", "TriggeredBy": scheduled_unit.removesuffix(".service") + ".timer"}
+                     "Type": "oneshot", "Transient": "no", "TriggeredBy": scheduled_timer}
+        timer = {"LoadState": "loaded", "ActiveState": "active", "SubState": "waiting", "UnitFileState": "enabled",
+                 "FragmentPath": "/etc/systemd/system/" + scheduled_timer}
         def run(args, **kwargs):
             if scheduled_outcome and args[0] == "systemd-run":
                 scheduled.update(ActiveState="activating", SubState="start", MainPID="234")
+                timer["SubState"] = "running"
                 self.assertEqual(actual_activation_snapshot(self.host)[scheduled_unit]["MainPID"], "234")
-                scheduled.update(ActiveState=scheduled_outcome, SubState="failed" if scheduled_outcome == "failed" else "dead",
-                                 MainPID="0")
+                if scheduled_outcome != "activating":
+                    scheduled.update(ActiveState=scheduled_outcome, SubState="failed" if scheduled_outcome == "failed" else "dead",
+                                     MainPID="0")
+                    timer["SubState"] = "waiting"
             pin = getattr(self.host, "operation_pin", None)
-            rows = {scheduled_unit: scheduled} if scheduled_outcome else {}
+            rows = {scheduled_unit: scheduled, scheduled_timer: timer} if scheduled_outcome else {}
             if pin is not None or preexisting:
                 record = {"LoadState": "loaded", "ActiveState": "active" if pin else "inactive",
                           "SubState": "running" if pin else "dead", "MainPID": "321" if pin else "0",
@@ -1085,6 +1091,9 @@ class FeatureWiringTests(FeatureWiringFixture):
 
     def test_executor_review_accepts_completed_scheduled_unit(self):
         self.executor_review(scheduled_outcome="inactive")
+
+    def test_executor_review_accepts_a_scheduled_unit_that_is_still_running(self):
+        self.executor_review(scheduled_outcome="activating")
 
     def test_executor_review_rejects_failed_scheduled_unit(self):
         self.executor_review(scheduled_outcome="failed")

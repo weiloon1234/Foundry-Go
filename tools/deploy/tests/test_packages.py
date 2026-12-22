@@ -1200,6 +1200,58 @@ class ActivationComparisonTests(unittest.TestCase):
                 packages._finish_activation(self.host, {"activation_before": {name: self.record(name, state="static")},
                                                         "activation_units": {}})
 
+    def scheduled(self, state, stem="foundry-backup-diff-cluster"):
+        active, sub, pid = {"waiting": ("inactive", "dead", "0"), "running": ("activating", "start", "1171"),
+                            "failed": ("failed", "failed", "0")}[state]
+        run = {**self.record(stem + ".service", state="static"), "ActiveState": active, "SubState": sub, "MainPID": pid}
+        timer = {**self.record(stem + ".timer", pid="0"), "SubState": "running" if state == "running" else "waiting"}
+        return {stem + ".service": run, stem + ".timer": timer}
+
+    def test_scheduled_foundry_runs_may_start_and_end_but_not_fail(self):
+        for stem in ("foundry-certbot-renew", "foundry-backup-diff-cluster"):
+            for before, after, accepted in (("waiting", "running", True), ("running", "waiting", True),
+                                            ("failed", "failed", True), ("waiting", "failed", False), ("running", "failed", False)):
+                with self.subTest(stem=stem, before=before, after=after):
+                    base, self.host.activation = self.scheduled(before, stem), self.scheduled(after, stem)
+                    journal = {"activation_before": base, "activation_units": {}}
+                    reviewed, observed = (packages.stable_activation(self.host, value) for value in (base, self.host.activation))
+                    if accepted:
+                        self.assertEqual(reviewed, observed)
+                        packages._finish_activation(self.host, journal)
+                    else:
+                        self.assertNotEqual(reviewed, observed)
+                        with self.assertRaises(DeployError) as error:
+                            packages._finish_activation(self.host, journal)
+                        self.assertIn(stem + ".service (ActiveState)", error.exception.detail)
+
+    def test_scheduled_foundry_units_stay_bound_to_their_configuration(self):
+        base = self.scheduled("waiting")
+        for name, field, value in (("foundry-backup-diff-cluster.service", "UnitFileState", "masked"),
+                                   ("foundry-backup-diff-cluster.timer", "UnitFileState", "disabled"),
+                                   ("foundry-backup-diff-cluster.timer", "ActiveState", "inactive")):
+            with self.subTest(name=name, field=field):
+                self.host.activation = self.scheduled("running")
+                self.host.activation[name][field] = value
+                self.assertNotEqual(packages.stable_activation(self.host, base),
+                                    packages.stable_activation(self.host, self.host.activation))
+                with self.assertRaises(DeployError) as error:
+                    packages._finish_activation(self.host, {"activation_before": base, "activation_units": {}})
+                self.assertIn(f"{name} ({field})", error.exception.detail)
+
+    def test_install_that_begins_during_a_scheduled_foundry_run_completes(self):
+        self.host.activation = self.scheduled("running")
+        run = self.host.run
+
+        def ending(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[:2] == ["apt-get", "-y"] and "--download-only" not in args:
+                self.host.activation = self.scheduled("waiting")
+            return result
+
+        with patch.object(self.host, "run", side_effect=ending):
+            packages.install_missing(self.host, ["new"])
+        self.assertEqual("complete", packages._load(self.host)["state"])
+
     def test_timer_path_target_ignore_only_substate(self):
         for suffix in ("timer", "path", "target"):
             name = "foreign." + suffix

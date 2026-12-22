@@ -27,7 +27,10 @@ paths under `deploy/bin/`. The build takes those files from Git, so a file that 
   during review or payload download do not invalidate approval. After downloads,
   installation records a fresh package inventory and service baseline before mutation.
   Within one boot, Foundry unit observations remain exact throughout review and
-  installation.
+  installation, except that the start and the end of a scheduled certificate renewal
+  or backup are ignored. A failed run, a stopped timer or a changed unit still refuses.
+  A bootstrap plan also binds the host registry: when a backup finishes before the
+  confirmation, review a new plan.
 
   From that baseline, package installation refuses configuration changes to any preexisting unit and
   runtime changes to independently managed services, including starts, stops,

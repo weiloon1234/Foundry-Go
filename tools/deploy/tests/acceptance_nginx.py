@@ -170,10 +170,11 @@ def bootstrap(host, project, profile, expect_failure=False):
     request.update(confirm=True, plan_token=plan["plan_token"])
     result = command(argv + ["bootstrap-apply"], input=json.dumps(request), timeout=180, check=False)
     answer = json.loads(result.stdout)
+    code = answer.get("error", {}).get("code")
     if expect_failure:
-        assert result.returncode == 1 and answer.get("error", {}).get("code") == "command_failed", "Expected an actual failed systemd reload"
+        assert result.returncode == 1 and code == "command_failed", f"Expected an actual failed systemd reload: exit={result.returncode} error={code}"
     else:
-        assert result.returncode == 0 and answer.get("ok") is True, "Bootstrap recovery failed"
+        assert result.returncode == 0 and answer.get("ok") is True, f"Bootstrap recovery failed: exit={result.returncode} error={code}"
     return answer
 
 

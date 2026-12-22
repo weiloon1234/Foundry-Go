@@ -648,7 +648,20 @@ def _completion_instance(name, record, kind, baseline):
             and record.get("FragmentPath", "").endswith("/" + template) and _run_to_completion(kind))
 
 
-def _runtime_policy(name, record, kind):
+def _scheduled(name, units):
+    """Whether a Foundry unit is a timer or the run it starts: certificate renewal or backup."""
+    return name.startswith(PREFIX + "-") and name.rpartition(".")[0] + ".timer" in units
+
+
+def _without_runs(name, record):
+    """A scheduled Foundry unit without the start and end of its runs; a stopped timer and a failed run stay visible."""
+    hidden = ("SubState",) if name.endswith(".timer") else () if record.get("ActiveState") == "failed" else RUNTIME
+    return {k: v for k, v in record.items() if k not in hidden}
+
+
+def _runtime_policy(name, record, kind, units):
+    if _scheduled(name, units):
+        return "substate" if name.endswith(".timer") else "scheduled"
     if name.startswith(PREFIX + "-"):
         return "exact"
     triggers = kind.get("TriggeredBy", "").split()
@@ -687,7 +700,7 @@ def _activation_differences(before, current, classification, *, allow_new=False)
     for name in sorted(before.keys() & current.keys()):
         old, new = before[name], current[name]
         changed = sorted(k for k in old.keys() | new.keys() if k not in RUNTIME and old.get(k) != new.get(k))
-        policy = _runtime_policy(name, new, classification.get(name, {}))
+        policy = _runtime_policy(name, new, classification.get(name, {}), current)
         runtime = [k for k in RUNTIME if k in old or k in new]
         idle_exit = new.get("ActiveState") == "inactive" and new.get("SubState") == "dead"
         if (policy == "ignore" or (policy in ("start", "trigger") and old.get("ActiveState") == "inactive")
@@ -695,6 +708,8 @@ def _activation_differences(before, current, classification, *, allow_new=False)
             runtime = []
         elif policy == "substate":
             runtime = [k for k in runtime if k != "SubState"]
+        elif policy == "scheduled":  # It may start and end at any time; a new failure still refuses.
+            runtime = ["ActiveState"] if new.get("ActiveState") == "failed" else []
         changed += [k for k in runtime if old.get(k) != new.get(k)]
         if changed:
             differences.append((name, "/".join(changed)))
@@ -722,7 +737,8 @@ def stable_activation(host, snapshot):
         if name.startswith(PREFIX + "-"):
             # Foundry's own units, including transient operation units, stay exact:
             # a concurrent operation appearing after review must invalidate it.
-            stable[name] = dict(record)
+            # Only a scheduled renewal or backup may start and end meanwhile.
+            stable[name] = _without_runs(name, record) if _scheduled(name, snapshot) else dict(record)
             continue
         kind = classification.get(name, {})
         if _ephemeral_activation(name, record, kind) or _completion_instance(name, record, kind, snapshot):

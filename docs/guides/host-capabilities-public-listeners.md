@@ -249,7 +249,8 @@ Release activation rechecks the reviewed host observations inside its owned
 executor. Session and transient units, foreign runtime activity, and unrelated
 package changes do not invalidate review. Required package versions, unit
 configuration, and Foundry unit identity remain checked. Among Foundry units,
-only that verified executor's newly created systemd unit is excluded.
+only that verified executor's newly created systemd unit is excluded, and a
+scheduled certificate renewal or backup may start and end unless it fails.
 A `stale_plan` observation
 error lists changed key names, never values, and records those names in the
 private operation directory's `stale-plan.json`. Review a fresh plan after

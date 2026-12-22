@@ -24,6 +24,10 @@ S3_CONDITIONAL_MULTIPART = {
 S3_CONDITIONAL_TEST = "TestRealCompatibleConditionalMultipart"
 LABEL = "org.foundry.rehearsal"
 ASSETS = Path(__file__).resolve().parent
+# On a disposable host the clock starts no scheduled run; a phase starts the run it tests. Otherwise a synthetic
+# renewal or a backup changes the registry between a plan and its confirmation, or reloads nginx during a comparison.
+HELD_TIMERS = {f"/usr/local/lib/systemd/system/foundry-{run}-.timer.d/held.conf": "[Timer]\nOnCalendar=\nOnActiveSec=1d\n"
+               for run in ("cert-renew", "backup")}
 
 
 class ContainerError(RuntimeError):
@@ -115,6 +119,8 @@ def start_host(name):
         time.sleep(1)
     else:
         raise ContainerError("Disposable systemd bus did not start")
+    for path, content in HELD_TIMERS.items():
+        run(["docker", "exec", "-i", name, "sh", "-c", 'mkdir -p "${1%/*}" && cat >"$1"', "sh", path], input=content)
     run(["docker", "exec", name, "systemctl", "start", "multi-user.target"])
 
 

@@ -212,14 +212,19 @@ class FoundationProvisionTests(unittest.TestCase):
             self.confirm(plan)
         self.assertEqual(error.exception.code, "plan_changed")
 
-    def test_bootstrap_confirmation_ignores_foreign_runtime_but_refuses_foundry_restart(self):
+    def test_bootstrap_confirmation_ignores_foreign_and_scheduled_runs_but_refuses_foundry_restart(self):
         units = {name: {"LoadState": "loaded", "ActiveState": "active", "SubState": "running",
                         "MainPID": "10", "UnitFileState": "enabled", "FragmentPath": "/usr/lib/systemd/system/" + name}
-                 for name in ("cron.service", "foundry-owned.service")}
+                 for name in ("cron.service", "foundry-owned.service", "foundry-certbot-renew.service", "foundry-certbot-renew.timer")}
+        units["foundry-certbot-renew.service"].update(ActiveState="inactive", SubState="dead", MainPID="0")
+        units["foundry-certbot-renew.timer"].update(SubState="waiting", MainPID="0")
         provision.packages.inspect.return_value = {"missing": [], "activation": units}
         with patch.object(provision.packages, "_activation_classification", return_value={}):
             plan = self.reviewed_ready_host()
             units["cron.service"]["MainPID"] = "20"
+            self.assertTrue(self.confirm(plan)["ok"])
+            units["foundry-certbot-renew.service"].update(ActiveState="activating", SubState="start", MainPID="30")
+            units["foundry-certbot-renew.timer"]["SubState"] = "running"
             self.assertTrue(self.confirm(plan)["ok"])
             units["foundry-owned.service"]["MainPID"] = "20"
             with self.assertRaises(DeployError) as error:

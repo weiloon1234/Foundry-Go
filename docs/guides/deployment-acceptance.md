@@ -105,6 +105,11 @@ buckets through the S3 API. The stand-in and clients use region `us-east-1`.
 The runner keeps private logs and uses isolated containers and storage. It does
 not publish host ports.
 
+A disposable host, container or VM, holds the certificate renewal and backup timers
+with the drop-ins in `HELD_TIMERS` of `tools/deploy/local/containers.py`. A phase
+starts the scheduled run it tests. Started by the clock, a run would change the
+registry or reload nginx between two steps of another phase.
+
 The foreign fixture records configuration bytes, PostgreSQL and Redis PIDs,
 data, and reachability before bootstrap and compares them after deployment and
 recovery. T1 checks verified PostgreSQL TLS success before and after each

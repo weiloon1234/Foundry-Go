@@ -185,6 +185,7 @@ class VMAcceptanceTests(unittest.TestCase):
         self.assertFalse(any(path.startswith("/etc/sudoers.d/foundry") for path in files))
         marker = files[vm.VM_MARKER]
         self.assertEqual((marker["owner"], marker["permissions"]), ("root:root", "0600"))
+        self.assertEqual(vm.containers.HELD_TIMERS, {path: files[path]["content"] for path in vm.containers.HELD_TIMERS})
         self.assertNotIn("packages", seed)
         commands = json.dumps(seed["runcmd"])
         for forbidden in ("disable", "mask", "remove", "purge", "policy-rc.d"):
