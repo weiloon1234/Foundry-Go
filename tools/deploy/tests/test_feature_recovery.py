@@ -389,7 +389,13 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
         self.assertEqual(saved, (candidate / '.pending-launch.json').read_bytes())
         self.assertFalse((candidate / 'launch.json').exists())
 
-    def test_recovery_preparation_write_prefixes(self):
+    def test_recovery_preparation_write_prefixes_unchanged(self):
+        self.resume_write_prefixes(port_freed=False)
+
+    def test_recovery_preparation_write_prefixes_lower_port_freed(self):
+        self.resume_write_prefixes(port_freed=True)
+
+    def resume_write_prefixes(self, port_freed):
         """Resume actual filesystem images captured after each publication on the replacement host."""
         import listeners
         registry, entry = self.target()
@@ -457,24 +463,23 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
                              'selection.json', 'boot.json', 'recovery-prepared.json'):
                 self.assertTrue(any(label.endswith(expected) for label in labels), expected)
             for label, image, state in images:
-                for scenario in ('unchanged', 'lower port freed'):
-                    with self.subTest(write=label, scenario=scenario):
-                        # This is exclusively the replacement host created by target().
-                        admission.remove_tree(root)
-                        shutil.copytree(image, root, symlinks=True)
-                        vars(machine).update(copy.deepcopy(state))
-                        registry, entry = machine.require_identity(self.project, self.profile)
-                        busy[:] = [] if scenario == 'lower port freed' else [lower]
-                        saved = c.read_json(trail / 'recovery.json') if (trail / 'recovery.json').exists() else None
-                        store = admission.AdmissionStore(machine, self.profile['instance_id'])
-                        with machine.lock('host'):
-                            self.prepare(registry, entry)
-                        prepared = c.read_json(trail / 'recovery-prepared.json')
-                        if saved:
-                            self.assertEqual(saved['resolution_id'], prepared['resolution_id'])
-                        launches = set(store.runtime_resolutions(entry).launches)
-                        self.assertEqual({prepared['resolution_id']}, launches)
-                        self.assertFalse(machine.running)
+                with self.subTest(write=label):
+                    # This is exclusively the replacement host created by target().
+                    admission.remove_tree(root)
+                    shutil.copytree(image, root, symlinks=True)
+                    vars(machine).update(copy.deepcopy(state))
+                    registry, entry = machine.require_identity(self.project, self.profile)
+                    busy[:] = [] if port_freed else [lower]
+                    saved = c.read_json(trail / 'recovery.json') if (trail / 'recovery.json').exists() else None
+                    store = admission.AdmissionStore(machine, self.profile['instance_id'])
+                    with machine.lock('host'):
+                        self.prepare(registry, entry)
+                    prepared = c.read_json(trail / 'recovery-prepared.json')
+                    if saved:
+                        self.assertEqual(saved['resolution_id'], prepared['resolution_id'])
+                    launches = set(store.runtime_resolutions(entry).launches)
+                    self.assertEqual({prepared['resolution_id']}, launches)
+                    self.assertFalse(machine.running)
 
     def test_wrong_source_release_refuses_before_packages_or_units(self):
         registry, entry = self.target()
