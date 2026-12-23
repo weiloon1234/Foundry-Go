@@ -4,7 +4,7 @@
 
 ## v1.5.1 — 2026-12-23
 
-A deploy of an instance with host features and a release build finish sooner, and two corrections. No migration, no new configuration key and no change of generated code. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+A deploy of an instance with host features and a release build finish sooner, and three corrections. No migration, no new configuration key and no change of generated code. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
 
 Faster, with the same guarantees:
 
