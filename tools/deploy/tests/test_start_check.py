@@ -76,7 +76,7 @@ class StartCheckTests(unittest.TestCase):
         return self.refusal("http").split("cannot start. http: ")[1].split(". Nothing was stopped or switched.")[0]
 
     def test_every_role_answers_with_the_arguments_of_its_unit(self):
-        self.assertEqual([], self.check("http", "worker", "scheduler"))
+        self.assertEqual(dict.fromkeys(("http", "worker", "scheduler"), "can_start"), self.check("http", "worker", "scheduler"))
         files = ["--config", str(self.release / "config/deploy.toml"), "--env-file", str(self.settings)]
         self.assertEqual([["serve", *files], ["queue:work", "--connection", "background", *files], ["schedule:work", *files]],
                          [arguments for arguments, _ in self.host.questions])
@@ -105,15 +105,31 @@ class StartCheckTests(unittest.TestCase):
     def test_the_answers_of_the_framework(self):
         answers = documents()
         self.host.answers = {"serve": (0, json.dumps(answers["can-start"]), 0)}
-        self.assertEqual([], self.check("http"))
+        self.assertEqual({"http": "can_start"}, self.check("http"))
         self.assertEqual("register provider vision failed (*errors.errorString)", self.reason(answers["cannot-start"]))
         self.assertRegex(self.reason(answers["panics"]), r"^panicked: register provider vision panicked \(panic in main\.main\.func\d+ \S+/main\.go:\d+\)$")
 
     def test_a_release_without_the_flag_only_gives_a_warning(self):
         self.host.answers = {"serve": OLDER, "queue:work": OLDER}
-        self.assertEqual(["start_check_unsupported"], self.check("http", "worker", "scheduler"))
+        self.assertEqual({"http": "unsupported", "worker": "unsupported", "scheduler": "can_start"}, self.check("http", "worker", "scheduler"))
         self.host.answers["schedule:work"] = (1, '{"can_start":false,"error":"no schedule"}', 0)
         self.assertIn("cannot start. scheduler: no schedule.", self.refusal("http", "worker", "scheduler"))
+
+    def test_a_result_shows_every_answer_and_one_warning_for_each_kind_without_one(self):
+        self.assertEqual({}, start_check.report({}))
+        self.assertEqual({"warnings": ["backup_missing"]}, start_check.report({}, ["backup_missing"]))
+        self.assertEqual({"start_check": {"http": "can_start"}}, start_check.report({"http": "can_start"}))
+        answers = {"http": "skipped", "scheduler": "can_start", "worker": "unsupported", "worker@2": "unsupported"}
+        self.assertEqual({"start_check": answers, "warnings": ["start_check_unsupported", "start_check_skipped", "backup_missing"]},
+                         start_check.report(answers, ["backup_missing"]))
+
+    def test_a_copy_has_its_own_answer(self):
+        copies = [c.UnitIdentity(INSTANCE, "worker", ordinal) for ordinal in (1, 2)]
+        self.assertEqual({"worker": "can_start", "worker@2": "can_start"}, start_check.standard(self.host, self.entry, self.release, copies))
+        self.host.answers = {"queue:work": (1, LINE, 0)}
+        with self.assertRaises(c.DeployError) as refused:
+            start_check.standard(self.host, self.entry, self.release, copies[1:])
+        self.assertIn(" cannot start. worker@2: queue:work requires", refused.exception.detail)
 
     def test_a_command_that_knows_the_flag_must_answer(self):
         for answer in ((1, "", 0), (0, "ready", 0), (0, '{"can_start":"yes"}', 0), (0, "[]", 0), (0, '{"can_start":true}\nlater line', 0)):
@@ -140,7 +156,7 @@ class StartCheckTests(unittest.TestCase):
         self.assertLessEqual(len(self.reason({"can_start": False, "error": "x" * 5000}).encode()), 512)
 
     def ask(self, *enabled, bundle=None, **grants):
-        """Check these roles of a feature instance with a shared directory. Return its warnings and the roles that answered."""
+        """Check these roles of a feature instance with a shared directory. Return the answers and the roles that were asked."""
         original, _ = shared_inventory(**grants)
         inventory = SimpleNamespace(roles=original.roles, topology=original.topology, specs=dict(original.specs))
         commands = {"http": ("serve",), "worker": ("queue:work", "--connection", "background")}
@@ -151,17 +167,17 @@ class StartCheckTests(unittest.TestCase):
         launch = {"descriptors": {identity.record_key: f"/etc/foundry/{identity.role}.json" for identity in inventory.specs}}
         self.host.questions.clear()
         self.host.views.clear()
-        warnings = start_check.feature(self.host, self.entry, self.release, inventory, launch,
-                                       {original.identity(name) for name in enabled})
+        answers = start_check.feature(self.host, self.entry, self.release, inventory, launch,
+                                      {original.identity(name) for name in enabled})
         for arguments, options in self.host.questions:
             role = Path(options["env"]["FOUNDRY_DEPLOY_RUNTIME_FILE"]).stem
             self.assertEqual(list(commands[role]), arguments)
-        return warnings, [Path(options["env"]["FOUNDRY_DEPLOY_RUNTIME_FILE"]).stem for _, options in self.host.questions]
+        return answers, [Path(options["env"]["FOUNDRY_DEPLOY_RUNTIME_FILE"]).stem for _, options in self.host.questions]
 
     def test_a_feature_instance_asks_its_enabled_builtin_roles_with_their_own_descriptor(self):
-        self.assertEqual(([], ["http", "worker"]), self.ask("http", "relay", "worker"))
-        self.assertEqual(([], ["worker"]), self.ask("relay", "worker"))
-        self.assertEqual(([], []), self.ask("relay"))
+        self.assertEqual(({"http": "can_start", "worker": "can_start"}, ["http", "worker"]), self.ask("http", "relay", "worker"))
+        self.assertEqual(({"worker": "can_start"}, ["worker"]), self.ask("relay", "worker"))
+        self.assertEqual(({}, []), self.ask("relay"))
 
     def test_a_role_that_alone_writes_a_shared_directory_sees_an_empty_one(self):
         directory = str(self.host.paths.p(c.shared_directory_path(INSTANCE, "render-cache")))
@@ -180,11 +196,11 @@ class StartCheckTests(unittest.TestCase):
                          repeat[:3 + len(view) + 3])
 
     def test_a_role_that_needs_more_than_its_own_directories_is_not_asked(self):
-        skipped = ["start_check_skipped"]
-        self.assertEqual((skipped, ["worker"]), self.ask("http", "worker", writers=("worker",), readers=("http", "relay")))
-        self.assertEqual((skipped, []), self.ask("http", "worker", writers=("http", "worker")))
+        one = ({"http": "skipped", "worker": "can_start"}, ["worker"])
+        self.assertEqual(one, self.ask("http", "worker", writers=("worker",), readers=("http", "relay")))
+        self.assertEqual(({"http": "skipped", "worker": "skipped"}, []), self.ask("http", "worker", writers=("http", "worker")))
         bundle = c.ResolvedBundleBinding("media", "/run/foundry/media", "b" * 64)
-        self.assertEqual((skipped, ["worker"]), self.ask("http", "worker", bundle=bundle))
+        self.assertEqual(one, self.ask("http", "worker", bundle=bundle))
 
 
 class FeatureStartCheckTests(wiring.FeatureWiringFixture):
@@ -250,7 +266,9 @@ class FeatureStartCheckTests(wiring.FeatureWiringFixture):
         self.refused("config-set", **change)
         self.assertEqual(before, self.state())
         self.answers["queue:work"] = OLDER
-        self.assertEqual(["start_check_unsupported"], self.request("config-set", **change)["warnings"])
+        result = self.request("config-set", **change)
+        self.assertEqual({"http": "can_start", "worker": "unsupported"}, result["start_check"])
+        self.assertEqual(["start_check_unsupported"], result["warnings"])
         self.assertEqual(before["configuration_revision"] + 1, self.state()["configuration_revision"])
 
     def test_a_disabled_role_is_not_asked(self):
@@ -260,6 +278,8 @@ class FeatureStartCheckTests(wiring.FeatureWiringFixture):
         self.build("20261115T000000Z-abcdef12")
         review = self.request("release-plan", operation_id=str(uuid.uuid4()), **self.archived())
         self.assertNotIn("worker", " ".join(review["enabled_roles"]))
+        self.assertEqual({"http": "can_start"}, review["start_check"])
+        self.assertNotIn("warnings", review)
 
     def test_the_review_of_a_rollback_asks_the_target(self):
         first = self.live()["version"]
@@ -270,6 +290,7 @@ class FeatureStartCheckTests(wiring.FeatureWiringFixture):
         self.assertIn(f"Release {first} cannot start.", self.refused("release-plan", **arguments))
         self.answers["queue:work"] = OLDER
         review = self.request("release-plan", **arguments)
+        self.assertEqual({"http": "can_start", "worker": "unsupported"}, review["start_check"])
         self.assertEqual(["start_check_unsupported"], review["warnings"])
         self.assertEqual(first, self.request("rollback", **arguments, plan_token=review["plan_token"])["version"])
 

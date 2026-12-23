@@ -1141,15 +1141,23 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual({"serve"}, {args[6] for args, _ in self.host.commands if "--check-start" in args})
         self.assertNotEqual(settings, self.env_file.read_bytes())
 
-    def test_a_release_without_the_start_check_is_reported_as_a_warning(self):
-        one, first = self.bundle(1)
-        two, second = self.bundle(2)
-        self.host.start_checks = dict.fromkeys(("serve", "queue:work", "schedule:work"), (1, "", 1))
-        self.assertEqual(1, self.deploy(one)["warnings"].count("start_check_unsupported"))
-        self.deploy(two)
-        for result in (release.config_set(self.host, self.project, self.profile, {"PROJECT__NAME": "Next"}),
-                       release.rollback(self.host, self.project, self.profile, first["version"], second["version"], str(uuid.uuid4()))):
-            self.assertEqual(["start_check_unsupported"], result["warnings"])
+    def test_a_result_shows_the_answer_of_each_role(self):
+        for number, (answer, warnings) in enumerate((("can_start", []), ("unsupported", ["start_check_unsupported"]))):
+            if warnings:
+                self.host.start_checks = dict.fromkeys(("serve", "queue:work", "schedule:work"), (1, "", 1))
+            one, first = self.bundle(2 * number + 1)
+            two, second = self.bundle(2 * number + 2)
+            change = {"PROJECT__NAME": f"Next {number}"}
+            deploys = [self.deploy(one), self.deploy(two)]
+            changes = [release.config_set(self.host, self.project, self.profile, change),
+                       release.rollback(self.host, self.project, self.profile, first["version"], second["version"], str(uuid.uuid4()))]
+            for result in deploys + changes:
+                self.assertEqual(dict.fromkeys(("http", "scheduler", "worker"), answer), result["start_check"])
+            for result in deploys:
+                self.assertEqual(warnings, [code for code in result.get("warnings", []) if code.startswith("start_check_")])
+            for result in changes:
+                self.assertEqual(warnings, result.get("warnings", []))
+            self.assertNotIn("start_check", release.config_set(self.host, self.project, self.profile, change), "nothing was asked")
 
     def test_a_failed_deploy_names_the_migration_but_no_other_command_output(self):
         archive, _ = self.bundle()

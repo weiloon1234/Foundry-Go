@@ -1062,7 +1062,7 @@ def configuration_candidate(host, registry, entry, state, request):
                    next(e.sha256 for e in previous.resolution.environments if e.role == name.role)}
     if whole:
         affected = set(inventory.units)
-    warnings = start_check.feature(host, entry, path, inventory, launch, affected & set(services.enabled_units(host, previous.units)))
+    answers = start_check.feature(host, entry, path, inventory, launch, affected & set(services.enabled_units(host, previous.units)))
     env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
     release.app(host, entry, path, "config:check", env_file=env)
     if record["application_keys"]:
@@ -1074,7 +1074,7 @@ def configuration_candidate(host, registry, entry, state, request):
         "operation_id": request["operation_id"], "configuration_revision": record["revision"],
         "configuration_sha256": record["sha256"], "previous_configuration_sha256": record["previous_sha256"]})
     attempt["redis_inventory"] = redis_inventory
-    return inventory, launch, affected, attempt, warnings
+    return inventory, launch, affected, attempt, answers
 
 
 def prepare_release(host, entry, request, manifest, declaration, topology, profile_record):
@@ -1166,7 +1166,7 @@ def execute(host, request, *, pin=None):
         store.require_cleanup_clear(request["operation_id"])
         release.require_idle(state)
         operations.follow_state(store, state)
-        inventory, attempt, names, review, warnings = None, None, None, None, []
+        inventory, attempt, names, review, answers = None, None, None, None, {}
         prior_status, prior_current, prior_previous = state["status"], state["current"], state["previous"]
         try:
             if action in ("down", "up"):
@@ -1191,7 +1191,7 @@ def execute(host, request, *, pin=None):
                             **({"bypass_path": maintenance_result["bypass_path"]}
                                if "bypass_path" in maintenance_result else {})}
             elif action == "config-set":
-                inventory, launch, names, attempt, warnings = configuration_candidate(host, registry, entry, state, request)
+                inventory, launch, names, attempt, answers = configuration_candidate(host, registry, entry, state, request)
             elif action not in ("activate", "rollback"):
                 store, selected, inventory, launch = load(host, entry)
                 if request.get("role", "all") != "all" or request.get("copy") is not None:
@@ -1262,7 +1262,7 @@ def execute(host, request, *, pin=None):
                     **({"bypass_path": maintenance_result["bypass_path"]}
                        if "bypass_path" in maintenance_result else {})} if action in ("down", "up") else {}),
                 "status": state["status"], "profile_update": entry["profile"],
-                **({"warnings": warnings} if warnings else {}),
+                **start_check.report(answers),
                 "retention": helper_bundle_retention_notice()}
 
 

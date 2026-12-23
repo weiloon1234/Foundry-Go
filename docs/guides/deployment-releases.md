@@ -255,10 +255,22 @@ Readiness still decides after the switch. The check cannot see what fails when p
 boot: a database or Redis that does not answer, a port that is in use, or a realtime
 channel policy. A role that runs another program (`executable`) is not asked.
 
-| Warning in the result or the review | Meaning |
-| --- | --- |
-| `start_check_unsupported` | The command does not know the flag, so the operation continues without the check. The release was built with an older framework, or its own console does not [declare its service commands](developer-tooling-and-testing.md#let-a-deploy-check-a-service-command). |
-| `start_check_skipped` | A role uses a service bundle, or a [shared directory](host-capabilities-shared-directories.md) that another role writes. It can need these files to start, and only its service has them, so the role was not asked. |
+The field `start_check` shows the answer of each role, in the result or, for a deploy or
+a rollback of a feature instance, in the review:
+
+```json
+"start_check": {
+  "http": "can_start",
+  "scheduler": "can_start",
+  "worker": "can_start"
+}
+```
+
+| Answer | Warning | Meaning |
+| --- | --- | --- |
+| `can_start` | none | The role loaded its configuration and built its application. |
+| `unsupported` | `start_check_unsupported` | The command does not know the flag, so the operation continues without the check. The release was built with an older framework, or its own console does not [declare its service commands](developer-tooling-and-testing.md#let-a-deploy-check-a-service-command). |
+| `skipped` | `start_check_skipped` | The role uses a service bundle, or a [shared directory](host-capabilities-shared-directories.md) that another role writes. It can need these files to start, and only its service has them, so the role was not asked. |
 
 An application that takes something exclusive while it is built, such as a lock file, an
 embedded database or a port, fails the check while the running release holds it. Take it

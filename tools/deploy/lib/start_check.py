@@ -11,7 +11,8 @@ from topology import BUILTIN_COMMANDS, BuiltinRole
 
 FLAG = "--check-start"
 TIMEOUT = 90
-UNSUPPORTED, SKIPPED = "start_check_unsupported", "start_check_skipped"
+CAN_START, UNSUPPORTED, SKIPPED = "can_start", "unsupported", "skipped"
+WARNINGS = {UNSUPPORTED: "start_check_unsupported", SKIPPED: "start_check_skipped"}
 
 
 def standard(host, entry, release_path, roles, env_file=None):
@@ -24,7 +25,7 @@ def standard(host, entry, release_path, roles, env_file=None):
         if identity.role == "worker":
             arguments += ["--connection", release.worker_connection(host, entry, release_path, env_file=settings)]
         arguments += ["--config", str(release_path / "config/deploy.toml"), "--env-file", str(settings)]
-        questions.append((identity.role, arguments, {}, ()))
+        questions.append((identity, arguments, {}, ()))
     # A refused candidate is removed, so its command cannot be repeated.
     return _check(host, entry, release_path, questions, repeatable=env_file is None)
 
@@ -32,7 +33,7 @@ def standard(host, entry, release_path, roles, env_file=None):
 def feature(host, entry, release_path, inventory, launch, enabled):
     """Check the built-in roles of a feature instance with the arguments and the descriptor of their units."""
     import shared_directories
-    account, questions, skipped = entry["allocations"], [], []
+    account, questions = entry["allocations"], []
     for identity in sorted(enabled):
         if not isinstance(inventory.roles[identity.role], BuiltinRole):
             continue
@@ -40,29 +41,38 @@ def feature(host, entry, release_path, inventory, launch, enabled):
         # Only the service sees its bundles and shared directories. On the host the account cannot open these.
         view = None if spec.bindings.bundles else shared_directories.empty(
             host, inventory.topology, identity.instance_id, identity.role, account["uid"], account["gid"])
-        if view is None:
-            skipped = [SKIPPED]
-            continue
-        questions.append((identity.role, list(spec.arguments),
+        questions.append((identity, list(spec.arguments),
                           {"FOUNDRY_DEPLOY_RUNTIME_FILE": launch["descriptors"][identity.record_key]}, view))
-    return [*_check(host, entry, release_path, questions), *skipped]
+    return _check(host, entry, release_path, questions)
+
+
+def report(answers, warnings=()):
+    """Return the fields that show the answer of each role, and the warnings with these others of the operation."""
+    warnings = [*(code for answer, code in WARNINGS.items() if answer in answers.values()), *warnings]
+    return {**({"start_check": answers} if answers else {}), **({"warnings": warnings} if warnings else {})}
 
 
 def _check(host, entry, release_path, questions, *, repeatable=True):
-    """Refuse a release with a role that cannot start. Return a warning when a role cannot tell."""
-    refusals, repeat, warnings = [], "", []
-    for role, *question in questions:
-        answer = _ask(host, entry, release_path, *question)
+    """Return the answer of each role. Refuse a release with a role that cannot start."""
+    answers, refusals, repeat = {}, [], ""
+    for identity, arguments, environment, view in questions:
+        name = identity.record_key
+        if view is None:
+            answers[name] = SKIPPED
+            continue
+        answer = _ask(host, entry, release_path, arguments, environment, view)
         if answer is None:
-            warnings = [UNSUPPORTED]
-        elif not answer["can_start"]:
-            refusals.append(f"{role}: {_reason(answer)}")
-            repeat = repeat or _command(host, entry, release_path, *question)
+            answers[name] = UNSUPPORTED
+        elif answer["can_start"]:
+            answers[name] = CAN_START
+        else:
+            refusals.append(f"{name}: {_reason(answer)}")
+            repeat = repeat or _command(host, entry, release_path, arguments, environment, view)
     if refusals:
         raise DeployError("role_start_refused", f"Release {release_path.name} cannot start. {'; '.join(refusals)}. "
                           "Nothing was stopped or switched." +
                           (f" To repeat the check on the server, run as root: {repeat}" if repeatable else ""))
-    return warnings
+    return answers
 
 
 def _ask(host, entry, release_path, arguments, environment, view):

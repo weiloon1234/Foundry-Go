@@ -1606,7 +1606,7 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
             try:
                 native_runtime(host, entry)
                 protect_maps(host, entry, release)
-                start_warnings = start_check.standard(host, entry, release, instance_units(entry))
+                answers = start_check.standard(host, entry, release, instance_units(entry))
                 app(host, entry, release, "config:check")
                 if entry.get("storage_bindings"):
                     probe_storage(host, entry, release)
@@ -1689,16 +1689,14 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
                 elif code in ("migration_failed", "migration_reconciliation"):
                     detail = error.detail + " " + detail
                 raise DeployError(code, detail) from None
-            result = {"ok": True, "instance": entry["name"], "version": version, **pruned_tools}
-            warnings = [*start_warnings, *narrow_redis_grants(host, registry, entry, redis_patterns, state)]
+            warnings = narrow_redis_grants(host, registry, entry, redis_patterns, state)
             try:
                 prune(host, entry, state)
             except (DeployError, OSError):
                 warnings.append("retention_incomplete")
             warnings.extend(backup.initial_backup(host, entry))
-            if warnings:
-                result["warnings"] = warnings
-            return result
+            return {"ok": True, "instance": entry["name"], "version": version, **pruned_tools,
+                    **start_check.report(answers, warnings)}
         finally:
             if staging.exists():
                 shutil.rmtree(staging)
@@ -1752,7 +1750,7 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
             require(ready(host, entry, roles=roles), "rollback_readiness", "Selected target is not ready.")
         original_current, original_previous = state["current"], state["previous"]
         resume_terminal_obligations(host, registry, entry, state)
-        start_warnings = start_check.standard(host, entry, release, roles) if target != expected_current else []
+        answers = start_check.standard(host, entry, release, roles) if target != expected_current else {}
         app(host, entry, release, "config:check")
         attempt = begin(host, entry, state, "rollback", target,
                         metadata={"operation_id": operation_id, "expected_current": expected_current, "roles": list(unit_selection_names(roles))})
@@ -1785,11 +1783,8 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
                 raise DeployError("code_recovery_failed", "Rollback recovery failed; reconcile before retrying.") from None
             finish(host, entry, state, "failed", code)
             raise DeployError(code, "Rollback failed; status records the original code's recovery outcome.") from None
-        result = {"ok": True, "version": target, "operation_id": operation_id}
-        warnings = [*start_warnings, *narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)]
-        if warnings:
-            result["warnings"] = warnings
-        return result
+        warnings = narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)
+        return {"ok": True, "version": target, "operation_id": operation_id, **start_check.report(answers, warnings)}
 
 
 def reconcile(host, project, profile):
@@ -2065,8 +2060,8 @@ def _config_set(host, registry, entry, changes, rotation_operation_id=None):
         "rotation_operation_id": rotation_operation_id, "roles": list(unit_selection_names(roles))})
     try:
         host.owned_write(candidate, payload, 0o640, group=entry["name"])
-        start_warnings = (start_check.standard(host, entry, live, roles, candidate)
-                          if state.get("current") and updated != values else [])
+        answers = (start_check.standard(host, entry, live, roles, candidate)
+                   if state.get("current") and updated != values else {})
         app(host, entry, live, "config:check", candidate)
         require_configuration_keys(host, entry, live, candidate, list(changes))
         if updated == values:
@@ -2111,11 +2106,8 @@ def _config_set(host, registry, entry, changes, rotation_operation_id=None):
             state["status"] = "never_deployed"
         queue_redis_narrowing(state, attempt["redis_inventory"])
         finish(host, entry, state, "succeeded")
-        result = {"ok": True, "configuration_revision": entry["configuration_revision"]}
-        warnings = [*start_warnings, *narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)]
-        if warnings:
-            result["warnings"] = warnings
-        return result
+        warnings = narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)
+        return {"ok": True, "configuration_revision": entry["configuration_revision"], **start_check.report(answers, warnings)}
     except (DeployError, OSError) as error:
         code = error.code if isinstance(error, DeployError) else "filesystem_failed"
         if attempt["outcome"] == "running":

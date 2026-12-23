@@ -1246,12 +1246,14 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
         activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
         before_units = set(inventory.copies(COPIES_ROLE))
         from contracts import UnitIdentity
+        from topology import BUILTIN_COMMANDS
         after_units = {UnitIdentity(profile["instance_id"], COPIES_ROLE, ordinal) for ordinal in range(1, count + 1)}
         added, removed = after_units - before_units, before_units - after_units
         plan = action("release-plan", activation)
         assert set(plan["added_units"]) == set(unit_selection_names(sorted(added)))
         assert set(plan["removed_units"]) == set(unit_selection_names(sorted(removed)))
         assert set(unit_selection_names(sorted(before_units & after_units))) <= set(plan["retained_units"])
+        assert plan["start_check"] == {name: "can_start" for name in plan["enabled_roles"] if name.partition("@")[0] in BUILTIN_COMMANDS}
         result = action("activate", {**activation, "plan_token": plan["plan_token"]})
         assert result["ok"] and result["profile_update"] == target
         profile = target

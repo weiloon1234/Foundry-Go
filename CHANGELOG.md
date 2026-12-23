@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.5.0 — 2026-12-23
+
+A deploy shows what each role answered to the start check. Only the deploy tools change: the Go packages, generated code and configuration keys are the same, and there is no migration. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+
+Addition:
+
+- The result of a deploy, a rollback and `ACTION=config` lists under `start_check` each role that was asked, with `can_start`, `unsupported` or `skipped`. For a deploy or a rollback of a feature instance the review shows it, before you confirm. A check that every role passed left no trace before. The warnings stay as they are. See [start check](docs/guides/deployment-releases.md#start-check).
+
 ## v1.4.0 — 2026-12-23
 
 A deploy asks every role whether it can start before it stops the running release, and a failed migration is named with its reason. No migration, no new configuration key and no change of generated code. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.

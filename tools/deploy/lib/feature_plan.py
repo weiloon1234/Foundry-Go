@@ -193,7 +193,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         restoring = rollback or (manifest["version"] != release.current_version(host, entry) and
                                   manifest["version"] in lifecycle.selected_releases(host, entry, state))
         enabled, running, removed = lifecycle.transition_enablement(host, entry, inventory, restoring=restoring)
-        warnings = start_check.feature(host, entry, target_path, inventory, launch, enabled)
+        answers = start_check.feature(host, entry, target_path, inventory, launch, enabled)
         release.app(host, entry, target_path, "config:check", env_file=env)
         migrations = release.migration_report(host, entry, target_path, env_file=env)
         if restoring:
@@ -227,7 +227,7 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                   "restoring": restoring, "enabled_roles": list(unit_selection_names(enabled)), "running_roles": list(unit_selection_names(running)),
                   "maintenance_holds": sorted(unit_selection_names(holds)), "maintenance_running_roles": sorted(unit_selection_names(maintenance_running)),
                   "removed_enablement": dict(zip(unit_selection_names(removed), removed.values())),
-                  **({"warnings": warnings} if warnings else {})}
+                  **start_check.report(answers)}
         if restoring and "deployment_selection" in entry:
             from copy_enablement import restoration_plan
             restored = restoration_plan(host, entry, lifecycle.load(host, entry)[2], inventory)
