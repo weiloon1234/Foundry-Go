@@ -1465,7 +1465,10 @@ Every push to `main` keeps its own run, because each run compares only the commi
 received; on other branches a new push cancels the previous run. A tag starts no run.
 Tag a commit whose `main` run passed, or start the workflow on it by hand to run every gate.
 
-Two macOS jobs always run, so path selection never skips unit checks. Together they are
+Every job runs on Linux. Run `make verify` on a Mac yourself when you change code that has a
+`darwin` build constraint or `tools/measure-release.py`, which works only there.
+
+Two jobs always run, so path selection never skips unit checks. Together they are
 `make verify`: the `verify` job runs `make verify-source`, and the `deploy-tools` job runs
 `make deploy-tools-check`. On pushes and pull requests the `verify` job has no PostgreSQL
 or Redis; weekly and manual runs start both, which also covers them without race detection.
@@ -1487,7 +1490,7 @@ retains their ordinary coverage. The exemptions are `internal/retirement`,
 non-test Go file regardless of build tags.
 
 The `security` job runs `make security-check` and uploads its evidence for Go
-changes. Backend jobs start isolated runner-local PostgreSQL 18 and Redis.
+changes. Backend jobs start isolated PostgreSQL 18 and Redis 8 containers on the runner.
 Security needs no services.
 The shared setup action (`.github/actions/setup-foundry/action.yml`) installs the
 root `go.mod` toolchain and each job's required tools. Required backend, real gopls
@@ -1497,7 +1500,7 @@ successful `main` run then saves a fresh copy keyed by its commit
 (`.github/actions/save-go-cache`), keeping only the build cache entries that run
 used, so the cache follows the current source instead of growing. Pull requests
 and tags only restore, so they cannot evict `main`'s caches from the repository's
-10 GB cache budget. The macOS runners use default parallel compilation.
+10 GB cache budget. The runners use default parallel compilation.
 See the [CI budget](developer-resource-measurements.md#developer-and-ci-budgets)
 for the dated cold-compile measurements.
 Both `Makefile` and CI configure canonical `GOFLAGS` containing `-trimpath -gcflags=all=-dwarf=false`, omitting compiler DWARF from development and test archives.

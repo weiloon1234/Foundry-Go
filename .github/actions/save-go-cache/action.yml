@@ -10,6 +10,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        df -h / | tail -1
         minutes=$(( ($(date +%s) - FOUNDRY_GO_CACHE_STARTED) / 60 + 61 ))
         du -sh "$FOUNDRY_GO_BUILD_CACHE"
         find "$FOUNDRY_GO_BUILD_CACHE" -mindepth 2 -type f -mmin "+$minutes" -delete

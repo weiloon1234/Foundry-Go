@@ -120,7 +120,7 @@ These extensions do not block a team boilerplate using the delivered scope.
 Production configuration, deployment and application-specific integration/load
 testing remain the consuming team's responsibility. Live real-account email
 smoke sends remain unverified; local SMTP/TLS and provider contract fixtures are
-covered. Continuous integration runs on Ubuntu 24.04 and macOS 15, and the deployment
+covered. Continuous integration runs on Ubuntu 24.04, and the deployment
 acceptance also on Ubuntu 26.04; the deployment tooling supports Linux amd64 and
 arm64.
 

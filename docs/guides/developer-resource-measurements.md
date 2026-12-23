@@ -173,7 +173,7 @@ split across external `_test` packages and internal test subpackages
 (`database/orm/internal/ormwritetest`, `database/orm/internal/ormquerytest`,
 `database/orm/rows/internal/rowsexprtest`,
 `database/orm/rows/internal/rowsterminaltest`) to keep each compile small. With
-every compile under 2 GB, the 7 GB macOS CI runners do not need `GOFLAGS=-p=1`.
+every compile under 2 GB, the CI runners do not need `GOFLAGS=-p=1`.
 
 ## Typed field capability regression
 

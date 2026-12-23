@@ -254,7 +254,7 @@ jobs:
           retention-days: 14
 
   deploy-tools:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -269,10 +269,13 @@ jobs:
       - name: Compile the release output fixture before the timed tests use it
         run: go build -o /dev/null ./tools/deploy/tests/fixtures/release-output
       - name: Deployment tool unit tests
+        env:
+          # The tests sync thousands of small files, which takes several times as long on the runner's disk.
+          TMPDIR: /dev/shm
         run: make deploy-tools-check
 
   verify:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       # The backends job requires both services on every Go change, with race detection.
@@ -297,7 +300,7 @@ jobs:
   backends:
     needs: changes
     if: ${{ needs.changes.outputs.go == 'true' }}
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -325,7 +328,7 @@ jobs:
   security:
     needs: changes
     if: ${{ needs.changes.outputs.go == 'true' }}
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -22,23 +22,15 @@ runs:
           verify|backends|security) ;;
           *) echo 'Unknown Foundry setup profile' >&2; exit 1 ;;
         esac
-    - name: Free runner disk for race builds
-      # A core-package change rebuilds every race-instrumented test binary on top
-      # of the restored cache, which can exhaust the macOS runner's disk. Deleting takes
-      # minutes and the first builds fit beside it, so it continues in the background.
-      if: ${{ runner.os == 'macOS' && inputs.profile == 'backends' }}
+    - name: Free runner disk
+      # A core-package change rebuilds every test binary on top of the restored
+      # cache, which can exhaust the runner's disk. Deleting takes minutes and
+      # the first builds fit beside it, so it continues in the background.
       shell: bash
       run: |
         set -euo pipefail
         df -h / | tail -1
-        unused=("$HOME/Library/Android" /Users/runner/hostedtoolcache/CodeQL /Users/runner/hostedtoolcache/Ruby /Users/runner/hostedtoolcache/PyPy)
-        current="$(cd "$(xcode-select -p)/../.." && pwd -P)"
-        for app in /Applications/Xcode*.app; do
-          [ -L "$app" ] && continue
-          [ "$(cd "$app" && pwd -P)" = "$current" ] && continue
-          unused+=("$app")
-        done
-        xcrun --find clang >/dev/null
+        unused=(/usr/local/lib/android /usr/local/.ghcup /usr/share/dotnet /usr/share/swift /opt/hostedtoolcache/CodeQL)
         nohup sudo rm -rf "${unused[@]}" >/dev/null 2>&1 &
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       env:
@@ -105,16 +97,17 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        brew list postgresql@18 >/dev/null 2>&1 || brew install postgresql@18
-        brew list redis >/dev/null 2>&1 || brew install redis
-        brew services start postgresql@18
-        brew services start redis
-        pg_bin="$(brew --prefix postgresql@18)/bin"
-        for attempt in {1..30}; do "$pg_bin/pg_isready" -h 127.0.0.1 && break; sleep 1; done
-        "$pg_bin/pg_isready" -h 127.0.0.1
-        "$pg_bin/createdb" -h 127.0.0.1 foundry_ci
-        redis-cli -h 127.0.0.1 ping
-        echo "FOUNDRY_TEST_POSTGRES_URL=postgres://$(whoami)@127.0.0.1:5432/foundry_ci?sslmode=disable" >> "$GITHUB_ENV"
+        # The deployment tool creates its clusters with this locale too; it decides how text sorts.
+        docker run --detach --name foundry-postgres --network host --env POSTGRES_HOST_AUTH_METHOD=trust \
+          --env POSTGRES_INITDB_ARGS=--locale=C.UTF-8 --env POSTGRES_DB=foundry_ci \
+          postgres:18 -c listen_addresses=127.0.0.1
+        docker run --detach --name foundry-redis --network host redis:8 redis-server --bind 127.0.0.1
+        ready() {
+          docker exec foundry-postgres pg_isready -h 127.0.0.1 && docker exec foundry-redis redis-cli -h 127.0.0.1 ping
+        }
+        for attempt in {1..30}; do ready && break; sleep 1; done
+        ready
+        echo 'FOUNDRY_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/foundry_ci?sslmode=disable' >> "$GITHUB_ENV"
     - name: Prepare editor and TypeScript tools
       shell: bash
       run: |
