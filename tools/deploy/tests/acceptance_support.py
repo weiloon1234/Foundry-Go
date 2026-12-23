@@ -117,6 +117,8 @@ def request(project, profile, **fields):
 def action(name, payload, timeout=600):
     result = json.loads(run([LAUNCHER, name], input=json.dumps(payload), timeout=timeout).stdout)
     assert result.get("ok") is True, "Host action did not succeed"
+    assert not any(warning.startswith("start_check_") for warning in result.get("warnings", ())), \
+        "The action could not ask every built-in role whether it can start"
     return result
 
 

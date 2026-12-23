@@ -112,6 +112,11 @@ def _verify_directory(path, directory, uid, gid):
         os.close(fd)
 
 
+def _options(directory, uid, gid):
+    return (f"size={directory.max_bytes},nr_inodes={_inode_limit(directory)},"
+            f"uid={uid},gid={gid},mode=0700,nosuid,nodev,noexec")
+
+
 def prepare(host, topology, instance, uid, gid):
     """Called under the instance's shared-directory preparation lock, as host root.
 
@@ -129,8 +134,7 @@ def prepare(host, topology, instance, uid, gid):
     for name, directory in topology.shared_directories:
         path = check_path(host.paths.p(shared_directory_path(instance, name)), "directory")
         record = _mount(host, path)
-        options = (f"size={directory.max_bytes},nr_inodes={_inode_limit(directory)},"
-                   f"uid={uid},gid={gid},mode=0700,nosuid,nodev,noexec")
+        options = _options(directory, uid, gid)
         if record is None:
             protected_directory(host, path, 0o700)
             require(not any(path.iterdir()), "shared_directory_occupied", "Refusing to mount over existing files.")
@@ -157,6 +161,29 @@ def verify(host, topology, instance, role, uid, gid):
         path = check_path(host.paths.p(shared_directory_path(instance, name)), "directory")
         _verify_mount(_mount(host, path), instance, name, readonly=access == "read-only")
         _verify_directory(path, directory, uid, gid)
+
+
+# Cover the host tree with an empty one, mount each directory in it, then become the command that follows.
+_EMPTY = ('mount -t tmpfs -o mode=0755,nosuid,nodev,noexec "$0" "$1"; shift; while [ "$1" != -- ]; do '
+          'mkdir "$1"; mount -t tmpfs -o "$2" "$0" "$1"; shift 2; done; shift; exec "$@"')
+
+
+def empty(host, topology, instance, role, uid, gid):
+    """Return the start of a command that sees the directories of a role as its service does after every role stopped.
+
+    Only that command sees them, so the directories of the running release stay as they are. Return None for a role
+    that reads files of another one: it can need these to start.
+    """
+    directories, granted = dict(topology.shared_directories), bindings(topology, instance, role)
+    if not granted:
+        return ()
+    if any(directories[binding.name].writers != (role,) for binding in granted):
+        return None
+    _host_parent(host, instance, create=True)
+    mounts = [value for binding in granted
+              for value in (str(host.paths.p(binding.path)), _options(directories[binding.name], uid, gid))]
+    return ("unshare", "--mount", "--propagation", "private", "sh", "-euc", _EMPTY, "foundry-start-check",
+            str(host.paths.p(shared_directory_root(instance))), *mounts, "--")
 
 
 def coverage(topology, instance):

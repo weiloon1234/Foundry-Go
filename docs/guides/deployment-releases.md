@@ -258,7 +258,7 @@ channel policy. A role that runs another program (`executable`) is not asked.
 | Warning in the result or the review | Meaning |
 | --- | --- |
 | `start_check_unsupported` | The command does not know the flag, so the operation continues without the check. The release was built with an older framework, or its own console does not [declare its service commands](developer-tooling-and-testing.md#let-a-deploy-check-a-service-command). |
-| `start_check_skipped` | A role uses a service bundle, or a shared directory that this release adds. Only its service provides these, so the role was not asked. |
+| `start_check_skipped` | A role uses a service bundle, or a [shared directory](host-capabilities-shared-directories.md) that another role writes. It can need these files to start, and only its service has them, so the role was not asked. |
 
 An application that takes something exclusive while it is built, such as a lock file, an
 embedded database or a port, fails the check while the running release holds it. Take it

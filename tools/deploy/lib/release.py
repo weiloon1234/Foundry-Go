@@ -351,9 +351,9 @@ def artisan_environment(entry, release, environment=None):
     return {"WEB__PUBLIC_DIR": str(release / "public"), **rehearsal_environment(entry), **(environment or {})}
 
 
-def artisan(host, entry, release, arguments, environment=None, **options):
+def artisan(host, entry, release, arguments, environment=None, view=(), **options):
     """Run the release's own program as the instance account, in the instance's data directory."""
-    return host.run(["runuser", "-u", entry["name"], "--", str(release / "artisan"), *arguments],
+    return host.run([*view, "runuser", "-u", entry["name"], "--", str(release / "artisan"), *arguments],
                     env=artisan_environment(entry, release, environment),
                     cwd=check_path(host.paths.data(entry["name"]), "directory"), **options)
 

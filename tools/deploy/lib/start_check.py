@@ -24,39 +24,40 @@ def standard(host, entry, release_path, roles, env_file=None):
         if identity.role == "worker":
             arguments += ["--connection", release.worker_connection(host, entry, release_path, env_file=settings)]
         arguments += ["--config", str(release_path / "config/deploy.toml"), "--env-file", str(settings)]
-        questions.append((identity.role, arguments, {}))
+        questions.append((identity.role, arguments, {}, ()))
     # A refused candidate is removed, so its command cannot be repeated.
     return _check(host, entry, release_path, questions, repeatable=env_file is None)
 
 
 def feature(host, entry, release_path, inventory, launch, enabled):
     """Check the built-in roles of a feature instance with the arguments and the descriptor of their units."""
-    questions, skipped = [], []
+    import shared_directories
+    account, questions, skipped = entry["allocations"], [], []
     for identity in sorted(enabled):
         if not isinstance(inventory.roles[identity.role], BuiltinRole):
             continue
         spec = inventory.specs[identity]
-        # Only the unit sees its bundles: their mount points on the host are empty. A new shared directory exists
-        # only once the units are installed.
-        if spec.bindings.bundles or any(not host.paths.p(directory.path).exists()
-                                        for directory in spec.bindings.shared_directories):
+        # Only the service sees its bundles and shared directories. On the host the account cannot open these.
+        view = None if spec.bindings.bundles else shared_directories.empty(
+            host, inventory.topology, identity.instance_id, identity.role, account["uid"], account["gid"])
+        if view is None:
             skipped = [SKIPPED]
             continue
         questions.append((identity.role, list(spec.arguments),
-                          {"FOUNDRY_DEPLOY_RUNTIME_FILE": launch["descriptors"][identity.record_key]}))
+                          {"FOUNDRY_DEPLOY_RUNTIME_FILE": launch["descriptors"][identity.record_key]}, view))
     return [*_check(host, entry, release_path, questions), *skipped]
 
 
 def _check(host, entry, release_path, questions, *, repeatable=True):
     """Refuse a release with a role that cannot start. Return a warning when a role cannot tell."""
     refusals, repeat, warnings = [], "", []
-    for role, arguments, environment in questions:
-        answer = _ask(host, entry, release_path, arguments, environment)
+    for role, *question in questions:
+        answer = _ask(host, entry, release_path, *question)
         if answer is None:
             warnings = [UNSUPPORTED]
         elif not answer["can_start"]:
             refusals.append(f"{role}: {_reason(answer)}")
-            repeat = repeat or _command(host, entry, release_path, arguments, environment)
+            repeat = repeat or _command(host, entry, release_path, *question)
     if refusals:
         raise DeployError("role_start_refused", f"Release {release_path.name} cannot start. {'; '.join(refusals)}. "
                           "Nothing was stopped or switched." +
@@ -64,13 +65,13 @@ def _check(host, entry, release_path, questions, *, repeatable=True):
     return warnings
 
 
-def _ask(host, entry, release_path, arguments, environment):
+def _ask(host, entry, release_path, arguments, environment, view):
     """Return the answer of a role, or None when its command does not know the flag."""
     import release
 
     def run(*flags):
         return release.artisan(host, entry, release_path, [FLAG, arguments[0], *flags, *arguments[1:]], environment,
-                               timeout=TIMEOUT, check=False, errors="replace")
+                               view, timeout=TIMEOUT, check=False, errors="replace")
     try:
         answer = _answer(run().stdout)
         silence = "the start check ended without an answer"
@@ -109,9 +110,9 @@ def _reason(answer):
     return " ".join(_bounded_head(str(text), 512).split())
 
 
-def _command(host, entry, release_path, arguments, environment):
+def _command(host, entry, release_path, arguments, environment, view):
     import release
     settings = release.artisan_environment(entry, release_path, environment)
     return f"cd {shlex.quote(str(host.paths.data(entry['name'])))} && " + shlex.join(
-        ["runuser", "-u", entry["name"], "--", "env", *(f"{key}={value}" for key, value in settings.items()),
+        [*view, "runuser", "-u", entry["name"], "--", "env", *(f"{key}={value}" for key, value in settings.items()),
          str(release_path / "artisan"), FLAG, *arguments])

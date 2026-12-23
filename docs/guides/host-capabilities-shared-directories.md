@@ -101,8 +101,11 @@ are release checks and the maintenance, recovery and rehearsal commands. Their
 descriptor keeps the HTTP descriptor's other bindings and runtime fields but omits
 `shared_directories`, so the same lookup returns `fault.Missing`. The HTTP unit's
 own descriptor keeps its declared grants. The [start check](deployment-releases.md#start-check)
-of a role uses that role's own descriptor. It is skipped while a granted directory does
-not exist. Commands typed by hand in `ACTION=shell`
+of a role uses that role's own descriptor. A role that is the only writer of its shared
+directories finds them empty during the check, as after a cache reset, and what it
+writes there is gone when the check ends. The files of the running release stay as they
+are. A role that reads a directory, or shares the writing with another role, can
+need files of that role to start, so it is not asked. Commands typed by hand in `ACTION=shell`
 run outside the deploy tool and receive no deployment bindings at all:
 `deployment.LoadBindings` reports `present=false`.
 

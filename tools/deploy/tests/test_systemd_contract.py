@@ -429,6 +429,28 @@ class SystemdContractTests(unittest.TestCase):
         self.assertTrue((self.root / 'artifact-checked').exists())
         self.assertFalse((target / 'data.txt').exists())
 
+    def test_a_start_check_sees_an_empty_shared_directory_and_leaves_the_live_one(self):
+        import pwd
+        import shared_directories
+        from contracts import shared_directory_path
+        from test_shared_directories import shared_inventory
+        account, instance = pwd.getpwnam('nobody'), self.identity.instance_id
+        topology, ids = shared_inventory()[0].topology, (account.pw_uid, account.pw_gid)
+        live = Path(shared_directory_path(instance, 'render-cache'))
+        for created in reversed([path for path in live.parents if not path.exists()]):
+            self.addCleanup(created.rmdir)
+        self.addCleanup(shared_directories.discard, self.host, topology, instance, *ids)
+        shared_directories.prepare(self.host, topology, instance, *ids)
+        (live / 'frame').write_bytes(b'live')
+        command = ['runuser', '-u', account.pw_name, '--', 'sh', '-c',
+                   'ls -A "$0" && echo own > "$0/frame" && cat "$0/frame" && ! head -c 1048577 /dev/zero > "$0/frame"', str(live)]
+        self.assertNotEqual(0, self.host.run(command, check=False).returncode, 'The host tree must stay closed for the account')
+        mounts = Path('/proc/self/mountinfo').read_text()
+        view = shared_directories.empty(self.host, topology, instance, 'http', *ids)
+        self.assertEqual('own\n', self.host.run([*view, *command]).stdout)
+        self.assertEqual(mounts, Path('/proc/self/mountinfo').read_text())
+        self.assertEqual({'frame': b'live'}, {path.name: path.read_bytes() for path in live.iterdir()})
+
     def test_template_and_plain_cgroups_running_and_stopped(self):
         self.assertGreater(capacity.memory_mib(self.host), 0)
         for template in (False, True):

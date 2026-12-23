@@ -2,6 +2,7 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -31,9 +32,12 @@ class ProgramHost(Host):
 
     def __init__(self, root):
         super().__init__(Paths(root))
-        self.answers, self.questions = {}, []
+        self.answers, self.questions, self.views = {}, [], []
 
     def run(self, args, **options):
+        start = args.index("runuser")
+        self.views.append(args[:start])
+        args = args[start:]
         assert args[:2] == ["runuser", "-u"] and Path(args[4]).name == "artisan" and args[5] == start_check.FLAG
         self.questions.append((args[6:], options))
         status, output, helped = self.answers.get(args[6], READY)
@@ -49,7 +53,7 @@ class StartCheckTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.host = ProgramHost(Path(directory.name).resolve())
-        self.entry = {"name": "abc-production", "profile": {"instance_id": INSTANCE}}
+        self.entry = {"name": "abc-production", "profile": {"instance_id": INSTANCE}, "allocations": {"uid": 1234, "gid": 1235}}
         self.release = self.host.paths.opt("abc-production") / "releases/20261113T000000Z-abcdef12"
         self.settings = self.host.paths.instance_config("abc-production") / "app.env"
         self.host.owned_write(self.release / "config/deploy.toml", '[app.worker]\nconnection = "background"\n')
@@ -135,30 +139,52 @@ class StartCheckTests(unittest.TestCase):
                 self.assertEqual(expected, self.reason({"can_start": False, **answer}))
         self.assertLessEqual(len(self.reason({"can_start": False, "error": "x" * 5000}).encode()), 512)
 
-    def test_a_feature_instance_asks_its_enabled_builtin_roles_with_their_own_descriptor(self):
-        inventory, _ = shared_inventory()
-        http, relay, worker = (inventory.identity(name) for name in ("http", "relay", "worker"))
-        launch = {"descriptors": {identity.record_key: f"/etc/foundry/{identity.role}.json" for identity in (http, relay, worker)}}
-        inventory = SimpleNamespace(roles=inventory.roles, specs={
-            http: replace(inventory.specs[http], arguments=("serve",)), relay: inventory.specs[relay],
-            worker: replace(inventory.specs[worker], arguments=("queue:work", "--connection", "background"))})
+    def ask(self, *enabled, bundle=None, **grants):
+        """Check these roles of a feature instance with a shared directory. Return its warnings and the roles that answered."""
+        original, _ = shared_inventory(**grants)
+        inventory = SimpleNamespace(roles=original.roles, topology=original.topology, specs=dict(original.specs))
+        commands = {"http": ("serve",), "worker": ("queue:work", "--connection", "background")}
+        for name, arguments in commands.items():
+            spec = inventory.specs[original.identity(name)]
+            bindings = replace(spec.bindings, bundles=(bundle,)) if bundle and name == "http" else spec.bindings
+            inventory.specs[original.identity(name)] = replace(spec, arguments=arguments, bindings=bindings)
+        launch = {"descriptors": {identity.record_key: f"/etc/foundry/{identity.role}.json" for identity in inventory.specs}}
+        self.host.questions.clear()
+        self.host.views.clear()
+        warnings = start_check.feature(self.host, self.entry, self.release, inventory, launch,
+                                       {original.identity(name) for name in enabled})
+        for arguments, options in self.host.questions:
+            role = Path(options["env"]["FOUNDRY_DEPLOY_RUNTIME_FILE"]).stem
+            self.assertEqual(list(commands[role]), arguments)
+        return warnings, [Path(options["env"]["FOUNDRY_DEPLOY_RUNTIME_FILE"]).stem for _, options in self.host.questions]
 
-        def ask(*enabled):
-            self.host.questions.clear()
-            warnings = start_check.feature(self.host, self.entry, self.release, inventory, launch, set(enabled))
-            return warnings, [(arguments, options["env"]["FOUNDRY_DEPLOY_RUNTIME_FILE"]) for arguments, options in self.host.questions]
-        asked = (["queue:work", "--connection", "background"], "/etc/foundry/worker.json")
-        # The HTTP role writes a shared directory, which exists only once the units are installed.
-        self.assertEqual((["start_check_skipped"], [asked]), ask(http, relay, worker))
-        self.host.paths.p(c.shared_directory_path(INSTANCE, "render-cache")).mkdir(parents=True)
-        self.assertEqual(([], [(["serve"], "/etc/foundry/http.json"), asked]), ask(http, relay, worker))
-        self.assertEqual(([], [asked]), ask(relay, worker))
-        self.assertEqual(([], []), ask(relay))
-        # A bundle is mounted inside the unit only. On the host its mount point is an empty directory.
-        bundle, spec = c.ResolvedBundleBinding("media", "/run/foundry/media", "b" * 64), inventory.specs[http]
-        self.host.paths.p(bundle.path).mkdir(parents=True)
-        inventory.specs[http] = replace(spec, bindings=replace(spec.bindings, bundles=(bundle,)))
-        self.assertEqual((["start_check_skipped"], [asked]), ask(http, relay, worker))
+    def test_a_feature_instance_asks_its_enabled_builtin_roles_with_their_own_descriptor(self):
+        self.assertEqual(([], ["http", "worker"]), self.ask("http", "relay", "worker"))
+        self.assertEqual(([], ["worker"]), self.ask("relay", "worker"))
+        self.assertEqual(([], []), self.ask("relay"))
+
+    def test_a_role_that_alone_writes_a_shared_directory_sees_an_empty_one(self):
+        directory = str(self.host.paths.p(c.shared_directory_path(INSTANCE, "render-cache")))
+        self.ask("http", "worker")
+        view, without = self.host.views
+        self.assertEqual([], without)
+        self.assertEqual(["unshare", "--mount", "--propagation", "private", "sh", "-euc"], view[:6])
+        self.assertEqual(["foundry-start-check", str(Path(directory).parent), directory,
+                          "size=1048576,nr_inodes=256,uid=1234,gid=1235,mode=0700,nosuid,nodev,noexec", "--"], view[7:])
+        self.assertFalse(Path(directory).exists())
+        self.host.answers = {"serve": (1, '{"can_start":false,"error":"no cache"}', 0)}
+        with self.assertRaises(c.DeployError) as refused:
+            self.ask("http")
+        repeat = shlex.split(refused.exception.detail.split("run as root: ")[1])
+        self.assertEqual(["cd", str(self.host.paths.data("abc-production")), "&&", *view, "runuser", "-u", "abc-production"],
+                         repeat[:3 + len(view) + 3])
+
+    def test_a_role_that_needs_more_than_its_own_directories_is_not_asked(self):
+        skipped = ["start_check_skipped"]
+        self.assertEqual((skipped, ["worker"]), self.ask("http", "worker", writers=("worker",), readers=("http", "relay")))
+        self.assertEqual((skipped, []), self.ask("http", "worker", writers=("http", "worker")))
+        bundle = c.ResolvedBundleBinding("media", "/run/foundry/media", "b" * 64)
+        self.assertEqual((skipped, ["worker"]), self.ask("http", "worker", bundle=bundle))
 
 
 class FeatureStartCheckTests(wiring.FeatureWiringFixture):
