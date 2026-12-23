@@ -43,6 +43,8 @@ SSH_READINESS_FAILURE = "Guest SSH readiness deadline exceeded"
 # two minutes. The standard topology waits for the shipped value.
 SHORT_CONTROL_PERSIST_SECONDS = 15
 CONTROL_PERSIST_VARIABLE = "FOUNDRY_VM_CONTROL_PERSIST"
+# Ubuntu's firmware list download: a timer starts it at a random time, and its server is outside this test.
+STOCK_DOWNLOAD = "fwupd-refresh.service"
 # Guest-side evidence on the serial console, at these seconds of guest uptime (see BOOT_DIAGNOSTIC).
 BOOT_DIAGNOSTIC_MARK = "FOUNDRY-BOOT-DIAG"
 BOOT_DIAGNOSTIC_UPTIMES = (20, 60, 100)
@@ -228,6 +230,16 @@ def initial_full_backup(state, mode):
     return receipt
 
 
+def own_findings(report):
+    """Return the findings of a report, without the failed units when Ubuntu's own download is the only one."""
+    findings = report.get("problems")
+    if not isinstance(findings, list) or report.get("complete") is not (not findings):
+        raise Failure("A report lacks structured problems or contradicts them")
+    if report.get("host", {}).get("failed_units") == [STOCK_DOWNLOAD]:
+        return [item for item in findings if item != {"code": "units_failed"}]
+    return findings
+
+
 def check_reports(operator, privileged, mode, instance, host_id, *, known=()):
     """Accept what an operator without root cannot see, and from root only the known findings of a step."""
     # report.instance derives these findings from an unreadable feature selection;
@@ -235,17 +247,12 @@ def check_reports(operator, privileged, mode, instance, host_id, *, known=()):
     expected = ({"runtime_selection_unavailable", "running_release_mismatch", "instance_state_inconsistent",
                  "declared_network_unavailable", "instance_degraded"} if mode == "feature" else
                 {"running_release_unverified", "instance_state_inconsistent"})
-    problems = operator.get("problems")
-    if not isinstance(problems, list):
-        raise Failure("CLI report lacks structured problems")
+    problems = own_findings(operator)
     codes = {item.get("code") for item in problems}
     if (codes != expected and not (mode == "standard" and not codes)
-            or any(item.get("instance_id") != instance for item in problems)
-            or operator.get("complete") is not (not problems)):
+            or any(item.get("instance_id") != instance for item in problems)):
         raise Failure("CLI report differs from the exact unprivileged limitations")
-    findings = privileged.get("problems")
-    if (not isinstance(findings, list) or privileged.get("complete") is not (not known)
-            or [(item.get("code"), item.get("instance_id")) for item in findings] != [(code, instance) for code in known]
+    if ([(item.get("code"), item.get("instance_id")) for item in own_findings(privileged)] != [(code, instance) for code in known]
             or any(report.get("host", {}).get("host_id") != host_id for report in (operator, privileged))):
         raise Failure("Privileged report is incomplete, has problems, or reports a different host")
 

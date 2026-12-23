@@ -120,6 +120,10 @@ with the drop-ins in `HELD_TIMERS` of `tools/deploy/local/containers.py`. A phas
 starts the scheduled run it tests. Started by the clock, a run would change the
 registry or reload nginx between two steps of another phase.
 
+A disposable container also reserves the ports of PostgreSQL and Redis in its kernel.
+Both lie in the range that Linux gives to outgoing connections. A connection of a test
+that got one, even a minute after its end, would keep the service from listening there.
+
 The foreign fixture records configuration bytes, PostgreSQL and Redis PIDs,
 data, and reachability before bootstrap and compares them after deployment and
 recovery. T1 checks verified PostgreSQL TLS success before and after each
@@ -244,7 +248,9 @@ release per topology; it does not repeat the operator scenario's delayed confirm
 Stock logind sessions, apt hooks/timers and D-Bus activation remain enabled.
 Cloud-init reports whether fwupd and PackageKit are present and installs missing
 Ubuntu packages to mirror droplet activity. It does not disable services or
-preinstall the framework's dependencies. No real Cloudflare, R2 or managed DNS is
+preinstall the framework's dependencies. `fwupd-refresh.service` downloads from a
+server outside the test at a random time, so a report may show it as a failed unit;
+any other failed unit fails the test. No real Cloudflare, R2 or managed DNS is
 used. The existing pinned S3 stand-in runs on the runner, published only on
 loopback; QEMU user networking exposes it to the guest through `10.0.2.2`.
 SSH uses a random loopback port and private per-run OpenSSH configuration and keys.

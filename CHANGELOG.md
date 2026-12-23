@@ -14,6 +14,7 @@ Faster, with the same guarantees:
 Corrected behaviour:
 
 - On Linux, `Backend.Prune` of a local disk refused the current time as the cutoff with `storage_invalid`, because `time.Now()` is finer there than the framework's clock. Only a call that removes every unfinished upload up to now was affected.
+- A rehearsal on a disposable container could fail at random, because PostgreSQL did not listen on `127.0.0.1` or Redis did not start: an outgoing connection held the port. The container reserves both ports in its kernel.
 - A `GROUP BY`, `HAVING`, `ORDER BY` or `DISTINCT ON` list with more than 10,000 entries is refused at once. Such a statement was refused before too, but when its entries were also invalid, the error text first took gigabytes of memory.
 
 ## v1.5.0 — 2026-12-23

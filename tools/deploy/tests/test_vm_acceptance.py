@@ -804,6 +804,23 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(vm.Failure):
             vm.check_reports(clean, clean, "feature", "instance", "host")
 
+    def test_reports_accept_a_failed_unit_only_for_the_download_of_stock_ubuntu(self):
+        clean = {"complete": True, "problems": [], "host": {"host_id": "host", "failed_units": []}}
+
+        def failed(*units, **values):
+            return {"complete": False, "problems": [{"code": "units_failed"}],
+                    "host": {"host_id": "host", "failed_units": list(units)}, **values}
+
+        stock = failed("fwupd-refresh.service")
+        for operator, privileged in ((stock, stock), (clean, stock), (stock, clean)):
+            vm.check_reports(operator, privileged, "standard", "instance", "host")
+        for other in (failed("nginx.service"), failed("fwupd-refresh.service", "foundry-http@app-acceptance.service"), failed(),
+                      failed("fwupd-refresh.service", complete=True),
+                      failed("fwupd-refresh.service", problems=[{"code": "units_failed"}, {"code": "disk_low"}])):
+            for operator, privileged in ((other, clean), (clean, other)):
+                with self.subTest(other=other), self.assertRaises(vm.Failure):
+                    vm.check_reports(operator, privileged, "standard", "instance", "host")
+
     def test_repository_isolation_rejects_changes_deletions_and_non_source_additions(self):
         row = {"Path": "keys/source.age", "Size": 42, "ModTime": "2026-11-17T00:00:00Z", "Hashes": {"md5": "abc"}}
         before = vm.repository_snapshot([row])

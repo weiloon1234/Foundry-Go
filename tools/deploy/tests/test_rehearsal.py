@@ -17,7 +17,7 @@ import rehearsal
 import rehearsal_host
 import rehearsal_probe
 import upgrades
-from contracts import DeployError, canonical_digest, digest, read_json
+from contracts import POSTGRES_PORT, REDIS_PORT, DeployError, canonical_digest, digest, read_json
 from test_build_inputs import BuildInputTests
 from test_build_artifacts import FeatureBuildTests
 from test_host_capabilities import declaration, profile as feature_profile
@@ -455,6 +455,12 @@ refresh_packages() { :; }
                 ])
                 self.assertEqual([call.kwargs["input"] for call in run.call_args_list if "input" in call.kwargs],
                                  list(containers.HELD_TIMERS.values()))
+
+    def test_a_disposable_host_gives_no_outgoing_connection_the_port_of_a_service(self):
+        with patch.object(containers, "run", return_value=subprocess.CompletedProcess([], 0, "id\n", "")) as run:
+            self.assertEqual("id", containers.create_host("host", "image", "network", "linux/amd64", []))
+        arguments = run.call_args.args[0]
+        self.assertEqual(f"net.ipv4.ip_local_reserved_ports={POSTGRES_PORT},{REDIS_PORT}", arguments[arguments.index("--sysctl") + 1])
 
     def test_application_host_boot_retains_synthetic_ca_setup(self):
         with patch.object(containers, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:

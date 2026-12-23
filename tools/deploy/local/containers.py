@@ -8,9 +8,13 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from contracts import POSTGRES_PORT, REDIS_PORT
 
 S3_IMAGE = "versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316"
 # Update only with the retained acceptance result described in the provider evidence.
@@ -67,7 +71,10 @@ def run(arguments, *, input=None, timeout=120, check=True, env=None):
 
 
 def create_host(name, image, network, platform, mounts, *, cpus=2, memory_gib=4, extra=()):
+    # Both ports lie in the range of outgoing connections. One that got such a port, even a minute after its end,
+    # makes PostgreSQL start without that address and Redis not start at all.
     arguments = ["docker", "create", "--platform", platform, "--name", name, "--network", network,
+        "--sysctl", f"net.ipv4.ip_local_reserved_ports={POSTGRES_PORT},{REDIS_PORT}",
         "--privileged", "--cgroupns=private", f"--memory={memory_gib}g", f"--cpus={cpus}",
         "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp", *extra]
     for mount in mounts:
