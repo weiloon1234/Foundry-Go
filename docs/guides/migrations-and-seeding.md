@@ -443,7 +443,7 @@ All cooperating runners must use the same configured history schema and table. D
 
 `Up` sets PostgreSQL's `lock_timeout` to `StatementLockTimeout` on its session, so DDL that cannot obtain a table lock fails with `LockNotAvailable` instead of queueing behind a long transaction and blocking every later query on that table. A transactional migration then rolls back, and the error names the migration and says it was not committed and can be retried once conflicting transactions finish. `StatementTimeout` optionally bounds each migration statement; zero disables it, so long migrations are not canceled by an application pool limit. Both settings are reset before the connection returns to the pool. Failures name the migration and the next safe action: checksum drift and reconciliation messages keep their own text, serialization/deadlock conflicts are retryable, and an unknown commit outcome asks you to run `migrate status` and reconcile before retrying. Identifiers are quoted and restricted to simple names of at most 63 ASCII bytes to prevent PostgreSQL name truncation. Reads request at most the configured history limit plus one row and fail on overflow. Before executing migration SQL, `Up` also rejects a pending set that would grow history beyond that limit. PostgreSQL's [identifier rules](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) and [session lock behavior](https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS) define these boundaries.
 
-Concurrent runners serialize and reload history after acquiring the lock. Earlier migrations remain committed if a later one fails. `RunResult.Applied` lists confirmed commits; `Interrupted` identifies an attempted migration without a successful confirmation. With an unknown commit outcome, that attempt may have committed. A later explicit `Up` reconciles from history under the lock. A cleanup error can accompany fully applied results; inspect both result and error.
+Concurrent runners serialize and reload history after acquiring the lock. Earlier migrations remain committed if a later one fails. `RunResult.Applied` lists confirmed commits; `Interrupted` identifies an attempted migration without a successful confirmation, and [`Failure`](#read-a-failed-migration) says why the database refused it. With an unknown commit outcome, that attempt may have committed. A later explicit `Up` reconciles from history under the lock. A cleanup error can accompany fully applied results; inspect both result and error.
 
 Failed lock cleanup discards the physical connection, releasing session-owned locks when the server session ends. Caller cancellation still governs the session lifetime; a new cleanup deadline cannot revive a canceled session. There is no reset, wipe, or destructive schema synchronization command. Test against an isolated project database and never reset existing data.
 
@@ -527,6 +527,42 @@ The [consumer command example](../../tests/fixtures/consumer/database_command_te
 These commands run in the consumer's compiled binary, which owns its declarations and configuration. The separately installed `foundry` development tool owns generation/scaffolding and does not dynamically load an application registry. A CLI kernel command can host these same feature commands through shared bootstrap.
 
 Status prints the report and returns a conflict error when history has drift. Migration and seeder execution print confirmed progress even if later work fails; the returned error preserves the database outcome. An output-writer failure can follow committed work and reports the confirmed count. Neither command retries an operation because output failed. Status, execution and rollback JSON contains typed metadata and progress, never migration SQL, credential values, or unwrapped database causes. `migrate show` is the explicit exception for reviewed SQL: it prints one definition's identity, version, mode, checksum, prerequisites, `SQL` and `Down` from the registry, per matching schema target, without database I/O. Use it to read a framework feature's migrations, such as `--migration foundry.outbox/000001_create_messages`; framework definitions are applied from the framework, not copied into the application, so the checksum always matches the code that reads the tables. `invocation.NeedsDatabase()` is false for `migrate show`, `seed list` and `prune list`, so `RunDatabaseCommand` does not connect for them. Commands propagate the caller's context.
+
+## Read a failed migration
+
+The error of `migrate up` names an ordinary migration that failed, PostgreSQL's code and
+the statement. The JSON report has these facts for every migration, in `interrupted` and
+`failure`, and a deploy prints them:
+
+```json
+{"interrupted": {"origin": "app", "id": "000012_orders"},
+ "failure": {"statement": 2, "code": "query_failed", "sqlstate": "42P07", "condition": "duplicate_table"}}
+```
+
+`statement` counts the entries of `Definition.SQL` from 1. It is absent when the failure
+was not the refusal of one of them, for example at commit or while the runner recorded its
+progress. A code that PostgreSQL does not publish, which a trigger can raise, is left out.
+The message of PostgreSQL is not there because it can contain stored values. The server's
+log has it.
+
+| `sqlstate` | `condition` | Look for |
+| --- | --- | --- |
+| `42P07` | `duplicate_table` | A table or index with this name exists: created by hand, or by another migration |
+| `42701` | `duplicate_column` | The column exists |
+| `42710` | `duplicate_object` | A constraint, type or extension with this name exists |
+| `42P01` | `undefined_table` | A misspelled name, or a missing `Requires` on the migration that creates the table |
+| `42703` | `undefined_column` | A misspelled name, or a column that an earlier statement renamed or dropped |
+| `42601` | `syntax_error` | The SQL of that statement |
+| `42501` | `insufficient_privilege` | The object belongs to another database role |
+| `23502` | `not_null_violation` | Stored rows without a value for a column that becomes `NOT NULL` |
+| `23503` | `foreign_key_violation` | Stored rows that name a missing parent |
+| `23505` | `unique_violation` | Stored duplicates |
+| `23514` | `check_violation` | Stored rows outside the new `CHECK` |
+| `55P03` | `lock_not_available` | Another session kept the table locked longer than `StatementLockTimeout`; run it again later |
+| `57014` | `query_canceled` | `StatementTimeout` or an administrator ended the statement |
+
+A statement that is refused because of stored rows needs an earlier statement that
+corrects these rows.
 
 <a id="recipe-migration-targets"></a>
 ## Application migration targets

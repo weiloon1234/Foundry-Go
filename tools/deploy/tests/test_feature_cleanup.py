@@ -1,10 +1,13 @@
 """Incident hook interleavings and closed-operation same-host recovery."""
 from contextlib import redirect_stderr
 import io
+import json
 import os
+import subprocess
 import uuid
 from unittest.mock import Mock, patch
 
+from release_output import documents
 from test_feature_wiring import (FeatureWiringFixture, admission, c, feature_network, feature_runtime,
                                  lifecycle, operations, release, services)
 
@@ -285,13 +288,15 @@ class FeatureCleanupTests(FeatureWiringFixture):
     def failed_migration(self, services_state):
         self.prepared()
         run = self.host.run
+        report = json.dumps(documents()["refused-statement"])
         def migration(args, **kwargs):
-            c.require("migrate" not in args, "command_failed", "The migration failed.")
-            return run(args, **kwargs)
+            return subprocess.CompletedProcess(args, 1, report, "stderr-canary") if "migrate" in args else run(args, **kwargs)
         with patch.object(release, "migration_status", return_value=True), patch.object(release, "backup_database", return_value="dump"), \
                 patch.object(self.host, "run", side_effect=migration), self.assertRaises(c.DeployError) as failed:
             self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
-        self.assertEqual(failed.exception.code, "command_failed")
+        self.assertEqual(failed.exception.code, "migration_failed")
+        self.assertIn("Migration app/0002_orders failed at statement 2: SQLSTATE 42P07 duplicate_table. ", failed.exception.detail)
+        self.assertNotIn("canary", failed.exception.detail)
         self.assertIn(services_state, failed.exception.detail)
         self.assertIn("The operation failed in phase migration", failed.exception.detail)
         self.assertIn("run ACTION=reconcile: it starts nothing and leaves application data as it is", failed.exception.detail)

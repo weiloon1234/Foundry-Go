@@ -94,11 +94,12 @@ seconds for admitted work before cancellation. A killed worker's lease expires
 within the normal thirty-second lease window before another worker can retry it.
 Whoever runs the command removes its marker files.
 
-`[fixture] readiness` accepts `healthy`, `fail`, or `hold`. The HTTP command creates
+`[fixture] readiness` accepts `healthy`, `fail`, `hold`, or `refuse`. The HTTP command creates
 `hostdrill/readiness.started` for `hold`; `/health/ready` remains unavailable until
 `hostdrill/readiness.release` exists. Configuration inspection and readiness
-checks do not create markers. The VM acceptance also builds a private copy with
-`readiness = "fail"` to test a failed deploy.
+checks do not create markers. The VM acceptance also builds private copies: one with
+`readiness = "fail"` for a failed deploy, and one with `readiness = "refuse"`, whose
+configuration is valid but whose roles cannot start, for a refused deploy.
 
 The fixture mirrors Starter's typed `/health/live` (`{"status":"ok"}`) and
 `/health/ready` (`{"ready":true}`) responses with `Cache-Control: no-store`.

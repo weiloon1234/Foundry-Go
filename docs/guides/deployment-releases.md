@@ -101,8 +101,9 @@ planning, application or resume.
 
 ## Release lifecycle and configuration
 
-Activation validates the release identity and configuration before switching the
-`current` pointer. It stops background roles. When migrations are pending, it
+Activation validates the release identity, [asks every role whether it can
+start](#start-check) and checks the configuration before it stops anything or switches
+the `current` pointer. It then stops background roles. When migrations are pending, it
 obtains an off-host recovery point and then migrates. It runs `db:seed` even when
 no migration is pending, so seeders must be safe to repeat. A feature instance
 takes no recovery point on its first release. Activation then switches the
@@ -135,8 +136,8 @@ the previous release and starts it; a first release has none to return to. A
 feature instance does not switch back. Cleanup stops the services of the deploy,
 and they stay stopped until you
 [reconcile the failure](host-capabilities-troubleshooting.md#recover-from-a-failed-or-interrupted-operation)
-and then deploy a corrected release or roll back. The same holds for a failure
-before the start, such as a failed migration.
+and then deploy a corrected release or roll back. A migration or seeder that fails ends
+the deploy [before the switch](#a-failed-migration-or-seeder).
 
 The nonroot report can read systemd state and HTTP readiness, but Linux may deny
 access to another account's executable link. In that case it reports
@@ -193,12 +194,12 @@ candidate Redis key and channel inventories, widens grants before the switch,
 and narrows them after every required role is ready. Failed narrowing remains a
 durable cleanup obligation retried by reconciliation and later transitions.
 
-A release that requires a setting the server does not have stops at its
-configuration check. No service has stopped at that point, and the release stays
+A release that requires a setting the server does not have is refused by the start
+check or the configuration check. No service has stopped at that point, and the release stays
 on the host. While it is the newest release there, `ACTION=config` also accepts
 the keys it declares:
 
-1. Run `make deploy`. It stops at the configuration check.
+1. Run `make deploy`. It is refused.
 2. Run `ACTION=config make deploy` with every newly required setting in one
    change. The running release restarts and ignores keys it does not declare.
 3. Run `make deploy` again.
@@ -217,6 +218,91 @@ operation's known outcome does not leave an unresolved lock. Public state record
 configuration key names and redaction markers; private recovery metadata holds
 secret-derived hashes. Generic editing cannot change allocated service identity
 or encryption keys independently.
+
+## Start check
+
+Before a deploy, a rollback or `ACTION=config` stops a service, every built-in role
+(`http`, `worker` and `scheduler`) answers whether it can start. The tool runs the
+command of the role with the leading flag `--check-start`: the program of the release,
+the service account, and the configuration that the service will have. The command loads
+its configuration, builds its application and ends where the application would start.
+Nothing connects, listens or runs. The roles answer one after the other, within 90
+seconds each.
+
+A role that cannot start refuses the operation, and the running release keeps serving:
+
+```text
+Deployment stopped: role_start_refused: Release 20261224T021500Z-abcdef12 cannot start.
+worker: register provider media failed (*errors.errorString). Nothing was stopped or
+switched. To repeat the check on the server, run as root: cd /var/lib/foundry/… && runuser …
+```
+
+The reason is the framework's text and the Go types of the error. It never holds the
+text of an application error, which can contain private data. The repeated command
+prints that text only for an error that the command returned itself, not for one inside
+a provider.
+
+A deploy and a rollback ask the roles that the release will run, and `ACTION=config`
+asks the running roles that the change restarts. On a feature instance the review does
+it, before you confirm. A disabled role is not asked, except by a deploy on a standard
+instance, which enables every role.
+
+After a refused deploy on a standard instance, `ACTION=status` shows `failed` for that
+attempt, although the release before keeps serving. The next deploy needs no
+`ACTION=reconcile`.
+
+Readiness still decides after the switch. The check cannot see what fails when providers
+boot: a database or Redis that does not answer, a port that is in use, or a realtime
+channel policy. A role that runs another program (`executable`) is not asked.
+
+| Warning in the result or the review | Meaning |
+| --- | --- |
+| `start_check_unsupported` | The command does not know the flag, so the operation continues without the check. The release was built with an older framework, or its own console does not [declare its service commands](developer-tooling-and-testing.md#let-a-deploy-check-a-service-command). |
+| `start_check_skipped` | A role uses a service bundle, or a shared directory that this release adds. Only its service provides these, so the role was not asked. |
+
+An application that takes something exclusive while it is built, such as a lock file, an
+embedded database or a port, fails the check while the running release holds it. Take it
+when providers boot.
+
+## A failed migration or seeder
+
+The deploy ends before the switch. The error names the migration, the statement and
+PostgreSQL's code:
+
+```text
+Deployment stopped: migration_failed: Migration app/000012_orders failed at statement 2:
+SQLSTATE 42P07 duplicate_table. Migrations of this deploy that stay applied: 1. …
+```
+
+[What the codes mean](migrations-and-seeding.md#read-a-failed-migration) tells what to
+look for. The message of PostgreSQL can contain stored values, so only the log on the
+server has it:
+
+```sh
+sudo sh -c 'tail -n 40 /var/log/postgresql/postgresql-*-foundry.log'
+```
+
+A seeder that fails ends the deploy the same way, but the error does not name it.
+
+Each ordinary migration runs in its own transaction. One that fails leaves nothing
+behind, and the ones before it stay applied. The tool restores no backup and reverses no
+migration. On a standard instance the HTTP role of the release before keeps serving, and
+its background roles stay stopped:
+
+1. Run `ACTION=reconcile make deploy`. It starts the roles that ran before, with the
+   release before, and restarts HTTP, which interrupts it for a moment. It runs no
+   migration or seeder.
+2. Correct the migration that failed. Keep every applied migration exactly as it was.
+3. Deploy the corrected release.
+
+Until then the running release does not know the migrations that stay applied:
+`ACTION=migrate-status` answers `reconciliation_required`, and the report of root names
+`migration_status_unavailable`. After a nontransactional migration that stopped in the
+middle, every deploy is refused with `migration_reconciliation` until you make
+[the Go call](migrations-and-seeding.md#concurrent-indexes-and-nontransactional-statements).
+
+A feature instance serves nothing after the failure. See
+[its way back](host-capabilities-troubleshooting.md#after-a-failed-migration).
 
 ## Feature release retention
 
@@ -299,7 +385,8 @@ configuration attempts also remove a leftover `app.env.next` only when its hash
 matches their private intent. Before deployment stops background roles, it records
 which were active. A proven failure before migration or seeding restores those
 roles; failed restoration remains a visible `role_recovery_pending` obligation.
-Uncertain migration or seeding outcomes still require explicit reconciliation.
+A failed or uncertain [migration or seeder](#a-failed-migration-or-seeder) leaves them
+stopped until `ACTION=reconcile`.
 
 Production builds require a clean committed tree and use `git archive` of HEAD.
 Other environments may use a dirty snapshot, recorded in release provenance. Build ownership

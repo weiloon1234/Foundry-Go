@@ -136,7 +136,7 @@ type uploadRuntime struct {
 
 // Only serve with the explicit deployed upload profile enters this path. Normal
 // config inspection, worker and scheduler assembly perform no upload-root I/O.
-func serveUploads(ctx context.Context, settings fixtureconfig.Settings, receipts *work.Receipts) (result error) {
+func serveUploads(ctx context.Context, settings fixtureconfig.Settings, builder *application.Builder, receipts *work.Receipts) (result error) {
 	if err := settings.App.HTTP.Uploads.Validate(); err != nil {
 		return err
 	}
@@ -184,7 +184,7 @@ func serveUploads(ctx context.Context, settings fixtureconfig.Settings, receipts
 		return err
 	}
 	runtime := &uploadRuntime{pool: pool, backend: delayed, smallBackend: smallDelayed, settings: settings.App.HTTP.Uploads, receipts: receipts}
-	built, err := Builder(settings, receipts).HTTP(runtime.routes).Build(ctx)
+	built, err := builder.HTTP(runtime.routes).Build(ctx)
 	if err != nil {
 		return err
 	}

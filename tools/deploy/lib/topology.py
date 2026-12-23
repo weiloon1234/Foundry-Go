@@ -597,6 +597,10 @@ class RoleCommon:
     confinement: str | None = None
 
 
+# The command of the release's own program that runs each built-in role.
+BUILTIN_COMMANDS = {"http": "serve", "worker": "queue:work", "scheduler": "schedule:work"}
+
+
 @dataclass(frozen=True)
 class BuiltinRole:
     common: RoleCommon

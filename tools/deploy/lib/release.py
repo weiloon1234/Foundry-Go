@@ -37,6 +37,7 @@ from redis_acl import (granted_redis_patterns, granted_redis_channels, reconcile
                        redis_grant_patterns, redis_channel_patterns)
 import backup
 import maintenance
+import start_check
 
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 MAX_EXPANDED_BYTES = 8 * 1024**3
@@ -345,9 +346,20 @@ def switch_to(host, entry, version):
             temporary.unlink()
 
 
-def app(host, entry, release, command, env_file=None, extra=(), timeout=90, check=True, errors=None):
+def artisan_environment(entry, release, environment=None):
     from rehearsal_storage import environment as rehearsal_environment
-    environment = {"WEB__PUBLIC_DIR": str(release / "public"), **rehearsal_environment(entry)}
+    return {"WEB__PUBLIC_DIR": str(release / "public"), **rehearsal_environment(entry), **(environment or {})}
+
+
+def artisan(host, entry, release, arguments, environment=None, **options):
+    """Run the release's own program as the instance account, in the instance's data directory."""
+    return host.run(["runuser", "-u", entry["name"], "--", str(release / "artisan"), *arguments],
+                    env=artisan_environment(entry, release, environment),
+                    cwd=check_path(host.paths.data(entry["name"]), "directory"), **options)
+
+
+def app(host, entry, release, command, env_file=None, extra=(), timeout=90, check=True, errors=None):
+    environment = {}
     if entry.get("topology", {}).get("schema") == 2 or "deployment_selection" in entry:
         from feature_lifecycle import load
         from runtime_config import console_binding_descriptor, effective_environment_path
@@ -361,13 +373,11 @@ def app(host, entry, release, command, env_file=None, extra=(), timeout=90, chec
         environment["FOUNDRY_DEPLOY_RUNTIME_FILE"] = str(descriptor)
     config = env_file or host.paths.instance_config(entry["name"]) / "app.env"
     check_path(config, "file")
-    run_kwargs = {"env": environment, "timeout": timeout, "check": check,
-                  "cwd": check_path(host.paths.data(entry["name"]), "directory")}
+    options = {"timeout": timeout, "check": check}
     if errors is not None:
-        run_kwargs["errors"] = errors
-    return host.run(["runuser", "-u", entry["name"], "--", str(release / "artisan"), command,
-                     "--config", str(release / "config/deploy.toml"), "--env-file", str(config), *extra],
-                    **run_kwargs)
+        options["errors"] = errors
+    return artisan(host, entry, release, [command, "--config", str(release / "config/deploy.toml"),
+                                          "--env-file", str(config), *extra], environment, **options)
 
 
 STORAGE_CONFIGURATION = ("APP__SERVICES__STORAGE__", "APP__SERVICES__CREDENTIALS")
@@ -793,6 +803,37 @@ def migration_report(host, entry, release, env_file=None, timeout=MIGRATION_STAT
 
 def migration_status(host, entry, release, env_file=None):
     return migration_report(host, entry, release, env_file)["pending"]
+
+
+def migrate(host, entry, release, env_file=None):
+    """Apply the pending migrations. Name the one that fails and the reason of the database."""
+    result = app(host, entry, release, "migrate", env_file, extra=("--database", "primary"), timeout=900, check=False)
+    try:
+        host.check_result(result)
+    except DeployError:
+        detail = _failed_migration(result.stdout)
+        if detail is None:
+            raise
+        raise DeployError("migration_failed", detail) from None
+
+
+def _failed_migration(stdout):
+    """Describe the migration that a run could not complete, or return None when its report names none."""
+    try:
+        targets = parse_json(stdout)["targets"]
+        failed = next(target for target in targets if target.get("interrupted"))
+        name = "/".join(failed["interrupted"][key] for key in ("origin", "id"))
+        applied = sum(len(target.get("applied") or ()) for target in targets)
+        failure = failed.get("failure") or {}  # A release of an older framework gives no reason.
+        reason = " ".join(["SQLSTATE", failure["sqlstate"], failure["condition"]]) if failure.get("sqlstate") else failure.get("code", "")
+        outcome = "has an unknown outcome" if failure.get("code") == "commit_unknown" else "failed"
+        outcome += f" at statement {failure['statement']:d}" if failure.get("statement") else ""
+        if not (re.fullmatch(r"[A-Za-z0-9_.-]{1,128}/[A-Za-z0-9_.-]{1,128}", name) and re.fullmatch(r"[A-Za-z0-9_ ]{0,128}", reason)):
+            return None
+    except (AttributeError, DeployError, KeyError, StopIteration, TypeError, ValueError):
+        return None
+    return (f"Migration {name} {outcome}{': ' + reason if reason else ''}. Migrations of this deploy that stay applied: {applied}. "
+            "The PostgreSQL log on the server has the full error.")
 
 
 def _elapsed_seconds(started):
@@ -1565,6 +1606,7 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
             try:
                 native_runtime(host, entry)
                 protect_maps(host, entry, release)
+                start_warnings = start_check.standard(host, entry, release, instance_units(entry))
                 app(host, entry, release, "config:check")
                 if entry.get("storage_bindings"):
                     probe_storage(host, entry, release)
@@ -1582,7 +1624,7 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
                         state["backup"] = copy.deepcopy(host.load_state(entry).get("backup", entry.get("backup", {})))
                     attempt["role_recovery_pending"] = False
                     phase(host, entry, state, "migration")
-                    app(host, entry, release, "migrate", extra=("--database", "primary"), timeout=900)
+                    migrate(host, entry, release)
                 attempt["role_recovery_pending"] = False
                 phase(host, entry, state, "seed")
                 app(host, entry, release, "db:seed", extra=("--database", "primary"), timeout=900)
@@ -1637,11 +1679,18 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
                     prune(host, entry, state)
                 except (DeployError, OSError):
                     pass  # retained diagnostics are safer than masking failure
-                # A probe report holds no secrets, and naming the bad disk is what the operator needs.
-                raise DeployError(code, error.detail if code.startswith("storage_probe_") else
-                                  "Deployment failed; status records the phase and recovery outcome. Inspect the instance before retrying.") from None
+                detail = "Deployment failed; status records the phase and recovery outcome. Inspect the instance before retrying."
+                if failure_phase in ("migration", "seed"):
+                    detail = ("Deployment failed. Run ACTION=reconcile, which starts the roles that ran before, "
+                              "then correct the cause and deploy again.")
+                # These hold no secrets, and name the disk, setting, role or migration that the operator has to correct.
+                if failure_phase == "validation" and code.startswith(("storage_probe_", "worker_configuration", "role_start_refused")):
+                    detail = error.detail
+                elif code in ("migration_failed", "migration_reconciliation"):
+                    detail = error.detail + " " + detail
+                raise DeployError(code, detail) from None
             result = {"ok": True, "instance": entry["name"], "version": version, **pruned_tools}
-            warnings = narrow_redis_grants(host, registry, entry, redis_patterns, state)
+            warnings = [*start_warnings, *narrow_redis_grants(host, registry, entry, redis_patterns, state)]
             try:
                 prune(host, entry, state)
             except (DeployError, OSError):
@@ -1703,6 +1752,7 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
             require(ready(host, entry, roles=roles), "rollback_readiness", "Selected target is not ready.")
         original_current, original_previous = state["current"], state["previous"]
         resume_terminal_obligations(host, registry, entry, state)
+        start_warnings = start_check.standard(host, entry, release, roles) if target != expected_current else []
         app(host, entry, release, "config:check")
         attempt = begin(host, entry, state, "rollback", target,
                         metadata={"operation_id": operation_id, "expected_current": expected_current, "roles": list(unit_selection_names(roles))})
@@ -1736,7 +1786,7 @@ def rollback(host, project, profile, target, expected_current, operation_id, pla
             finish(host, entry, state, "failed", code)
             raise DeployError(code, "Rollback failed; status records the original code's recovery outcome.") from None
         result = {"ok": True, "version": target, "operation_id": operation_id}
-        warnings = narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)
+        warnings = [*start_warnings, *narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)]
         if warnings:
             result["warnings"] = warnings
         return result
@@ -1767,7 +1817,9 @@ def reconcile(host, project, profile):
             verified_release(host, entry, manifest)
         else:
             require(not state.get("current"), "state_drift", "A recorded live release is missing.")
-        if candidate and attempt["action"] == "deploy" and attempt["phase"] in ("migration", "seed", "switch", "health"):
+        if (candidate and active == attempt["release"] and attempt["action"] == "deploy"
+                and attempt["phase"] in ("migration", "seed", "switch", "health")):
+            # Before the switch the release that was live starts again. What the database holds then concerns only the next deploy.
             require(not migration_status(host, entry, candidate), "migration_reconciliation",
                     "Pending migrations remain; reconcile their outcome before starting roles.")
         if attempt["action"] == "stop" or (attempt["action"] == "restart" and attempt.get("role", "all") != "all"):
@@ -2013,6 +2065,8 @@ def _config_set(host, registry, entry, changes, rotation_operation_id=None):
         "rotation_operation_id": rotation_operation_id, "roles": list(unit_selection_names(roles))})
     try:
         host.owned_write(candidate, payload, 0o640, group=entry["name"])
+        start_warnings = (start_check.standard(host, entry, live, roles, candidate)
+                          if state.get("current") and updated != values else [])
         app(host, entry, live, "config:check", candidate)
         require_configuration_keys(host, entry, live, candidate, list(changes))
         if updated == values:
@@ -2058,7 +2112,7 @@ def _config_set(host, registry, entry, changes, rotation_operation_id=None):
         queue_redis_narrowing(state, attempt["redis_inventory"])
         finish(host, entry, state, "succeeded")
         result = {"ok": True, "configuration_revision": entry["configuration_revision"]}
-        warnings = narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)
+        warnings = [*start_warnings, *narrow_redis_grants(host, registry, entry, attempt["redis_inventory"], state)]
         if warnings:
             result["warnings"] = warnings
         return result

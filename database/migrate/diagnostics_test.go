@@ -35,7 +35,8 @@ func TestMigrationActionDiagnosticSurvivesContainment(t *testing.T) {
 				input = safeerror.Owned("database execute: query_failed", input)
 			}
 			result := callback.Isolated("consumer", func() error {
-				return p.failure(Key{Origin: "app", ID: "0002_second"}, input)
+				_, err := p.failure(Key{Origin: "app", ID: "0002_second"}, 0, input)
+				return err
 			})
 			var retained *migrationInspectionError
 			if result == nil || result.Error() != test.want || !errors.Is(result, input) || !errors.Is(result, cause) || !errors.As(result, &retained) || retained != cause {
@@ -54,8 +55,8 @@ func TestMigrationActionDiagnosticSurvivesContainment(t *testing.T) {
 func TestMigrationDoesNotPromotePrivateClassificationText(t *testing.T) {
 	p := &Postgres{config: DefaultPostgresConfig()}
 	original := database.NewError("password=hunter2", database.Code("password=hunter2"))
-	result := p.failure(Key{Origin: "app", ID: "0003_private"}, original)
-	if strings.Contains(result.Error(), "hunter2") || !errors.Is(result, original) || !errors.Is(result, database.Code("password=hunter2")) {
+	refused, result := p.failure(Key{Origin: "app", ID: "0003_private"}, 0, original)
+	if refused == nil || *refused != (Failure{}) || strings.Contains(result.Error(), "hunter2") || !errors.Is(result, original) || !errors.Is(result, database.Code("password=hunter2")) {
 		t.Fatal("migration promoted private adapter classification or lost identity")
 	}
 }

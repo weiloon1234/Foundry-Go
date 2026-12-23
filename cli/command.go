@@ -30,8 +30,8 @@ type Name string
 // MaxCommands is the most declarations one registry holds; New refuses more.
 const MaxCommands = 1024
 
-// MaxArguments is the most arguments one parse accepts, including the command name and DuringMaintenance when
-// Registry.Parse receives them; more is a usage error.
+// MaxArguments is the most arguments one parse accepts, including the command name and a leading DuringMaintenance
+// or CheckStart when Registry.Parse receives them; more is a usage error.
 const MaxArguments = 256
 
 // MaxArgumentBytes caps the combined length of all arguments of one parse, not of each argument; more is a
@@ -42,6 +42,18 @@ const MaxArgumentBytes = 1 << 20
 // name, that runs one invocation while application maintenance is paused.
 // Draining (shutdown) still rejects every invocation.
 const DuringMaintenance = "--during-maintenance"
+
+// CheckStart is the explicit operator flag, placed before the command name,
+// that asks whether a service command can start. The command loads its
+// configuration and builds its application, then ends where the application
+// would start: no provider boots, so nothing connects, listens or runs. The
+// invocation writes one JSON line to Out, {"can_start":true} or
+// {"can_start":false,"error":"...","diagnostic":{...}}, and fails when the
+// answer is no. It never shows the text of an application error: "error" is then
+// absent, or the framework's text around it.
+// What the command writes to its own output goes to Err. Only a command
+// declared with AllowCheckStart accepts the flag.
+const CheckStart = "--check-start"
 
 // Decoder performs pure argument parsing. It must return an owned value and
 // leave resource acquisition to the command handler. Help returns flag.ErrHelp.
@@ -68,7 +80,7 @@ func (s Streams) Validate() error {
 	return nil
 }
 
-// Description describes a command's name, summary, arguments, and maintenance policy.
+// Description describes a command's name, summary, arguments, and the operator flags it accepts.
 type Description struct {
 	// Name is what the operator types: segments of lower-case letters, digits, "_", "." and "-", each starting
 	// with a letter or digit, joined by ":", at most 128 bytes in total.
@@ -80,6 +92,8 @@ type Description struct {
 	Arguments string `json:"arguments"`
 	// Maintenance reports that the command runs while maintenance is paused.
 	Maintenance bool `json:"maintenance,omitempty"`
+	// CheckStart reports that the command accepts the CheckStart flag.
+	CheckStart bool `json:"check_start,omitempty"`
 }
 
 // Command pairs a command description with its typed argument decoder.
@@ -103,6 +117,19 @@ func (c Command[A]) Name() Name { return c.description.Name }
 // DuringMaintenance flag for one invocation.
 func (c Command[A]) AllowDuringMaintenance() Command[A] {
 	c.description.Maintenance = true
+	return c
+}
+
+// AllowCheckStart declares a service command, so that CheckStart can ask whether
+// it starts. The check runs the handler until it starts its application with
+// Run, RunKernels or Start of foundation.App, which then return an error. The
+// handler must pass on the context it received and leave nothing behind before
+// that call. A handler that serves in another way, or with another context,
+// would really serve.
+//
+// Example: cli.Define("serve", "Run the HTTP application", serveFlags).AllowCheckStart()
+func (c Command[A]) AllowCheckStart() Command[A] {
+	c.description.CheckStart = true
 	return c
 }
 
@@ -243,7 +270,8 @@ func (r *Registry) Parse(args []string, help io.Writer) (Invocation, error) {
 		return Invocation{}, flag.ErrHelp
 	}
 	bypass := len(args) > 0 && args[0] == DuringMaintenance
-	if bypass {
+	check := len(args) > 0 && args[0] == CheckStart
+	if bypass || check {
 		args = args[1:]
 	}
 	if len(args) == 0 {
@@ -252,6 +280,9 @@ func (r *Registry) Parse(args []string, help io.Writer) (Invocation, error) {
 	d, ok := r.entries[Name(args[0])]
 	if !ok {
 		return Invocation{}, ownedUsage("unknown command; use --help")
+	}
+	if check && !d.description.CheckStart {
+		return Invocation{}, ownedUsage("this command does not support " + CheckStart)
 	}
 	var invoke func(context.Context, foundation.Resolver, Streams) error
 	var parseErr error
@@ -265,13 +296,14 @@ func (r *Registry) Parse(args []string, help io.Writer) (Invocation, error) {
 	if invoke == nil {
 		return Invocation{}, safeerror.NewFault(fault.Internal, "command parser returned no invocation")
 	}
-	return Invocation{state: &invocation{registry: r, name: d.description.Name, maintenance: bypass || d.description.Maintenance, run: invoke}}, nil
+	return Invocation{state: &invocation{registry: r, name: d.description.Name, maintenance: bypass || d.description.Maintenance, check: check, run: invoke}}, nil
 }
 
 type invocation struct {
 	registry    *Registry
 	name        Name
 	maintenance bool
+	check       bool
 	claimed     atomic.Bool
 	run         func(context.Context, foundation.Resolver, Streams) error
 }
@@ -295,7 +327,7 @@ func (Invocation) Format(state fmt.State, _ rune) {
 }
 
 // Run runs the invocation at most once after validating context and streams, with maintenance
-// admission and callback isolation.
+// admission and callback isolation. An invocation parsed with CheckStart starts nothing.
 func (i Invocation) Run(ctx context.Context, resolver foundation.Resolver, streams Streams) error {
 	if i.state == nil || i.state.run == nil || ctx == nil {
 		return safeerror.NewFault(fault.Invalid, "uninitialized CLI invocation or context")
@@ -318,13 +350,19 @@ func (i Invocation) Run(ctx context.Context, resolver foundation.Resolver, strea
 		if err := gate.Admit(); err != nil && (!i.state.maintenance || err != maintenance.ErrMaintenance) {
 			return err
 		}
-		var outcome error
-		if err := callback.Isolated("run CLI command", func() error { outcome = i.state.run(ctx, resolver, streams); return nil }); err != nil {
-			return err
+		run := func(ctx context.Context, streams Streams) error {
+			var outcome error
+			if err := callback.Isolated("run CLI command", func() error { outcome = i.state.run(ctx, resolver, streams); return nil }); err != nil {
+				return err
+			}
+			if outcome != nil {
+				return outcome
+			}
+			return ctx.Err()
 		}
-		if outcome != nil {
-			return outcome
+		if i.state.check {
+			return checkStart(ctx, streams, run)
 		}
-		return ctx.Err()
+		return run(ctx, streams)
 	})
 }

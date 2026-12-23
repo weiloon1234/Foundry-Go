@@ -68,8 +68,9 @@ func (p *Postgres) Rollback(ctx context.Context, steps int) (result RollbackResu
 			key := applied.Key
 			result.Interrupted = &key
 			item := p.registry.ordered[p.registry.byKey[key]]
-			if err := p.reverse(ctx, session, item); err != nil {
-				return p.failure(key, err)
+			if statement, err := p.reverse(ctx, session, item); err != nil {
+				_, err = p.failure(key, statement, err)
+				return err
 			}
 			result.RolledBack = append(result.RolledBack, applied)
 			result.Interrupted = nil
@@ -166,11 +167,13 @@ func (p *Postgres) rollbackOrder(selected []Applied) ([]Applied, error) {
 	return ordered, nil
 }
 
-// reverse runs Down and removes the history entry atomically.
-func (p *Postgres) reverse(ctx context.Context, session *database.Session, item migration) error {
-	return session.Transaction(ctx, func(tx *database.Tx) error {
-		for _, statement := range item.down {
+// reverse runs Down and removes the history entry atomically. With an error it
+// returns the position of the statement that the database refused, or 0.
+func (p *Postgres) reverse(ctx context.Context, session *database.Session, item migration) (refused int, err error) {
+	err = session.Transaction(ctx, func(tx *database.Tx) error {
+		for i, statement := range item.down {
 			if _, err := tx.Exec(ctx, statement); err != nil {
+				refused = i + 1
 				return err
 			}
 		}
@@ -183,4 +186,5 @@ func (p *Postgres) reverse(ctx context.Context, session *database.Session, item 
 		}
 		return nil
 	})
+	return refused, err
 }

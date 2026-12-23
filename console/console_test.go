@@ -6,13 +6,18 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/cli"
 	"github.com/weiloon1234/Foundry-Go/config"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/schedule"
 )
 
 type greetArgs struct{ Name string }
@@ -89,8 +94,8 @@ func TestCatalogDescriptionsAndOptionalCommands(t *testing.T) {
 		}
 	}
 	for name, want := range map[cli.Name]requirement{"about": noServices, "serve": httpRuntime, "queue:work": workerRuntime, "schedule:work": schedulerRuntime, "jobs": jobsRuntime, "down": maintenanceRuntime, "migrate": settingsOnly, "generate": developmentTools, "fixture:greet": settingsOnly} {
-		if listed[name].Requires != want {
-			t.Errorf("%s requires %q, want %q", name, listed[name].Requires, want)
+		if listed[name].Requires != want || listed[name].CheckStart != want.service() {
+			t.Errorf("%s requires %q and accepts a start check: %t, want %q", name, listed[name].Requires, listed[name].CheckStart, want)
 		}
 	}
 	if listed["fixture:greet"].Arguments != "console.greetArgs" {
@@ -230,6 +235,74 @@ func TestDisabledRuntimesAreRefused(t *testing.T) {
 		_, _, err := execute(t, c, strings.Fields(args)...)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s = %v, want %q", args, err, want)
+		}
+	}
+}
+
+func TestCheckStartCoversTheRuntimeCommands(t *testing.T) {
+	root, logs := t.TempDir(), t.TempDir()
+	writeFiles(t, root, map[string]string{"profile.toml": `
+[log.channels.default.sink]
+driver = "file"
+path = "` + filepath.Join(logs, "app.jsonl") + `"
+[scheduler]
+enabled = true
+[worker]
+enabled = true
+connection = "default"
+[services.jobs.connections.default]
+driver = "memory"
+[services.coordination]
+enabled = true
+driver = "memory"
+`})
+	complete := testApplication()
+	complete.Compose = func(s testSettings, options ...application.Option) (*application.Builder, error) {
+		return application.New(s.App, options...).Schedules(func(application.Services) ([]schedule.Declaration, error) {
+			hourly, err := schedule.Every("fixture", time.Hour, func(context.Context, schedule.Invocation) error { return nil })
+			return []schedule.Declaration{hourly}, err
+		}), nil
+	}
+	broken := complete
+	broken.Compose = func(s testSettings, options ...application.Option) (*application.Builder, error) {
+		if s.App.HTTP.Enabled {
+			return complete.Compose(s, options...)
+		}
+		return nil, errors.New("password=hunter2")
+	}
+	commands := []string{"serve", "queue:work --connection default", "schedule:work"}
+	for _, test := range []struct {
+		name  string
+		app   Application[testSettings]
+		fails []string
+	}{{"complete", complete, nil}, {"broken background", broken, commands[1:]}} {
+		t.Run(test.name, func(t *testing.T) {
+			c := newTestConsole(t, root, test.app)
+			for _, name := range commands {
+				args := append([]string{cli.CheckStart}, strings.Fields(name)...)
+				out, _, err := execute(t, c, append(args, "--config", "profile.toml")...)
+				var answer struct {
+					CanStart   bool              `json:"can_start"`
+					Diagnostic *fault.Diagnostic `json:"diagnostic"`
+				}
+				if err := json.Unmarshal([]byte(out), &answer); err != nil || strings.Contains(out, "hunter2") {
+					t.Fatalf("%s answered %q: %v", name, out, err)
+				}
+				fails := slices.Contains(test.fails, name)
+				if answer.CanStart == fails || (err != nil) != fails || (answer.Diagnostic != nil) != fails {
+					t.Errorf("%s answered %q: %v", name, out, err)
+				}
+			}
+		})
+	}
+	// The running release owns its log file, and a second owner would be refused.
+	if opened, err := os.ReadDir(logs); err != nil || len(opened) != 0 {
+		t.Errorf("a start check opened log files: %v %v", opened, err)
+	}
+	c := newTestConsole(t, root, testApplication())
+	for _, name := range []string{"config:check", "migrate", "down", "jobs"} {
+		if out, _, err := execute(t, c, cli.CheckStart, name); cli.Status(err) != cli.InvalidUsage || out != "" {
+			t.Errorf("%s accepted a start check: %q %v", name, out, err)
 		}
 	}
 }

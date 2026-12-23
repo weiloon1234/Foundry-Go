@@ -1,24 +1,24 @@
-"""Deploy-tool parsing of Go-emitted disabled-feature migration status."""
+"""Deploy-tool parsing of the migration output that Go emits."""
 import copy
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from contracts import DeployError
+from host import Host, Paths
 import release as current
+from release_output import documents
 
 
 class MigrationStatusTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        root = Path(__file__).resolve().parents[3]
-        result = subprocess.run(["go", "run", "./tools/deploy/tests/fixtures/migration-status"],
-                                cwd=root, check=True, text=True, capture_output=True, timeout=120)
-        cls.outputs = json.loads(result.stdout)
+        cls.outputs = documents()
 
     def test_current_parser_reports_disabled_entries_without_pending_work(self):
         for name in ("enabled-only", "disabled-applied", "disabled-pending"):
@@ -61,6 +61,41 @@ class MigrationStatusTests(unittest.TestCase):
             document["targets"][0]["problems"] = [unnamed]
             with self.subTest(unnamed=unnamed), self.assertRaisesRegex(DeployError, "inspect artisan migrate:status"):
                 current._validate_migration_document(json.dumps(document))
+
+    def failed_run(self, stdout):
+        """The migrate command prints its report and then ends with a failure."""
+        result = subprocess.CompletedProcess(["runuser"], 1, stdout if isinstance(stdout, str) else json.dumps(stdout), "stderr-canary")
+        with tempfile.TemporaryDirectory() as root, patch.object(current, "app", return_value=result), self.assertRaises(DeployError) as failure:
+            current.migrate(Host(Paths(Path(root))), None, None)
+        return failure.exception.code, failure.exception.detail
+
+    def test_a_failed_run_names_its_migration_and_the_reason_of_the_database(self):
+        for name, outcome, applied in (("refused-statement", "failed at statement 2: SQLSTATE 42P07 duplicate_table", 1),
+                                       ("code-of-a-trigger", "failed at statement 1: query_failed", 0),
+                                       ("lost-commit", "has an unknown outcome: commit_unknown", 0), ("no-reason", "failed", 0)):
+            with self.subTest(name=name):
+                self.assertEqual(("migration_failed", f"Migration app/0002_orders {outcome}. Migrations of this deploy that stay applied: {applied}. "
+                                  "The PostgreSQL log on the server has the full error."), self.failed_run(self.outputs[name]))
+
+    def test_a_failed_run_without_a_safe_report_keeps_the_general_error(self):
+        report = self.outputs["refused-statement"]
+        target = report["targets"][0]
+        for unnamed in ("", "log line\n{}", [], {}, {"targets": []}, {"targets": ["x"]}, {"targets": [{**target, "interrupted": None}]},
+                        {"targets": [{**target, "interrupted": {"origin": "app"}}]},
+                        {"targets": [{**target, "interrupted": {"origin": "app", "id": "secret\nvalue"}}]},
+                        {"targets": [{**target, "failure": {**target["failure"], "sqlstate": "42P07\n"}}]},
+                        {"targets": [{**target, "failure": {**target["failure"], "condition": None}}]},
+                        {"targets": [{**target, "failure": {"code": ["query_failed"]}}]},
+                        {"targets": [{**target, "failure": {**target["failure"], "statement": "2"}}]}, {"targets": [{**target, "failure": "x"}]}):
+            with self.subTest(unnamed=unnamed):
+                code, detail = self.failed_run(unnamed)
+                self.assertEqual("command_failed", code)
+                self.assertNotIn("canary", detail)
+
+    def test_a_complete_run_reports_nothing(self):
+        with patch.object(current, "app", return_value=subprocess.CompletedProcess(["runuser"], 0, "", "")) as run:
+            self.assertIsNone(current.migrate(Host(Paths(Path("/unused"))), None, None))
+        self.assertEqual("migrate", run.call_args.args[3])
 
     def test_real_history_conflicts_still_require_reconciliation(self):
         for state in ("changed", "missing_definition", "incomplete", "pending_feature_disabled"):

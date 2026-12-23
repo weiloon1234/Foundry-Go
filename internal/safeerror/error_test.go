@@ -188,3 +188,20 @@ func TestOwnedMessageUsesOnlyConcreteImmutableMarker(t *testing.T) {
 		t.Fatal("owned marker inspected application methods or changed classification discovery")
 	}
 }
+
+func TestTextShowsOnlyMessagesOfThisPackage(t *testing.T) {
+	cause := &cyclicCapsuleCause{}
+	for want, err := range map[string]error{"owned": Owned("owned", cause), "redacted": Wrap("redacted", cause), "diagnostic": Diagnostic("diagnostic", cause), "sealed": Seal("sealed", cause)} {
+		if text, ok := Text(err); !ok || text != want {
+			t.Errorf("text of the %s error = %q, %t", want, text, ok)
+		}
+	}
+	for _, other := range []error{nil, cause, fmt.Errorf("private: %w", Owned("owned", cause)), fault.New(fault.Invalid, "private"), (*owned)(nil), (*redacted)(nil), (*sealed)(nil)} {
+		if text, ok := Text(other); ok || text != "" {
+			t.Errorf("%T showed the text %q", other, text)
+		}
+	}
+	if cause.calls != 0 {
+		t.Fatal("Text called application methods")
+	}
+}

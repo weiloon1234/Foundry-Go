@@ -752,6 +752,47 @@ shallow `Is`/`As` comparisons; panic and Goexit stay inside owned isolation.
 Handlers and constructors must honor context cancellation; the framework contains
 panic/Goexit, but cannot forcibly stop arbitrary application goroutines.
 
+### Let a deploy check a service command
+
+The deploy tool [asks each service command](deployment-releases.md#start-check) whether it
+can start, before it stops the running release. The framework's console answers for
+`serve`, `queue:work` and `schedule:work`. A console of your own declares its three
+service commands with `Command.AllowCheckStart()`:
+
+<!-- compiled-source: tests/fixtures/consumer/tooling/guide_service_command.go#service-command -->
+```go
+type WorkerArguments struct{ Connection string }
+
+var QueueWork = cli.Define("queue:work", "Run the job worker", cli.Flags(func(flags *flag.FlagSet, args *WorkerArguments) {
+	flags.StringVar(&args.Connection, "connection", "", "configured job connection")
+}, nil)).AllowCheckStart()
+
+func QueueWorkDeclaration(settings application.Settings) (cli.Declaration, error) {
+	return QueueWork.Declare(func(foundation.Resolver) (cli.Handler[WorkerArguments], error) {
+		return func(ctx context.Context, args WorkerArguments, _ cli.Streams) error {
+			if jobs.ConnectionName(args.Connection) != settings.Worker.Connection {
+				return cli.Usage("--connection must name the connection of the worker")
+			}
+			app, err := application.New(settings).Build(ctx)
+			if err != nil {
+				return err
+			}
+			return app.Run(ctx, foundation.Worker)
+		}, nil
+	})
+}
+```
+
+With the leading flag, `app --check-start queue:work --connection background` runs the
+handler until it starts its application with `Run`, `RunKernels` or `Start`. No provider
+boots. The last line of the output is `{"can_start":true}`, or
+`{"can_start":false,"error":"…","diagnostic":{…}}` with a nonzero exit status. It never
+holds the text of an application error. Two rules for such a handler:
+
+- Pass on the context it receives. With another one the application would really start.
+- Leave nothing behind before the start, and take nothing that the running release holds.
+  Both belong in the boot of a provider.
+
 ## Development server supervision loop
 
 `devserver.Run(ctx, opts, streams)` runs the application development loop. It watches

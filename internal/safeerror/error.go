@@ -73,6 +73,27 @@ func OwnedMessage(err error) (string, bool) {
 	return e.message, true
 }
 
+// Text returns the message of an error that this package made, which is always
+// framework-owned text. It reports false for any other error: that one can hold
+// private values. It never walks causes or invokes application methods.
+func Text(err error) (string, bool) {
+	switch e := err.(type) {
+	case *owned:
+		if e != nil {
+			return e.message, true
+		}
+	case *redacted:
+		if e != nil {
+			return e.message, true
+		}
+	case *sealed:
+		if e != nil {
+			return e.message, true
+		}
+	}
+	return "", false
+}
+
 type redacted struct {
 	message    string
 	cause      error

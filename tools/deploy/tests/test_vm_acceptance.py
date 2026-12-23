@@ -146,13 +146,25 @@ class FailureStateTests(unittest.TestCase):
             self.assertEqual(vm.failed_deploy_state(json.dumps(self.status(mode)), mode,
                                                    "bad", "good", "operation"), expected)
 
-    def test_closed_feature_migration_failure(self):
-        data = self.status("feature")
-        arguments = ("feature", "bad", "good", "operation", "migration")
-        with self.assertRaisesRegex(vm.Failure, "migration failure"):
-            vm.failed_deploy_state(json.dumps(data), *arguments)
-        data["state"]["last_attempt"]["phase"] = "migration"
-        self.assertEqual(vm.failed_deploy_state(json.dumps(data), *arguments), "bad")
+    def test_migration_failure(self):
+        for mode, expected in (("feature", "bad"), ("standard", "good")):
+            data = self.status(mode)
+            arguments = (mode, "bad", "good", "operation", "migration")
+            if mode == "standard":
+                data["state"]["status"] = "failed"
+                data["state"]["last_attempt"].update(outcome="needs_reconciliation", error="migration_failed")
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(vm.Failure, "migration failure"):
+                    vm.failed_deploy_state(json.dumps(data), *arguments)
+                data["state"]["last_attempt"]["phase"] = "migration"
+                self.assertEqual(vm.failed_deploy_state(json.dumps(data), *arguments), expected)
+
+    def test_a_fault_changes_one_setting_of_the_fixture(self):
+        original = (vm.FIXTURE / "config/deploy.toml").read_text()
+        changed = vm.with_readiness(original, "refuse")
+        self.assertEqual([line for line in changed.splitlines() if line not in original.splitlines()], ['readiness = "refuse"'])
+        with self.assertRaisesRegex(vm.Failure, "no longer matches"):
+            vm.with_readiness(changed, "fail")
 
     def test_added_migrations_follow_the_one_of_the_fixture(self):
         original = (vm.FIXTURE / "internal/app/builder.go").read_text()
@@ -693,9 +705,15 @@ class RecoveryTests(unittest.TestCase):
                            {**operator, "problems": [{"code": c, "instance_id": "other"} for c in codes]}):
                 with self.assertRaises(vm.Failure):
                     vm.check_reports(broken, clean, mode, "instance", "host")
-            for root in ({**clean, "complete": False}, operator, {**clean, "host": {"host_id": "other"}}):
+            for root in ({**clean, "complete": False}, operator, {**clean, "host": {"host_id": "other"}}, {**clean, "problems": None}):
                 with self.assertRaises(vm.Failure):
                     vm.check_reports(operator, root, mode, "instance", "host")
+            behind = {**clean, "complete": False, "problems": [{"code": "migration_status_unavailable", "instance_id": "instance"}]}
+            vm.check_reports(operator, behind, mode, "instance", "host", known=("migration_status_unavailable",))
+            for root, known in ((behind, ()), (clean, ("migration_status_unavailable",)),
+                                ({**behind, "problems": behind["problems"] + [{"code": "disk_low"}]}, ("migration_status_unavailable",))):
+                with self.assertRaises(vm.Failure):
+                    vm.check_reports(operator, root, mode, "instance", "host", known=known)
         vm.check_reports(clean, clean, "standard", "instance", "host")
         with self.assertRaises(vm.Failure):
             vm.check_reports(clean, clean, "feature", "instance", "host")

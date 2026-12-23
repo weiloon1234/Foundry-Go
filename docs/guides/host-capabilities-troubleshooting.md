@@ -92,9 +92,11 @@ maintenance holds.
 
 ### After a failed migration
 
-The deploy does not show the reason, because the output of an application command can
-contain private data. The PostgreSQL log on the server has the SQL error and its
-statement:
+The error of the deploy names the migration, the statement and PostgreSQL's code, such as
+`Migration app/000012_orders failed at statement 2: SQLSTATE 42P07 duplicate_table`.
+[What the codes mean](migrations-and-seeding.md#read-a-failed-migration) tells what to
+look for. The message of PostgreSQL can contain stored values, so only the log on the
+server has it:
 
 ```sh
 sudo sh -c 'tail -n 40 /var/log/postgresql/postgresql-*-foundry.log'

@@ -30,6 +30,7 @@ from runtime_config import (CREDENTIAL_KEYS, ENCRYPTION_KEYS, runtime_environmen
                             validate_keyring_change)
 from topology import instance_units
 from contracts import unit_selection_identities
+from acceptance_steps import REFUSED, Steps, unmigrated
 from test_backup import LABEL, RECIPIENT
 from test_contracts import fixture, registry, storage_fixture
 from timing_support import SteppingClock, readiness_clock
@@ -91,6 +92,8 @@ class ProcessHost(Host):
         self.redis_keys_output = json.dumps([])
         self.storage_probe_output = json.dumps({"schema": 1, "disks": []})
         self.storage_probe_status = 0
+        self.start_checks = {}  # Command to (exit status, output, exit status of its help); the others can start.
+        self.migrated = (0, "")
         self.role_states = {}
         self.restarts = {}
         self.enabled_roles = set()
@@ -123,7 +126,7 @@ class ProcessHost(Host):
                 self.role_states[unit] = "inactive"
         if "migrate:status" in args:
             output = json.dumps({"targets": [{"schema": "public", "problems": [], "migrations": [
-                {"state": "pending" if self.pending else "applied"}]}]})
+                {"state": {True: "pending", False: "applied"}.get(self.pending, self.pending)}]}]})
         if "config:inspect" in args:
             output = self.inspect_output
         if "command:list" in args:
@@ -132,6 +135,11 @@ class ProcessHost(Host):
             output = self.redis_keys_output
         if "deploy:storage-probe" in args:
             return subprocess.CompletedProcess(args, self.storage_probe_status, self.storage_probe_output, "private provider stderr")
+        if "migrate" in args:
+            return subprocess.CompletedProcess(args, *self.migrated, "stderr-canary")
+        if "--check-start" in args:
+            status, output, help_status = self.start_checks.get(args[6], (0, '{"can_start":true}\n', 0))
+            return subprocess.CompletedProcess(args, help_status if "--help" in args else status, output, "stderr-canary")
         if args[0] == "pg_dump":
             Path(next(a[7:] for a in args if a.startswith("--file="))).write_bytes(b"fixture-backup")
         return subprocess.CompletedProcess(args, 0, output, "")
@@ -1082,6 +1090,199 @@ class ReleaseTests(unittest.TestCase):
                 else:
                     self.deploy(one)
 
+    def refused_start(self, change, *, repeatable=True):
+        """Run a change that the worker cannot start with. The running roles must not notice it."""
+        self.host.start_checks["queue:work"] = (1, '{"can_start":false,"error":"queue:work requires an enabled worker"}', 0)
+        self.host.commands.clear()
+        with self.assertRaises(DeployError) as refused:
+            change()
+        self.assertEqual("role_start_refused", refused.exception.code)
+        self.assertIn(" cannot start. worker: queue:work requires an enabled worker. Nothing was stopped or switched.", refused.exception.detail)
+        self.assertEqual(repeatable, "To repeat the check on the server" in refused.exception.detail)
+        self.assertNotIn("canary", refused.exception.detail + json.dumps(self.state()))
+        commands = [args for args, _ in self.host.commands]
+        self.assertFalse([args for args in commands if args[0] == "systemctl" and args[1] not in ("is-enabled", "show")])
+        self.assertFalse(any(word in args for args in commands for word in ("migrate", "db:seed", "recovery_point")))
+        return next(args for args in commands if "--check-start" in args and "queue:work" in args)
+
+    def test_a_role_that_cannot_start_refuses_the_deploy_while_the_release_before_it_runs(self):
+        one, first = self.bundle(1)
+        two, second = self.bundle(2)
+        self.deploy(one)
+        self.host.pending = True
+        question = self.refused_start(lambda: self.deploy(two))
+        self.assertIn(str(release.release_path(self.host, self.entry, second["version"]) / "artisan"), question)
+        attempt = self.state()["last_attempt"]
+        self.assertEqual((first, "validation", "failed"), (self.state()["current"], attempt["phase"], attempt["outcome"]))
+        self.assertEqual(first["version"], release.current_version(self.host, self.entry))
+        self.host.start_checks.clear()
+        self.deploy(two)  # No reconcile is necessary.
+        self.assertEqual(second, self.state()["current"])
+
+    def test_a_rollback_target_that_cannot_start_leaves_no_attempt(self):
+        one, first = self.bundle(1)
+        two, second = self.bundle(2)
+        self.deploy(one)
+        self.deploy(two)
+        before = self.state()
+        self.refused_start(lambda: release.rollback(self.host, self.project, self.profile, first["version"], second["version"], str(uuid.uuid4())))
+        self.assertEqual(before, self.state())
+
+    def test_a_setting_that_a_role_cannot_start_with_is_not_stored(self):
+        archive, _ = self.bundle()
+        self.deploy(archive)
+        settings, candidate = self.env_file.read_bytes(), self.env_file.with_name("app.env.next")
+        change = {"PROJECT__NAME": "Next"}
+        question = self.refused_start(lambda: release.config_set(self.host, self.project, self.profile, change), repeatable=False)
+        self.assertEqual(str(candidate), question[question.index("--env-file") + 1])
+        self.assertEqual((settings, False, "healthy"), (self.env_file.read_bytes(), candidate.exists(), self.state()["status"]))
+        self.select_running_roles(["http"])  # The worker that cannot start does not run.
+        release.config_set(self.host, self.project, self.profile, change)
+        self.assertEqual({"serve"}, {args[6] for args, _ in self.host.commands if "--check-start" in args})
+        self.assertNotEqual(settings, self.env_file.read_bytes())
+
+    def test_a_release_without_the_start_check_is_reported_as_a_warning(self):
+        one, first = self.bundle(1)
+        two, second = self.bundle(2)
+        self.host.start_checks = dict.fromkeys(("serve", "queue:work", "schedule:work"), (1, "", 1))
+        self.assertEqual(1, self.deploy(one)["warnings"].count("start_check_unsupported"))
+        self.deploy(two)
+        for result in (release.config_set(self.host, self.project, self.profile, {"PROJECT__NAME": "Next"}),
+                       release.rollback(self.host, self.project, self.profile, first["version"], second["version"], str(uuid.uuid4()))):
+            self.assertEqual(["start_check_unsupported"], result["warnings"])
+
+    def test_a_failed_deploy_names_the_migration_but_no_other_command_output(self):
+        archive, _ = self.bundle()
+        rest = " Deployment failed; status records the phase and recovery outcome. Inspect the instance before retrying."
+        recover = " Deployment failed. Run ACTION=reconcile, which starts the roles that ran before, then correct the cause and deploy again."
+        with patch.object(release, "migration_status", side_effect=DeployError("migration_reconciliation", "This release lacks app/0001.")), \
+                self.assertRaises(DeployError) as failed:
+            self.deploy(archive)
+        self.assertEqual(("migration_reconciliation", "This release lacks app/0001." + rest), (failed.exception.code, failed.exception.detail))
+        self.host.pending = True
+        self.host.migrated = (1, json.dumps({"targets": [{"schema": "public", "applied": [], "interrupted": {"origin": "app", "id": "0002_orders"},
+            "failure": {"statement": 2, "code": "query_failed", "sqlstate": "42P07", "condition": "duplicate_table"}}]}))
+        with self.assertRaises(DeployError) as failed:
+            self.deploy(archive)
+        self.assertEqual(("migration_failed", "Migration app/0002_orders failed at statement 2: SQLSTATE 42P07 duplicate_table. "
+                          "Migrations of this deploy that stay applied: 0. The PostgreSQL log on the server has the full error." + recover),
+                         (failed.exception.code, failed.exception.detail))
+        attempt = self.state()["last_attempt"]
+        self.assertEqual(("migration", "needs_reconciliation", "migration_failed"), (attempt["phase"], attempt["outcome"], attempt["error"]))
+        self.assertEqual("failed", release.reconcile(self.host, self.project, self.profile)["status"])  # No release is live yet.
+        self.host.migrated = (1, "canary")
+        with self.assertRaises(DeployError) as failed:
+            self.deploy(archive)
+        self.assertNotIn("canary", failed.exception.detail + json.dumps(self.state()))
+
+    def test_a_corrected_release_follows_a_failed_migration(self):
+        """The failed migration stays pending. No command can complete it before the corrected release."""
+        one, first = self.bundle(1)
+        two, second = self.bundle(2)
+        three, third = self.bundle(3)
+        self.deploy(one)
+        units = instance_units(self.entry)
+        for roles in (["http", "worker", "scheduler"], ["http"]):
+            with self.subTest(roles=roles):
+                self.select_running_roles(roles)
+                self.host.pending, self.host.fail = True, "migrate"
+                with self.assertRaises(DeployError):
+                    self.deploy(two)
+                self.host.fail = None
+                self.assertEqual(first["version"], release.current_version(self.host, self.entry))
+                self.assertEqual("inactive", self.host.role_states[units[self.worker_identity]])
+                for blocked in (lambda: self.deploy(three), lambda: release.config_set(self.host, self.project, self.profile, {"PROJECT__NAME": "Next"})):
+                    with self.assertRaises(DeployError) as refused:
+                        blocked()
+                    self.assertEqual("reconciliation_required", refused.exception.code)
+                self.host.commands.clear()
+                result = release.reconcile(self.host, self.project, self.profile)
+                self.assertEqual(("healthy" if len(roles) == 3 else "degraded", first["version"], "reconciled"),
+                                 (result["status"], result["version"], result["outcome"]))
+                self.assertEqual({units[identity] for identity in (self.http_identity, self.worker_identity, self.scheduler_identity)
+                                  if identity.role in roles}, {unit for unit, state in self.host.role_states.items() if state == "active"})
+                self.assertFalse(any("migrate" in args or "db:seed" in args for args, _ in self.host.commands))
+                self.assertEqual(first, self.state()["current"])
+        self.deploy(three)
+        self.assertEqual((third, "healthy"), (self.state()["current"], self.state()["status"]))
+        self.assertEqual(second["version"], self.state()["history"][-3]["release"])
+
+    def test_an_interrupted_nontransactional_migration_blocks_only_the_next_deploy(self):
+        one, first = self.bundle(1)
+        two, _ = self.bundle(2)
+        three, third = self.bundle(3)
+        self.deploy(one)
+        self.host.pending, self.host.fail = True, "migrate"
+        with self.assertRaises(DeployError):
+            self.deploy(two)
+        self.host.pending, self.host.fail = "incomplete", None
+        result = release.reconcile(self.host, self.project, self.profile)
+        self.assertEqual(("healthy", first["version"], "reconciled"), (result["status"], result["version"], result["outcome"]))
+        with self.assertRaises(DeployError) as refused:
+            self.deploy(three)
+        attempt = self.state()["last_attempt"]
+        self.assertEqual(("migration_reconciliation", "redis", "failed"), (refused.exception.code, attempt["phase"], attempt["outcome"]))
+        self.assertEqual({"active"}, {self.host.role_states[unit] for unit in instance_units(self.entry).values()})
+        self.host.pending = False  # The application's own command settled the checkpoint.
+        self.deploy(three)
+        self.assertEqual(third, self.state()["current"])
+
+    def test_the_steps_of_the_real_host_acceptance(self):
+        archives, units, remotes = {}, list(instance_units(self.entry).values()), []
+
+        def build(label):
+            archive, manifest = self.bundle(len(archives) + 1)
+            archives[manifest["version"]] = label, archive
+            return manifest["version"]
+
+        def request(action, label, options):
+            if action == "status":
+                return {"state": self.state()}
+            if action == "reconcile":
+                return release.reconcile(self.host, self.project, self.profile)
+            label, archive = archives[options["RELEASE"]]
+            self.host.start_checks = dict.fromkeys(("serve", "queue:work", "schedule:work"), (1, REFUSED, 0)) if label == "refused" else {}
+            self.host.pending = label in ("unmigrated", "corrected")
+            self.host.migrated = (1, unmigrated()) if label == "unmigrated" else (0, "")
+            return self.deploy(archive)
+
+        def remote(name, command, **options):
+            remotes.append(name)
+            if name == "repeat-refused":
+                self.assertIn(str(release.release_path(self.host, self.entry, list(archives)[-1]) / "artisan") + " --check-start serve", command)
+            if not name.startswith("roles-"):
+                return 0, ""
+            return 0, "\n\n".join(f"Id={unit}\nActiveState={self.host.role_states[unit]}\nMainPID=42" for unit in units if unit in command)
+
+        def healthy(label, version, *, known=()):
+            self.assertEqual((label, ("migration_status_unavailable",) if label == "unmigrated" else ()), (label, known))
+            state = self.state()
+            self.assertEqual(("healthy", version), (state["status"], state["current"]["version"]))
+            self.assertEqual({"active"}, {self.host.role_states[unit] for unit in units})
+            return {"state": state}
+
+        steps = Steps(self.root, "standard", build=build, request=request, remote=remote)
+        original, good = steps.read(), build("good")
+        steps.invoke("deploy", "deploy", RELEASE=good)
+        steps.refused_start(units, good)
+        corrected = steps.failed_migration(healthy, good)
+        self.assertEqual([label for label, _ in archives.values()], ["good", "refused", "unmigrated", "corrected"])
+        self.assertEqual((corrected, original), (list(archives)[-1], steps.read()))
+        self.assertEqual(remotes, ["roles-before-refused", "roles-after-refused", "repeat-refused", "reason-unmigrated"])
+
+    def test_a_live_release_with_pending_migrations_is_not_started(self):
+        one, _ = self.bundle(1)
+        two, second = self.bundle(2)
+        self.deploy(one)
+        self.host.interrupt = "restart"
+        with self.assertRaises(KeyboardInterrupt):
+            self.deploy(two)
+        self.host.interrupt, self.host.pending = None, True
+        self.assertEqual(second["version"], release.current_version(self.host, self.entry))
+        with self.assertRaises(DeployError) as refused:
+            release.reconcile(self.host, self.project, self.profile)
+        self.assertEqual("migration_reconciliation", refused.exception.code)
+
     def test_failed_first_deploy_records_failed_without_current(self):
         archive, _ = self.bundle()
         for failure in ("config:check", "db:seed", "migrate"):
@@ -1093,9 +1294,9 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIsNone(self.state()["current"])
                 self.assertEqual("failed", self.state()["status"])
                 self.host.fail = None
-                self.host.pending = False
                 release.reconcile(self.host, self.project, self.profile)
                 self.assertEqual("failed", self.state()["status"])
+        self.host.pending = False
         self.host.interrupt = "config:check"
         with self.assertRaises(KeyboardInterrupt):
             self.deploy(archive)

@@ -266,8 +266,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Compile the migration fixture before the timed tests use it
-        run: go build -o /dev/null ./tools/deploy/tests/fixtures/migration-status
+      - name: Compile the release output fixture before the timed tests use it
+        run: go build -o /dev/null ./tools/deploy/tests/fixtures/release-output
       - name: Deployment tool unit tests
         run: make deploy-tools-check
 

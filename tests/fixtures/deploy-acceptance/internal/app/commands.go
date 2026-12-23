@@ -71,12 +71,6 @@ func Run(ctx context.Context, arguments []string, streams cli.Streams) error {
 		return err
 	}
 	receipts := work.NewReceipts("hostdrill")
-	if args[0] == "serve" && settings.App.HTTP.Uploads.Enabled {
-		if len(args) != 1 {
-			return fmt.Errorf("runtime command takes no extra arguments")
-		}
-		return serveUploads(ctx, settings, receipts)
-	}
 	builder := Builder(settings, receipts)
 	switch args[0] {
 	case "down", "up", "maintenance:status":
@@ -160,44 +154,16 @@ func Run(ctx context.Context, arguments []string, streams cli.Streams) error {
 		return errors.Join(built.RunDatabaseCommand(ctx, invocation, application.DatabaseCommandResources{Seeders: seeders}, streams.Out), shutdown(built))
 	case "fixture:enqueue":
 		return enqueue(ctx, builder, args[1:], streams)
-	case "serve", "queue:work", "schedule:work":
-		kind := foundation.HTTP
-		if args[0] == "queue:work" {
-			flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-			flags.SetOutput(streams.Err)
-			connection := flags.String("connection", "", "configured job connection")
-			if err := cli.ParseFlags(flags, args[1:]); err != nil {
-				return err
-			}
-			if flags.NArg() != 0 {
-				return fmt.Errorf("unexpected worker argument")
-			}
-			if !settings.App.Worker.Enabled || *connection == "" || jobs.ConnectionName(*connection) != settings.App.Worker.Connection {
-				return fmt.Errorf("queue:work requires an enabled worker selecting its configured --connection")
-			}
-			kind = foundation.Worker
-		} else if len(args) != 1 {
-			return fmt.Errorf("runtime command takes no extra arguments")
-		}
-		if args[0] == "schedule:work" {
-			if !settings.App.Scheduler.Enabled {
-				return fmt.Errorf("schedule:work requires an enabled scheduler")
-			}
-			kind = foundation.Scheduler
-		}
-		if args[0] == "serve" && !settings.App.HTTP.Enabled {
-			return fmt.Errorf("serve requires enabled HTTP")
-		}
-		built, err := builder.Build(ctx)
+	case cli.CheckStart, "serve", "queue:work", "schedule:work":
+		registry, err := runtimeCommands(settings, builder, receipts)
 		if err != nil {
 			return err
 		}
-		if args[0] == "serve" && settings.Fixture.Readiness == "hold" {
-			if err := receipts.Mark("readiness.started"); err != nil {
-				return errors.Join(err, shutdown(built))
-			}
+		invocation, err := registry.Parse(args, streams.Err)
+		if err != nil {
+			return err
 		}
-		return built.Run(ctx, kind)
+		return invocation.Run(ctx, nil, streams)
 	default:
 		return fmt.Errorf("unknown fixture command %q", args[0])
 	}

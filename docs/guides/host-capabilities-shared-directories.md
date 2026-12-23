@@ -100,7 +100,9 @@ Console calls that the deploy tool makes never receive shared directories. These
 are release checks and the maintenance, recovery and rehearsal commands. Their
 descriptor keeps the HTTP descriptor's other bindings and runtime fields but omits
 `shared_directories`, so the same lookup returns `fault.Missing`. The HTTP unit's
-own descriptor keeps its declared grants. Commands typed by hand in `ACTION=shell`
+own descriptor keeps its declared grants. The [start check](deployment-releases.md#start-check)
+of a role uses that role's own descriptor. It is skipped while a granted directory does
+not exist. Commands typed by hand in `ACTION=shell`
 run outside the deploy tool and receive no deployment bindings at all:
 `deployment.LoadBindings` reports `present=false`.
 

@@ -1,4 +1,4 @@
-# Recorded at release v1.3.3.
+# Recorded at release v1.4.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -3578,6 +3578,7 @@ cache/postgres	method*	Backend.Start	(context.Context) error
 cache/postgres	method*	Backend.Sweep	(context.Context, int) (github.com/weiloon1234/Foundry-Go/internal/cacheatomic.PruneResult, error)
 cache/postgres	type	Backend	struct
 cache/postgres	type	Config	struct
+cli	const	CheckStart	untyped string
 cli	const	DuringMaintenance	untyped string
 cli	const	Failure	github.com/weiloon1234/Foundry-Go/cli.ExitCode
 cli	const	Interrupted	github.com/weiloon1234/Foundry-Go/cli.ExitCode
@@ -3588,6 +3589,7 @@ cli	const	MaxCommands	untyped int
 cli	const	Success	github.com/weiloon1234/Foundry-Go/cli.ExitCode
 cli	const	TimedOut	github.com/weiloon1234/Foundry-Go/cli.ExitCode
 cli	field	Description.Arguments	string "json:\"arguments\""
+cli	field	Description.CheckStart	bool "json:\"check_start,omitempty\""
 cli	field	Description.Maintenance	bool "json:\"maintenance,omitempty\""
 cli	field	Description.Name	github.com/weiloon1234/Foundry-Go/cli.Name "json:\"name\""
 cli	field	Description.Summary	string "json:\"summary\""
@@ -3608,6 +3610,7 @@ cli	func	Report	(io.Writer, error) github.com/weiloon1234/Foundry-Go/cli.ExitCod
 cli	func	Status	(error) github.com/weiloon1234/Foundry-Go/cli.ExitCode
 cli	func	Usage	(string) error
 cli	func	WriteTable	(io.Writer, []string, [][]string) error
+cli	method	Command.AllowCheckStart	() github.com/weiloon1234/Foundry-Go/cli.Command[$0]
 cli	method	Command.AllowDuringMaintenance	() github.com/weiloon1234/Foundry-Go/cli.Command[$0]
 cli	method	Command.Declare	(func(github.com/weiloon1234/Foundry-Go/foundation.Resolver) (github.com/weiloon1234/Foundry-Go/cli.Handler[$0], error)) (github.com/weiloon1234/Foundry-Go/cli.Declaration, error)
 cli	method	Command.Name	() github.com/weiloon1234/Foundry-Go/cli.Name
@@ -4743,6 +4746,10 @@ database/migrate	field	Entry.Mode	github.com/weiloon1234/Foundry-Go/database/mig
 database/migrate	field	Entry.Requires	[]github.com/weiloon1234/Foundry-Go/database/migrate.Key "json:\"requires,omitempty\""
 database/migrate	field	Entry.Reversible	bool "json:\"reversible,omitempty\""
 database/migrate	field	Entry.Version	github.com/weiloon1234/Foundry-Go/database/migrate.Version "json:\"version\""
+database/migrate	field	Failure.Code	github.com/weiloon1234/Foundry-Go/database.Code "json:\"code,omitempty\""
+database/migrate	field	Failure.Condition	string "json:\"condition,omitempty\""
+database/migrate	field	Failure.SQLState	string "json:\"sqlstate,omitempty\""
+database/migrate	field	Failure.Statement	int "json:\"statement,omitempty\""
 database/migrate	field	InterruptedMigration.Progress	github.com/weiloon1234/Foundry-Go/database/migrate.Progress
 database/migrate	field	Key.ID	github.com/weiloon1234/Foundry-Go/database/migrate.ID "json:\"id\""
 database/migrate	field	Key.Origin	github.com/weiloon1234/Foundry-Go/database/migrate.Origin "json:\"origin\""
@@ -4773,6 +4780,7 @@ database/migrate	field	RollbackResult.Interrupted	*github.com/weiloon1234/Foundr
 database/migrate	field	RollbackResult.RolledBack	[]github.com/weiloon1234/Foundry-Go/database/migrate.Applied "json:\"rolled_back\""
 database/migrate	field	RunResult.Applied	[]github.com/weiloon1234/Foundry-Go/database/migrate.Applied "json:\"applied\""
 database/migrate	field	RunResult.Batch	int64 "json:\"batch\""
+database/migrate	field	RunResult.Failure	*github.com/weiloon1234/Foundry-Go/database/migrate.Failure "json:\"failure,omitempty\""
 database/migrate	field	RunResult.Interrupted	*github.com/weiloon1234/Foundry-Go/database/migrate.Key "json:\"interrupted,omitempty\""
 database/migrate	field	Status.Applied	*github.com/weiloon1234/Foundry-Go/database/migrate.Applied "json:\"applied,omitempty\""
 database/migrate	field	Status.Definition	*github.com/weiloon1234/Foundry-Go/database/migrate.Entry "json:\"definition,omitempty\""
@@ -4817,6 +4825,7 @@ database/migrate	type	Checksum	[32]uint8
 database/migrate	type	Definition	struct
 database/migrate	type	Entry	struct
 database/migrate	type	ExecutionMode	string
+database/migrate	type	Failure	struct
 database/migrate	type	ID	string
 database/migrate	type	InterruptedMigration	struct
 database/migrate	type	Key	struct

@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.4.0 — 2026-12-23
+
+A deploy asks every role whether it can start before it stops the running release, and a failed migration is named with its reason. No migration, no new configuration key and no change of generated code. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+
+What needs a look before the upgrade:
+
+- **Blocked server fix.** On a standard instance, a deploy with a failed migration could not be settled: `ACTION=reconcile` refused as long as the migration was pending, and every other command waited for that reconcile. `ACTION=reconcile` starts the roles that ran before, with the release before, whatever the failed release left in the database, and runs no migration or seeder. Then deploy a corrected release. A server that the older tools left blocked is released the same way after `ACTION=tools-apply`. See [a failed migration or seeder](docs/guides/deployment-releases.md#a-failed-migration-or-seeder).
+- **Behaviour change.** A deploy, a rollback and `ACTION=config` are refused with `role_start_refused`, and the running release keeps serving, when the `http`, `worker` or `scheduler` role cannot start. The error names the role and the reason. The tool learned this only after it had stopped the running release. An application that takes something exclusive while it is built, such as a lock file, an embedded database or a port, is refused while the running release holds it: take it when providers boot. See [the start check](docs/guides/deployment-releases.md#start-check).
+- The check asks the program of the release. A release built with an earlier framework, or with its own console that does not declare its service commands with `AllowCheckStart`, is deployed without it, with the warning `start_check_unsupported`.
+- **Behaviour change.** A deploy with a failed migration ends with the code `migration_failed` and names the migration, the statement and PostgreSQL's code, for example `Migration app/000012_orders failed at statement 2: SQLSTATE 42P07 duplicate_table`. It was `command_failed` without a cause. The message of PostgreSQL stays in the server's log, because it can contain stored values.
+
+Additions:
+
+- Console: `Command.AllowCheckStart()` declares a service command, and the leading flag `--check-start` (`cli.CheckStart`) asks it whether it can start: it loads its configuration, builds its application, prints one JSON line and starts nothing. `serve`, `queue:work` and `schedule:work` of the framework's console have it, and `command:list` shows it as `check_start`. See [let a deploy check a service command](docs/guides/developer-tooling-and-testing.md#let-a-deploy-check-a-service-command).
+- Migrations: `migrate.RunResult.Failure`, `failure` in the JSON of `migrate up`, holds the statement, the database code and PostgreSQL's code with its name. The error text of an ordinary migration names them too. See [read a failed migration](docs/guides/migrations-and-seeding.md#read-a-failed-migration) for the common codes and what to look for.
+
+Corrected behaviour:
+
+- A standard deploy that is refused with `migration_reconciliation` names the migrations that the release does not contain or has changed, as a feature review does.
+- The log of slow statements shows every `sqlstate` that PostgreSQL publishes. It left out most of them, such as a missing table or a syntax error.
+
 ## v1.3.3 — 2026-12-23
 
 Corrections of the deploy tools only. The Go packages, generated code and configuration keys are unchanged, and there is no migration. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.

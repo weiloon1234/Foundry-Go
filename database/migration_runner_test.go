@@ -1,9 +1,11 @@
 package database_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	dbcommand "github.com/weiloon1234/Foundry-Go/database/command"
 	"github.com/weiloon1234/Foundry-Go/database/migrate"
 	"github.com/weiloon1234/Foundry-Go/fault"
 )
@@ -347,7 +350,7 @@ func TestMigrationFailureRetainsEarlierCommitsAndRetriesOnlyPending(t *testing.T
 		t.Fatalf("partial run: %+v %v", result, err)
 	}
 	// The failure names the migration and outcome instead of a generic session code.
-	if !errors.Is(err, fault.Invalid) || !errors.Is(err, database.QueryFailed) || !strings.Contains(err.Error(), "migration app/0002_second failed and was not committed (query_failed)") || strings.Contains(err.Error(), "injected") {
+	if !errors.Is(err, fault.Invalid) || !errors.Is(err, database.QueryFailed) || !strings.Contains(err.Error(), "migration app/0002_second failed and was not committed (query_failed, statement 1)") || strings.Contains(err.Error(), "injected") {
 		t.Fatalf("migration failure is not actionable or leaked its cause: %v", err)
 	}
 	if len(server.limits) != 3 || server.limits[0][1] != "10000" || server.limits[0][2] != "0" || server.limits[1][0] != "RESET lock_timeout" || server.limits[2][0] != "RESET statement_timeout" {
@@ -362,6 +365,60 @@ func TestMigrationFailureRetainsEarlierCommitsAndRetriesOnlyPending(t *testing.T
 	}
 }
 
+func TestMigrationFailureNamesTheStatementAndThePublishedDatabaseCode(t *testing.T) {
+	transactional := migrate.Definition{Key: migrate.Key{Origin: "app", ID: "0001_tables"}, Version: "v1", SQL: []string{"FIRST", "SECOND"}}
+	online := transactional
+	online.Mode = migrate.NonTransactional
+	const interrupted = "nontransactional migration interrupted; inspect progress and database state before resuming"
+	for _, test := range []struct {
+		name       string
+		definition migrate.Definition
+		state      string
+		want       migrate.Failure
+		text       string
+	}{
+		{"published code", transactional, "42P07", migrate.Failure{Statement: 2, Code: database.QueryFailed, SQLState: "42P07", Condition: "duplicate_table"},
+			"migration app/0001_tables failed and was not committed (query_failed, SQLSTATE 42P07 duplicate_table, statement 2)"},
+		{"code of a trigger", transactional, "HUNT2", migrate.Failure{Statement: 2, Code: database.QueryFailed},
+			"migration app/0001_tables failed and was not committed (query_failed, statement 2)"},
+		{"no code", transactional, "", migrate.Failure{Statement: 2, Code: database.QueryFailed},
+			"migration app/0001_tables failed and was not committed (query_failed, statement 2)"},
+		{"nontransactional", online, "42P07", migrate.Failure{Statement: 2, Code: database.QueryFailed, SQLState: "42P07", Condition: "duplicate_table"}, interrupted},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := newMigrationServer()
+			server.failStatement = "SECOND"
+			classify := func(error) database.Detail {
+				return database.Detail{Code: database.QueryFailed, SQLState: test.state, StatementRejected: true}
+			}
+			pool := database.DefaultPoolConfig()
+			pool.MaxOpen, pool.MaxIdle = 1, 1
+			db, err := database.Open(t.Context(), database.Adapter{Connector: connector{server.state(1)}, Classify: classify}, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close(context.Background())
+			registry, err := migrate.New(test.definition)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner, err := migrate.NewPostgres(db, registry, migrate.DefaultPostgresConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			err = databaseCommand(t, "migrate", "up", "--format", "json").Run(t.Context(), dbcommand.Resources{Migrations: runner}, &output)
+			if err == nil || !strings.Contains(err.Error(), test.text) || strings.Contains(err.Error()+output.String(), "HUNT2") {
+				t.Fatalf("failure text: %v", err)
+			}
+			var result migrate.RunResult
+			if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Interrupted == nil || *result.Interrupted != test.definition.Key || result.Failure == nil || *result.Failure != test.want {
+				t.Fatalf("failure report: %s %v", output.Bytes(), err)
+			}
+		})
+	}
+}
+
 func TestMigrationCommitAmbiguityRetainsUnconfirmedKeyAndReconcilesHistory(t *testing.T) {
 	server := newMigrationServer()
 	server.loseCommit = true
@@ -369,6 +426,9 @@ func TestMigrationCommitAmbiguityRetainsUnconfirmedKeyAndReconcilesHistory(t *te
 	result, err := runner.Up(t.Context())
 	if !errors.Is(err, database.CommitUnknown) || len(result.Applied) != 0 || result.Interrupted == nil || len(server.history) != 1 || state.closed.Load() != 1 || len(server.locks) != 0 {
 		t.Fatalf("ambiguous commit: %+v %v", result, err)
+	}
+	if result.Failure == nil || *result.Failure != (migrate.Failure{Code: database.CommitUnknown}) {
+		t.Fatalf("a lost commit was blamed on a statement: %+v", result.Failure)
 	}
 	result, err = runner.Up(t.Context())
 	if err != nil {

@@ -216,10 +216,10 @@ func (p *Postgres) moveProgress(ctx context.Context, session *database.Session, 
 	updated.UpdatedAt = updated.UpdatedAt.UTC()
 	return updated, nil
 }
-func (p *Postgres) applyNonTransactional(ctx context.Context, session *database.Session, item migration, batch int64) (Applied, error) {
+func (p *Postgres) applyNonTransactional(ctx context.Context, session *database.Session, item migration, batch int64) (Applied, int, error) {
 	records, err := p.progress(ctx, session)
 	if err != nil {
-		return Applied{}, err
+		return Applied{}, 0, err
 	}
 	current := Progress{Key: item.entry.Key, Version: item.entry.Version, Checksum: item.entry.Checksum, Batch: batch, State: StepReady, Revision: 1}
 	exists := false
@@ -233,16 +233,16 @@ func (p *Postgres) applyNonTransactional(ctx context.Context, session *database.
 	if !exists {
 		err = database.ScanOne(ctx, session, "INSERT INTO "+p.progressTable+" (origin,id,version,checksum,batch,confirmed,state,revision) VALUES($1,$2,$3,$4,$5,0,'ready',1) RETURNING updated_at", []any{string(current.Key.Origin), string(current.Key.ID), string(current.Version), current.Checksum.String(), batch}, &current.UpdatedAt)
 		if err != nil {
-			return Applied{}, err
+			return Applied{}, 0, err
 		}
 	}
 	if !matchesProgress(current, item) || current.State != StepReady {
-		return Applied{}, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: ErrReconciliationRequired})
+		return Applied{}, 0, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: ErrReconciliationRequired})
 	}
 	for current.Confirmed < len(item.statements) {
 		running, err := p.moveProgress(ctx, session, current, StepInFlight, current.Confirmed)
 		if err != nil {
-			return Applied{}, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: err})
+			return Applied{}, 0, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: err})
 		}
 		current = running
 		if _, err = session.Exec(ctx, item.statements[current.Confirmed]); err != nil {
@@ -252,11 +252,11 @@ func (p *Postgres) applyNonTransactional(ctx context.Context, session *database.
 			if markErr == nil {
 				current = failed
 			}
-			return Applied{}, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: safeerror.Join("operation failed", err, markErr)})
+			return Applied{}, current.Confirmed + 1, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: safeerror.Join("operation failed", err, markErr)})
 		}
 		confirmed, err := p.moveProgress(ctx, session, current, StepReady, current.Confirmed+1)
 		if err != nil {
-			return Applied{}, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: err})
+			return Applied{}, 0, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: err})
 		}
 		current = confirmed
 	}
@@ -276,10 +276,10 @@ func (p *Postgres) applyNonTransactional(ctx context.Context, session *database.
 		return nil
 	})
 	if err != nil {
-		return Applied{}, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: err})
+		return Applied{}, 0, safeerror.Owned("nontransactional migration interrupted; inspect progress and database state before resuming", &InterruptedMigration{Progress: current, cause: err})
 	}
 	applied.AppliedAt = applied.AppliedAt.UTC()
-	return applied, nil
+	return applied, 0, nil
 }
 
 // Reconcile records an operator-verified outcome for exactly the inspected

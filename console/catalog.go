@@ -25,6 +25,11 @@ const (
 	developmentTools   requirement = "development-tools"
 )
 
+// service reports a command that runs one service kernel until it is stopped.
+func (r requirement) service() bool {
+	return r == httpRuntime || r == workerRuntime || r == schedulerRuntime
+}
+
 type entry struct {
 	name        cli.Name
 	requires    requirement
@@ -42,6 +47,9 @@ func command[A any](name cli.Name, summary string, requires requirement, decode 
 
 func constructedCommand[A any](name cli.Name, summary string, requires requirement, decode cli.Decoder[A], construct func(foundation.Resolver) (cli.Handler[A], error)) entry {
 	definition := cli.Define(name, summary, decode)
+	if requires.service() {
+		definition = definition.AllowCheckStart()
+	}
 	declaration, err := definition.Declare(construct)
 	return entry{name: definition.Name(), requires: requires, declaration: declaration, err: err}
 }

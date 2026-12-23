@@ -114,6 +114,10 @@ server. They use the server's rebuilt binary, variables, `--config` and
 `requires`: `none`, `files`, `configuration`, `selected-database`, `jobs`, `http`,
 `worker`, `scheduler`, `maintenance` or `development-tools`.
 
+`serve`, `queue:work` and `schedule:work` have `check_start: true` there: with the
+leading flag `--check-start` they answer whether they can start and start nothing. A
+deploy [asks them](deployment-releases.md#start-check) before it stops the running release.
+
 <a id="recipe-console-commands"></a>
 ## Add an application command
 

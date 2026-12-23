@@ -18,6 +18,7 @@ import packages
 import operations
 import runtime_config
 import services
+import start_check
 from copy_enablement import record_removed_copy_enablement
 from contracts import unit_selection_names, unit_selection_identities
 from contracts import (AdmissionDisposition, AdmissionRecord, Deployment,
@@ -26,7 +27,7 @@ from contracts import (AdmissionDisposition, AdmissionRecord, Deployment,
                        ResolvedExecutableBinding, RoleBindings, RuntimeResolution, UnitIdentity, UnitSpec,
                        ValidationPermit, atomic_json, atomic_write, canonical_digest, check_path, contract_uuid,
                        digest, is_feature, marker, read_json, record_document, require)
-from topology import (ApplicationExecutable, ArtifactExecutable, BuiltinRole, BundleDirectoryBinding,
+from topology import (BUILTIN_COMMANDS, ApplicationExecutable, ArtifactExecutable, BuiltinRole, BundleDirectoryBinding,
                       CopiesBinding, EndpointBinding, ExecutableBinding, ExecutableRole, PackageExecutable, PublicListenerReference, parse_profile, parse_topology, expand_placement)
 
 UNSUPPORTED = {
@@ -373,7 +374,7 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
         if isinstance(role, BuiltinRole):
             path = release_path / "artisan"
             binary, checksum = absolute(host, path), digest(path)
-            command = {"http": "serve", "worker": "queue:work", "scheduler": "schedule:work"}[name]
+            command = BUILTIN_COMMANDS[name]
             environment = host.paths.instance_config(entry["name"]) / next(e.path for e in environments if e.role == name)
             args = [command]
             if name == "worker":
@@ -866,7 +867,7 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
                 attempt["backup"] = release.backup_database(host, entry, attempt["operation_id"])
             release.phase(host, entry, state, "migration")
             store.record_operation(attempt)
-            release.app(host, entry, path, "migrate", env_file=env, extra=("--database", "primary"), timeout=900)
+            release.migrate(host, entry, path, env_file=env)
         release.phase(host, entry, state, "seed")
         store.record_operation(attempt)
         release.app(host, entry, path, "db:seed", env_file=env, extra=("--database", "primary"), timeout=900)
@@ -1056,15 +1057,16 @@ def configuration_candidate(host, registry, entry, state, request):
         private_paths=record["paths"], values=values, revision=record["revision"], previous=previous, affected=affected,
         profile=previous.profile.projection())
     launch = save_launch(host, entry, inventory, declaration, prior_launch["artifact_roots"], paths)
-    env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
-    release.app(host, entry, path, "config:check", env_file=env)
-    if record["application_keys"]:
-        release.require_configuration_keys(host, entry, path, env, record["application_keys"])
     affected = {name for name in inventory.units if inventory.specs[name] != previous.specs[name]
                 or next(e.sha256 for e in inventory.resolution.environments if e.role == name.role) !=
                    next(e.sha256 for e in previous.resolution.environments if e.role == name.role)}
     if whole:
         affected = set(inventory.units)
+    warnings = start_check.feature(host, entry, path, inventory, launch, affected & set(services.enabled_units(host, previous.units)))
+    env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
+    release.app(host, entry, path, "config:check", env_file=env)
+    if record["application_keys"]:
+        release.require_configuration_keys(host, entry, path, env, record["application_keys"])
     if any(key.startswith(release.STORAGE_CONFIGURATION) for key in record["application_keys"]):
         release.probe_storage(host, entry, path, env)
     redis_inventory = release.release_redis_inventory(host, entry, path, env_file=env)
@@ -1072,7 +1074,7 @@ def configuration_candidate(host, registry, entry, state, request):
         "operation_id": request["operation_id"], "configuration_revision": record["revision"],
         "configuration_sha256": record["sha256"], "previous_configuration_sha256": record["previous_sha256"]})
     attempt["redis_inventory"] = redis_inventory
-    return inventory, launch, affected, attempt
+    return inventory, launch, affected, attempt, warnings
 
 
 def prepare_release(host, entry, request, manifest, declaration, topology, profile_record):
@@ -1164,7 +1166,7 @@ def execute(host, request, *, pin=None):
         store.require_cleanup_clear(request["operation_id"])
         release.require_idle(state)
         operations.follow_state(store, state)
-        inventory, attempt, names, review = None, None, None, None
+        inventory, attempt, names, review, warnings = None, None, None, None, []
         prior_status, prior_current, prior_previous = state["status"], state["current"], state["previous"]
         try:
             if action in ("down", "up"):
@@ -1189,7 +1191,7 @@ def execute(host, request, *, pin=None):
                             **({"bypass_path": maintenance_result["bypass_path"]}
                                if "bypass_path" in maintenance_result else {})}
             elif action == "config-set":
-                inventory, launch, names, attempt = configuration_candidate(host, registry, entry, state, request)
+                inventory, launch, names, attempt, warnings = configuration_candidate(host, registry, entry, state, request)
             elif action not in ("activate", "rollback"):
                 store, selected, inventory, launch = load(host, entry)
                 if request.get("role", "all") != "all" or request.get("copy") is not None:
@@ -1260,6 +1262,7 @@ def execute(host, request, *, pin=None):
                     **({"bypass_path": maintenance_result["bypass_path"]}
                        if "bypass_path" in maintenance_result else {})} if action in ("down", "up") else {}),
                 "status": state["status"], "profile_update": entry["profile"],
+                **({"warnings": warnings} if warnings else {}),
                 "retention": helper_bundle_retention_notice()}
 
 

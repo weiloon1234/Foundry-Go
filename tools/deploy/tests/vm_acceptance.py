@@ -224,7 +224,8 @@ def initial_full_backup(state, mode):
     return receipt
 
 
-def check_reports(operator, privileged, mode, instance, host_id):
+def check_reports(operator, privileged, mode, instance, host_id, *, known=()):
+    """Accept what an operator without root cannot see, and from root only the known findings of a step."""
     # report.instance derives these findings from an unreadable feature selection;
     # standard instances can instead lack permission to read /proc/<pid>/exe.
     expected = ({"runtime_selection_unavailable", "running_release_mismatch", "instance_state_inconsistent",
@@ -238,9 +239,17 @@ def check_reports(operator, privileged, mode, instance, host_id):
             or any(item.get("instance_id") != instance for item in problems)
             or operator.get("complete") is not (not problems)):
         raise Failure("CLI report differs from the exact unprivileged limitations")
-    if (privileged.get("complete") is not True or privileged.get("problems") != []
+    findings = privileged.get("problems")
+    if (not isinstance(findings, list) or privileged.get("complete") is not (not known)
+            or [(item.get("code"), item.get("instance_id")) for item in findings] != [(code, instance) for code in known]
             or any(report.get("host", {}).get("host_id") != host_id for report in (operator, privileged))):
         raise Failure("Privileged report is incomplete, has problems, or reports a different host")
+
+
+def check_cli_failure(code, output, expected):
+    if (code != 1 or not re.search(rf"(?m)^Deployment stopped: {expected}", output)
+            or "Traceback (most recent call last)" in output):
+        raise Failure("Bad release did not exit with the designed failure: " + expected)
 
 
 def check_cli_refusal(code, output, expected, *, exact=False):
@@ -447,6 +456,13 @@ def with_migrations(source, *statements):
     return source.replace(end, end.removesuffix("}}") + added + "}}")
 
 
+def with_readiness(source, mode):
+    """Select a fault of the fixture in its release configuration."""
+    if tomllib.loads(source)["fixture"]["readiness"] != "healthy" or source.count('readiness = "healthy"') != 1:
+        raise Failure("Fixture readiness input no longer matches the failure recipe")
+    return source.replace('readiness = "healthy"', f'readiness = "{mode}"')
+
+
 def recovery_fixture(snapshot):
     """Add a database marker endpoint only to the task-owned build copy."""
     path = snapshot / "internal/app/builder.go"
@@ -634,6 +650,7 @@ def failed_deploy_state(output, mode, failed, good, operation, phase="health"):
         attempt = state["last_attempt"]
         current = state["current"]["version"]
         expected = ("unknown", "needs_reconciliation", "operation_cleanup_pending", failed) if mode == "feature" else (
+            "failed", "needs_reconciliation", "migration_failed", good) if phase == "migration" else (
             "rolled_back", "failed", "readiness_failed", good)
         if (state["status"], attempt["outcome"], attempt["error"], current) != expected or (
                 attempt["action"], attempt["phase"], attempt["release"]) != ("deploy", phase, failed):
@@ -1173,9 +1190,8 @@ class Run:
                     env=environment, timeout=1800, delayed=paused,
                     check=not (fails or refusal or refusal_line), combined=bool(fails or refusal or refusal_line),
                     publish=action not in ("logs", "build"), cli_refusal=action == "build")
-            if fails and (code != 1 or not re.search(rf"(?m)^Deployment stopped: {fails}", output)
-                          or "Traceback (most recent call last)" in output):
-                raise Failure("Bad release did not exit with the designed failure: " + fails)
+            if fails:
+                check_cli_failure(code, output, fails)
             if refusal or refusal_line:
                 check_cli_refusal(code, output, refusal_line or refusal, exact=refusal_line is not None)
             return output
@@ -1198,7 +1214,7 @@ class Run:
             versions.append(version)
             return version
 
-        def healthy(label, version, *, expected="healthy"):
+        def healthy(label, version, *, expected="healthy", known=()):
             status = json.loads(invoke("deploy", "status", label="status-" + label))
             if status["state"]["status"] != expected or status["state"]["current"]["version"] != version:
                 raise Failure("Deployed release is not healthy/current")
@@ -1213,7 +1229,7 @@ class Run:
             privileged = json.loads(self.remote("report-root-" + label,
                 "sudo -n /usr/local/bin/foundry-host-report --pretty", timeout=240, publish=True)[1])
             current_profile = json.loads((snapshot / "deploy/environments/acceptance.json").read_text())
-            check_reports(report, privileged, self.mode, profile["instance_id"], current_profile["host"]["host_id"])
+            check_reports(report, privileged, self.mode, profile["instance_id"], current_profile["host"]["host_id"], known=known)
             return status
 
         if self.scenario == "recovery":
@@ -1227,21 +1243,22 @@ class Run:
 
         for number in (1, 2):
             version = build(str(number))
-            invoke("deploy", "deploy", label=f"deploy-{number}", RELEASE=version, delay=number == 2)
+            output = invoke("deploy", "deploy", label=f"deploy-{number}", RELEASE=version, delay=number == 2)
+            if "start_check_" in output:
+                raise Failure("The deploy could not ask the release whether its roles can start")
             healthy(str(number), version)
             self.diagnostics()
         invoke("bootstrap", "inspect", label="inspect-existing")
         self.note(f"PASS {self.scenario}/{self.mode}: delayed interactive deploy after all CLI SSH sessions expired")
+        self.refused_start(snapshot, build, invoke, list(units.values()), versions[1])
 
         # A supported fixture configuration fails HTTP readiness in both modes.
         # Only the private build copy changes; retained good releases keep healthy config.
         configuration = snapshot / "config/deploy.toml"
         original = configuration.read_text()
-        if tomllib.loads(original)["fixture"]["readiness"] != "healthy" or original.count('readiness = "healthy"') != 1:
-            raise Failure("Fixture readiness input no longer matches the failure recipe")
         self.note(f"== {self.scenario}/{self.mode}: prepare-readiness-failure ==")
         try:
-            configuration.write_text(original.replace('readiness = "healthy"', 'readiness = "fail"'))
+            configuration.write_text(with_readiness(original, "fail"))
             failed = build("unready")
         finally:
             configuration.write_text(original)
@@ -1272,8 +1289,7 @@ class Run:
         if self.mode == "feature":
             self.note(f"PASS {self.scenario}/{self.mode}: delayed interactive recovery rollback after all CLI SSH sessions expired")
         self.note(f"PASS {self.scenario}/{self.mode}: failed deploy, reconcile, rollback, healthy roles, logs and report")
-        if self.mode == "feature":
-            target = self.failed_migration(snapshot, build, invoke, healthy, target)
+        target = self.failed_migration(snapshot, build, invoke, healthy, target)
         plan = json.loads(invoke("deploy", "tools-plan"))
         if self.mode == "feature":
             if (plan.get("retention", {}).get("code") != "helper_bundles_retained"
@@ -1284,6 +1300,30 @@ class Run:
         self.note(f"PASS {self.scenario}/{self.mode}: real CLI bootstrap, rebuilt releases, recovery and tools plan")
         if self.mode == "feature":
             self.reboot_serving(healthy, target, list(units.values()), profile["instance_id"], profile["domain"])
+
+    def refused_start(self, snapshot, build, invoke, units, good):
+        """A release that cannot start is refused, and every role of the live release keeps its process."""
+        configuration = snapshot / "config/deploy.toml"
+        original = configuration.read_text()
+        try:
+            configuration.write_text(with_readiness(original, "refuse"))
+            refused = build("refused")
+        finally:
+            configuration.write_text(original)
+        observe = "systemctl show " + shlex.join(units) + " -p Id -p ActiveState -p MainPID"
+        before = self.remote("roles-before-refused", observe)[1]
+        output = invoke("deploy", "deploy", label="deploy-refused", RELEASE=refused, OPERATION=str(uuid.uuid4()),
+                        refusal="role_start_refused")
+        if before.count("ActiveState=active") != len(units) or self.remote("roles-after-refused", observe)[1] != before:
+            raise Failure("A refused release touched the running roles")
+        if json.loads(invoke("deploy", "status", label="status-refused"))["state"]["current"]["version"] != good:
+            raise Failure("A refused release was selected")
+        reason, _, repeat = output.partition("To repeat the check on the server, run as root: ")
+        if f"Release {refused} cannot start. http: register provider fixture.refusal failed (" not in reason or not repeat:
+            raise Failure("The refusal does not name the role, its reason and the command that repeats the check")
+        self.remote("repeat-refused", "sudo -n sh -c " + shlex.quote(repeat.splitlines()[0])
+                    + " | grep -q '^{\"can_start\":false,'", timeout=60)
+        self.note(f"PASS {self.scenario}/{self.mode}: a release that cannot start was refused while the live one kept running")
 
     def failed_migration(self, snapshot, build, invoke, healthy, good):
         """The first new migration is applied and the second fails; a corrected release follows on the same host."""
@@ -1299,28 +1339,38 @@ class Run:
 
         failed = release("unmigrated", "ALTER TABLE acceptance_absent ADD COLUMN value text")
         operation = str(uuid.uuid4())
+        feature = self.mode == "feature"
         invoke("deploy", "deploy", label="deploy-unmigrated", RELEASE=failed, OPERATION=operation,
-               fails="command_failed: .* failed in phase migration and stopped its services")
+               fails=r"migration_failed: Migration deploy-acceptance/000003_added failed at statement 1: SQLSTATE 42P01 undefined_table\. "
+                     r"Migrations of this deploy that stay applied: 1\. .*"
+                     + ("failed in phase migration and stopped its services" if feature else "Run ACTION=reconcile"))
         failed_deploy_state(invoke("deploy", "status", label="status-unmigrated"), self.mode, failed, good, operation, "migration")
-        # The CLI never shows the output of the application, so the guide names this log for the reason.
+        # The CLI shows the code but never the text of the error, so the guide names this log for it.
         self.remote("reason-unmigrated", "sudo -n sh -c \"grep -h 'STATEMENT:.*acceptance_absent' /var/log/postgresql/postgresql-*-foundry.log\"",
                     timeout=60)
         reconciled = json.loads(invoke("deploy", "reconcile", label="reconcile-unmigrated"))
-        expected = {"ok": True, "status": "stopped", "version": failed, "cleanup_reconciled": True, "release_unfinished": True}
+        # A feature instance keeps the failed release selected and stopped. A standard one never switched to it.
+        expected = ({"ok": True, "status": "stopped", "version": failed, "cleanup_reconciled": True, "release_unfinished": True} if feature
+                    else {"ok": True, "status": "healthy", "version": good, "outcome": "reconciled"})
         if {key: reconciled.get(key) for key in expected} != expected:
             raise Failure("Reconcile did not release the instance after its failed migration")
-        migrations = json.loads(invoke("deploy", "migrate-status", label="migrate-status-unmigrated"))
-        if migrations.get("available") is not True or migrations["pending"] is not True:
-            raise Failure("The failed migration is not the pending one")
-        invoke("deploy", "restart", label="restart-unmigrated", refusal="release_unfinished")
-        invoke("deploy", "rollback", label="rollback-unmigrated", TARGET=good, EXPECTED_CURRENT=failed,
-               OPERATION=str(uuid.uuid4()), refusal="migration_reconciliation")
+        if feature:
+            migrations = json.loads(invoke("deploy", "migrate-status", label="migrate-status-unmigrated"))
+            if migrations.get("available") is not True or migrations["pending"] is not True:
+                raise Failure("The failed migration is not the pending one")
+            invoke("deploy", "restart", label="restart-unmigrated", refusal="release_unfinished")
+            invoke("deploy", "rollback", label="rollback-unmigrated", TARGET=good, EXPECTED_CURRENT=failed,
+                   OPERATION=str(uuid.uuid4()), refusal="migration_reconciliation")
+        else:
+            # The release that runs again does not know the migration that stays applied.
+            healthy("unmigrated", good, known=("migration_status_unavailable",))
         corrected = release("corrected", "ALTER TABLE acceptance_added ADD COLUMN value text")
         invoke("deploy", "deploy", label="deploy-corrected", RELEASE=corrected)
         status = healthy("corrected", corrected)
-        if status.get("release_unfinished") is not False or status["state"]["previous"]["version"] != good:
+        if feature and status.get("release_unfinished") is not False or status["state"]["previous"]["version"] != good:
             raise Failure("The corrected release does not follow the last complete one")
-        self.note(f"PASS {self.scenario}/{self.mode}: failed migration, reconcile, refused restart and rollback, corrected release")
+        self.note(f"PASS {self.scenario}/{self.mode}: failed migration, reconcile and corrected release"
+                  + (", refused restart and rollback" if feature else ", with the release before it running again"))
         return corrected
 
     def reboot_serving(self, healthy, version, workloads, instance, domain):

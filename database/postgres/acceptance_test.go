@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -405,6 +406,9 @@ func TestPostgresMigrationsConcurrencyDriftRecoveryAndSeeding(t *testing.T) {
 	result, err := makeRunner(pending).Up(t.Context())
 	if err == nil || result.Interrupted == nil || len(result.Applied) != 0 {
 		t.Fatalf("failed migration outcome: %+v %v", result, err)
+	}
+	if want := (migrate.Failure{Statement: 1, Code: database.QueryFailed, SQLState: "42883", Condition: "undefined_function"}); result.Failure == nil || *result.Failure != want || !strings.Contains(err.Error(), "SQLSTATE 42883 undefined_function, statement 1") {
+		t.Fatalf("failed migration reason: %+v %v", result.Failure, err)
 	}
 	pending[2].SQL = []string{"ALTER TABLE " + table + " ADD COLUMN revision bigint NOT NULL DEFAULT 0"}
 	result, err = makeRunner(pending).Up(t.Context())

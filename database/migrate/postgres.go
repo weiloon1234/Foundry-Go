@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -16,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlstate"
 )
 
 // PostgresConfig owns a migration history namespace and resource bounds. The
@@ -137,10 +139,58 @@ func (p *Postgres) Status(ctx context.Context) (Report, error) {
 // every pending migration has a checkpoint. Applied records each actual batch.
 // Interrupted names the attempted migration lacking a successful confirmation;
 // it may have committed when the returned database outcome is Unknown.
+// Failure is the database's reason for Interrupted. It is nil when the failure
+// did not come from the database.
 type RunResult struct {
 	Batch       int64     `json:"batch"`
 	Applied     []Applied `json:"applied"`
 	Interrupted *Key      `json:"interrupted,omitempty"`
+	Failure     *Failure  `json:"failure,omitempty"`
+}
+
+// Failure says where and why the database refused a migration. It holds
+// positions and published constants that are safe to print, never SQL, values or
+// the server's message, which PostgreSQL keeps in its own log.
+type Failure struct {
+	// Statement is the position of the refused statement in Definition.SQL, counted from 1. It is 0 when the failure
+	// was not the refusal of one of them, for example at commit or while the runner recorded its progress.
+	Statement int `json:"statement,omitempty"`
+	// Code is Foundry's classification, such as database.QueryFailed. It is empty for a code that is not one of
+	// Foundry's own.
+	Code database.Code `json:"code,omitempty"`
+	// SQLState is PostgreSQL's error code, such as "42P07". It is empty when the server sent none, and for a code
+	// outside PostgreSQL's published list, which a function or a trigger can raise.
+	SQLState string `json:"sqlstate,omitempty"`
+	// Condition is PostgreSQL's name for SQLState, such as "duplicate_table".
+	Condition string `json:"condition,omitempty"`
+}
+
+func describeFailure(classified *database.Error, statement int) *Failure {
+	failure := &Failure{Statement: statement, Condition: sqlstate.Condition(classified.SQLState())}
+	if failure.Condition != "" {
+		failure.SQLState = classified.SQLState()
+	}
+	for _, attribute := range errordiag.Describe(classified).Attributes {
+		if attribute.Key == "database_code" {
+			failure.Code = database.Code(attribute.Value)
+		}
+	}
+	return failure
+}
+
+// text lists what is known, such as "query_failed, SQLSTATE 42P07 duplicate_table, statement 2".
+func (f *Failure) text() string {
+	facts := []string{"database failure"}
+	if f.Code != "" {
+		facts[0] = string(f.Code)
+	}
+	if f.SQLState != "" {
+		facts = append(facts, "SQLSTATE "+f.SQLState+" "+f.Condition)
+	}
+	if f.Statement != 0 {
+		facts = append(facts, "statement "+strconv.Itoa(f.Statement))
+	}
+	return strings.Join(facts, ", ")
 }
 
 // Up holds one session advisory lock across history validation and all pending
@@ -204,9 +254,10 @@ func (p *Postgres) Up(ctx context.Context) (result RunResult, err error) {
 			if status.Progress != nil {
 				batch = status.Progress.Batch
 			}
-			applied, err := p.apply(ctx, session, p.registry.ordered[p.registry.byKey[key]], batch)
+			applied, statement, err := p.apply(ctx, session, p.registry.ordered[p.registry.byKey[key]], batch)
 			if err != nil {
-				return p.failure(key, err)
+				result.Failure, err = p.failure(key, statement, err)
+				return err
 			}
 			result.Applied = append(result.Applied, applied)
 			result.Interrupted = nil
@@ -266,43 +317,40 @@ func (p *Postgres) restoreSession(ctx context.Context, session *database.Session
 	return err
 }
 
-// failure names the migration and the next safe action. It formats only
-// declared identifiers and the database classification, never SQL or values.
-func (p *Postgres) failure(key Key, err error) error {
+// failure describes the refusal and names the migration and the next safe action.
+// It formats only declared identifiers and the database classification, never SQL
+// or values. An interrupted nontransactional migration keeps its own error.
+func (p *Postgres) failure(key Key, statement int, err error) (*Failure, error) {
 	var interrupted *InterruptedMigration
 	var classified *database.Error
 	complete := false
 	inspection := callback.Isolated("inspect migration failure", func() error {
-		var found bool
-		interrupted, found, complete = errorgraph.As[*InterruptedMigration](err)
-		if !complete || found {
-			return nil
+		interrupted, _, complete = errorgraph.As[*InterruptedMigration](err)
+		if complete {
+			classified, _, complete = errorgraph.As[*database.Error](err)
 		}
-		classified, _, complete = errorgraph.As[*database.Error](err)
 		return nil
 	})
-	if inspection != nil || !complete {
-		return safeerror.Wrap("migration failure could not be classified", err)
+	if interrupted == nil && (inspection != nil || !complete) {
+		return nil, safeerror.Wrap("migration failure could not be classified", err)
 	}
-	if interrupted != nil || classified == nil {
-		return err
+	if classified == nil {
+		return nil, err
 	}
-	name := string(key.Origin) + "/" + string(key.ID)
-	detail := "database failure"
-	for _, attribute := range errordiag.Describe(classified).Attributes {
-		if attribute.Key == "database_code" {
-			detail = attribute.Value
-		}
+	refused := describeFailure(classified, statement)
+	if interrupted != nil {
+		return refused, err
 	}
+	name, detail := string(key.Origin)+"/"+string(key.ID), refused.text()
 	switch {
 	case classified.Outcome() == database.Unknown:
-		return safeerror.WrapFault(fault.Conflict, "migration "+name+" has an unknown commit outcome ("+detail+"); run migrate status and reconcile before retrying", err)
+		return refused, safeerror.WrapFault(fault.Conflict, "migration "+name+" has an unknown commit outcome ("+detail+"); run migrate status and reconcile before retrying", err)
 	case classified.Code() == database.LockNotAvailable:
-		return safeerror.WrapFault(fault.Timeout, "migration "+name+" could not acquire a table lock within "+p.config.StatementLockTimeout.String()+" ("+detail+"); it was not committed and can be retried after conflicting transactions finish", err)
+		return refused, safeerror.WrapFault(fault.Timeout, "migration "+name+" could not acquire a table lock within "+p.config.StatementLockTimeout.String()+" ("+detail+"); it was not committed and can be retried after conflicting transactions finish", err)
 	case classified.Code() == database.SerializationFailure || classified.Code() == database.Deadlock:
-		return safeerror.WrapFault(fault.Conflict, "migration "+name+" conflicted with concurrent work ("+detail+"); it was not committed and can be retried", err)
+		return refused, safeerror.WrapFault(fault.Conflict, "migration "+name+" conflicted with concurrent work ("+detail+"); it was not committed and can be retried", err)
 	default:
-		return safeerror.WrapFault(fault.Invalid, "migration "+name+" failed and was not committed ("+detail+")", err)
+		return refused, safeerror.WrapFault(fault.Invalid, "migration "+name+" failed and was not committed ("+detail+")", err)
 	}
 }
 
@@ -403,24 +451,28 @@ WHERE n.nspname = $1 AND c.relname = $2`, []any{p.config.Schema, p.config.Table}
 	return records, nil
 }
 
-func (p *Postgres) apply(ctx context.Context, session *database.Session, item migration, batch int64) (Applied, error) {
+// apply runs one migration. With an error it returns the position of the
+// statement that the database refused, or 0.
+func (p *Postgres) apply(ctx context.Context, session *database.Session, item migration, batch int64) (Applied, int, error) {
 	if item.entry.Mode == NonTransactional {
 		return p.applyNonTransactional(ctx, session, item, batch)
 	}
 	entry := Applied{Key: item.entry.Key, Version: item.entry.Version, Checksum: item.entry.Checksum, Batch: batch}
+	refused := 0
 	err := session.Transaction(ctx, func(tx *database.Tx) error {
-		for _, statement := range item.statements {
+		for i, statement := range item.statements {
 			if _, err := tx.Exec(ctx, statement); err != nil {
+				refused = i + 1
 				return err
 			}
 		}
 		return database.ScanOne(ctx, tx, "INSERT INTO "+p.table+" (origin, id, version, checksum, batch) VALUES ($1, $2, $3, $4, $5) RETURNING applied_at", []any{string(entry.Key.Origin), string(entry.Key.ID), string(entry.Version), entry.Checksum.String(), entry.Batch}, &entry.AppliedAt)
 	})
 	if err != nil {
-		return Applied{}, err
+		return Applied{}, refused, err
 	}
 	entry.AppliedAt = entry.AppliedAt.UTC()
-	return entry, nil
+	return entry, 0, nil
 }
 
 func missingRelation(err error) bool {

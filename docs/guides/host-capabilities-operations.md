@@ -111,7 +111,8 @@ retry. An administrator must restore a publication that failed content verificat
 
 Application configuration changes use the application's `config:inspect` and
 `config:check`, including private file aliases, storage validation and Redis grant
-reconciliation. A known published revision whose startup fails is `failed_applied`.
+reconciliation, and the [start check](deployment-releases.md#start-check) of the roles
+that they restart. A known published revision whose startup fails is `failed_applied`.
 After independent cleanup proves closure, a corrective revision or a reviewed
 deploy or rollback can proceed; ordinary starts remain held meanwhile. Unknown publication or cleanup outcomes
 still require reconciliation. Rollback to a standard release uses its schema-1 runtime

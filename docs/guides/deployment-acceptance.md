@@ -154,9 +154,16 @@ before boot.
 Both scenarios use fresh overlays for the deploy-acceptance fixture's schema-2 topology
 (HTTP and two relay copies) and standard topology (HTTP, scheduler and worker).
 The normal `cli.py` entry point uses real SSH and a passwordless sudo administrator.
-The operator scenario bootstraps A and builds three releases. The first two must
-be healthy with every placed unit running. The third fails readiness, followed
-by reconciliation and rollback to a healthy release. The second deploy and feature
+The operator scenario bootstraps A and deploys two releases, which must
+be healthy with every placed unit running. Three releases follow that must not go live:
+
+1. One whose roles cannot start. The deploy is refused, and every unit of the live
+   release keeps its process.
+2. One that fails readiness, followed by reconciliation and rollback to a healthy release.
+3. One whose second new migration fails. The error names it, `ACTION=reconcile` releases
+   the instance, and a corrected release becomes healthy.
+
+The second deploy and feature
 rollback are confirmed after all CLI SSH sessions expire. The sequence checks
 status, logs and report, then tools-plan and tools-apply when needed. The feature
 topology then reboots the guest and requires the instance to serve again with no
@@ -189,7 +196,9 @@ not claim complete instance coverage. Explicit and post-takeover backups use
 `full` receipts in both modes.
 
 Both scenarios require a clean privileged report after each healthy deployment or
-rollback. The CLI report must contain only the exact expected unprivileged findings. For
+rollback. On a standard instance that was reconciled after the failed migration it names
+only `migration_status_unavailable`, because the release that runs again does not know
+the migration that stays applied. The CLI report must contain only the exact expected unprivileged findings. For
 standard instances, Linux may prevent executable-link inspection, producing
 `running_release_unverified` and `instance_state_inconsistent`. Feature instances
 cannot read private selection records, producing `runtime_selection_unavailable`,

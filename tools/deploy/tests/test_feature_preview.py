@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch, Mock
@@ -399,7 +400,8 @@ class FeaturePreviewTests(unittest.TestCase):
             stack.enter_context(patch.object(network, "open_public", side_effect=lambda *_: events.append("opened")))
             stack.enter_context(patch.object(runtime_config, "effective_environment_path", return_value=Path("/effective.env")))
             status = stack.enter_context(patch.object(release, "migration_status", return_value=True))
-            stack.enter_context(patch.object(release, "app", side_effect=lambda *args, **kw: events.append(args[3])))
+            stack.enter_context(patch.object(release, "app", side_effect=lambda *args, **kw:
+                (events.append(args[3]), subprocess.CompletedProcess([], 0, "", ""))[1]))
             stack.enter_context(patch.object(release, "switch_to", side_effect=lambda *_: events.append("switched")))
             stack.enter_context(patch.object(release, "finish", side_effect=finish))
             stack.enter_context(patch.object(services, "wait_ready_set", side_effect=lambda host, inv, names, deadline, **kwargs:
@@ -420,7 +422,6 @@ class FeaturePreviewTests(unittest.TestCase):
     def test_feature_maintenance_uses_existing_bounded_application_response(self):
         import maintenance
         import release
-        import subprocess
         entry = {**self.entry, "topology": {"schema": 2}}
         for action in ("down", "up"):
             result = subprocess.CompletedProcess([], 0, json.dumps({"down": action == "down"}), "")

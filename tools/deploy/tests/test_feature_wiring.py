@@ -389,6 +389,8 @@ class WiringHost(Host):
                         and str(self.paths.p(endpoint.directory)) == directory
                         for unit, (_, inventory, role) in self.running.items()
                         for endpoint in inventory.resolution.unix_endpoints) else unix_sockets.Result.UNSAFE
+            elif "--check-start" in args:
+                output = '{"can_start":true}\n'
             elif "redis:keys" in args:
                 output = "[]"
             elif "config:inspect" in args:

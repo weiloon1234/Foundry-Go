@@ -133,9 +133,19 @@ func (a *App) PendingTasks() []string {
 // Start boots the application once. The first caller's context owns its lifetime:
 // its cancellation requests shutdown, including the configured stop delay.
 // Concurrent callers wait for the same startup result using their own deadline.
+//
+// In a command that runs under cli.CheckStart, Start boots nothing and returns an
+// error: a prepared application that got this far can start, and the check ends.
+// Run, RunKernels and RunCLI start through it and then shut the application down.
 func (a *App) Start(ctx context.Context) error {
 	if ctx == nil {
 		return safeerror.NewFault(fault.Invalid, "nil start context")
+	}
+	if check := lifecycle.StartCheckFrom(ctx); check != nil {
+		if a.State() == Prepared {
+			check.Reach()
+		}
+		return safeerror.NewFault(fault.Conflict, "a start check does not start the application")
 	}
 	if err := ctx.Err(); err != nil {
 		return err

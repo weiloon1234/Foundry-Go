@@ -3,6 +3,7 @@ package database
 import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlstate"
 )
 
 // presentFailure runs only for fresh internal classifications after the owner
@@ -65,15 +66,12 @@ func diagnosticCode(code Code) string {
 }
 
 // diagnosticState is a reporting allowlist, not the adapter's classifier. Only
-// these public protocol constants may be displayed; unknown metadata stays in
-// Detail for explicit reconciliation. Never accept arbitrary five-byte text.
+// the conditions that PostgreSQL publishes may be displayed; unknown metadata
+// stays in Detail for explicit reconciliation. Never accept arbitrary five-byte
+// text.
 func diagnosticState(state string) string {
-	switch state {
-	case "23505", "23503", "23502", "23514", "23P01", "23001",
-		"40001", "40P01", "55P03", "55006", "57014", "25006", "25P03",
-		"22001", "22P02", "22003", "22007", "22008", "22012", "53300",
-		"57P01", "57P02", "57P03", "57P04", "57P05", "28P01", "28000":
-		return state
+	if sqlstate.Condition(state) == "" {
+		return ""
 	}
-	return ""
+	return state
 }

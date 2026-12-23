@@ -13,7 +13,7 @@ from test_feature_wiring import (TOOLS, FeatureWiringFixture, admission, c, edge
 import feature_maintenance
 import report
 import runtime_config
-import vm_acceptance
+from acceptance_steps import REFUSED, Steps, unmigrated
 
 LIVE, FAILED, CORRECTED = (f"2026111{day}T000000Z-abcdef12" for day in (6, 7, 8))
 SECRET, TOKEN = "FOUNDRY_SERVICE_SECRET__RELAY_TOKEN", "APP__TEST__TOKEN"
@@ -313,51 +313,61 @@ class NextReleaseTests(ReconcileFixture):
         self.build(CORRECTED)
         self.assertEqual(self.deploy()["status"], "healthy")
 
-    def test_the_step_of_the_real_host_acceptance(self):
-        """That step needs a virtual machine. Here it meets the answers of the same tools on the fixture host."""
-        versions, sources, refusals = {"unmigrated": FAILED, "corrected": CORRECTED}, [], []
+    @contextmanager
+    def answer(self, word, output):
+        """The program of the release refuses this command."""
+        run = self.host.run
+        with patch.object(self.host, "run", side_effect=lambda args, **options: subprocess.CompletedProcess(args, 1, output, "")
+                          if word in args else run(args, **options)):
+            yield
+
+    def test_the_steps_of_the_real_host_acceptance(self):
+        versions = {"refused": "20261116T120000Z-abcdef12", "unmigrated": FAILED, "corrected": CORRECTED}
+        remotes, refusals = {}, []
         self.live()
         self.migrating(FAILED)
-        builder = self.host.paths.root / "snapshot/internal/app/builder.go"
-        builder.parent.mkdir(parents=True)
-        original = (vm_acceptance.FIXTURE / "internal/app/builder.go").read_text()
-        builder.write_text(original)
+        units = list(lifecycle.load(self.host, self.registered())[2].units.values())
 
         def build(label):
-            sources.append(builder.read_text())
             self.build(versions[label])
             return versions[label]
 
-        def invoke(command, action, *, label, fails=None, refusal=None, **options):
-            if label == "deploy-unmigrated":
-                with self.command("migrate"), redirect_stderr(io.StringIO()):
-                    detail = self.refused("injected_failure", "activate", archive=str(self.archive),
-                                          archive_sha256=c.digest(self.archive), operation_id=options["OPERATION"])
-                self.assertRegex("command_failed: " + detail, fails)
-            elif label == "rollback-unmigrated":
-                with self.history(options["TARGET"], missing="deploy-acceptance/000002_added"):
-                    self.refused(refusal, "release-plan", target=options["TARGET"], expected_current=options["EXPECTED_CURRENT"],
-                                 operation_id=options["OPERATION"])
-            elif refusal:
-                self.refused(refusal, action)
-            elif action == "deploy":
-                return json.dumps(self.deploy())
-            else:
+        def request(action, label, options):
+            review = {"operation_id": options.get("OPERATION")}
+            try:
+                if label == "deploy-refused":
+                    with self.answer("--check-start", REFUSED):
+                        return self.request("release-plan", archive=str(self.archive), archive_sha256=c.digest(self.archive), **review)
+                if label == "deploy-unmigrated":
+                    with self.answer("migrate", unmigrated()):
+                        return self.deploy(**review)
+                if action == "rollback":
+                    with self.history(options["TARGET"], missing="deploy-acceptance/000002_added"):
+                        return self.request("release-plan", target=options["TARGET"], expected_current=options["EXPECTED_CURRENT"], **review)
+                if action == "deploy":
+                    return self.deploy()
                 with self.history(FAILED, pending="deploy-acceptance/000003_added"):
-                    return json.dumps(self.request(action, confirm=True))
-            refusals.append(label)
+                    return self.request(action, confirm=True)
+            except c.DeployError:
+                refusals.append(label)
+                raise
 
-        step = vm_acceptance.Run(self.host.paths.root, self.host.paths.root)
-        step.mode = "feature"
-        with patch.object(step, "remote") as remote:
-            target = step.failed_migration(self.host.paths.root / "snapshot", build, invoke,
-                                           lambda label, version: self.request("status"), LIVE)
-        self.assertIn("/var/log/postgresql/postgresql-*-foundry.log", remote.call_args.args[1])
-        self.assertEqual((target, refusals), (CORRECTED, ["deploy-unmigrated", "restart-unmigrated", "rollback-unmigrated"]))
-        self.assertEqual(builder.read_text(), original)
-        first, second = (source.split('"000003_added"')[0] for source in sources)
-        self.assertEqual(first, second, "the corrected release keeps the migration that was applied")
-        self.assertNotEqual(*sources)
+        def remote(name, command, **options):
+            remotes[name] = command
+            return 0, "\n\n".join(f"Id={unit}\nActiveState=active\nMainPID={self.host.running[unit][0].pid}"
+                                  for unit in units if unit in command and unit in self.host.running)
+
+        steps = Steps(self.host.paths.root, "feature", build=build, request=request, remote=remote)
+        original = steps.read()
+        steps.refused_start(units, LIVE)
+        self.assertIn(versions["refused"] + "/artisan --check-start serve", remotes["repeat-refused"])
+        self.assertEqual(steps.failed_migration(lambda label, version: self.request("status"), LIVE), CORRECTED)
+        self.assertIn("/var/log/postgresql/postgresql-*-foundry.log", remotes["reason-unmigrated"])
+        self.assertEqual(refusals, ["deploy-refused", "deploy-unmigrated", "restart-unmigrated", "rollback-unmigrated"])
+        self.assertEqual(steps.read(), original)
+        first, second = (steps.sources[label]["internal/app/builder.go"] for label in ("unmigrated", "corrected"))
+        self.assertEqual(*(source.split('"000003_added"')[0] for source in (first, second)), "the corrected release keeps the migration that was applied")
+        self.assertNotEqual(first, second)
 
     def test_one_failed_release_after_another(self):
         self.enterContext(patch.object(release, "ATTEMPT_HISTORY", 1))

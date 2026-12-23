@@ -60,9 +60,52 @@ func TestRedisKeysDefaultsToDeploymentJSON(t *testing.T) {
 		t.Fatalf("unexpected config check response: %s", out.String())
 	}
 	for _, args := range [][]string{{"queue:work", "--config", path}, {"queue:work", "--config", path, "--connection", "wrong"}} {
-		if err := Run(t.Context(), args, cli.Streams{Out: &out, Err: &stderr}); err == nil {
+		if err := Run(t.Context(), args, cli.Streams{In: strings.NewReader(""), Out: &out, Err: &stderr}); err == nil {
 			t.Fatal("worker accepted a missing or mismatched connection")
 		}
+	}
+}
+
+// Database and Redis are not reachable in this test, so a runtime command that
+// starts anything fails.
+func TestCheckStartAnswersForEachRuntimeCommand(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "deploy.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := strings.Split(string(data), "[app.services.storage]")[0]
+	disabled := strings.Replace(complete, "[app.worker]\nenabled = true", "[app.worker]\nenabled = false", 1)
+	refusing := strings.Replace(complete, `readiness = "healthy"`, `readiness = "refuse"`, 1)
+	if disabled == complete || refusing == complete {
+		t.Fatal("a setting of the fixture moved")
+	}
+	run := func(configuration string, args ...string) (string, error) {
+		path := filepath.Join(t.TempDir(), "deploy.toml")
+		if err := os.WriteFile(path, []byte(configuration), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		err := Run(t.Context(), append(args, "--config", path), cli.Streams{In: strings.NewReader(""), Out: &out, Err: &stderr})
+		return out.String(), err
+	}
+	for _, args := range [][]string{{"serve"}, {"queue:work", "--connection", "background"}, {"schedule:work"}} {
+		if out, err := run(complete, append([]string{cli.CheckStart}, args...)...); err != nil || out != "{\"can_start\":true}\n" {
+			t.Fatalf("%v answered %q: %v", args, out, err)
+		}
+		if out, err := run(refusing, append([]string{cli.CheckStart}, args...)...); err == nil || !strings.HasPrefix(out, `{"can_start":false,"error":"register provider fixture.refusal failed",`) {
+			t.Fatalf("%v answered %q: %v", args, out, err)
+		}
+	}
+	if out, err := run(disabled, cli.CheckStart, "queue:work", "--connection", "background"); err == nil || !strings.HasPrefix(out, "{\"can_start\":false,") {
+		t.Fatalf("disabled worker answered %q: %v", out, err)
+	}
+	for _, configuration := range []string{disabled, refusing} {
+		if out, err := run(configuration, "config:check"); err != nil || out != "{\"valid\":true}\n" {
+			t.Fatalf("config:check answered %q: %v", out, err)
+		}
+	}
+	if out, err := run(complete, cli.CheckStart, "config:check"); cli.Status(err) != cli.InvalidUsage || out != "" {
+		t.Fatalf("config:check accepted a start check: %q %v", out, err)
 	}
 }
 

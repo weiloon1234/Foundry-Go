@@ -12,6 +12,7 @@ import operations
 import packages
 import runtime_config
 import services
+import start_check
 from contracts import unit_selection_names
 from contracts import (Deployment, DeployError, RELEASE_REGISTRY_OBSERVATION, ReleaseDeclaration, RuntimeResolution,
                        atomic_json, canonical_digest, check_runtime_storage, contract_uuid, digest, read_json,
@@ -189,9 +190,11 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         removed_units = set(previous.units) - set(inventory.units) if previous else set()
         launch = lifecycle.save_launch(host, entry, inventory, declaration, roots, secret_paths)
         env = runtime_config.effective_environment_path(host, entry, inventory.resolution, candidate=True)
-        release.app(host, entry, target_path, "config:check", env_file=env)
         restoring = rollback or (manifest["version"] != release.current_version(host, entry) and
                                   manifest["version"] in lifecycle.selected_releases(host, entry, state))
+        enabled, running, removed = lifecycle.transition_enablement(host, entry, inventory, restoring=restoring)
+        warnings = start_check.feature(host, entry, target_path, inventory, launch, enabled)
+        release.app(host, entry, target_path, "config:check", env_file=env)
         migrations = release.migration_report(host, entry, target_path, env_file=env)
         if restoring:
             require(not migrations["pending"],
@@ -199,7 +202,6 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         packages.wait_idle(host)
         observed = observations(host, registry, entry, topology, candidate_profile, operation_id)
         managed_dns = dns.plan(host, entry, candidate_profile, operation_id)
-        enabled, running, removed = lifecycle.transition_enablement(host, entry, inventory, restoring=restoring)
         holds, maintenance_running, _ = feature_maintenance.selection(host, entry, inventory, enabled, running, None)
         if previous:
             # Stop whatever the target does not run, and restart a unit it runs that is not healthy now.
@@ -224,7 +226,8 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                                          for name, role in inventory.roles.items()},
                   "restoring": restoring, "enabled_roles": list(unit_selection_names(enabled)), "running_roles": list(unit_selection_names(running)),
                   "maintenance_holds": sorted(unit_selection_names(holds)), "maintenance_running_roles": sorted(unit_selection_names(maintenance_running)),
-                  "removed_enablement": dict(zip(unit_selection_names(removed), removed.values()))}
+                  "removed_enablement": dict(zip(unit_selection_names(removed), removed.values())),
+                  **({"warnings": warnings} if warnings else {})}
         if restoring and "deployment_selection" in entry:
             from copy_enablement import restoration_plan
             restored = restoration_plan(host, entry, lifecycle.load(host, entry)[2], inventory)
