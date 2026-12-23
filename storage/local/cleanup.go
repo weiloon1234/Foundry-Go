@@ -21,7 +21,8 @@ func (b *Backend) Prune(ctx context.Context, olderThan time.Time, limit int) (ui
 	if err := b.ready(ctx, storage.DeleteOperation); err != nil {
 		return 0, err
 	}
-	if limit < 1 || limit > MaxPrune || olderThan.IsZero() || olderThan.After(b.config.Clock.Now()) {
+	// The clock has microsecond precision: the time that the caller just read may be a fraction of one ahead of it.
+	if limit < 1 || limit > MaxPrune || olderThan.IsZero() || olderThan.Truncate(time.Microsecond).After(b.config.Clock.Now()) {
 		return 0, failure(storage.Invalid, storage.DeleteOperation, storage.Unchanged, nil)
 	}
 	var removed uint64

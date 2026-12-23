@@ -1402,7 +1402,9 @@ class AdmissionTests(unittest.TestCase):
             self.seed(number, trail=False, pin=False, stage=False)
         with patch.object(admission, "MAX_ENTRIES", 3), contextlib.redirect_stderr(io.StringIO()) as written:
             records = self.store.history(self.entry)
-        self.assertEqual(3, len(records.operations))
+        # The file system decides which entries each directory lists first.
+        found = records.operations.values()
+        self.assertEqual((3, 3), (sum(item.journal for item in found), sum(item.owner for item in found)))
         self.assertIn("admission_history_truncated", written.getvalue())
 
     def test_unlocked_readers_tolerate_files_that_vanish_after_listing(self):

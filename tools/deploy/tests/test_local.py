@@ -24,6 +24,8 @@ DEPLOY = Path(__file__).resolve().parents[1]
 def module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     loaded = importlib.util.module_from_spec(spec)
+    # Python 3.12 reads the annotations of a dataclass through its registered module.
+    sys.modules[name] = loaded
     spec.loader.exec_module(loaded)
     return loaded
 

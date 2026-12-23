@@ -144,7 +144,7 @@ func (c *auditAppConnection) QueryContext(_ context.Context, sql string, args []
 		return nil, errors.New("unexpected insert shape")
 	}
 	names := strings.Split(sql[start+1:end], ",")
-	values := map[string]driver.Value{"sequence": int64(1), "created_at": time.Now().UTC()}
+	values := map[string]driver.Value{"sequence": int64(1), "created_at": time.Now().UTC().Truncate(time.Microsecond)}
 	for i, name := range names {
 		values[strings.Trim(strings.TrimSpace(name), `"`)] = args[i].Value
 	}

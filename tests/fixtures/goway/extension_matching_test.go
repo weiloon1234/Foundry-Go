@@ -131,7 +131,7 @@ func TestExtensionMatchingUsesBoundedManagerQueries(t *testing.T) {
 							case "metadata":
 								result = append(result, []driver.Value{extensions.Digest(scope, subject, "seo"), "articles", scope, subject, wire, "seo", int64(1)})
 							case "attachment":
-								result = append(result, []driver.Value{orderID, "articles", scope, subject, wire, "files", "en", string(attachments.Ready), "files", "foundry-attachments/" + scope + "/" + orderID, time.Now().UTC()})
+								result = append(result, []driver.Value{orderID, "articles", scope, subject, wire, "files", "en", string(attachments.Ready), "files", "foundry-attachments/" + scope + "/" + orderID, time.Now().UTC().Truncate(time.Microsecond)})
 							}
 						}
 						return make([]string, width), result

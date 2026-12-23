@@ -77,7 +77,7 @@ func TestAdvancedConflictInvalidPoliciesSendNoSQL(t *testing.T) {
 	}
 	// The same field's proposed value has already passed its Go mutator.
 	capture.scriptedColumns = []string{"id", "name", "note", "body", "created_at", "updated_at", "deleted_at"}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	capture.scriptedBatches = [][][]driver.Value{{{int64(1), "input", nil, []byte{1}, now, now, nil}}}
 	p = p.DoUpdate(r.SetConflictValue(hf.Name, expr.At(hr.Proposed(), hf.Name)))
 	got, err := orm.Upsert(t.Context(), db, hf.Query(), p, orm.Set(hf.Key(), 1), orm.Set(hf.Name, " input "), orm.Set(hf.Body, []byte{1}))

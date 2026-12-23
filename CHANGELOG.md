@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Corrected: on Linux, `Backend.Prune` of a local disk refused the current time as the cutoff with
+  `storage_invalid`, because `time.Now()` is finer there than the framework's clock. Only a call that
+  removes every unfinished upload up to now was affected.
+- Corrected: a `GROUP BY`, `HAVING`, `ORDER BY` or `DISTINCT ON` list with more than 10,000 entries is
+  refused at once. Such a statement was refused before too, but when its entries were also invalid, the
+  error text first took gigabytes of memory.
+
 ## v1.5.0 — 2026-12-23
 
 A deploy shows what each role answered to the start check. Only the deploy tools change: the Go packages, generated code and configuration keys are the same, and there is no migration. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.

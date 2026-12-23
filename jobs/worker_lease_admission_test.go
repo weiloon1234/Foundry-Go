@@ -157,8 +157,19 @@ func checkLeaseLossAdmission(t *testing.T, failure error) {
 // and records any start.
 type leaseLostBeforeStartBackend struct {
 	jobs.Backend
-	preparing <-chan struct{}
-	started   atomic.Bool
+	preparing       <-chan struct{}
+	handed, started atomic.Bool
+}
+
+// JobReserve hands out the single job once: its lost attempt leaves the job free, and a
+// worker that takes it again at once would hardly ever look idle.
+func (b *leaseLostBeforeStartBackend) JobReserve(ctx context.Context, key jobs.Key, owner lease.Owner, ttl time.Duration) (value.Optional[jobs.Reservation], error) {
+	if b.handed.Load() {
+		return value.Optional[jobs.Reservation]{}, nil
+	}
+	found, err := b.Backend.JobReserve(ctx, key, owner, ttl)
+	b.handed.Store(err == nil && found.IsSet())
+	return found, err
 }
 
 func (b *leaseLostBeforeStartBackend) JobRenew(context.Context, jobs.Key, jobs.Ownership, time.Duration) (jobs.LeaseStatus, error) {

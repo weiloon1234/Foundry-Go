@@ -260,7 +260,7 @@ func TestEachSoftFailuresRemainAtomic(t *testing.T) {
 				d := eachSoftFields(func() orm.Hooks[eachSoftRow] { return h })
 				db := hookDB(t, testConnector{respond: func(s string) ([]string, [][]driver.Value) {
 					cols := []string{"id", "name", "deleted_at"}
-					instant := time.Now().UTC()
+					instant := time.Now().UTC().Truncate(time.Microsecond)
 					if strings.Contains(s, "ORDER BY") {
 						return cols, [][]driver.Value{{int64(1), "a", instant}, {int64(2), "b", instant}}
 					}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/storage"
 	"github.com/weiloon1234/Foundry-Go/storage/local"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 	storagetest "github.com/weiloon1234/Foundry-Go/testkit/storage"
 )
 
@@ -230,6 +231,23 @@ func TestLocalCleanupSkipsLiveAndRemovesInterruptedStaging(t *testing.T) {
 	}
 	if exists, err := disk.Exists(t.Context(), key(t, "slow")); err != nil || !exists {
 		t.Fatal("cleanup removed a publication", err)
+	}
+}
+
+func TestPruneAcceptsTheTimeThatTheCallerJustRead(t *testing.T) {
+	now := time.Date(2026, 12, 23, 8, 0, 0, 123_456_000, time.UTC)
+	config := local.DefaultConfig(t.TempDir())
+	config.Clock = testkit.NewClock(now)
+	backend, err := local.Open(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	if _, err := backend.Prune(t.Context(), now.Add(time.Microsecond-1), 1); err != nil {
+		t.Fatal("a nanosecond clock was refused", err)
+	}
+	if _, err := backend.Prune(t.Context(), now.Add(time.Microsecond), 1); !errors.Is(err, storage.Invalid) {
+		t.Fatal("a cutoff in the future was accepted", err)
 	}
 }
 
