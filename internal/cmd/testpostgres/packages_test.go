@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,13 +15,13 @@ import (
 	"github.com/weiloon1234/Foundry-Go/testkit"
 )
 
-func TestPackageBatchesPreserveCoverageAndFailClosed(t *testing.T) {
-	checkPackageBatches(t, "test -race -count=1", func(ctx context.Context, binary, dir string, environment []string) error {
-		return testPackages(ctx, binary, dir, environment, []string{"test", "-race", "-count=1"}, 2, packageShard{index: 1, total: 1}, nil, nil)
+func TestRunnerTestsEveryPackageAndFailsClosed(t *testing.T) {
+	checkPackageTests(t, "test -race -count=1", func(ctx context.Context, binary, dir string, environment []string) error {
+		return testPackages(ctx, binary, dir, environment, []string{"test", "-race", "-count=1"}, packageShard{index: 1, total: 1}, nil, nil)
 	})
 }
 
-func TestMakePackageBatchesStopAfterFailure(t *testing.T) {
+func TestMakeTestsEveryPackageAndFailsClosed(t *testing.T) {
 	testkit.TrackExternalInputs(t)
 	makeBinary, err := exec.LookPath("make")
 	if err != nil {
@@ -32,8 +31,8 @@ func TestMakePackageBatchesStopAfterFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPackageBatches(t, "test -timeout=13m", func(ctx context.Context, binary, dir string, environment []string) error {
-		cmd := exec.CommandContext(ctx, makeBinary, "--no-print-directory", "-f", makefile, "GO="+binary, "TEST_PACKAGE_BATCH_SIZE=2", "TEST_TIMEOUT=13m", "test")
+	checkPackageTests(t, "test -timeout=13m", func(ctx context.Context, binary, dir string, environment []string) error {
+		cmd := exec.CommandContext(ctx, makeBinary, "--no-print-directory", "-f", makefile, "GO="+binary, "TEST_TIMEOUT=13m", "test")
 		cmd.Dir, cmd.Env = dir, environment
 		_, err := cmd.CombinedOutput()
 		return err
@@ -66,16 +65,24 @@ fi
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(t.Context(), binary, "unused", true, 2, 13*time.Minute, "1/1", nil, nil, moduleDirectories[:]); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "test -mod=readonly -count=1 -timeout=13m0s -race pkg/a\n"
-	if string(data) != want+want+want {
-		t.Fatal("root and fixture commands lost the configured timeout", string(data))
+	for goFlags, want := range map[string]string{
+		"-trimpath":      "test -mod=readonly -count=1 -vet=off -timeout=13m0s -p=2 -race pkg/a\n",
+		"-trimpath -p=1": "test -mod=readonly -count=1 -vet=off -timeout=13m0s -race pkg/a\n",
+	} {
+		t.Setenv("GOFLAGS", goFlags)
+		if err := os.WriteFile(log, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(t.Context(), binary, "unused", true, 2, 13*time.Minute, "1/1", nil, nil, moduleDirectories[:]); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != want+want+want {
+			t.Fatalf("GOFLAGS=%s: root and fixture commands lost the configured timeout or parallelism: %s", goFlags, data)
+		}
 	}
 }
 
@@ -244,7 +251,7 @@ func TestMakeCompilerFlagsPreserveCallerSelection(t *testing.T) {
 }
 
 // Both runners must preserve the same package discovery and failure contract.
-func checkPackageBatches(t *testing.T, prefix string, run func(context.Context, string, string, []string) error) {
+func checkPackageTests(t *testing.T, prefix string, run func(context.Context, string, string, []string) error) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("test executable uses POSIX shell")
@@ -274,19 +281,14 @@ fi
 			err := run(t.Context(), binary, dir, environment)
 			data, _ := os.ReadFile(log)
 			if mode == "success" {
-				want := []string{prefix + " pkg/a pkg/b", prefix + " pkg/c pkg/d", prefix + " pkg/e"}
-				if err != nil || !reflect.DeepEqual(strings.Split(strings.TrimSpace(string(data)), "\n"), want) {
+				if err != nil || string(data) != prefix+" pkg/a pkg/b pkg/c pkg/d pkg/e\n" {
 					t.Fatal(string(data), err)
 				}
 			} else {
 				if err == nil {
 					t.Fatal("failed discovery/execution passed")
 				}
-				if mode == "test-failure" {
-					if strings.Count(string(data), "\n") != 1 {
-						t.Fatal("testing continued after failure", string(data))
-					}
-				} else if len(data) != 0 {
+				if mode != "test-failure" && len(data) != 0 {
 					t.Fatal("incomplete package discovery executed tests", string(data))
 				}
 			}

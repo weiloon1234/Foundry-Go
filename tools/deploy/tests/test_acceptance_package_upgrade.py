@@ -191,7 +191,8 @@ class AcceptancePackageUpgradeTests(unittest.TestCase):
             stack.enter_context(patch.object(phase, "MARKER_DIR", fake.marker_dir))
             stack.enter_context(patch.object(phase, "MARKER_PATH", fake.marker_dir / "postgresql-was-active"))
             stack.enter_context(patch.object(phase, "request", return_value={"project": {}, "profile": {}}))
-            stack.enter_context(patch.object(phase.release, "ready", side_effect=lambda h, e, timeout=90: fake.pg_active))
+            stack.enter_context(patch.object(phase, "unready_instances",
+                                             side_effect=lambda h, timeout: [] if fake.pg_active else ["instance"]))
             with redirect_stdout(buf):
                 phase.verify(host, {}, {})
         return buf.getvalue()

@@ -130,11 +130,11 @@ docker() {
         for diagnostic_status in (0, 11):
             with self.subTest(diagnostic_status=diagnostic_status), tempfile.TemporaryDirectory() as directory:
                 result = subprocess.run(['bash', '-c', 'set -e\n' + docker + functions + '\nphase_on host activation driver.py'],
-                                        env={**os.environ, 'logs': directory, 'env_file': 'unused',
+                                        env={**os.environ, 'logs': directory, 'env_file': 'unused', 'part': 'a',
                                              'DIAGNOSTIC_STATUS': str(diagnostic_status)},
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(37, result.returncode)
-                log = (Path(directory) / 'activation.log').read_text()
+                log = (Path(directory) / 'a-activation.log').read_text()
                 self.assertIn('activation failed', log)
                 self.assertIn('redacted ACL summary', log)
                 self.assertEqual(diagnostic_status != 0, 'collector unavailable' in log)

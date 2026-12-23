@@ -23,8 +23,28 @@ esac
 }
 
 framework=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
+local_tools=$framework/tools/deploy/local
 build_info=$(mktemp -d)
-trap 'rm -rf "$build_info"' EXIT
+warm=foundry-acceptance-warm:$(basename "$build_info")
+cleanup() {
+  result=$?
+  set +e
+  wait "$images" 2>/dev/null  # Its last build would leave its image behind.
+  docker image rm "$warm-host" "$warm-base" >/dev/null 2>&1
+  rm -rf "$build_info"
+  exit "$result"
+}
+# run_acceptance.sh builds these images itself. Here they only fill the layer cache while
+# the fixture compiles, so a failure costs time and is reported there.
+(
+  docker build --platform linux/amd64 -f "$local_tools/host.Dockerfile" \
+    --build-arg "UBUNTU_VERSION=$ubuntu" -t "$warm-base" "$local_tools"
+  docker build --platform linux/amd64 -f "$local_tools/acceptance.Dockerfile" \
+    --build-arg "BASE_IMAGE=$warm-base" -t "$warm-host" "$local_tools"
+  docker pull --platform linux/amd64 "$(python3 "$local_tools/containers.py" s3-image)"
+) >"$build_info/images.log" 2>&1 &
+images=$!
+trap cleanup EXIT
 
 if [[ "$mode" == foreign-upgrade ]]; then
   # The baseline is the oldest published release at minimum_host_generation.
@@ -38,8 +58,10 @@ if [[ "$mode" == foreign-upgrade ]]; then
   flags+=(--tools-root "$baseline/tools/deploy")
 fi
 
-python3 -B "$framework/tools/deploy/tests/build_acceptance.py" --architecture amd64 \
+FOUNDRY_ACCEPTANCE_DAEMON_BUILDER=1 \
+  python3 -B "$framework/tools/deploy/tests/build_acceptance.py" --architecture amd64 \
   --archive-file "$build_info/archive.txt"
 archive=$(cat "$build_info/archive.txt")
+wait "$images" || echo 'The host images were not prepared in advance'
 bash "$framework/tools/deploy/tests/run_acceptance.sh" --ubuntu "$ubuntu" --platform linux/amd64 \
   --archive "$archive" --framework-root "$framework" "${flags[@]}"

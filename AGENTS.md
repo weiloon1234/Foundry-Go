@@ -122,7 +122,7 @@ are acceptance examples, not starter applications.
 4. Documentation/instruction-only edits require factual and local-link checks
    (`make docs-check`); do not rebuild the framework or create cold caches for them.
 
-[Makefile](Makefile) owns commands and batching. Run Go, formatting, generation and
+[Makefile](Makefile) owns commands and their parallelism. Run Go, formatting, generation and
 language tools natively on this macOS workspace. Reuse warm caches for ordinary
 checks, avoid competing full builds, and check disk headroom before expensive runs.
 Keep benchmark cold caches task-owned and remove them after retaining evidence.

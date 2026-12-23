@@ -11,9 +11,11 @@ Framework CI covers native amd64 in the
 [Verify and security workflow](../../.github/workflows/verify.yml) on
 `ubuntu-24.04` runners. Six independent cells cover Ubuntu 24.04 and 26.04,
 each with `--fresh`, `--foreign --upgrade`, and `--fresh --feature-preview`,
-with fail-fast disabled and a 75-minute timeout per cell. The
+with fail-fast disabled and a 60-minute timeout per cell. The
 matrix runs on the weekly schedule, on manual dispatches, and on pushes that change
-`tools/deploy/`, `tests/fixtures/deploy-acceptance/` or `.github/workflows/verify.yml`.
+`tools/deploy/`, `tests/fixtures/deploy-acceptance/`, `.github/workflows/verify.yml`, the
+application's side of the tools (`deployment/` and the start check in `cli` and
+`internal/lifecycle`), `go.mod` or the `Makefile`.
 Markdown and the fixture's generated files do not count. A push to a `release/*` branch,
 a new or forced branch push, and a push whose changed files cannot be determined run it
 too. Pull requests skip these longer service runs.
@@ -52,6 +54,14 @@ for ubuntu in 24.04 26.04; do
 done
 ```
 
+Each run divides its phases between two disposable hosts, `a` and `b`. They work side
+by side and share only the S3 stand-in, where each has buckets of its own. Host `a`
+changes the application and becomes the source of the recovery phases; host `b`
+exercises the shared services. In a feature run, `a` changes copies, configuration and
+maintenance, and `b` removes releases and is recovered. A failed phase ends its own host
+only, so one run reports what both found. The log of a phase carries its host, such as
+`a-roles.log`.
+
 The checked-in fixture uses `v0.0.0` and a local replacement so native tooling sees
 this checkout. The acceptance builder uses the existing release packager to create
 a private candidate proxy, then drops the replacement and requires that candidate
@@ -67,9 +77,9 @@ variable in `tools/deploy/tests/run_ci_acceptance.sh` independently of the candi
 fixture. It supplies the oldest published release at `minimum_host_generation` (the
 tools of that tag) through `--tools-root`.
 The same candidate application archive serves both sets of tools.
-The runner mounts that bundle read-only. It bootstraps and deploys with those tools,
-then upgrades through the candidate's `tools-plan` and `tools-apply` and deploys
-normally. Equal bundle digests must produce an unchanged result and registry;
+The runner mounts that bundle read-only. It bootstraps and deploys both hosts with those
+tools, then upgrades them through the candidate's `tools-plan` and `tools-apply` and
+deploys normally. Equal bundle digests must produce an unchanged result and registry;
 different digests must replace the bundle. Assertions cover the exact active
 candidate bundle, absence of removed
 files from that bundle, role files and loaded units without `ExecStartPre`, healthy
@@ -117,7 +127,7 @@ cross-instance denial, so an unavailable database cannot satisfy isolation.
 Other phases cover scheduler occurrence, exact Redis grants, atomic key/config
 changes, rollback replay, interrupted-switch reconciliation, backup freshness,
 WAL replay, age recovery, attachment copies, nginx, and certificate renewal.
-`acceptance_recover.py` then uses the bootstrapped source as host A and creates
+`acceptance_recover.py` then uses host `a` as the source A and creates
 empty hosts B and C. It compares per-table counts and hashes on rehearsal B and
 requires the repository object listing to remain unchanged while A is alive.
 After stopping A, it checks takeover C, a later deployment, a new backup, and a
@@ -142,14 +152,16 @@ requirements of the CI amd64 and the maintainer-run arm64 container matrices bef
 
 The `deploy-vm-amd64` jobs in `.github/workflows/verify.yml` run on the weekly
 schedule, on manual dispatches and on pushes that change a deployment path (the
-same rule as the container matrix; pull requests skip them), for Ubuntu 24.04 and 26.04. Per release, one `operator` job
-covers both topologies, and one `recovery` job runs per topology. Recovery has a
+same rule as the container matrix; pull requests skip them), for Ubuntu 24.04 and 26.04. Per release,
+each scenario runs in one job per topology. Recovery has a
 130-minute job deadline and a 75-minute acceptance step; operator has a 105-minute job
 deadline and a 50-minute step. The extra job time covers the runner's package
-installation. They boot the official Ubuntu
+installation; `main` keeps those packages in the Actions cache for each set of installed runner packages. They boot the official Ubuntu
 server cloud image with QEMU/KVM. [VM image inputs](../../tools/deploy/docker/vm-inputs.json)
 pin each release's serial, immutable URL and SHA-256; the runner checks the digest
-before boot.
+before boot. Every guest installs the updates published since its image, so an old pin
+makes each job slower. Take a new serial and its digest from the release's signed
+`SHA256SUMS`.
 
 Both scenarios use fresh overlays for the deploy-acceptance fixture's schema-2 topology
 (HTTP and two relay copies) and standard topology (HTTP, scheduler and worker).
@@ -164,11 +176,18 @@ be healthy with every placed unit running. Three releases follow that must not g
    the instance, and a corrected release becomes healthy.
 
 The second deploy and feature
-rollback are confirmed after all CLI SSH sessions expire. The sequence checks
+rollback are confirmed after all CLI SSH sessions expire. The standard topology waits for
+the two minutes after which the shipped CLI ends an idle session. For the feature
+topology, the runner's private SSH wrapper shortens them to 15 seconds in the two
+confirmed commands only. The sequence checks
 status, logs and report, then tools-plan and tools-apply when needed. The feature
 topology then reboots the guest and requires the instance to serve again with no
 management action. The existing candidate fixture builder supplies the checkout's
 module proxy; the transport is not mocked.
+
+The first release build finds neither a builder image nor caches. The runner starts it
+beside the first boot, from a copy of the fixture with the same project, and every later
+build waits for it. Its failure ends the run.
 
 Each recovery job runs its topology through three fresh guests. On A, it
 checks the first deploy's initial full backup, writes a unique database marker

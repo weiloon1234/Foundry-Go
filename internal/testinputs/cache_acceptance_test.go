@@ -35,7 +35,8 @@ func TestInput(t *testing.T){
 }
 `, strconv.Quote(Variable), strconv.Quote(filepath.Join(root, "outside/input.txt"))))
 	check := func(digest string) (string, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		// A first run without a build cache compiles the standard library beside every other package.
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, "go", "test", "-v", "./...")
 		command.Dir = consumer
@@ -48,7 +49,8 @@ func TestInput(t *testing.T){
 			}
 			command.Env = append(command.Env, entry)
 		}
-		command.Env = append(command.Env, Variable+"="+digest, "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOFLAGS=-mod=readonly")
+		command.Env = append(command.Env, Variable+"="+digest, "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off",
+			"GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=readonly"))
 		output, err := command.CombinedOutput()
 		return string(output), err
 	}

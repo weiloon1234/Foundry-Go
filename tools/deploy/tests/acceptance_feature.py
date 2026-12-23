@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Opt-in numbered copies and host capabilities in the disposable harness.
 
+Two scenarios, each on a fresh host of its own that the published baseline tools
+prepared: "changes" covers restart, cold boot, maintenance and copy counts;
+"removal" covers release retention, stop and restart, and refused boot jobs.
 Use the ordinary deploy-acceptance archive. The artifact is a second, pinned copy
 of that fixture's Linux artisan binary; no artifact network download is needed.
 The archive verification and publication remain production code paths.
@@ -901,7 +904,7 @@ def feature_archive(source, destination, host_id, *, confined=False, copies=0, v
     manifest.update(schema=2, deployment=declaration.projection(), topology_sha256=topology.sha256,
                     files={name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
     files["manifest.json"] = json.dumps(manifest).encode()
-    with tarfile.open(destination, "w:gz") as outgoing:
+    with tarfile.open(destination, "w:gz", compresslevel=1) as outgoing:
         for name, data in sorted(files.items()):
             item = tarfile.TarInfo(name)
             item.size, item.mode = len(data), 0o755 if name == "artisan" else 0o644
@@ -1218,11 +1221,32 @@ def assert_history_compacted(host, project, profile, entry, seeded, selected_ope
     return len(gone)
 
 
+def next_release(host, project, profile, inventory, entry, source, count):
+    """Plan and activate a release newer than every retained one, with this many copies."""
+    from contracts import VERSION_PATTERN
+    from feature_lifecycle import load
+    from topology import BUILTIN_COMMANDS
+    archive = shared.WORK / f"feature-copies-{count}.tar.gz"
+    releases = host.paths.opt(entry["name"]) / "releases"
+    newest = max(path.name for path in releases.iterdir() if VERSION_PATTERN.fullmatch(path.name))
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(release_version_time(newest) + 1))
+    version = stamp + "-" + hashlib.sha256((inventory.deployment.release + str(count) + uuid.uuid4().hex).encode()).hexdigest()[:40]
+    _, target, _, _ = feature_archive(source, archive, profile["host"]["host_id"],
+                                      confined=True, copies=count, version=version)
+    activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
+    plan = action("release-plan", activation)
+    assert plan["start_check"] == {name: "can_start" for name in plan["enabled_roles"] if name.partition("@")[0] in BUILTIN_COMMANDS}
+    result = action("activate", {**activation, "plan_token": plan["plan_token"]})
+    assert result["ok"] and result["profile_update"] == target
+    _, entry = host.require_identity(project, target)
+    _, _, inventory, _ = load(host, entry)
+    return plan, result, target, inventory, entry
+
+
 def numbered_count_changes(host, project, profile, inventory, entry, source):
     import admission
-    import calendar
     from copy_enablement import removed_enablement
-    from contracts import ClosureEvidence, ClosureStage, VERSION_PATTERN
+    from contracts import ClosureEvidence, ClosureStage, UnitIdentity
     from feature_lifecycle import load
     original_profile = copy.deepcopy(profile)
     original_count = profile["placement"][COPIES_ROLE]
@@ -1235,30 +1259,13 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
 
     def resize(count):
         nonlocal profile, inventory, entry, previous, private_paths
-        archive = shared.WORK / f"feature-copies-{count}.tar.gz"
-        releases = host.paths.opt(entry["name"]) / "releases"
-        newest = max(path.name for path in releases.iterdir() if VERSION_PATTERN.fullmatch(path.name))
-        latest = calendar.timegm(time.strptime(newest.split("-", 1)[0], "%Y%m%dT%H%M%SZ"))
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(latest + 1))
-        version = stamp + "-" + hashlib.sha256((inventory.deployment.release + str(count) + uuid.uuid4().hex).encode()).hexdigest()[:40]
-        _, target, _, _ = feature_archive(source, archive, profile["host"]["host_id"],
-                                          confined=True, copies=count, version=version)
-        activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
         before_units = set(inventory.copies(COPIES_ROLE))
-        from contracts import UnitIdentity
-        from topology import BUILTIN_COMMANDS
         after_units = {UnitIdentity(profile["instance_id"], COPIES_ROLE, ordinal) for ordinal in range(1, count + 1)}
         added, removed = after_units - before_units, before_units - after_units
-        plan = action("release-plan", activation)
+        plan, result, profile, inventory, entry = next_release(host, project, profile, inventory, entry, source, count)
         assert set(plan["added_units"]) == set(unit_selection_names(sorted(added)))
         assert set(plan["removed_units"]) == set(unit_selection_names(sorted(removed)))
         assert set(unit_selection_names(sorted(before_units & after_units))) <= set(plan["retained_units"])
-        assert plan["start_check"] == {name: "can_start" for name in plan["enabled_roles"] if name.partition("@")[0] in BUILTIN_COMMANDS}
-        result = action("activate", {**activation, "plan_token": plan["plan_token"]})
-        assert result["ok"] and result["profile_update"] == target
-        profile = target
-        _, entry = host.require_identity(project, profile)
-        _, _, inventory, _ = load(host, entry)
         current = assert_numbered_copies(host, inventory, entry, count)
         for identity in before_units & after_units:
             assert current[identity] == previous[identity], "Count change disturbed a surviving copy"
@@ -1323,15 +1330,11 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
         assert current[identity]["state"] == prior["state"] and current[identity]["marker"] == prior["marker"]
     private_paths = check_copy_consumers(host, entry, inventory, previous_paths=private_paths)
     previous = current
-    # Keep the rollback proof above, then exercise regrowth before handing the
-    # original archive profile to the following recovery phase.
+    # Keep the rollback proof above, then exercise regrowth to the original profile.
     resize(2)
     retained_enablement = removed_enablement(host, entry)
-    resize(original_count)
-    # Retain the newly added copy across two later selections. Its origin is
-    # then distinct from the relay that has continued through the whole series.
-    resize(original_count + 1)
-    last_deploy = resize(original_count)
+    for count in (original_count, original_count + 1, original_count):
+        last_deploy = resize(count)
     assert profile == original_profile, "Copies scenario did not restore the original archive profile"
     assert set(inventory.copies(COPIES_ROLE)) <= set(services.enabled_units(host, inventory.units))
     assert removed_enablement(host, entry) == retained_enablement, "Regrowth consumed removed-copy enablement history"
@@ -1891,6 +1894,26 @@ for name in sys.argv[1:]:
     return inventory, entry, check_paused_opener
 
 
+def assert_bounded_receipts(host, profile, inventory):
+    """Every new selection starts units under a new resolution; each unit still holds at most two receipts."""
+    import admission
+    import re
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    for identity in inventory.units:
+        admitted = store.runtime / "admitted" / identity.record_key
+        held = [path.name for path in admitted.iterdir() if re.fullmatch(r"[a-f0-9]{32}\.json", path.name)]
+        assert len(held) <= 2, (identity.record_key, held)
+
+
+def assert_stop(host, project, profile, topology, inventory):
+    result = action("stop", request(project, profile, operation_id=str(uuid.uuid4())))
+    assert result["ok"] and result["status"] == "stopped", result
+    for unit in inventory.units.values():
+        assert run(["systemctl", "is-active", "--quiet", unit], check=False).returncode != 0
+    assert not services.enabled_units(host, inventory.units)
+    public_observation(host, topology, profile)
+
+
 def assert_refusal_reports(host, project, profile, root_report):
     import admission
     instance = profile["instance_id"]
@@ -1935,16 +1958,8 @@ def assert_cold_admission_reports(project, profile, failure):
     print("PASS cold transaction cleared the active boot problem and retained the last refusal", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", required=True, type=Path)
-    parser.add_argument("--baseline-tools", type=Path)
-    args = parser.parse_args()
-    guard()
-    import acceptance_dns
-    acceptance_dns.run()
-    host = Host()
-    assert host.read_registry(missing=True) is None, "Feature scenario requires a fresh disposable host"
+def upgraded_server(host, args, cleanup):
+    """Activate the first release under the published baseline tools, then install the current ones."""
     shared.WORK.mkdir(mode=0o700, exist_ok=True)
     archive = shared.WORK / "feature.tar.gz"
     project, profile, topology, disks = feature_archive(args.archive, archive, shared.HOST_ID, confined=True, copies=3)
@@ -1956,157 +1971,179 @@ def main():
     for key in runtime_config.service_secret_keys(topology):
         if key.startswith("FOUNDRY_SERVICE_SECRET__COPY__") and int(key.split("__")[-2]) <= 4:
             private["configuration"][key] = secrets.token_urlsafe(32)
+    network.prepare_peer(host, cleanup.callback)
+    original = host.run(["readlink", "/proc/self/ns/net"]).stdout.strip()
+    peer = host.run(["ip", "netns", "exec", network.PEER, "readlink", "/proc/self/ns/net"]).stdout.strip()
+    assert original and peer and original != peer, "Probe must run outside the host network namespace"
+    network.prepare_firewall(host)
+    claims = listeners.public_claims(parse_profile(profile, topology))
+    assert firewall.observe(host, profile["instance_id"], claims, integrated=False).closed
+    peer_reachable(host, opened=False)
+    previous = args.baseline_tools or baseline_tools(shared.WORK / "v0.64.3-tools")
+    shared.prepare(host, (project, profile), private, tools=previous, baseline=True)
+    public_observation(host, topology, profile)
+    activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
+    review = action("release-plan", activation)
+    assert review["ok"]
+    _, entry = host.require_identity(project, profile)
+    assert_declaration(host, entry, review["release"])
+    activation["plan_token"] = review["plan_token"]
+    result = action("activate", activation)
+    assert result["ok"] and "release_retention" not in result
+    apply_retention_tools(host, project, profile, previous)
+    return project, profile, topology, secret, activation
+
+
+def changes(host, args, cleanup):
+    import admission
+    import feature_lifecycle
+    from feature_lifecycle import load
+    project, profile, topology, secret, activation = upgraded_server(host, args, cleanup)
+    assert_payload_inventory(project, profile, 1)
+    _, entry = host.require_identity(project, profile)
+    _, _, inventory, _ = load(host, entry)
+    assert_public_listener_binding(inventory, profile)
+    assert_confined_wildcard(host, inventory)
+    for unit in inventory.units.values():
+        assert run(["systemctl", "is-active", unit]).stdout.strip() == "active"
+    endpoint = assert_unix_binding(host, inventory, entry)
+    # Hold the old inode open across restart so its replacement cannot reuse it.
+    old_socket = os.open(endpoint.path, os.O_PATH | os.O_NOFOLLOW)
+    cleanup.callback(os.close, old_socket)
+    old_inode = os.fstat(old_socket).st_ino
+    first_config = assert_secret_template(host, inventory, entry, secret)
+    # The fixture loads both private and public bindings before HTTP readiness.
+    assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)
+    public_observation(host, topology, profile, inventory=inventory, opened=True)
+    reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
+    assert_listener_report(reported, entry)
+    assert_shared_files(host, inventory, entry, reported)
+    nginx_restart_while_serving(host, entry, inventory, coordinator_active=False)
+    first = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
+    real_before = len(list((admission.AdmissionStore(host, profile["instance_id"]).durable / "operations").iterdir()))
+    seeded = seed_operation_history(host, project, profile, entry)
+    runtime_seed = seed_runtime_history(host, entry, inventory)
+    assert action("restart", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
+    assert_history_compacted(host, project, profile, entry, seeded, activation["operation_id"], real_before)
+    assert_runtime_history_compacted(host, project, profile, entry, inventory, runtime_seed)
+    second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
+    assert first.strip() and second.strip() and first != second
+    assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)
+    _, entry = host.require_identity(project, profile)
+    _, _, inventory, _ = load(host, entry)
+    assert_public_listener_binding(inventory, profile)
+    assert_confined_wildcard(host, inventory)
+    assert assert_secret_template(host, inventory, entry, secret) != first_config, "Restart reused a prepared template"
+    assert_unix_binding(host, inventory, entry)
+    reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
+    assert_shared_files(host, inventory, entry, reported)
+    assert boot_report_instance(reported, profile["instance_id"])["boot"]["last_failure"] is None
+    assert Path(endpoint.path).stat().st_ino != old_inode, "Restart did not replace the stale provider socket"
+    public_observation(host, topology, profile, inventory=inventory, opened=True)
+    assert_bounded_start_records(host, project, profile, inventory)
+    # Recreate the cache state seen after reboot, then use the real boot owners.
+    import feature_network
+    import shared_directories
+    feature_lifecycle.stop_units(host, inventory)
+    shared_directories.discard(host, inventory.topology, profile["instance_id"],
+                               entry["allocations"]["uid"], entry["allocations"]["gid"])
+    cache = Path(inventory.specs[inventory.identity("http")].bindings.shared_directories[0].path)
+    cache.parent.rmdir()
+    feature_network.prepare_boot(host)
+    boot, opener = services.admission_units(inventory.profile.instance_id)
+    run(["systemctl", "start", boot])
+    assert cache.is_mount(), "Boot did not prepare the cache before unit startup"
+    for name in inventory.start_order(services.enabled_units(host, inventory.units)):
+        host.run(["systemctl", "start", inventory.units[name]])
+    run(["systemctl", "start", opener])
+    nginx_restart_while_serving(host, entry, inventory, coordinator_active=True)
+    reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
+    assert_shared_files(host, inventory, entry, reported)
+    failure = assert_refusal_reports(host, project, profile, reported)
+    public_observation(host, topology, profile, inventory=inventory, opened=True)
+    second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
+    for operation in ("down", "up"):
+        changed = action(operation, request(project, profile, confirm=True, operation_id=str(uuid.uuid4())))
+        assert changed["maintenance"]["down"] is (operation == "down")
+        for identity, unit in inventory.units.items():
+            active = run(["systemctl", "is-active", unit], check=False).stdout.strip()
+            assert active == ("inactive" if operation == "down" and identity.role == COPIES_ROLE else "active")
+        assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
+    public_observation(host, topology, profile, inventory=inventory, opened=True)
+    profile, inventory, entry, last_deploy = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
+    assert_degraded_deploy(host, entry, last_deploy)
+    launches, intents, unfinished, generation = runtime_seed[:4]
+    store = admission.AdmissionStore(host, profile["instance_id"])
+    remaining = store.runtime_resolutions(entry).launches
+    assert_installed_resolutions(host, entry, inventory, remaining)
+    assert set(launches).isdisjoint(remaining)
+    assert not unfinished.exists() and not generation.exists()
+    directory = host.paths.instance_config(entry["name"]) / "service-secret-intents"
+    assert intents.isdisjoint(path.stem for path in directory.iterdir())
+    assert_bounded_receipts(host, profile, inventory)
+    held = inventory.identity(COPIES_ROLE, 1)
+    feature_lifecycle.stop_units(host, inventory, {held})
+    with single_copy_hold(host, entry, inventory, held):
+        cold_transaction(host, entry, inventory, held=held)
+    assert_cold_admission_reports(project, profile, failure)
+    assert_stop(host, project, profile, topology, inventory)
+    print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3->4->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, 66 bounded real starts, maintenance continuity and stop closure")
+
+
+def removal(host, args, cleanup):
+    import feature_lifecycle
+    import shared_directories
+    from feature_lifecycle import load
+    project, profile, topology, _, activation = upgraded_server(host, args, cleanup)
+    _, entry = host.require_identity(project, profile)
+    _, _, inventory, _ = load(host, entry)
+    # Only a release that changes the number of copies keeps the unchanged roles running. After
+    # these the relay still runs from the first release and the last copy from the second to last.
+    copies = profile["placement"][COPIES_ROLE]
+    for count in (copies - 1, copies + 1, copies):
+        _, _, profile, inventory, entry = next_release(host, project, profile, inventory, entry, args.archive, count)
+    inventory, entry, check_paused_opener = assert_feature_release_removal(
+        host, project, profile, inventory, entry, args.archive, activation)
+    cold_transaction(host, entry, inventory, while_opener_paused=check_paused_opener)
+    assert_stop(host, project, profile, topology, inventory)
+    restarted = action("restart", request(project, profile, operation_id=str(uuid.uuid4())))
+    assert restarted["ok"] and restarted["status"] == "healthy", restarted
+    _, entry = host.require_identity(project, profile)
+    store, selection, inventory, _ = load(host, entry)
+    assert set(services.enabled_units(host, inventory.units)) == set(inventory.units)
+    assert set(selection.enabled_roles) == set(unit_selection_names(inventory.units))
+    assert host.load_state(entry)["status"] == "healthy"
+    assert services.wait_ready_set(host, inventory, inventory.units, time.monotonic() + 90)
+    store.require_cleanup_clear()
+    assert_numbered_copies(host, inventory, entry, len(inventory.copies(COPIES_ROLE)))
+    assert_bounded_receipts(host, profile, inventory)
+    public_observation(host, topology, profile, inventory=inventory, opened=True)
+    boot, _ = services.admission_units(profile["instance_id"])
+    feature_lifecycle.stop_units(host, inventory)
+    run(["systemctl", "restart", boot])
+    cold_job_controls(host, entry, inventory, store, boot)
+    assert_stop(host, project, profile, topology, inventory)
+    # Use the same cleanup owner as release transitions after confirmed stop.
+    shared_directories.discard(host, inventory.topology, profile["instance_id"],
+                               entry["allocations"]["uid"], entry["allocations"]["gid"])
+    assert not Path(inventory.specs[inventory.identity("http")].bindings.shared_directories[0].path).exists()
+    print("PASS release removal beside held and continuing copies, restart from a stopped application and refused boot jobs")
+
+
+SCENARIOS = {"changes": changes, "removal": removal}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scenario", choices=SCENARIOS)
+    parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--baseline-tools", type=Path)
+    args = parser.parse_args()
+    guard()
+    host = Host()
+    assert host.read_registry(missing=True) is None, "Feature scenario requires a fresh disposable host"
     with ExitStack() as cleanup:
-        network.prepare_peer(host, cleanup.callback)
-        original = host.run(["readlink", "/proc/self/ns/net"]).stdout.strip()
-        peer = host.run(["ip", "netns", "exec", network.PEER, "readlink", "/proc/self/ns/net"]).stdout.strip()
-        assert original and peer and original != peer, "Probe must run outside the host network namespace"
-        network.prepare_firewall(host)
-        claims = listeners.public_claims(parse_profile(profile, topology))
-        assert firewall.observe(host, profile["instance_id"], claims, integrated=False).closed
-        peer_reachable(host, opened=False)
-        previous = args.baseline_tools or baseline_tools(shared.WORK / "v0.64.3-tools")
-        shared.prepare(host, (project, profile), private, tools=previous, baseline=True)
-        public_observation(host, topology, profile)
-        activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
-        review = action("release-plan", activation)
-        assert review["ok"]
-        _, entry = host.require_identity(project, profile)
-        assert_declaration(host, entry, review["release"])
-        activation["plan_token"] = review["plan_token"]
-        result = action("activate", activation)
-        assert result["ok"] and "release_retention" not in result
-        apply_retention_tools(host, project, profile, previous)
-        assert_payload_inventory(project, profile, 1)
-        from feature_lifecycle import load
-        _, entry = host.require_identity(project, profile)
-        _, _, inventory, _ = load(host, entry)
-        assert_public_listener_binding(inventory, profile)
-        assert_confined_wildcard(host, inventory)
-        for unit in inventory.units.values():
-            assert run(["systemctl", "is-active", unit]).stdout.strip() == "active"
-        endpoint = assert_unix_binding(host, inventory, entry)
-        # Hold the old inode open across restart so its replacement cannot reuse it.
-        import os
-        old_socket = os.open(endpoint.path, os.O_PATH | os.O_NOFOLLOW)
-        cleanup.callback(os.close, old_socket)
-        old_inode = os.fstat(old_socket).st_ino
-        first_config = assert_secret_template(host, inventory, entry, secret)
-        # The fixture loads both private and public bindings before HTTP readiness.
-        import time
-        assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)
-        public_observation(host, topology, profile, inventory=inventory, opened=True)
-        reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
-        assert_listener_report(reported, entry)
-        assert_shared_files(host, inventory, entry, reported)
-        nginx_restart_while_serving(host, entry, inventory, coordinator_active=False)
-        first = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
-        import admission
-        real_before = len(list((admission.AdmissionStore(host, profile["instance_id"]).durable / "operations").iterdir()))
-        seeded = seed_operation_history(host, project, profile, entry)
-        runtime_seed = seed_runtime_history(host, entry, inventory)
-        assert action("restart", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
-        assert_history_compacted(host, project, profile, entry, seeded, activation["operation_id"], real_before)
-        assert_runtime_history_compacted(host, project, profile, entry, inventory, runtime_seed)
-        second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
-        assert first.strip() and second.strip() and first != second
-        assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)
-        _, entry = host.require_identity(project, profile)
-        _, _, inventory, _ = load(host, entry)
-        assert_public_listener_binding(inventory, profile)
-        assert_confined_wildcard(host, inventory)
-        assert assert_secret_template(host, inventory, entry, secret) != first_config, "Restart reused a prepared template"
-        assert_unix_binding(host, inventory, entry)
-        reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
-        assert_shared_files(host, inventory, entry, reported)
-        assert boot_report_instance(reported, profile["instance_id"])["boot"]["last_failure"] is None
-        assert Path(endpoint.path).stat().st_ino != old_inode, "Restart did not replace the stale provider socket"
-        public_observation(host, topology, profile, inventory=inventory, opened=True)
-        assert_bounded_start_records(host, project, profile, inventory)
-        # Recreate the cache state seen after reboot, then use the real boot owners.
-        import feature_lifecycle
-        import feature_network
-        import shared_directories
-        feature_lifecycle.stop_units(host, inventory)
-        shared_directories.discard(host, inventory.topology, profile["instance_id"],
-                                   entry["allocations"]["uid"], entry["allocations"]["gid"])
-        cache = Path(inventory.specs[inventory.identity("http")].bindings.shared_directories[0].path)
-        cache.parent.rmdir()
-        feature_network.prepare_boot(host)
-        boot, opener = services.admission_units(inventory.profile.instance_id)
-        run(["systemctl", "start", boot])
-        assert cache.is_mount(), "Boot did not prepare the cache before unit startup"
-        for name in inventory.start_order(services.enabled_units(host, inventory.units)):
-            host.run(["systemctl", "start", inventory.units[name]])
-        run(["systemctl", "start", opener])
-        nginx_restart_while_serving(host, entry, inventory, coordinator_active=True)
-        reported = json.loads(run([LAUNCHER, "report"], input=json.dumps(request(project, profile))).stdout)
-        assert_shared_files(host, inventory, entry, reported)
-        failure = assert_refusal_reports(host, project, profile, reported)
-        public_observation(host, topology, profile, inventory=inventory, opened=True)
-        second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
-        for operation in ("down", "up"):
-            changed = action(operation, request(project, profile, confirm=True, operation_id=str(uuid.uuid4())))
-            assert changed["maintenance"]["down"] is (operation == "down")
-            for identity, unit in inventory.units.items():
-                active = run(["systemctl", "is-active", unit], check=False).stdout.strip()
-                assert active == ("inactive" if operation == "down" and identity.role == COPIES_ROLE else "active")
-            assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
-        public_observation(host, topology, profile, inventory=inventory, opened=True)
-        profile, inventory, entry, last_deploy = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
-        assert_degraded_deploy(host, entry, last_deploy)
-        launches, intents, unfinished, generation = runtime_seed[:4]
-        store = admission.AdmissionStore(host, profile["instance_id"])
-        remaining = store.runtime_resolutions(entry).launches
-        assert_installed_resolutions(host, entry, inventory, remaining)
-        assert set(launches).isdisjoint(remaining)
-        assert not unfinished.exists() and not generation.exists()
-        directory = host.paths.instance_config(entry["name"]) / "service-secret-intents"
-        assert intents.isdisjoint(path.stem for path in directory.iterdir())
-        inventory, entry, check_paused_opener = assert_feature_release_removal(
-            host, project, profile, inventory, entry, args.archive, activation)
-        cold_transaction(host, entry, inventory, while_opener_paused=check_paused_opener)
-        assert_cold_admission_reports(project, profile, failure)
-        assert action("stop", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
-        for unit in inventory.units.values():
-            assert run(["systemctl", "is-active", "--quiet", unit], check=False).returncode != 0
-        assert not services.enabled_units(host, inventory.units)
-        public_observation(host, topology, profile)
-        restarted = action("restart", request(project, profile, operation_id=str(uuid.uuid4())))
-        assert restarted["ok"] and restarted["status"] == "healthy", restarted
-        _, entry = host.require_identity(project, profile)
-        store, selection, inventory, _ = load(host, entry)
-        assert set(services.enabled_units(host, inventory.units)) == set(inventory.units)
-        assert set(selection.enabled_roles) == set(unit_selection_names(inventory.units))
-        assert host.load_state(entry)["status"] == "healthy"
-        assert services.wait_ready_set(host, inventory, inventory.units, time.monotonic() + 90)
-        store.require_cleanup_clear()
-        assert_numbered_copies(host, inventory, entry, len(inventory.copies(COPIES_ROLE)))
-        # Every copy count change above made a new resolution; each unit still holds at most two receipts.
-        import re
-        for identity in inventory.units:
-            admitted = store.runtime / "admitted" / identity.record_key
-            held = [path.name for path in admitted.iterdir() if re.fullmatch(r"[a-f0-9]{32}\.json", path.name)]
-            assert len(held) <= 2, (identity.record_key, held)
-        public_observation(host, topology, profile, inventory=inventory, opened=True)
-        held = inventory.identity(COPIES_ROLE, 1)
-        feature_lifecycle.stop_units(host, inventory, {held})
-        with single_copy_hold(host, entry, inventory, held):
-            cold_transaction(host, entry, inventory, held=held)
-        feature_lifecycle.stop_units(host, inventory)
-        run(["systemctl", "restart", boot])
-        cold_job_controls(host, entry, inventory, store, boot)
-        assert action("stop", request(project, profile, operation_id=str(uuid.uuid4())))["status"] == "stopped"
-        assert not services.enabled_units(host, inventory.units)
-        public_observation(host, topology, profile)
-        # Use the same cleanup owner as release transitions after confirmed stop.
-        import shared_directories
-        from feature_lifecycle import stop_units
-        stop_units(host, inventory)
-        shared_directories.discard(host, inventory.topology, profile["instance_id"],
-                                   entry["allocations"]["uid"], entry["allocations"]["gid"])
-        assert not Path(inventory.specs[inventory.identity("http")].bindings.shared_directories[0].path).exists()
-        print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, 66 bounded real starts, maintenance continuity and stop closure")
+        SCENARIOS[args.scenario](host, args, cleanup)
 
 
 if __name__ == "__main__":

@@ -140,7 +140,7 @@ def second_archive(source, project, profile):
             return name.replace("private-source-maps/" + old, "private-source-maps/" + version, 1)
         manifest["version"] = version
         manifest["files"] = {rename(name): checksum for name, checksum in manifest["files"].items()}
-        with tarfile.open(destination, "w:gz") as outgoing:
+        with tarfile.open(destination, "w:gz", compresslevel=1) as outgoing:
             for original in incoming:
                 item = copy.copy(original)
                 item.name = rename(item.name)

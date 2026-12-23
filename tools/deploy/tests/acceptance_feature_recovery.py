@@ -69,7 +69,7 @@ def state_archive(source, destination, state, version):
                     deployment=ReleaseDeclaration.parse(declaration).projection(),
                     files={rename(name): checksum for name, checksum in manifest["files"].items()})
     files["manifest.json"] = (0o644, json.dumps(manifest).encode())
-    with tarfile.open(destination, "w:gz") as outgoing:
+    with tarfile.open(destination, "w:gz", compresslevel=1) as outgoing:
         for name, (mode, data) in sorted(files.items()):
             item = tarfile.TarInfo(name)
             item.mode, item.size = mode, len(data)

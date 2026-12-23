@@ -1,6 +1,9 @@
 """Acceptance entrypoint selection without Docker or host mutations."""
 import importlib.util
 import io
+import multiprocessing
+import os
+import signal
 import tarfile
 from contextlib import ExitStack
 import json
@@ -8,16 +11,212 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 import acceptance_host
 import acceptance_nginx
+import acceptance_support
 import build_acceptance
 from test_contracts import fixture
 
+# Stand-ins for the only two programs through which the runner reaches containers.
+DOCKER = r"""#!/usr/bin/env bash
+printf '%s\n' "${*//$'\n'/ }" >>"$STUB/calls"
+case "$1 $2" in
+  'create --platform') printf '%s\n' "$6" >>"$STUB/containers" ;;
+  'container ls') cat "$STUB/containers" ;;
+  'inspect --format') if [[ -e "$STUB/stopped-$4" ]]; then echo false; else echo true; fi ;;
+  'stop --time') : >"$STUB/stopped-$4" ;;
+  'exec --env-file') grep '_BUCKET=' "$3" >>"$STUB/buckets" ;;
+esac
+if [[ -n "$STUB_HANG" && "$*" == *"$STUB_HANG"* ]]; then : >"$STUB/hanging"; sleep 60; fi
+[[ -z "$STUB_FAIL" || "$*" != *"$STUB_FAIL"* ]] || exit 7
+"""
+PYTHON = r"""#!/usr/bin/env bash
+printf 'python3 %s\n' "$*" >>"$STUB/calls"
+case "$2" in
+  s3-image) echo stub/s3@sha256:0 ;;
+  ca) : >"$3/public.crt"; : >"$3/private.key" ;;
+  create-host) printf '%s\n' "$6" >>"$STUB/containers" ;;
+esac
+"""
+
+
+class AcceptanceRunnerTests(unittest.TestCase):
+    """The complete run_acceptance.sh against stand-ins for docker and python3."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        for name, source in (("docker", DOCKER), ("python3", PYTHON)):
+            program = self.root / "bin" / name
+            program.parent.mkdir(exist_ok=True)
+            program.write_text(source)
+            program.chmod(0o755)
+        (self.root / "app.tar.gz").touch()
+
+    def start(self, *flags, fail="", hang=""):
+        for name in ("calls", "containers", "buckets"):
+            (self.root / name).write_text("")
+        self.logs = self.root / "logs"
+        shutil.rmtree(self.logs, ignore_errors=True)
+        runner = Path(__file__).resolve().with_name("run_acceptance.sh")
+        return subprocess.Popen(
+            ["bash", str(runner), "--ubuntu", "24.04", "--platform", "linux/amd64", "--archive", str(self.root / "app.tar.gz"),
+             "--framework-root", str(runner.parents[3]), *flags],
+            env={**os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"], "STUB": str(self.root),
+                 "STUB_FAIL": fail, "STUB_HANG": hang, "ACCEPTANCE_LOG_DIR": str(self.logs)},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+
+    def finish(self, process):
+        output, _ = process.communicate(timeout=60)
+        self.assertEqual(sorted((self.root / "containers").read_text().split()), self.removed(), output)
+        self.assertFalse(list(self.logs.glob(".private-*")), "Private inputs must not outlive the run")
+        return output
+
+    def calls(self):
+        return (self.root / "calls").read_text().splitlines()
+
+    def removed(self):
+        return sorted(line.split()[-1] for line in self.calls() if line.startswith("rm -f -v "))
+
+    def phases(self):
+        """Every phase as [host, driver, arguments...], per host in the order in which it ran."""
+        hosts = {}
+        for line in self.calls():
+            words = line.split()
+            if words[0] == "exec" and "/verification/deploy/tests/acceptance_phase.py" in words:
+                name = words[3].rsplit("-", 1)[0].removeprefix("foundry-")
+                script, *arguments = words[words.index("/verification/deploy/tests/acceptance_phase.py") + 1:]
+                hosts.setdefault(name, []).append([Path(script).stem.removeprefix("acceptance_"), *arguments])
+        return hosts
+
+    def names(self):
+        """The phases without the arguments that every run shares."""
+        shared = {"--archive", "/var/lib/foundry-acceptance-f4a/input.tar.gz", "--redis-source", "/verification/foundry-go"}
+        return {host: [" ".join(word for word in phase if word not in shared) for phase in phases]
+                for host, phases in self.phases().items()}
+
+    def upgrade_flags(self):
+        tools = self.root / "github.com/weiloon1234/!foundry-!go@v0.56.0/tools/deploy"
+        tools.mkdir(parents=True, exist_ok=True)
+        (tools / "protocol.json").touch()
+        return "--foreign", "--upgrade", "--tools-root", str(tools)
+
+    def test_fresh_run_divides_every_phase_between_two_hosts(self):
+        process = self.start("--fresh")
+        output = self.finish(process)
+        self.assertEqual(process.returncode, 0, output)
+        self.assertIn("PASS all acceptance phases", output)
+        self.assertEqual(self.names(), {
+            "host-a": ["foreign baseline --mode fresh", "host", "roles", "backup", "foreign verify",
+                       "recover source", "recover unchanged"],
+            "rehearsal": ["recover rehearsal"], "takeover": ["recover takeover"],
+            "host-b": ["foreign baseline --mode fresh", "host --install-only", "package_upgrade", "capacity",
+                       "backup", "nginx --rounds 1", "edge", "uploads", "foreign verify"]})
+        self.assertRegex(output, r"(?m)^Passed a host in \d+s$")
+
+    def test_upgrade_precedes_every_other_phase_on_both_hosts(self):
+        process = self.start(*self.upgrade_flags())
+        output = self.finish(process)
+        self.assertEqual(process.returncode, 0, output)
+        names = self.names()
+        old = "--tools-root /verification/old-deploy"
+        for host, first in (("host-a", "host --after-upgrade"), ("host-b", "host --after-upgrade --install-only")):
+            self.assertEqual(names[host][:4], ["foreign baseline --mode foreign", "host --prepare-upgrade " + old,
+                                               "upgrade " + old, first])
+        self.assertEqual(names["host-a"][4:], ["roles", "backup", "foreign verify", "recover source", "recover unchanged"])
+        # Replaced PostgreSQL packages are a fresh-host exercise.
+        self.assertEqual(names["host-b"][4:], ["capacity", "backup", "nginx --rounds 1", "edge", "uploads", "foreign verify"])
+
+    def test_feature_run_recovers_the_host_whose_releases_were_removed(self):
+        process = self.start("--fresh", "--feature-preview")
+        output = self.finish(process)
+        self.assertEqual(process.returncode, 0, output)
+        self.assertEqual(self.names(), {
+            "host-a": ["foreign baseline --mode fresh", "feature changes", "foreign verify"],
+            "host-b": ["foreign baseline --mode fresh", "dns", "feature removal", "feature_recovery source", "foreign verify"],
+            "takeover": ["feature_recovery target-plan", "feature_recovery takeover --old-server-stopped"]})
+        calls = self.calls()
+        stopped = next(index for index, line in enumerate(calls) if line.startswith("stop --time") and "host-b" in line)
+        planned = next(index for index, line in enumerate(calls) if "target-plan" in line and "acceptance_phase.py" in line)
+        applied = next(index for index, line in enumerate(calls) if "--old-server-stopped" in line)
+        self.assertLess(planned, stopped)
+        self.assertLess(stopped, applied)
+
+    def test_hosts_share_no_bucket(self):
+        self.assertEqual(self.finish(self.start("--fresh")).count("Failed"), 0)
+        buckets = {}
+        for line in (self.root / "buckets").read_text().split():
+            name, _, value = line.partition("=")
+            buckets.setdefault(name, set()).add(value)
+        self.assertEqual({name: len(values) for name, values in buckets.items()},
+                         {"ACCEPTANCE_APP_BUCKET": 2, "ACCEPTANCE_BACKUP_BUCKET": 2})
+
+    def test_failed_phase_ends_its_host_with_foreign_evidence_and_leaves_the_other_running(self):
+        process = self.start("--fresh", fail="acceptance_capacity.py")
+        output = self.finish(process)
+        self.assertEqual(process.returncode, 7, output)
+        self.assertRegex(output, r"(?m)^Failed b capacity after \d+s, exit=7$")
+        self.assertNotIn("PASS all", output)
+        names = self.names()
+        self.assertEqual(names["host-b"][-1], "capacity")
+        self.assertEqual(names["takeover"], ["recover takeover"], "The other host must finish its phases")
+        evidence = [line for line in self.calls() if line.endswith("acceptance_foreign.py verify") and "acceptance_phase.py" not in line]
+        self.assertEqual(len(evidence), 1)
+        self.assertIn("foundry-host-b-", evidence[0])
+        self.assertTrue((self.logs / "b-foreign-final-on-failure.log").is_file())
+
+    def test_interrupted_run_removes_its_containers_without_waiting_for_the_phases(self):
+        process = self.start("--fresh", hang="acceptance_nginx.py")
+        self.addCleanup(lambda: process.poll() is None and os.killpg(process.pid, signal.SIGKILL))
+        deadline = time.monotonic() + 30
+        while not (self.root / "hanging").exists():
+            self.assertLess(time.monotonic(), deadline, "The phase never started")
+            time.sleep(.02)
+        began = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=20)
+        self.assertEqual(process.returncode, 143)
+        self.assertLess(time.monotonic() - began, 15)
+        self.assertEqual(sorted((self.root / "containers").read_text().split()), self.removed())
+        # The stand-in keeps the output open for as long as it sleeps.
+        os.killpg(process.pid, signal.SIGKILL)
+        process.stdout.close()
+
 
 class AcceptanceWiringTests(unittest.TestCase):
+    def test_every_instance_is_watched_at_the_same_time_in_a_process_of_its_own(self):
+        import release
+        together = multiprocessing.get_context("fork").Barrier(3)
+
+        def ready(host, entry, timeout):
+            self.assertEqual(timeout, 7)
+            together.wait(10)
+            return entry != "failing"
+
+        host = Mock()
+        host.read_registry.return_value = {"instances": {"one": "ready", "two": "failing", "three": "ready"}}
+        with patch.object(release, "ready", ready):
+            self.assertEqual(acceptance_support.unready_instances(host, timeout=7), ["two"])
+
+    def test_container_builder_uses_the_daemon_and_keeps_every_input(self):
+        execute = Mock(return_value='built')
+        run = build_acceptance.daemon_builder(execute)
+        self.assertEqual('', run(['docker', 'buildx', 'create', '--name', 'owned', '--driver', 'docker-container']))
+        self.assertEqual('', run(['docker', 'buildx', 'rm', 'owned']))
+        execute.assert_not_called()
+        inputs = ['--label', 'owner=fixture', '--build-arg', 'GO_VERSION=1', '-f', 'builder.Dockerfile', '-t', 'image:tag', 'docker']
+        self.assertEqual('built', run(['docker', 'buildx', 'build', '--platform', 'linux/amd64', '--builder', 'owned', '--load', *inputs],
+                                      capture=False))
+        execute.assert_called_once_with(['docker', 'build', '--platform', 'linux/amd64', *inputs], capture=False)
+        for args in (['docker', 'buildx', 'ls', '--format', '{{.Name}}'], ['docker', 'run', 'image'], ['git', 'status']):
+            run(args)
+            self.assertEqual(args, execute.call_args.args[0])
+
     def test_rehearsal_overlay_provisions_uploads_and_two_private_copy_bindings(self):
         from test_local import cli
         import rehearsal
@@ -87,27 +286,6 @@ class AcceptanceWiringTests(unittest.TestCase):
             with self.subTest(environment=environment), self.assertRaises(ValueError):
                 build_acceptance.fixture_profile(cli, 'arm64', environment)
         cli.read_json.assert_not_called()
-
-    def test_upgrade_precedes_ordinary_host_exercises(self):
-        runner = Path(__file__).with_name('run_acceptance.sh').read_text()
-        phases = runner[runner.index('phase foreign-baseline '):runner.index('# Set before invocation:')]
-        ordinary = ['foreign-baseline', 'host', 'roles', 'capacity', 'backup', 'nginx', 'edge', 'uploads']
-        for enabled, expected in ((0, ordinary), (1, [ordinary[0], 'upgrade-prepare', 'upgrade',
-                                                    *ordinary[1:]])):
-            with self.subTest(upgrade=enabled):
-                result = subprocess.run(['bash', '-c',
-                    'set -eu\nphase() { echo "$*"; }\nmode=foreign\nfeature_preview=0\nupgrade=' + str(enabled) + '\n' + phases],
-                    capture_output=True, text=True, check=True, timeout=5)
-                calls = [line.split() for line in result.stdout.splitlines()]
-                self.assertEqual(expected, [call[0] for call in calls])
-                for call in calls:
-                    if call[0] == 'host':
-                        self.assertEqual(bool(enabled), '--after-upgrade' in call)
-                    if call[0] == 'upgrade-prepare':
-                        self.assertIn('--prepare-upgrade', call)
-                        self.assertIn('--tools-root', call)
-                    if '/verification/old-deploy' in call:
-                        self.assertIn(call[0], ('upgrade-prepare', 'upgrade'))
 
     def test_upgrade_preparation_activates_only_first_instance_via_installed_launcher(self):
         import acceptance_backup
@@ -258,26 +436,6 @@ class AcceptanceWiringTests(unittest.TestCase):
                 build_acceptance.build_fixture('arm64', destination)
             load.assert_not_called()
 
-    def test_package_upgrade_runs_permanently_in_fresh_mode_only(self):
-        runner = Path(__file__).with_name('run_acceptance.sh').read_text()
-        self.assertIn('acceptance_package_upgrade.py', runner)
-        self.assertNotIn('FOUNDRY_ACCEPTANCE_PACKAGE_MEASURE', runner)
-        phases = runner[runner.index('phase foreign-baseline '):runner.index('# Set before invocation:')]
-        foreign_expected = ['foreign-baseline', 'host', 'roles', 'capacity', 'backup', 'nginx', 'edge', 'uploads']
-        fresh_expected = ['foreign-baseline', 'host', 'package-upgrade', 'roles', 'capacity', 'backup', 'nginx', 'edge', 'uploads']
-        for mode, expected in (('foreign', foreign_expected), ('fresh', fresh_expected)):
-            with self.subTest(mode=mode):
-                script = (
-                    'set -eu\nphase() { echo "$*"; }\n'
-                    f'mode={mode}\nfeature_preview=0\nupgrade=0\n'
-                    + phases
-                )
-                result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True, timeout=5)
-                calls = [line.split() for line in result.stdout.splitlines()]
-                self.assertEqual(expected, [call[0] for call in calls])
-                if mode == 'fresh':
-                    phase_call = next(call for call in calls if call[0] == 'package-upgrade')
-                    self.assertIn('/verification/deploy/tests/acceptance_package_upgrade.py', phase_call)
 
 
 if __name__ == '__main__':

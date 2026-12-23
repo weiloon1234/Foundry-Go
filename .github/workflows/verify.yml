@@ -22,6 +22,8 @@ env:
   GOFLAGS: '-trimpath -gcflags=all=-dwarf=false'
   FOUNDRY_TEST_TYPESCRIPT_REQUIRED: '1'
 
+# GitHub runs twenty jobs of one account at once. Only a run that enables every gate has more,
+# by one, which starts when the first short job ends. Keep it so: a long job must not wait.
 jobs:
   changes:
     runs-on: ubuntu-24.04
@@ -90,6 +92,10 @@ jobs:
                 tools/deploy/*.md|tests/fixtures/deploy-acceptance/*.md) ;;
                 tests/fixtures/deploy-acceptance/*_foundry.gen.go|tests/fixtures/deploy-acceptance/*/.foundry-gen.json) ;;
                 tools/deploy/*|tests/fixtures/deploy-acceptance/*|.github/workflows/verify.yml) deploy=true ;;
+                # What the deployment tools ask the application, the toolchain of the release
+                # and the command that starts the container acceptance.
+                deployment/*_test.go) ;;
+                deployment/*.go|cli/start_check.go|internal/lifecycle/start_check.go|go.mod|Makefile) deploy=true ;;
               esac
               case "$path" in
                 tools/deploy/*|*.md) ;;
@@ -101,24 +107,11 @@ jobs:
           fi
           printf 'deploy=%s\ngo=%s\n' "$deploy" "$go" >> "$GITHUB_OUTPUT"
 
-  systemd-contract:
-    needs: changes
-    if: ${{ needs.changes.outputs.deploy == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Deployment contracts against real systemd
-        timeout-minutes: 1
-        run: sudo -E env FOUNDRY_REAL_SYSTEMD=1 python3 -B -m unittest discover -s tools/deploy/tests -p test_systemd_contract.py -v
-
   deploy-acceptance-amd64:
     needs: changes
     if: ${{ github.event_name != 'pull_request' && needs.changes.outputs.deploy == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -167,15 +160,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Recovery boots two or three VMs per topology; one job per topology keeps
-        # each inside the step budget.
-        include:
-          - {ubuntu: '24.04', scenario: operator, topology: both}
-          - {ubuntu: '24.04', scenario: recovery, topology: feature}
-          - {ubuntu: '24.04', scenario: recovery, topology: standard}
-          - {ubuntu: '26.04', scenario: operator, topology: both}
-          - {ubuntu: '26.04', scenario: recovery, topology: feature}
-          - {ubuntu: '26.04', scenario: recovery, topology: standard}
+        ubuntu: ['24.04', '26.04']
+        scenario: [operator, recovery]
+        # Each topology uses VMs of its own, so neither waits for the other.
+        topology: [feature, standard]
+    env:
+      VM_TOOLS: qemu-system-x86 qemu-utils cloud-image-utils age rclone
+      VM_TOOL_PACKAGES: ${{ github.workspace }}/.cache/vm-tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,7 +175,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Enable KVM and install runner tools
+      - name: Enable KVM
+        id: runner
         run: |
           if [ ! -c /dev/kvm ]; then
             echo 'KVM is absent: deploy VM acceptance requires /dev/kvm; no emulation fallback.' >&2
@@ -195,18 +187,45 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm && test -w /dev/kvm
-          # The package mirror refuses a refresh now and then; that is not a finding about this source.
+          # Machines with one image version still differ in their installed packages, which decide what is missing.
+          installed=$( (printf '%s\n' "$VM_TOOLS"; dpkg-query --show) | sha256sum | cut -c1-16)
+          echo "tools-key=vm-tools-$ImageOS-$installed" >> "$GITHUB_OUTPUT"
+      # The package mirror can take minutes for these packages, so main keeps them.
+      - id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VM_TOOL_PACKAGES }}/*.deb
+          key: ${{ steps.runner.outputs.tools-key }}
+      - name: Download runner tools
+        if: ${{ steps.tools.outputs.cache-hit != 'true' }}
+        run: |
+          mkdir -p "$VM_TOOL_PACKAGES/partial"
+          read -ra tools <<< "$VM_TOOLS"
+          # The package mirror refuses a request or stalls now and then; that is not a finding about this
+          # source. Both commands take seconds, and the next attempt continues a download that was cut off.
           for attempt in 1 2 3 4 5; do
-            if sudo apt-get update -qq; then
+            if sudo timeout 90 apt-get update -qq && sudo timeout 90 apt-get install -y --no-install-recommends \
+              --download-only -o Acquire::Retries=3 -o Dir::Cache::archives="$VM_TOOL_PACKAGES" "${tools[@]}"; then
               break
             fi
             if [ "$attempt" = 5 ]; then
-              echo 'The package index could not be refreshed after 5 attempts.' >&2
+              echo 'The runner tools could not be downloaded after 5 attempts.' >&2
               exit 1
             fi
+            # GitHub's list names its nearest mirror first; go on with the other ones.
+            sudo sed -i '/azure\./d' /etc/apt/apt-mirrors.txt
             sleep $((attempt * 10))
           done
-          sudo apt-get install -y -o Acquire::Retries=3 qemu-system-x86 qemu-utils cloud-image-utils age rclone
+      - name: Install runner tools
+        # apt-get would fetch these packages again from the mirror.
+        run: sudo dpkg --install "$VM_TOOL_PACKAGES"/*.deb
+      - name: Keep the runner tools
+        # The first job with a new key saves them for all; a pull request or tag cannot evict main's caches.
+        if: ${{ github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VM_TOOL_PACKAGES }}/*.deb
+          key: ${{ steps.runner.outputs.tools-key }}
       - name: Real SSH ${{ matrix.scenario }} acceptance on Ubuntu VMs
         id: acceptance
         # Leave time for cleanup/artifact upload before the job deadline.
@@ -234,6 +253,7 @@ jobs:
             ${{ steps.acceptance.outputs.logs }}/*-prepare.log
             ${{ steps.acceptance.outputs.logs }}/*-deploy-*.log
             ${{ steps.acceptance.outputs.logs }}/*-build-*-refusal.log
+            ${{ steps.acceptance.outputs.logs }}/*-first-build-refusal.log
             ${{ steps.acceptance.outputs.logs }}/*-status-*.log
             ${{ steps.acceptance.outputs.logs }}/*-report-*.log
             ${{ steps.acceptance.outputs.logs }}/*-tools-*.log
@@ -255,7 +275,11 @@ jobs:
 
   deploy-tools:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -272,11 +296,54 @@ jobs:
         env:
           # The tests sync thousands of small files, which takes several times as long on the runner's disk.
           TMPDIR: /dev/shm
+          DEPLOY_TOOLS_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: make deploy-tools-check
+      - name: Deployment contracts against real systemd
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        timeout-minutes: 1
+        run: sudo -E env FOUNDRY_REAL_SYSTEMD=1 python3 -B -m unittest discover -s tools/deploy/tests -p test_systemd_contract.py -v
 
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-foundry
+        with:
+          profile: verify
+          services: 'false'
+      - name: Static checks
+        id: static
+        run: make verify-static
+      - name: Install vulnerability scanner
+        if: ${{ !cancelled() }}
+        run: |
+          GOBIN="$PWD/bin" go install "golang.org/x/vuln/cmd/govulncheck@$(cat tools/govulncheck.version)"
+          echo "FOUNDRY_TEST_GOVULNCHECK=$PWD/bin/govulncheck" >> "$GITHUB_ENV"
+      - name: Security analysis without cold builds
+        id: security
+        if: ${{ !cancelled() }}
+        run: make security-check
+      - name: Retain security evidence
+        if: ${{ !cancelled() && steps.security.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-evidence
+          path: .cache/security-check/report.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: ./.github/actions/save-go-cache
+        if: ${{ !cancelled() && steps.static.outcome == 'success' }}
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        modules: [framework, fixtures]
     env:
       # The backends job requires both services on every Go change, with race detection.
       # Weekly and manual runs also cover them here, without it.
@@ -287,14 +354,15 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-foundry
         with:
-          profile: verify
+          profile: tests
           services: ${{ env.WITH_SERVICES }}
-      - name: Source verification
+          cache-shard: ${{ matrix.modules }}
+      - name: Tests without race detection
         env:
           FOUNDRY_TEST_POSTGRES_REQUIRED: ${{ env.WITH_SERVICES == 'true' && '1' || '0' }}
           FOUNDRY_TEST_REDIS_REQUIRED: ${{ env.WITH_SERVICES == 'true' && '1' || '0' }}
           FOUNDRY_TEST_REDIS_ADDR: ${{ env.WITH_SERVICES == 'true' && '127.0.0.1:6379' || '' }}
-        run: make verify-source
+        run: make verify-${{ matrix.modules }}
       - uses: ./.github/actions/save-go-cache
 
   backends:
@@ -320,32 +388,6 @@ jobs:
           FOUNDRY_TEST_REDIS_REQUIRED: '1'
           FOUNDRY_TEST_REDIS_ADDR: '127.0.0.1:6379'
           TEST_POSTGRES_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-          # The runner has few cores, so -p already keeps few packages on the server.
-          TEST_POSTGRES_BATCH_SIZE: '32'
+          TEST_POSTGRES_PARALLEL: '4'
         run: make test-postgres
-      - uses: ./.github/actions/save-go-cache
-
-  security:
-    needs: changes
-    if: ${{ needs.changes.outputs.go == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-foundry
-        with:
-          profile: security
-      - name: Security analysis without cold builds
-        if: ${{ !cancelled() }}
-        run: make security-check
-      - name: Retain security evidence
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: security-evidence
-          path: .cache/security-check/report.json
-          if-no-files-found: error
-          retention-days: 14
       - uses: ./.github/actions/save-go-cache

@@ -330,7 +330,8 @@ def archive_for(source, project, profile):
     # Reuse the already locally compiled payload; only fixture identities change.
     name = identity(project, profile)["name"]
     destination = WORK / (name + ".tar.gz")
-    with tarfile.open(source, "r:gz") as incoming, tarfile.open(destination, "w:gz") as outgoing:
+    # The time goes into the payload, not into a smaller file that never leaves the host.
+    with tarfile.open(source, "r:gz") as incoming, tarfile.open(destination, "w:gz", compresslevel=1) as outgoing:
         for item in incoming:
             if item.name != "manifest.json":
                 outgoing.addfile(item, incoming.extractfile(item) if item.isfile() else None)
@@ -342,6 +343,16 @@ def archive_for(source, project, profile):
             item.size = len(payload)
             outgoing.addfile(item, io.BytesIO(payload))
     return destination
+
+
+def activate_instances(host, source):
+    archives = []
+    for project, profile in fixtures():
+        archive = archive_for(source, project, profile)
+        activate(host, project, profile, archive, digest(archive))
+        archives.append((project, profile, archive))
+        print("PASS real binary activation " + identity(project, profile)["name"], flush=True)
+    return archives
 
 
 def check_failed_units(host, units):
@@ -431,6 +442,8 @@ def main():
                         help="Bootstrap and activate only the first instance, then return for the tool upgrade")
     stage.add_argument("--after-upgrade", action="store_true",
                        help="Verify and reuse upgrade preparation files after a successful tool upgrade")
+    parser.add_argument("--install-only", action="store_true",
+                        help="Return once the three instances serve; a run without it proves repeats, renewal and isolation")
     args = parser.parse_args()
     guard()
     tools = args.tools_root.resolve(strict=True)
@@ -489,6 +502,10 @@ def main():
                                 **protocol_metadata(tools, installed=baseline)})
             print("PASS upgrade baseline activation; ordinary host exercises deferred until upgrade", flush=True)
             return
+    if args.install_only:
+        activate_instances(host, args.archive)
+        report(host)
+        return
     from acceptance_capacity import verify_settings
     import capacity
     verify_settings(host, capacity.memory_mib(host))
@@ -513,12 +530,7 @@ def main():
     print("PASS concurrent bootstrap entrypoints preserve registry, credentials and allocations", flush=True)
     report(host)
     if args.archive:
-        archives = []
-        for project, profile in fixtures():
-            archive = archive_for(args.archive, project, profile)
-            activate(host, project, profile, archive, digest(archive))
-            archives.append((project, profile, archive))
-            print("PASS real binary activation " + identity(project, profile)["name"], flush=True)
+        archives = activate_instances(host, args.archive)
         before = snapshot(host)
         def again(item):
             project, profile, archive = item

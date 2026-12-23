@@ -38,10 +38,10 @@ func main() {
 	exempt := flag.String("race-exempt", "", "space-separated race-exempt import paths; configured by Makefile")
 	heavy := flag.String("heavy", "", "space-separated heavy import paths, heaviest first; configured by Makefile")
 	shardSpec := flag.String("shard", "1/1", "package shard INDEX/TOTAL (1-based)")
-	batchSize := flag.Int("batch-size", 0, "required maximum packages per test invocation; configured by Makefile")
+	parallel := flag.Int("parallel", 0, "required maximum packages that run at once; configured by Makefile")
 	timeout := flag.Duration("timeout", 0, "required positive per-package test timeout; configured by Makefile")
 	flag.Parse()
-	if err := run(ctx, *goBinary, *file, *race, *batchSize, *timeout, *shardSpec, strings.Fields(*exempt), strings.Fields(*heavy), testModuleDirectories(*race)); err != nil {
+	if err := run(ctx, *goBinary, *file, *race, *parallel, *timeout, *shardSpec, strings.Fields(*exempt), strings.Fields(*heavy), testModuleDirectories(*race)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -89,9 +89,9 @@ func readURL(path string) (string, error) {
 	return value, nil
 }
 
-func run(ctx context.Context, goBinary, file string, race bool, batchSize int, timeout time.Duration, shardSpec string, exempt, heavy, directories []string) error {
-	if batchSize <= 0 {
-		return errors.New("PostgreSQL test package batch size must be positive")
+func run(ctx context.Context, goBinary, file string, race bool, parallel int, timeout time.Duration, shardSpec string, exempt, heavy, directories []string) error {
+	if parallel <= 0 {
+		return errors.New("PostgreSQL test package parallelism must be positive")
 	}
 	if timeout <= 0 {
 		return errors.New("PostgreSQL test package timeout must be positive")
@@ -118,15 +118,28 @@ func run(ctx context.Context, goBinary, file string, race bool, batchSize int, t
 		fmt.Printf("Race-exempt (covered by make test): %s\n", strings.Join(exempt, " "))
 	}
 	for _, dir := range directories {
-		args := []string{"test", "-mod=readonly", "-count=1", "-timeout=" + timeout.String()}
+		// make vet and fixture-check vet the same packages with every analyzer. Only a race build
+		// compiles the files with the race tag, which hold one constant each.
+		args := []string{"test", "-mod=readonly", "-count=1", "-vet=off", "-timeout=" + timeout.String()}
+		if !boundsPackages(os.Getenv("GOFLAGS")) {
+			args = append(args, "-p="+strconv.Itoa(parallel))
+		}
 		if race {
 			args = append(args, "-race")
 		}
-		if err := testPackages(ctx, goBinary, dir, environment, args, batchSize, shard, exempt, heavy); err != nil {
+		if err := testPackages(ctx, goBinary, dir, environment, args, shard, exempt, heavy); err != nil {
 			return fmt.Errorf("required PostgreSQL acceptance failed in %s: %w", dir, err)
 		}
 	}
 	return nil
+}
+
+// boundsPackages reports whether the caller's GOFLAGS set -p, which a -p argument would override.
+func boundsPackages(goFlags string) bool {
+	return slices.ContainsFunc(strings.Fields(goFlags), func(flag string) bool {
+		name, _, _ := strings.Cut(flag, "=")
+		return strings.TrimLeft(name, "-") == "p"
+	})
 }
 
 type packageShard struct {
@@ -187,24 +200,16 @@ func listPackages(ctx context.Context, goBinary, dir string, environment []strin
 	return packages, nil
 }
 
-func testPackages(ctx context.Context, goBinary, dir string, environment, args []string, batchSize int, shard packageShard, exempt, heavy []string) error {
-	if batchSize <= 0 {
-		return errors.New("test package batch size must be positive")
-	}
+func testPackages(ctx context.Context, goBinary, dir string, environment, args []string, shard packageShard, exempt, heavy []string) error {
 	packages, err := listPackages(ctx, goBinary, dir, environment)
 	if err != nil {
 		return err
 	}
 	packages = partitionPackages(packages, shard, exempt, heavy)
-	for len(packages) > 0 {
-		count := min(batchSize, len(packages))
-		batch := packages[:count]
-		cmd := exec.CommandContext(ctx, goBinary, append(args[:len(args):len(args)], batch...)...)
-		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, environment, os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			return err
-		}
-		packages = packages[count:]
+	if len(packages) == 0 {
+		return nil
 	}
-	return nil
+	cmd := exec.CommandContext(ctx, goBinary, append(args[:len(args):len(args)], packages...)...)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, environment, os.Stdout, os.Stderr
+	return cmd.Run()
 }

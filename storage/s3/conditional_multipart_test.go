@@ -81,9 +81,14 @@ func (g *conditionalGate) Do(r *http.Request) (*http.Response, error) {
 
 type conditionalByte byte
 
+// Read fills p by doubling, because the race detector checks every write of a byte loop.
 func (b conditionalByte) Read(p []byte) (int, error) {
-	for i := range p {
-		p[i] = byte(b)
+	if len(p) == 0 {
+		return 0, nil
+	}
+	p[0] = byte(b)
+	for filled := 1; filled < len(p); filled *= 2 {
+		copy(p[filled:], p[:filled])
 	}
 	return len(p), nil
 }

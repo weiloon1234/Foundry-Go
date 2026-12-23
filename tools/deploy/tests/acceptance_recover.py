@@ -85,7 +85,7 @@ def source():
     recover.archive_configuration(project, profile, files, entry["topology"])
     current = host.load_state(entry)["current"]
     directory = release.verified_release(host, entry, current)
-    with tarfile.open(EXPORT / "release.tar.gz", "w:gz") as archive:
+    with tarfile.open(EXPORT / "release.tar.gz", "w:gz", compresslevel=1) as archive:
         for name in ["manifest.json", *sorted(current["files"])]:
             archive.add(directory / name, arcname=name, recursive=False)
     atomic_json(EXPORT / "source.json", {"project": project, "profile": profile, "topology": entry["topology"],

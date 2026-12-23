@@ -2,10 +2,10 @@ name: Set up Foundry verification
 description: Install the root Go toolchain and the tools and services needed by each gate.
 inputs:
   profile:
-    description: Required gate profile (verify, backends, or security).
+    description: Required gate profile (verify, tests, or backends).
     required: true
   services:
-    description: Start PostgreSQL and Redis on the runner (the security profile never does).
+    description: Start PostgreSQL and Redis on the runner.
     default: 'true'
   cache-shard:
     description: Optional shard identifier for an independent build cache.
@@ -19,9 +19,15 @@ runs:
         FOUNDRY_SETUP_PROFILE: ${{ inputs.profile }}
       run: |
         case "$FOUNDRY_SETUP_PROFILE" in
-          verify|backends|security) ;;
+          verify|tests|backends) ;;
           *) echo 'Unknown Foundry setup profile' >&2; exit 1 ;;
         esac
+    - name: Pull service images
+      # Continues beside the next steps; starting a service waits for its image.
+      if: ${{ inputs.services == 'true' }}
+      shell: bash
+      run: |
+        nohup sh -c 'docker pull --quiet postgres:18 & docker pull --quiet redis:8; wait' >/dev/null 2>&1 &
     - name: Free runner disk
       # A core-package change rebuilds every test binary on top of the restored
       # cache, which can exhaust the runner's disk. Deleting takes minutes and
@@ -93,7 +99,7 @@ runs:
         cache: npm
         cache-dependency-path: tools/typescript/package-lock.json
     - name: Prepare isolated runner services
-      if: ${{ inputs.profile != 'security' && inputs.services == 'true' }}
+      if: ${{ inputs.services == 'true' }}
       shell: bash
       run: |
         set -euo pipefail
@@ -120,10 +126,3 @@ runs:
           echo "FOUNDRY_TEST_NPM=$(command -v npm)"
           echo "FOUNDRY_TEST_TYPESCRIPT=$PWD/tools/typescript/node_modules/typescript/lib/tsc.js"
         } >> "$GITHUB_ENV"
-    - name: Prepare vulnerability scanner
-      if: ${{ inputs.profile == 'security' }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        GOBIN="$PWD/bin" go install "golang.org/x/vuln/cmd/govulncheck@$(cat tools/govulncheck.version)"
-        echo "FOUNDRY_TEST_GOVULNCHECK=$PWD/bin/govulncheck" >> "$GITHUB_ENV"

@@ -83,9 +83,10 @@ func TestDocumentLimitIsOneRulePerPath(t *testing.T) {
 // the line and nesting limits, and is costly for the parser.
 // The budget guards against a return to unbounded parse time, not against a
 // slow machine: the worst admitted input parses in about two seconds on a
-// developer machine, and the package runs outside the race tier.
+// developer machine, and took over a minute on a shared runner that compiled
+// other packages at the same time. The package runs outside the race tier.
 func TestWorstAdmittedInputsParseWithinBudget(t *testing.T) {
-	const budget = 60 * time.Second
+	const budget = 5 * time.Minute
 	size := MaxDocumentBytes - 64
 	repeat := func(unit string) []byte { return []byte(strings.Repeat(unit, size/len(unit))) }
 	wide := func(unit string) []byte { return repeat(strings.Repeat(unit, MaxLineBytes/len(unit)) + "\n") }

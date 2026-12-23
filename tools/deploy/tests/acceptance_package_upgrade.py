@@ -13,9 +13,8 @@ import time
 sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / "lib"))
-from acceptance_support import LAUNCHER, WORK, fixture, guard, request, wait_for
+from acceptance_support import LAUNCHER, WORK, fixture, guard, request, unready_instances, wait_for
 import postgres
-import release
 
 RECOVERY_TIMEOUT = 90
 JOURNAL_WAIT_TIMEOUT = 15
@@ -128,8 +127,8 @@ def _has_start_event(lines):
 
 
 def _require_all_ready(host, message):
-    for name, inst in host.read_registry()["instances"].items():
-        assert release.ready(host, inst, timeout=READY_ASSERT_TIMEOUT), f"{message}: {name}"
+    failed = unready_instances(host, timeout=READY_ASSERT_TIMEOUT)
+    assert not failed, f"{message}: {failed}"
 
 
 def _pick_unrelated_package():

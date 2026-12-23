@@ -1,14 +1,13 @@
 GO ?= go
-TEST_PACKAGE_BATCH_SIZE ?= 32
-# PostgreSQL packages share one server, so fewer of them run together.
-TEST_POSTGRES_BATCH_SIZE ?= 6
+# PostgreSQL packages share one server, so fewer of them run together than a many-core host allows.
+TEST_POSTGRES_PARALLEL ?= 6
 TEST_TIMEOUT ?= 20m
 TEST_POSTGRES_SHARD ?= 1/1
 FUZZTIME ?= 30s
-# Keep these four tool packages on one line; a testpostgres test refuses goroutines in their non-test source.
+# Keep these tool packages on one line; a testpostgres test refuses goroutines in their non-test source.
 # The Markdown reader is exempt because it is single-threaded, so the race detector has nothing
 # to find, and its worst-case parse tests (inputs at the size limit) run several times slower under it.
-RACE_EXEMPT_PACKAGES := ./internal/retirement ./internal/noraw ./cmd/foundry ./internal/docsource/markdown
+RACE_EXEMPT_PACKAGES := ./internal/retirement ./internal/noraw ./internal/modelcheck ./cmd/foundry ./internal/docsource/markdown
 RACE_EXEMPT_IMPORTS = $(addprefix $(shell awk '$$1 == "module" { print $$2 }' go.mod)/,$(patsubst ./%,%,$(RACE_EXEMPT_PACKAGES)))
 # Slowest first; PostgreSQL shards deal these import paths before ordinary packages.
 RACE_HEAVY_PACKAGES := github.com/weiloon1234/Foundry-Go/internal/generate github.com/weiloon1234/Foundry-Go/internal/agent github.com/weiloon1234/Foundry-Go/notifications github.com/weiloon1234/Foundry-Go/redis github.com/weiloon1234/Foundry-Go/attachments foundry.test/consumer github.com/weiloon1234/Foundry-Go/http github.com/weiloon1234/Foundry-Go/telemetry github.com/weiloon1234/Foundry-Go/database/orm foundry.test/goway github.com/weiloon1234/Foundry-Go/database/postgres github.com/weiloon1234/Foundry-Go/storage/s3 foundry.test/pluginbase foundry.test/plugindep
@@ -33,16 +32,15 @@ $(if $(foundry_test_input_assignment),,$(eval foundry_test_input_assignment := $
 $(if $(foundry_test_input_assignment),$(eval export $(foundry_test_input_assignment)),$(error Could not fingerprint external test inputs))
 endef
 
-# A batch bounds how many packages one go command schedules; -p bounds how many run at
-# once, and Go removes each test binary after its run.
-# Capture go list first so a failed package discovery cannot pass via xargs.
-# Exit 255 tells xargs to stop immediately after a failed test batch.
+# One go command runs every package of a module, so no package waits for the slowest of
+# an earlier group. Its -p bounds how many run at once, and it removes each test binary
+# after its run. Capture go list first so a failed or empty package discovery fails.
 define test_packages
 task_packages=$$($(GO) list ./...); \
 test -n "$$task_packages"; \
 $(if $(2),task_packages=$$(printf '%s\n' "$$task_packages" | awk 'BEGIN { n = split("$(2)", paths, " "); for (i = 1; i <= n; i++) exempt[paths[i]] = 1 } !($$0 in exempt)');) \
 if test -n "$$task_packages"; then \
-	printf '%s\n' "$$task_packages" | xargs -n $(TEST_PACKAGE_BATCH_SIZE) sh -c '$(GO) test -timeout=$(TEST_TIMEOUT) $(1) "$$@" || exit 255' foundry-tests; \
+	$(GO) test -timeout=$(TEST_TIMEOUT) $(1) $$task_packages; \
 fi
 endef
 
@@ -58,7 +56,7 @@ for task_generate_dir in $(GENERATION_DIRS); do \
 done
 endef
 
-.PHONY: toolchain-check fmt fmt-check vet test race fuzz fixture-check generate generate-check gopls-install gopls-tools-check agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check verify verify-source publish-client-contracts
+.PHONY: toolchain-check fmt fmt-check vet test race fuzz fixture-check generate generate-check gopls-install gopls-tools-check agent-smoke typescript-tools-check typescript-check datatable-contracts test-postgres test-redis benchmark-orm benchmark-typescript docs-check routes-check models-check release-tools-check deploy-tools-check security-check verify verify-source verify-static verify-framework verify-fixtures publish-client-contracts
 
 toolchain-check:
 	$(GO) version
@@ -74,7 +72,7 @@ vet:
 
 test:
 	$(call prepare_test_inputs)
-	@set -eu; $(call test_packages,)
+	@set -eu; $(call test_packages,$(TEST_VET))
 
 race:
 	$(call prepare_test_inputs)
@@ -88,12 +86,13 @@ fuzz: export FUZZTIME := $(FUZZTIME)
 fuzz:
 	@python3 tools/fuzz.py "$(GO)" "$(TEST_TIMEOUT)" . $(FIXTURE_DIRS) tests/fixtures/deploy-acceptance
 
+# A test builds the pinned foundry tool offline, so download every module first.
 fixture-check:
 	$(call prepare_test_inputs)
 	@set -eu; task_doc_inputs=$$(mktemp); trap 'rm -f "$$task_doc_inputs"' EXIT HUP INT TERM; \
 	for task_fixture_dir in $(FIXTURE_DIRS); do \
-		(cd "$$task_fixture_dir"; $(GO) list -json ./...) >> "$$task_doc_inputs"; \
-		(cd "$$task_fixture_dir"; $(GO) vet ./...; $(call test_packages,)); \
+		(cd "$$task_fixture_dir"; $(GO) mod download; $(GO) list -json ./...) >> "$$task_doc_inputs"; \
+		(cd "$$task_fixture_dir"; $(GO) vet ./...; $(call test_packages,-vet=off)); \
 	done; \
 	(cd tests/fixtures/deploy-acceptance; $(GO) test -timeout=$(TEST_TIMEOUT) ./...); \
 	$(GO) run ./internal/cmd/checkdocs --go-inputs "$$task_doc_inputs"
@@ -143,8 +142,9 @@ release-tools-check:
 	cd tools/release && $(GO) vet ./... && $(GO) test ./...
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p '*_test.py'
 
+DEPLOY_TOOLS_SHARD ?= 1/1
 deploy-tools-check:
-	PYTHONDONTWRITEBYTECODE=1 python3 tools/deploy/tests/run_unit_tests.py
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/deploy/tests/run_unit_tests.py --shard $(DEPLOY_TOOLS_SHARD)
 
 .PHONY: deploy-container-acceptance-amd64
 deploy-container-acceptance-amd64:
@@ -164,7 +164,7 @@ typescript-check: typescript-tools-check
 	cd tests/fixtures/consumer && FOUNDRY_TEST_TYPESCRIPT_REQUIRED=1 $(GO) test -timeout=$(TEST_TIMEOUT) -count=1 -v ./clientcontracts -run '^(TestTypeScriptClientAgainstRealHTTPAndWebSocket|TestClientFieldLimitsAndBindings)$$'
 
 test-postgres:
-	$(GO) run ./internal/cmd/testpostgres --go $(GO) --race --race-exempt '$(RACE_EXEMPT_IMPORTS)' --heavy '$(RACE_HEAVY_PACKAGES)' --shard $(TEST_POSTGRES_SHARD) --batch-size $(TEST_POSTGRES_BATCH_SIZE) --timeout $(TEST_TIMEOUT)
+	$(GO) run ./internal/cmd/testpostgres --go $(GO) --race --race-exempt '$(RACE_EXEMPT_IMPORTS)' --heavy '$(RACE_HEAVY_PACKAGES)' --shard $(TEST_POSTGRES_SHARD) --parallel $(TEST_POSTGRES_PARALLEL) --timeout $(TEST_TIMEOUT)
 
 # Use an explicitly configured private PostgreSQL URL, as testkit/postgres owns.
 # Each repetition uses an isolated schema with passing-test cleanup unless retention is enabled.
@@ -180,9 +180,17 @@ benchmark-typescript:
 
 verify: verify-source deploy-tools-check
 
-# Everything in verify except the deployment tools, which CI checks in a job of their own.
-verify-source: export FOUNDRY_TEST_TYPESCRIPT_REQUIRED := 1
-verify-source: gopls-tools-check toolchain-check typescript-tools-check fmt-check vet test fixture-check generate-check routes-check models-check docs-check release-tools-check
+# Everything in verify except the deployment tools. The three parts do not depend on each
+# other, and CI runs each in a job of its own.
+verify-source: verify-static verify-framework verify-fixtures
+
+verify-static verify-framework verify-fixtures: export FOUNDRY_TEST_TYPESCRIPT_REQUIRED := 1
+verify-static verify-framework verify-fixtures: gopls-tools-check toolchain-check typescript-tools-check
+verify-static: fmt-check vet generate-check routes-check models-check docs-check release-tools-check
+# verify-static vets the same packages with every analyzer.
+verify-framework: TEST_VET := -vet=off
+verify-framework: test
+verify-fixtures: fixture-check
 
 # Scans reuse installed tools and warm caches; no cold package measurement.
 SECURITY_OUTPUT ?= .cache/security-check

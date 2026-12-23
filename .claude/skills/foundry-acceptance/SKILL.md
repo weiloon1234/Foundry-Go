@@ -30,7 +30,7 @@ runner or hard-coded dependency/toolchain inventory.
 
 ## Select and run the gate
 
-[Makefile](../../../Makefile) owns the exact commands and package batching.
+[Makefile](../../../Makefile) owns the exact commands and their parallelism.
 For milestone acceptance, `make verify` is the full source/fixture/generation gate.
 Select additional checks from the changed guarantees, not from every available tool:
 

@@ -66,6 +66,20 @@ def acceptance_execute(execute, snapshot, proxy):
     return run
 
 
+def daemon_builder(execute):
+    """Build the image inside the Docker daemon instead of exporting it from a separate builder container."""
+    def run(args, **kwargs):
+        args = list(args)
+        if args[:2] == ['docker', 'buildx'] and args[2] in ('create', 'rm'):
+            return ''
+        if args[:3] == ['docker', 'buildx', 'build']:
+            builder = args.index('--builder')
+            args = ['docker', 'build', *args[3:builder], *args[builder + 2:]]
+            args.remove('--load')
+        return execute(args, **kwargs)
+    return run
+
+
 def fixture_profile(cli, architecture, environment):
     if environment not in ENVIRONMENTS:
         raise ValueError('Select an explicit fixture acceptance profile')
@@ -123,7 +137,9 @@ def build_fixture(architecture, archive_file, environment='acceptance', *, app_r
         if environment == 'acceptance-run':
             prepare_rehearsal(snapshot, profile)
         cli.ROOT = snapshot
-        cli.execute = acceptance_execute(cli.execute, snapshot, proxy)
+        # The VM jobs run the shipped builder commands; the container jobs need only their image.
+        execute = daemon_builder(cli.execute) if os.environ.get('FOUNDRY_ACCEPTANCE_DAEMON_BUILDER') == '1' else cli.execute
+        cli.execute = acceptance_execute(execute, snapshot, proxy)
         archive = cli.build(project, profile)
     with archive_file.open('x') as stream:
         stream.write(str(archive) + '\n')

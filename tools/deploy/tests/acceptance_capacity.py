@@ -8,11 +8,10 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / 'lib'))
-from acceptance_support import fixture, guard, request, service
+from acceptance_support import fixture, guard, request, service, unready_instances
 import capacity
 import postgres
 import redis_acl
-import release
 
 
 def verify_settings(host, memory):
@@ -28,8 +27,8 @@ def verify_settings(host, memory):
 
 def verify(host, memory):
     verify_settings(host, memory)
-    for entry in host.read_registry()['instances'].values():
-        assert release.ready(host, entry), 'Instance failed readiness after capacity apply'
+    failed = unready_instances(host)
+    assert not failed, f'Instances failed readiness after capacity apply: {failed}'
 
 
 def main():

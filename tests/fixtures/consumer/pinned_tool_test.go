@@ -22,7 +22,7 @@ func TestModulePinnedFoundryTool(t *testing.T) {
 	goBinary := "go"
 	run := func(t *testing.T, args ...string) []byte {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, goBinary, append([]string{"tool", "foundry"}, args...)...)
 		configureCompilerCommand(command)
@@ -36,9 +36,8 @@ func TestModulePinnedFoundryTool(t *testing.T) {
 		}
 		return stdout.Bytes()
 	}
-	// The three commands only read, so they run at the same time.
+	// The first command also compiles the tool. The others only read, so they run at the same time.
 	t.Run("doctor", func(t *testing.T) {
-		t.Parallel()
 		var report struct {
 			Checks []struct {
 				Name     string `json:"name"`

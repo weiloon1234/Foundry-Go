@@ -37,6 +37,13 @@ jobs:
         with:
           profile: verify
           cache-shard: fuzz-${{ matrix.shard }}-of-${{ strategy.job-total }}
+      # The inputs that earlier nights found are the starting point of this one.
+      - name: Restore the fuzz corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FOUNDRY_GO_BUILD_CACHE }}/fuzz
+          key: go-fuzz-corpus-${{ matrix.shard }}-of-${{ strategy.job-total }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: go-fuzz-corpus-${{ matrix.shard }}-of-${{ strategy.job-total }}-
       - name: Run timed fuzz targets
         id: fuzz
         timeout-minutes: 45
@@ -46,6 +53,12 @@ jobs:
         run: |
           if [ -z "$FUZZTIME" ]; then unset FUZZTIME; fi
           make fuzz
+      - name: Save the fuzz corpus
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FOUNDRY_GO_BUILD_CACHE }}/fuzz
+          key: go-fuzz-corpus-${{ matrix.shard }}-of-${{ strategy.job-total }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Collect new Go fuzz inputs
         if: ${{ failure() && steps.fuzz.outcome == 'failure' }}
         shell: bash

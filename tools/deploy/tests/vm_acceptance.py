@@ -39,6 +39,10 @@ from topology import instance_units, parse_profile, parse_topology, validate_top
 SSH_READINESS_SECONDS = 120
 SSH_PROBE_TIMEOUT_SECONDS = 10
 SSH_READINESS_FAILURE = "Guest SSH readiness deadline exceeded"
+# The feature topology lets an idle control connection end sooner than the shipped
+# two minutes. The standard topology waits for the shipped value.
+SHORT_CONTROL_PERSIST_SECONDS = 15
+CONTROL_PERSIST_VARIABLE = "FOUNDRY_VM_CONTROL_PERSIST"
 # Guest-side evidence on the serial console, at these seconds of guest uptime (see BOOT_DIAGNOSTIC).
 BOOT_DIAGNOSTIC_MARK = "FOUNDRY-BOOT-DIAG"
 BOOT_DIAGNOSTIC_UPTIMES = (20, 60, 100)
@@ -572,6 +576,12 @@ def reviewed_prompt(output, feature):
     return False
 
 
+def ssh_wrapper(config):
+    """The OpenSSH client with this run's configuration; the first value of an option wins."""
+    persist = f'${{{CONTROL_PERSIST_VARIABLE}:+-o "ControlPersist=${CONTROL_PERSIST_VARIABLE}"}}'
+    return "#!/bin/sh\nexec " + shlex.join([shutil.which("ssh"), "-F", str(config)]) + f' {persist} "$@"\n'
+
+
 def wait_control_socket(path, *, alive, timeout=240, margin=30, minimum=150):
     """Observe natural ControlPersist exit locally, then leave logind a margin."""
     started = time.monotonic()
@@ -755,6 +765,7 @@ class Run:
         self.scenario = scenario
         self.candidates = []
         self.project_id = str(uuid.uuid4())
+        self.first_build = None
         self.mode = "setup"
 
     @property
@@ -823,18 +834,8 @@ class Run:
             errors.seek(0)
             diagnostics = errors.read()
         self.note(f"{name}: exit={code}")
-        if code and cli_refusal and refusal_file.exists():
-            receipt = json.loads(refusal_file.read_text())
-            message = receipt.get("refusal")
-            if (set(receipt) != {"refusal"} or not isinstance(message, str)
-                    or not message.startswith("Deployment stopped: ") or len(message) > 65536):
-                raise Failure("Invalid private CLI refusal receipt; output withheld")
-            # Redact before selecting a line so multiline secrets stay indivisible.
-            line = redact(message, self.values).splitlines()[0]
-            if len(line) > 4096 or any(ord(character) < 32 for character in line):
-                raise Failure("Invalid private CLI refusal line; output withheld")
-            self.note(line)
-            (self.logs / f"{self.log_prefix}-{name}-refusal.log").write_text(line + "\n")
+        if code and cli_refusal:
+            self.publish_refusal(name, refusal_file)
         if publish:
             (self.logs / f"{self.log_prefix}-{name}.log").write_text(redact(value + diagnostics, self.values))
         if check and code:
@@ -844,6 +845,66 @@ class Run:
                 print(redact((value + diagnostics)[-12000:], self.values), file=sys.stderr)
             raise Failure(f"{name}: exit={code}")
         return code, value + diagnostics if combined else value
+
+    def publish_refusal(self, name, refusal_file):
+        if not refusal_file.exists():
+            return
+        receipt = json.loads(refusal_file.read_text())
+        message = receipt.get("refusal")
+        if (set(receipt) != {"refusal"} or not isinstance(message, str)
+                or not message.startswith("Deployment stopped: ") or len(message) > 65536):
+            raise Failure("Invalid private CLI refusal receipt; output withheld")
+        # Redact before selecting a line so multiline secrets stay indivisible.
+        line = redact(message, self.values).splitlines()[0]
+        if len(line) > 4096 or any(ord(character) < 32 for character in line):
+            raise Failure("Invalid private CLI refusal line; output withheld")
+        self.note(line)
+        (self.logs / f"{self.log_prefix}-{name}-refusal.log").write_text(line + "\n")
+
+    def start_first_build(self, snapshot, proxy, mode):
+        """Run the first CLI build, which finds neither builder image nor caches, while the first guest boots.
+
+        It builds a copy of the fixture with the same project, so later builds reuse the builder.
+        """
+        candidate = self.private / ("first-build-" + uuid.uuid4().hex)
+        fixture = candidate / "fixture"
+        shutil.copytree(snapshot, fixture, symlinks=True)
+        project, _, _ = fixture_declarations(fixture, mode, free_port(), project_id=self.project_id,
+                                             recovery=self.scenario == "recovery")
+        (candidate / "vm-project-id").write_text(project["id"])
+        self.candidates.append(candidate)
+        environment = {**os.environ, "ENVIRONMENT": "acceptance", "ACTION": "build",
+                       "FOUNDRY_VM_CLI_REFUSAL_FILE": str(candidate / "refusal.json")}
+        self.note(f"== {self.scenario}/{mode}: first build beside the first boot ==")
+        with (candidate / "output").open("w") as output:
+            self.first_build = candidate, subprocess.Popen(
+                [sys.executable, "-B", __file__, "--cli", str(fixture), str(proxy), "release"], env=environment,
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def finish_first_build(self):
+        """The CLI refuses two builds at once, so every other build starts here."""
+        if self.first_build is None:
+            return
+        candidate, process = self.first_build
+        with self.phase("first-build-wait"):
+            try:
+                code = process.wait(timeout=1800)
+            except subprocess.TimeoutExpired:
+                raise Failure("first-build: interrupted/deadline") from None
+        self.first_build = None
+        if code:
+            self.publish_refusal("first-build", candidate / "refusal.json")
+            raise Failure(f"first-build: exit={code}")
+
+    def stop_first_build(self):
+        if self.first_build is None:
+            return
+        _, process = self.first_build
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
 
     def remote(self, name, command, **kwargs):
         return self.command(name, [*self.ssh, command], **kwargs)
@@ -916,8 +977,8 @@ class Run:
 
     def cleanup(self):
         failures = []
-        for name, action in (("QEMU/serial", self.stop_vms), ("builders", self.cleanup_builders),
-                             ("S3", self.resources.cleanup)):
+        for name, action in (("first build", self.stop_first_build), ("QEMU/serial", self.stop_vms),
+                             ("builders", self.cleanup_builders), ("S3", self.resources.cleanup)):
             try:
                 failures.extend(action() or [])
             except Exception:
@@ -1130,7 +1191,7 @@ class Run:
         # implementation or touching the developer's ~/.ssh configuration.
         binary = guest / "bin"
         binary.mkdir()
-        (binary / "ssh").write_text("#!/bin/sh\nexec " + shlex.join([shutil.which("ssh"), "-F", str(config)]) + ' "$@"\n')
+        (binary / "ssh").write_text(ssh_wrapper(config))
         (binary / "ssh").chmod(0o700)
         env = {**os.environ, "PATH": str(binary) + os.pathsep + os.environ["PATH"],
                "ENVIRONMENT": "acceptance", "CONFIRM": "yes"}
@@ -1167,6 +1228,10 @@ class Run:
             paused = None
             if delay:
                 environment.pop("CONFIRM", None)
+                idle = {}
+                if self.mode == "feature":
+                    environment[CONTROL_PERSIST_VARIABLE] = str(SHORT_CONTROL_PERSIST_SECONDS)
+                    idle["minimum"] = SHORT_CONTROL_PERSIST_SECONDS + 30
                 controls = cli.control_directory()
                 existing = set(controls.iterdir())
 
@@ -1177,7 +1242,7 @@ class Run:
                     self.note(f"== {self.scenario}/{self.mode}: {name}-reviewed-pause ==")
                     self.note("Waiting for natural SSH ControlPersist exit plus 30s; no SSH probes during pause")
                     started = time.monotonic()
-                    wait_control_socket(next(iter(sockets)), alive=alive)
+                    wait_control_socket(next(iter(sockets)), alive=alive, **idle)
                     if set(controls.iterdir()) - existing:
                         raise Failure("CLI SSH control socket reappeared before confirmation")
                     self.note(f"== {self.scenario}/{self.mode}: {name}-confirm-after-idle ==")
@@ -1204,6 +1269,7 @@ class Run:
         versions = []
 
         def build(label):
+            self.finish_first_build()
             invoke("release", "build", label="build-" + label)
             releases = snapshot / "dist/releases" / project["id"] / profile["instance_id"]
             manifests = sorted(releases.glob("*/manifest.json"), key=lambda p: p.parent.name)
@@ -1661,6 +1727,7 @@ def main():
             if args.scenario == "recovery":
                 run.command("format-recovery-fixture", ["gofmt", "-w", *recovery_fixture(snapshot)])
             modes = ("feature", "standard") if args.topology == "both" else (args.topology,)
+            run.start_first_build(snapshot, proxy, modes[0])
             for mode in modes:
                 started = time.monotonic()
                 for kind in ("app", "backup"):

@@ -27,6 +27,8 @@ and the candidate. Supply the baseline tag's Go module-cache bundle through
 tools-plan/tools-apply and proves the candidate deployment and installed units.
 --feature-preview runs the direct feature scenarios. It requires a newly built
 deploy-acceptance archive.
+A run divides its phases between hosts that work side by side. Each host has its
+own buckets and log prefix (a-, b-); each phase prints its duration.
 Optional: ACCEPTANCE_LOG_DIR, ACCEPTANCE_SCHEDULE_MESSAGE (see acceptance_roles.py),
 ACCEPTANCE_SECRET_CONFIG_KEYS (comma-separated keys the first deploy needs, such as
 seed passwords; each receives a random bootstrap value).
@@ -83,7 +85,6 @@ else
 fi
 token=$(openssl rand -hex 8)
 network=foundry-acceptance-$token
-host=foundry-host-$token
 rehearsal=foundry-rehearsal-$token
 takeover=foundry-takeover-$token
 s3=foundry-s3-$token
@@ -91,16 +92,11 @@ volume=foundry-s3-data-$token
 image=foundry-acceptance-host:$token
 base_image=foundry-acceptance-base:$token
 s3_image=$(python3 "$containers" s3-image)
-env_file=$logs/.private-env
 certs=$logs/.private-tls
 mkdir -m 700 "$certs"
-baseline_done=0
-foreign_verified=0
+running=()
 network_created=0
 volume_created=0
-host_created=0
-recovery_hosts=()
-s3_created=0
 image_created=0
 base_created=0
 
@@ -108,29 +104,25 @@ cleanup() {
   result=$?
   trap - EXIT INT TERM
   set +e
-  # Preserve foreign evidence even when an earlier phase failed. This does not
-  # turn the original failure into success or hide a failed preservation check.
-  if ((host_created && baseline_done && !foreign_verified)); then
-    docker exec --env-file "$env_file" "$host" python3 -B \
-      /verification/deploy/tests/acceptance_foreign.py verify >"$logs/foreign-final-on-failure.log" 2>&1
-    (( $? == 0 )) || result=1
-  fi
+  # Empty unless this run was interrupted.
+  for pid in ${running[@]+"${running[@]}"}; do kill "$pid" 2>/dev/null; done
+  wait
   cleanup_failed=0
   # Debugging only: leave a failed environment running for phase reruns.
   if ((result != 0)) && [[ "${FOUNDRY_ACCEPTANCE_KEEP:-}" == 1 ]]; then
-    echo "Kept for debugging: host=$host s3=$s3 network=$network volume=$volume env_file=$env_file certs=$certs recovery_hosts=${recovery_hosts[*]-}"
+    echo "Kept for debugging: every container, network, volume and image named *$token, and $logs"
     echo "Acceptance exit=$result; logs: $logs"
     exit "$result"
   fi
-  for recovery_host in ${recovery_hosts[@]+"${recovery_hosts[@]}"}; do docker rm -f -v "$recovery_host" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; done
-  if ((host_created)); then docker rm -f -v "$host" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; fi
-  if ((s3_created)); then docker rm -f -v "$s3" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; fi
+  # The random token makes every name that ends with it this run's own.
+  containers_owned=$(docker container ls --all --filter "name=-$token\$" --format '{{.Names}}') || cleanup_failed=1
+  for owned in $containers_owned; do docker rm -f -v "$owned" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; done
   if ((volume_created)); then docker volume rm "$volume" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; fi
   if ((network_created)); then docker network rm "$network" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; fi
   if ((image_created)); then docker image rm "$image" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; fi
   if ((base_created)); then docker image rm "$base_image" >>"$logs/cleanup.log" 2>&1 || cleanup_failed=1; fi
-  rm -f "$env_file"
-  rm -rf "$logs/.private-recovery"
+  rm -f "$logs"/.private-env-*
+  rm -rf "$logs/.private-recovery"  # Decrypted task-owned artifacts; retain only safe acceptance evidence.
   rm -rf "$certs"  # Task-owned private CA and S3 stand-in key material only.
   ((cleanup_failed == 0)) || result=1
   echo "Acceptance exit=$result; logs: $logs"
@@ -150,7 +142,9 @@ fi
 
 access=acceptance-$token
 secret=$(openssl rand -hex 32)
-cat >"$env_file" <<EOF
+# The hosts share the S3 stand-in, never a bucket.
+for name in a b; do
+  cat >"$logs/.private-env-$name" <<EOF
 FOUNDRY_DISPOSABLE_HOST=1
 FOUNDRY_ACCEPTANCE_SYNTHETIC_CERT=1
 FOUNDRY_NGINX_EDGE_ACCEPTANCE=1
@@ -158,11 +152,12 @@ PYTHONDONTWRITEBYTECODE=1
 ACCEPTANCE_S3_ENDPOINT=https://s3:9000
 ACCEPTANCE_S3_ACCESS_KEY=$access
 ACCEPTANCE_S3_SECRET_KEY=$secret
-ACCEPTANCE_APP_BUCKET=app-$token
-ACCEPTANCE_BACKUP_BUCKET=backup-$token
+ACCEPTANCE_APP_BUCKET=app-$name-$token
+ACCEPTANCE_BACKUP_BUCKET=backup-$name-$token
 ACCEPTANCE_SCHEDULE_MESSAGE=${ACCEPTANCE_SCHEDULE_MESSAGE:-acceptance schedule completed}
 ACCEPTANCE_SECRET_CONFIG_KEYS=${ACCEPTANCE_SECRET_CONFIG_KEYS:-}
 EOF
+done
 python3 "$containers" ca "$certs" >"$logs/tls-setup.log" 2>&1
 printf 'ubuntu=%s\nplatform=%s\nmode=%s\nupgrade=%s\ns3=%s\n' "$ubuntu" "$platform" "$mode" "$upgrade" "$s3_image" >"$logs/run.txt"
 echo "Acceptance logs: $logs"
@@ -185,21 +180,25 @@ docker create --platform "$platform" --user 0:0 --name "$s3" --network "$network
   -e ROOT_ACCESS_KEY_ID -e ROOT_SECRET_ACCESS_KEY --mount "type=volume,source=$volume,target=/data" \
   "$s3_image" --cert /certs/public.crt --key /certs/private.key --port :9000 \
   --region us-east-1 posix /data >"$logs/s3-create.log" 2>&1
-s3_created=1
 unset secret access
 mkdir -m 700 "$certs/s3"
 cp "$certs/public.crt" "$certs/private.key" "$certs/s3/"
 docker cp "$certs/s3" "$s3:/certs" >"$logs/s3-tls-copy.log" 2>&1
 docker start "$s3" >"$logs/s3-start.log" 2>&1
-python3 "$containers" create-host --platform "$platform" --name "$host" --network "$network" \
-  --mount "type=bind,source=$framework/tools/deploy,target=/verification/deploy,readonly" \
-  --mount "type=bind,source=$framework,target=/verification/foundry-go,readonly" \
-  ${old_tools_mount[@]+"${old_tools_mount[@]}"} \
-  --image "$image" >"$logs/host-create.log" 2>&1
-host_created=1
-python3 "$containers" boot "$host" "$certs" >"$logs/host-start.log" 2>&1
-docker exec "$host" mkdir -m 700 -p /var/lib/foundry-acceptance-f4a
-docker exec --env-file "$env_file" -i "$host" python3 - >"$logs/s3-ready.log" 2>&1 <<'PY'
+
+# Every function below works on the host that these select.
+select_host() {
+  part=$1 host=foundry-host-$1-$token env_file=$logs/.private-env-$1
+}
+create_host() {
+  python3 "$containers" create-host --platform "$platform" --name "$host" --network "$network" \
+    --mount "type=bind,source=$framework/tools/deploy,target=/verification/deploy,readonly" \
+    --mount "type=bind,source=$framework,target=/verification/foundry-go,readonly" \
+    ${old_tools_mount[@]+"${old_tools_mount[@]}"} \
+    --image "$image" >"$logs/$part-host-create.log" 2>&1
+  python3 "$containers" boot "$host" "$certs" >"$logs/$part-host-start.log" 2>&1
+  docker exec "$host" mkdir -m 700 -p /var/lib/foundry-acceptance-f4a
+  docker exec --env-file "$env_file" -i "$host" python3 - >"$logs/$part-s3-ready.log" 2>&1 <<'PY'
 import sys, time
 sys.path.insert(0, "/verification/deploy/tests")
 from acceptance_backup import rclone, s3_settings
@@ -216,30 +215,34 @@ while time.monotonic() < deadline:
 else:
     raise SystemExit('S3 stand-in readiness deadline exceeded')
 PY
+}
 
 # Certification is explicit: rehearsal reads the recorded contract for the pinned
 # digest, so ordinary acceptance never depends on the stand-in's matrix result.
 if ((s3_only)); then
+  select_host a
+  create_host
   python3 -B "$tests/certify_s3.py" --host "$host" --store "$s3" --platform "$platform" \
     --env-file "$env_file" --output "$logs/s3-certification.json" >"$logs/s3-certification.log" 2>&1
   echo 'PASS pinned S3 conditional multipart certification; see s3-certification.json'
   exit 0
 fi
-docker cp "$archive" "$host:/var/lib/foundry-acceptance-f4a/input.tar.gz" >"$logs/archive-copy.log" 2>&1
 
 phase_on() {
-  local target=$1 name=$2 result
+  local target=$1 name=$2 log=$logs/$part-$2.log began=$SECONDS result
   shift 2
-  echo "Running $name"
+  echo "Running $part $name"
   if docker exec --env-file "$env_file" "$target" python3 -B \
-    /verification/deploy/tests/acceptance_phase.py "$@" >"$logs/$name.log" 2>&1; then
+    /verification/deploy/tests/acceptance_phase.py "$@" >"$log" 2>&1; then
+    echo "Passed $part $name in $((SECONDS - began))s"
     return 0
   else
     result=$?
+    echo "Failed $part $name after $((SECONDS - began))s, exit=$result"
     # Preserve the failed action's status even when diagnosis is unavailable.
     docker exec --env-file "$env_file" "$target" python3 -B \
-      /verification/deploy/tests/acceptance_diagnostics.py >>"$logs/$name.log" 2>&1 || \
-      echo 'ACCEPTANCE DIAGNOSTICS: collector unavailable' >>"$logs/$name.log"
+      /verification/deploy/tests/acceptance_diagnostics.py >>"$log" 2>&1 || \
+      echo 'ACCEPTANCE DIAGNOSTICS: collector unavailable' >>"$log"
     return "$result"
   fi
 }
@@ -270,16 +273,12 @@ done
 DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
 ' >"$log" 2>&1
 }
-refresh_packages "$host" "$logs/package-index.log"
-phase foreign-baseline /verification/deploy/tests/acceptance_foreign.py baseline --mode "$mode"
-baseline_done=1
 recovery_target() {
   recovery_host=$1
   recovery_mode=$2
   python3 "$containers" create-host --platform "$platform" --name "$recovery_host" --network "$network" \
     --mount "type=bind,source=$framework/tools/deploy,target=/verification/deploy,readonly" \
     --image "$base_image" >"$logs/$recovery_mode-create.log" 2>&1
-  recovery_hosts+=("$recovery_host")
   # Recovery installs the synthetic CA only after production's empty-host preflight.
   python3 "$containers" start-host "$recovery_host" >"$logs/$recovery_mode-start.log" 2>&1
   # Same image-only policy handling as acceptance.Dockerfile, before the target
@@ -302,59 +301,117 @@ recovery_target() {
   phase_on "$recovery_host" "recover-$recovery_mode" "/var/lib/foundry-acceptance-f4a/staged-tools/tests/${3:-acceptance_recover.py}" "$recovery_mode"
 }
 
-if ((feature_preview)); then
-  phase feature-preview /verification/deploy/tests/acceptance_feature.py --archive /var/lib/foundry-acceptance-f4a/input.tar.gz
-  phase feature-recovery-source /verification/deploy/tests/acceptance_feature_recovery.py source
-  foreign_verified=1
-  phase foreign-verify /verification/deploy/tests/acceptance_foreign.py verify
+export_recovery() {
   mkdir -m 700 "$logs/.private-recovery"
-  docker cp "$host:/var/lib/foundry-acceptance-f4a/recover-export/." "$logs/.private-recovery/" >"$logs/feature-recover-export.log" 2>&1
-  [[ "$(docker inspect --format '{{.State.Running}}' "$host")" == true ]] || { echo 'Source must still be running for the unconfirmed takeover check' >&2; exit 1; }
-  recovery_target "$takeover" target-plan acceptance_feature_recovery.py
-  docker stop --time 150 "$host" >"$logs/feature-recover-stop-source.log" 2>&1
-  [[ "$(docker inspect --format '{{.State.Running}}' "$host")" == false ]] || { echo 'Source must be stopped before takeover' >&2; exit 1; }
-  phase_on "$takeover" feature-recovery-takeover \
-    /var/lib/foundry-acceptance-f4a/staged-tools/tests/acceptance_feature_recovery.py takeover --old-server-stopped
-  rm -rf "$logs/.private-recovery"
-  echo 'PASS feature preview, backup, restore drill and replacement takeover'
-  exit 0
-fi
-host_phase=()
-if ((upgrade)); then
-  phase upgrade-prepare /verification/deploy/tests/acceptance_host.py \
-    --archive /var/lib/foundry-acceptance-f4a/input.tar.gz \
-    --prepare-upgrade --tools-root /verification/old-deploy
-  phase upgrade /verification/deploy/tests/acceptance_upgrade.py \
-    --archive /var/lib/foundry-acceptance-f4a/input.tar.gz --tools-root /verification/old-deploy
-  host_phase=(--after-upgrade)
-fi
-phase host /verification/deploy/tests/acceptance_host.py \
-  --archive /var/lib/foundry-acceptance-f4a/input.tar.gz --redis-source /verification/foundry-go \
-  ${host_phase[@]+"${host_phase[@]}"}
-if [[ "$mode" == fresh ]]; then
-  phase package-upgrade /verification/deploy/tests/acceptance_package_upgrade.py
-fi
-phase roles /verification/deploy/tests/acceptance_roles.py --archive /var/lib/foundry-acceptance-f4a/input.tar.gz
-phase capacity /verification/deploy/tests/acceptance_capacity.py
-phase backup /verification/deploy/tests/acceptance_backup.py
-phase nginx /verification/deploy/tests/acceptance_nginx.py --rounds 1
-phase edge /verification/deploy/tests/acceptance_edge.py
-phase uploads /verification/deploy/tests/acceptance_uploads.py
-
+  docker cp "$host:/var/lib/foundry-acceptance-f4a/recover-export/." "$logs/.private-recovery/" >"$logs/$part-recover-export.log" 2>&1
+}
+stop_source() {
+  docker stop --time 150 "$host" >"$logs/$part-recover-stop-source.log" 2>&1
+  [[ "$(docker inspect --format '{{.State.Running}}' "$host")" == false ]] || { echo 'The source must be stopped before takeover' >&2; exit 1; }
+}
 # Set before invocation: a failed verify must not be repeated after it has closed
 # its Redis observation window.
-foreign_verified=1
-phase foreign-verify /verification/deploy/tests/acceptance_foreign.py verify
-# A is the already bootstrapped source. B and C use the base image: pgBackRest
-# must be installed by recover-apply, and neither has any Foundry resources.
-phase recover-source /verification/deploy/tests/acceptance_recover.py source
-mkdir -m 700 "$logs/.private-recovery"
-docker cp "$host:/var/lib/foundry-acceptance-f4a/recover-export/." "$logs/.private-recovery/" >"$logs/recover-export.log" 2>&1
-recovery_target "$rehearsal" rehearsal
-phase recover-repository-unchanged /verification/deploy/tests/acceptance_recover.py unchanged
-docker stop --time 150 "$host" >"$logs/recover-stop-source.log" 2>&1
-[[ "$(docker inspect --format '{{.State.Running}}' "$host")" == false ]] || { echo 'Source A must be stopped before takeover' >&2; exit 1; }
-recovery_target "$takeover" takeover
-# These are decrypted task-owned artifacts; retain only safe acceptance evidence.
-rm -rf "$logs/.private-recovery"
-echo 'PASS all acceptance phases, including synthetic CA lineage/renewal/reload; real Cloudflare DNS/ACME and R2 remain separate gates.'
+verify_foreign() {
+  foreign_verified=1
+  phase foreign-verify /verification/deploy/tests/acceptance_foreign.py verify
+}
+
+feature_changes() {
+  phase feature-changes /verification/deploy/tests/acceptance_feature.py changes --archive /var/lib/foundry-acceptance-f4a/input.tar.gz
+  verify_foreign
+}
+feature_removal() {
+  phase managed-dns /verification/deploy/tests/acceptance_dns.py
+  phase feature-removal /verification/deploy/tests/acceptance_feature.py removal --archive /var/lib/foundry-acceptance-f4a/input.tar.gz
+  phase feature-recovery-source /verification/deploy/tests/acceptance_feature_recovery.py source
+  verify_foreign
+  export_recovery
+  [[ "$(docker inspect --format '{{.State.Running}}' "$host")" == true ]] || { echo 'Source must still be running for the unconfirmed takeover check' >&2; exit 1; }
+  recovery_target "$takeover" target-plan acceptance_feature_recovery.py
+  stop_source
+  phase_on "$takeover" feature-recovery-takeover \
+    /var/lib/foundry-acceptance-f4a/staged-tools/tests/acceptance_feature_recovery.py takeover --old-server-stopped
+}
+
+# "$@": how much of the host phase this host runs.
+install_host() {
+  if ((upgrade)); then
+    phase upgrade-prepare /verification/deploy/tests/acceptance_host.py \
+      --archive /var/lib/foundry-acceptance-f4a/input.tar.gz \
+      --prepare-upgrade --tools-root /verification/old-deploy
+    phase upgrade /verification/deploy/tests/acceptance_upgrade.py \
+      --archive /var/lib/foundry-acceptance-f4a/input.tar.gz --tools-root /verification/old-deploy
+    set -- --after-upgrade "$@"
+  fi
+  phase host /verification/deploy/tests/acceptance_host.py \
+    --archive /var/lib/foundry-acceptance-f4a/input.tar.gz --redis-source /verification/foundry-go "$@"
+}
+application_changes() {
+  install_host
+  phase roles /verification/deploy/tests/acceptance_roles.py --archive /var/lib/foundry-acceptance-f4a/input.tar.gz
+  phase backup /verification/deploy/tests/acceptance_backup.py
+  verify_foreign
+  # A is the already bootstrapped source. B and C use the base image: pgBackRest
+  # must be installed by recover-apply, and neither has any Foundry resources.
+  phase recover-source /verification/deploy/tests/acceptance_recover.py source
+  export_recovery
+  recovery_target "$rehearsal" rehearsal
+  phase recover-repository-unchanged /verification/deploy/tests/acceptance_recover.py unchanged
+  stop_source
+  recovery_target "$takeover" takeover
+}
+shared_services() {
+  install_host --install-only
+  if [[ "$mode" == fresh ]]; then
+    phase package-upgrade /verification/deploy/tests/acceptance_package_upgrade.py
+  fi
+  phase capacity /verification/deploy/tests/acceptance_capacity.py
+  # Backup and restore must keep working after these changes of PostgreSQL.
+  phase backup /verification/deploy/tests/acceptance_backup.py
+  phase nginx /verification/deploy/tests/acceptance_nginx.py --rounds 1
+  phase edge /verification/deploy/tests/acceptance_edge.py
+  phase uploads /verification/deploy/tests/acceptance_uploads.py
+  verify_foreign
+}
+
+finish_host() {
+  local result=$?
+  trap - EXIT
+  set +e
+  # Preserve foreign evidence even when an earlier phase failed. This does not
+  # turn the original failure into success or hide a failed preservation check.
+  if ((baseline_done && !foreign_verified)); then
+    docker exec --env-file "$env_file" "$host" python3 -B \
+      /verification/deploy/tests/acceptance_foreign.py verify >"$logs/$part-foreign-final-on-failure.log" 2>&1 || result=1
+  fi
+  exit "$result"
+}
+# One host with its phases in order, in a process of its own.
+run_host() {
+  select_host "$1"
+  baseline_done=0 foreign_verified=0
+  trap finish_host EXIT
+  create_host
+  docker cp "$archive" "$host:/var/lib/foundry-acceptance-f4a/input.tar.gz" >"$logs/$part-archive-copy.log" 2>&1
+  refresh_packages "$host" "$logs/$part-package-index.log"
+  phase foreign-baseline /verification/deploy/tests/acceptance_foreign.py baseline --mode "$mode"
+  baseline_done=1
+  "$2"
+}
+if ((feature_preview)); then
+  passed='PASS feature preview, backup, restore drill and replacement takeover'
+  parts=(feature_changes feature_removal)
+else
+  passed='PASS all acceptance phases, including synthetic CA lineage/renewal/reload; real Cloudflare DNS/ACME and R2 remain separate gates.'
+  parts=(application_changes shared_services)
+fi
+( run_host a "${parts[0]}" ) &
+running+=("$!")
+( run_host b "${parts[1]}" ) &
+running+=("$!")
+# A failure on one host does not end the other: both results belong to this run.
+failed=0
+for pid in "${running[@]}"; do wait "$pid" || failed=$?; done
+running=()
+((failed == 0)) || exit "$failed"
+echo "$passed"

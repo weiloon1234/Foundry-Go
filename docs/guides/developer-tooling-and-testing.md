@@ -1454,10 +1454,9 @@ checks and unexecuted tests are not acceptance evidence.
 ## Continuous verification and security
 
 The repository workflow (`.github/workflows/verify.yml`) selects gates from changed
-paths. Changes under `tools/deploy/` or `tests/fixtures/deploy-acceptance/` and to
-`verify.yml` enable the deployment jobs, except Markdown and the acceptance fixture's
-generated files. Any change outside `tools/deploy/` other than Markdown enables the
-backend race tier and security scan. Schedules, manual runs, release branches,
+paths. Changes to a [deployment path](deployment-acceptance.md#container-acceptance)
+enable the deployment jobs. Any change outside `tools/deploy/` other than Markdown enables the
+backend race tier. Schedules, manual runs, release branches,
 and unavailable change history enable every gate. Pull requests skip the container
 and VM acceptance jobs. Dependabot branches run through their pull request only.
 
@@ -1468,10 +1467,14 @@ Tag a commit whose `main` run passed, or start the workflow on it by hand to run
 Every job runs on Linux. Run `make verify` on a Mac yourself when you change code that has a
 `darwin` build constraint or `tools/measure-release.py`, which works only there.
 
-Two jobs always run, so path selection never skips unit checks. Together they are
-`make verify`: the `verify` job runs `make verify-source`, and the `deploy-tools` job runs
-`make deploy-tools-check`. On pushes and pull requests the `verify` job has no PostgreSQL
-or Redis; weekly and manual runs start both, which also covers them without race detection.
+Five jobs always run, so path selection never skips unit checks. Together they are
+`make verify`: the `verify` job runs `make verify-static`, two `tests` jobs run
+`make verify-framework` and `make verify-fixtures`, and two `deploy-tools` jobs share
+`make deploy-tools-check`; the first also runs the contracts that need a real systemd. On pushes and pull
+requests the `tests` jobs have no PostgreSQL or Redis; weekly and manual runs start both,
+which also covers them without race detection. A run lasts as long as its longest job.
+GitHub runs twenty jobs of one account at once, and a run with every gate has one more,
+so split a slow job only when another one can go.
 For Go changes, two `backends` shards run `make test-postgres` with
 `TEST_POSTGRES_SHARD=1/2` and `2/2`. They require PostgreSQL and Redis, so the Redis
 packages run there with race detection too.
@@ -1485,16 +1488,15 @@ race modules. Local runs default to `1/1` and retain the full sorted execution
 order. The Makefile's `RACE_EXEMPT_PACKAGES` list removes
 packages from `make race` and race-enabled PostgreSQL checks, while `make test`
 retains their ordinary coverage. The exemptions are `internal/retirement`,
-`internal/noraw`, `cmd/foundry`, and `internal/docsource/markdown`. A parser guard rejects missing exempt packages,
+`internal/noraw`, `internal/modelcheck`, `cmd/foundry`, and `internal/docsource/markdown`. A parser guard rejects missing exempt packages,
 `go` statements, calls to methods named `Go`, and errgroup imports. It checks every
 non-test Go file regardless of build tags.
 
-The `security` job runs `make security-check` and uploads its evidence for Go
-changes. Backend jobs start isolated PostgreSQL 18 and Redis 8 containers on the runner.
-Security needs no services.
+The `verify` job also runs `make security-check` and uploads its evidence. Backend jobs
+start isolated PostgreSQL 18 and Redis 8 containers on the runner.
 The shared setup action (`.github/actions/setup-foundry/action.yml`) installs the
 root `go.mod` toolchain and each job's required tools. Required backend, real gopls
-and TypeScript checks remain enabled. Each profile and backend shard restores its own newest Go
+and TypeScript checks remain enabled. Each job and shard restores its own newest Go
 build and module cache from `main` without waiting for the other gates. A
 successful `main` run then saves a fresh copy keyed by its commit
 (`.github/actions/save-go-cache`), keeping only the build cache entries that run

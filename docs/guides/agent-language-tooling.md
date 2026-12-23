@@ -79,7 +79,8 @@ The client has protocol tests for framing limits, Unicode positions, unsaved buf
 The acceptance harness batches editor scenarios. Up to five consumer editor
 scenarios share one fresh gopls process; each performs completion, hover and
 lookup with separate owned overlays. Initialization and each operation have
-independent deadlines. No server or unsaved state crosses groups. A group whose
+independent deadlines. Groups run side by side, at most four at a time or fewer
+with a lower `go test -parallel`, and no server or unsaved state crosses them. A group whose
 server dies before its first response is retried once on a fresh server. Every
 assertion remains required; a completed response does not hide failed
 cleanup. The harness does not alter the single-operation CLI contract.

@@ -15,7 +15,7 @@ from pathlib import Path
 
 PART_BYTES = 60_000
 # Files whose tests take long for their size: start them first, in this many parts.
-SLOW_PARTS = {"test_feature_reconcile": 6, "test_feature_recovery": 4, "test_operations": 2}
+SLOW_PARTS = {"test_feature_reconcile": 6, "test_feature_recovery": 4, "test_operations": 2, "test_feature_copies": 2}
 
 
 def plan(directory):
@@ -27,6 +27,13 @@ def plan(directory):
     names = sorted(files, key=lambda name: (-SLOW_PARTS.get(name, 1), -files[name], name))
     return [(name, part, parts) for name in names
             for parts in [SLOW_PARTS.get(name) or -(-files[name] // PART_BYTES) or 1] for part in range(parts)]
+
+
+def shard(value):
+    index, separator, total = value.partition("/")
+    if not (separator and index.isdecimal() and total.isdecimal() and 1 <= int(index) <= int(total)):
+        raise argparse.ArgumentTypeError("a shard is INDEX/TOTAL, counted from 1")
+    return int(index), int(total)
 
 
 def flatten(suite):
@@ -59,6 +66,8 @@ def start(directory, module, part, parts):
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1), help="test processes at a time")
+    parser.add_argument("--shard", type=shard, default="1/1", metavar="INDEX/TOTAL",
+                        help="run one share of the parts; every part belongs to exactly one shard")
     parser.add_argument("--directory", type=Path, default=Path(__file__).resolve().parent, help=argparse.SUPPRESS)
     parser.add_argument("--part", nargs=3, help=argparse.SUPPRESS)
     options = parser.parse_args(arguments)
@@ -68,7 +77,10 @@ def main(arguments=None):
     if options.jobs < 1:
         parser.error("--jobs must be at least 1")
     began, tests, skipped, failed = time.monotonic(), 0, 0, []
-    work = plan(options.directory)
+    index, total = options.shard
+    work = plan(options.directory)[index - 1::total]
+    if not work:
+        parser.error(f"shard {index}/{total} holds no tests")
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         running = {pool.submit(start, options.directory, *item): item for item in work}
         for future in concurrent.futures.as_completed(running):
@@ -80,7 +92,8 @@ def main(arguments=None):
             if not passed:
                 failed.append(name)
                 print(output, flush=True)
-    print(f"\nRan {tests} deployment tests in {time.monotonic() - began:.1f}s, {skipped} skipped, {len(failed)} failed parts")
+    print(f"\nRan {tests} deployment tests of shard {index}/{total} in {time.monotonic() - began:.1f}s, "
+          f"{skipped} skipped, {len(failed)} failed parts")
     if failed:
         print("Failed: " + ", ".join(sorted(failed)))
     return 1 if failed else 0

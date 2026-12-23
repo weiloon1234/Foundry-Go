@@ -1,6 +1,7 @@
 """Private, bounded helpers for disposable deployment acceptance only."""
 import http.client
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import signal
@@ -90,6 +91,24 @@ def service(unit):
     pid = value["MainPID"]
     ticks = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
     return {"pid": int(pid), "start_ticks": ticks}
+
+
+def unready_instances(host, *, timeout=90):
+    """Watch every instance for its whole stability window at the same time; return the names that failed."""
+    import release
+    # release.ready bounds itself with an alarm signal, so each check needs a process of its own.
+    processes = multiprocessing.get_context("fork")
+
+    def check(entry):
+        sys.exit(0 if release.ready(host, entry, timeout=timeout) else 1)
+
+    checks = {name: processes.Process(target=check, args=(entry,))
+              for name, entry in host.read_registry()["instances"].items()}
+    for process in checks.values():
+        process.start()
+    for process in checks.values():
+        process.join()
+    return [name for name, process in checks.items() if process.exitcode != 0]
 
 
 def fixture():

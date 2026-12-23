@@ -9,7 +9,8 @@ only when the task includes release/package acceptance.
 - Read SDK requirements from root `go.mod`; use native macOS executables and existing
   approved tool selections. Align development/fixture modules without changing pins
   or installing a different tool as an implicit verification side effect.
-- Preserve package batching and external-input fingerprints. Do not force all tests
+- Test all packages of a module with one go command, bound it with `-p`, and preserve
+  external-input fingerprints. Do not force all tests
   uncached or replace the shared cache with a fresh cache for every child compile.
 - Bound child processes, output and time; retain their process group until exit.
   An observation timeout is not proof of termination. Inspect/poll an existing live

@@ -91,6 +91,27 @@ print("activated", flush=True)
             self.assertLess(now[0], 151)
             child.assert_not_called()
 
+    def test_shorter_idle_session_reaches_only_commands_that_ask_for_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            client = root / "ssh"
+            client.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            client.chmod(0o700)
+            with patch.dict(os.environ, {"PATH": str(root) + os.pathsep + os.environ["PATH"]}):
+                wrapper = root / "wrapper"
+                wrapper.write_text(vm.ssh_wrapper(root / "config file"))
+                wrapper.chmod(0o700)
+            environment = {key: value for key, value in os.environ.items() if key != vm.CONTROL_PERSIST_VARIABLE}
+            shipped = ["-o", "ControlPersist=120", "host", "two words"]
+            configured = ["-F", str(root / "config file")]
+            # OpenSSH keeps the first value that it reads for an option.
+            for value, expected in ((None, []), ("15", ["-o", "ControlPersist=15"])):
+                with self.subTest(value=value):
+                    extra = {} if value is None else {vm.CONTROL_PERSIST_VARIABLE: value}
+                    output = subprocess.run([wrapper, *shipped], env={**environment, **extra}, check=True,
+                                            text=True, capture_output=True).stdout
+                    self.assertEqual(output.splitlines(), [*configured, *expected, *shipped])
+
     def test_socket_reappearance_restarts_margin_and_persistent_socket_times_out(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "control"
@@ -335,6 +356,71 @@ raise SystemExit(vm.cli_entry(["unused-snapshot", "unused-proxy", "release"]))
                 self.assertNotIn(withheld, public)
             with self.assertRaises(vm.Failure):
                 run.command("build-invalid", [], cli_refusal=True, publish=True)
+
+    @contextlib.contextmanager
+    def first_build(self, script):
+        """A started first build whose CLI is the given Python program."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            logs, snapshot = root / "logs", root / "candidate/fixture"
+            logs.mkdir()
+            shutil.copytree(vm.FIXTURE / "deploy", snapshot / "deploy")
+            run = vm.Run(root, logs)
+            run.values.append("secret-canary")
+            started = []
+            launch = subprocess.Popen
+
+            def start(argv, **options):
+                started.append((argv, options["env"]))
+                return launch([sys.executable, "-c", script], **options)
+
+            with patch.object(vm.subprocess, "Popen", start):
+                run.start_first_build(snapshot, root / "proxy", "standard")
+            try:
+                yield run, snapshot, started
+            finally:
+                run.stop_first_build()
+
+    def test_first_build_uses_a_copy_with_the_same_project_and_ends_before_the_next_build(self):
+        with self.first_build("import time; time.sleep(.3)") as (run, snapshot, started):
+            candidate, process = run.first_build
+            (argv, environment), = started
+            self.assertEqual(argv[2:], [vm.__file__, "--cli", str(candidate / "fixture"), str(run.private / "proxy"), "release"])
+            self.assertEqual((environment["ACTION"], environment["ENVIRONMENT"]), ("build", "acceptance"))
+            self.assertNotEqual(candidate, snapshot.parent)
+            self.assertEqual(json.loads((candidate / "fixture/deploy/project.json").read_text())["id"], run.project_id)
+            # The same project selects the builder and its caches, and lets cleanup find them.
+            self.assertEqual((candidate / "vm-project-id").read_text(), run.project_id)
+            self.assertEqual(run.candidates, [candidate])
+            self.assertEqual((snapshot / "deploy/project.json").read_text(), (vm.FIXTURE / "deploy/project.json").read_text())
+            run.finish_first_build()
+            self.assertEqual(process.returncode, 0)
+            run.finish_first_build()
+            self.assertIsNone(run.first_build)
+
+    def test_failed_first_build_stops_the_run_with_only_its_redacted_refusal(self):
+        script = ("import json, os, sys; print('raw-output'); "
+                  "json.dump({'refusal': 'Deployment stopped: refused secret-canary\\nraw-tail'}, "
+                  "open(os.environ['FOUNDRY_VM_CLI_REFUSAL_FILE'], 'w')); sys.exit(1)")
+        with self.first_build(script) as (run, _, _):
+            with self.assertRaisesRegex(vm.Failure, "first-build: exit=1"):
+                run.finish_first_build()
+            self.assertEqual((run.logs / "setup-first-build-refusal.log").read_text(),
+                             "Deployment stopped: refused [private value withheld]\n")
+            self.assertNotIn("raw-", "".join(path.read_text() for path in run.logs.iterdir()))
+
+    def test_cleanup_ends_a_running_first_build_before_removing_its_builder(self):
+        with self.first_build("import time; time.sleep(60)") as (run, _, _):
+            _, process = run.first_build
+
+            def builders():
+                self.assertIsNotNone(process.returncode)
+                return []
+
+            with patch.object(run, "cleanup_builders", side_effect=builders) as removed, \
+                    patch.object(run.resources, "cleanup", return_value=[]):
+                self.assertEqual(run.cleanup(), [])
+            removed.assert_called_once()
 
     def test_teardown_continues_after_serial_export_failure(self):
         with tempfile.TemporaryDirectory() as directory:
