@@ -431,7 +431,6 @@ network=owned-network
 framework=/fixture
 base_image=base-image
 certs=/synthetic-certs
-recovery_hosts=()
 python3() {
   if [[ "$2" != create-host ]]; then
     printf '%s\n' "$@" > "$logs/start-args"

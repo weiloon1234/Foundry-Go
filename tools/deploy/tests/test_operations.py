@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from unittest.mock import Mock, patch
@@ -412,6 +413,10 @@ class OperationTests(unittest.TestCase):
             opening.assert_not_called()
             self.assertEqual(unit_selection_names(whole.call_args.args[2]), selected.enabled_roles)
             commands.assert_not_called()
+            watched = []
+            whole.side_effect = lambda *_: (watched.append(time.monotonic()), True)[1]
+            lifecycle.open_boot(self.host, self.entry, self.inventory)
+            self.assertGreaterEqual(opening.call_args.kwargs["proved_at"], watched[-1])
 
 
 class HistoryTriggerTests(unittest.TestCase):

@@ -129,8 +129,38 @@ class FeatureEnablementTests(unittest.TestCase):
         self.assertEqual(started, [["systemctl", "start", "--no-block", self.inventory.units[relay]]])
         self.assertEqual(waits, [
             ({http}, {"retained": True}),
-            ({relay}, {"starting": True}),
+            ({relay}, {"starting": (relay,)}),
         ])
+
+    def test_last_start_level_is_proved_together_with_the_running_set(self):
+        inventory = self.inventory
+        units = set(inventory.units)
+        relay = inventory.identity("relay")
+        levels = []
+        inventory.start_in_order(units, self.clock.monotonic() + 5, lambda level, until: levels.append(set(level)),
+                                 lambda level, until: True)
+        self.assertGreater(len(levels), 1)
+        def outcome(names, running, ready=True):
+            waits = []
+            def wait(host, inventory, names, deadline, **kwargs):
+                waits.append((set(names), {key: value if value is True else set(value) for key, value in kwargs.items()}))
+                return ready
+            with patch.object(lifecycle, "prepare_shared_directories"), \
+                    patch.object(services, "enabled_units", return_value=tuple(inventory.units)), \
+                    patch.object(services, "wait_ready_set", side_effect=wait), \
+                    patch.object(self.host, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+                lifecycle.start_units(self.host, self.entry, inventory, names, self.clock.monotonic() + 5, running=running)
+            return waits
+        self.assertEqual(outcome(units, units), [
+            *((level, {"starting": level}) for level in levels[:-1]), (units, {"starting": levels[-1]})])
+        named = outcome({relay}, units)
+        self.assertEqual(named[-1], (units, {"starting": {relay}}))
+        self.assertEqual([kwargs for _, kwargs in named[:-1]], [{"retained": True}] if inventory.prerequisites({relay}) else [])
+        self.assertEqual(outcome((), units), [(units, {})])
+        self.assertEqual(outcome((), ()), [])
+        with self.assertRaises(c.DeployError) as caught:
+            outcome((), units, ready=False)
+        self.assertEqual(caught.exception.code, "readiness_failed")
 
     def test_reported_enablement_ignores_stored_audit_projection(self):
         from topology import validate_topology

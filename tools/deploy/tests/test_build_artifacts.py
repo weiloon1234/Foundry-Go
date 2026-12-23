@@ -201,7 +201,7 @@ class FeatureBuildTests(unittest.TestCase):
             Path(args[args.index("-o") + 1]).write_bytes(elf())
             return subprocess.CompletedProcess(args, 0)
         with patch.object(metadata.subprocess, "run", side_effect=build) as compiler:
-            prepared = metadata.prepare(request, work, stage)
+            prepared = metadata.prepare(request, work, stage, 2)
         self.assertEqual(compiler.call_count, 1)
         self.assertEqual(prepared["topology"], json.loads(parse_topology(request["topology"]).canonical_json))
         self.assertFalse((stage / "deploy/files/unused.json").exists())
@@ -215,7 +215,7 @@ class FeatureBuildTests(unittest.TestCase):
         (work / "deploy/files").symlink_to(stage / "deploy/files")
         shutil.rmtree(stage / "deploy/bin")
         with patch.object(metadata.subprocess, "run"), self.assertRaises(DeployError):
-            metadata.prepare(request, work, stage)
+            metadata.prepare(request, work, stage, 2)
 
     def carried(self, *, build=False):
         request, stage, content = self.feature()
@@ -243,7 +243,7 @@ class FeatureBuildTests(unittest.TestCase):
     def test_release_carried_bundle_uses_inventory_and_existing_publication(self):
         request, stage, content, work, path = self.carried()
         with patch.object(metadata.subprocess, "run", side_effect=self.compiler):
-            request = metadata.prepare(request, work, stage)
+            request = metadata.prepare(request, work, stage, 2)
         with patch.object(metadata, "collect_build_inputs", return_value={}), \
                 patch.object(artifacts, "download", side_effect=AssertionError("must not download")):
             archive = metadata.package(request, stage, self.root / "output")
@@ -284,7 +284,7 @@ class FeatureBuildTests(unittest.TestCase):
         with patch.dict(os.environ, {"CC": "x86_64-linux-gnu-gcc"}), \
                 patch.object(metadata.subprocess, "run", side_effect=self.compiler), \
                 patch.object(metadata, "build_artifact", side_effect=build):
-            prepared = metadata.prepare(request, work, stage)
+            prepared = metadata.prepare(request, work, stage, 2)
         self.assertEqual(prepared["release_artifacts"]["extension"]["sha256"], hashlib.sha256(content).hexdigest())
 
     def test_release_artifact_refuses_missing_linked_or_preexisting_build_output(self):
@@ -303,7 +303,7 @@ class FeatureBuildTests(unittest.TestCase):
                     path.write_bytes(b"stale")
                 with patch.object(metadata.subprocess, "run", side_effect=self.compiler), \
                         patch.object(metadata, "build_artifact", side_effect=build), self.assertRaises(DeployError):
-                    metadata.prepare(request, work, stage)
+                    metadata.prepare(request, work, stage, 2)
 
     def test_release_source_is_explicit_and_unambiguous(self):
         good = {"source": {"release": {"path": "deploy/artifacts/linux-arm64/plugin.tar.gz"}}}
@@ -322,7 +322,7 @@ class FeatureBuildTests(unittest.TestCase):
     def test_release_carried_inventory_digest_is_required(self):
         request, stage, content, work, path = self.carried()
         with patch.object(metadata.subprocess, "run", side_effect=self.compiler):
-            prepared = metadata.prepare(request, work, stage)
+            prepared = metadata.prepare(request, work, stage, 2)
         artifact = dict(parse_topology(request["topology"]).artifacts)["extension"]
         with self.assertRaises(DeployError):
             artifacts.inspect_payload(artifact, "linux-amd64", path, artifacts.ExpansionBudget())
@@ -336,7 +336,7 @@ class FeatureBuildTests(unittest.TestCase):
         request["topology"]["artifacts"]["second"] = request["topology"]["artifacts"]["extension"]
         (work / "deploy/topology.json").write_text(json.dumps(request["topology"]))
         with patch.object(metadata.subprocess, "run", side_effect=self.compiler), self.assertRaises(DeployError):
-            metadata.prepare(request, work, stage)
+            metadata.prepare(request, work, stage, 2)
 
     def test_release_carried_file_keeps_architecture_validation(self):
         request, stage, _, work, path = self.carried()
@@ -349,7 +349,7 @@ class FeatureBuildTests(unittest.TestCase):
         path.write_bytes(elf("linux-arm64"))
         (work / "deploy/topology.json").write_text(json.dumps(request["topology"]))
         with patch.object(metadata.subprocess, "run", side_effect=self.compiler):
-            prepared = metadata.prepare(request, work, stage)
+            prepared = metadata.prepare(request, work, stage, 2)
         with self.assertRaises(DeployError) as error:
             metadata.package(prepared, stage, self.root / "output")
         self.assertEqual(error.exception.code, "artifact_architecture")

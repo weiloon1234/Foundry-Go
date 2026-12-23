@@ -15,6 +15,7 @@ import edge
 from edge import retain_global_references, retained_references, upstream_references, withdraw
 import firewall
 import listeners
+from timing_support import ManualClock
 
 
 class FeatureAdapterTests(unittest.TestCase):
@@ -305,6 +306,55 @@ class FeatureAdapterTests(unittest.TestCase):
             self.assertIs(listeners.feature_open(self.host, self.entry, self.current.resolution, evidence), True)
             self.seam.open_public(self.host, self.entry, self.current.resolution, evidence)
             tls.assert_not_called()
+
+    def opening_events(self, evidence, *, age, slow=None, unready=None):
+        """Open with a set that was proved age seconds ago. Each step takes 3 seconds, a slow one 6."""
+        events, clock = [], ManualClock()
+        def ready(host, inventory, names, deadline, *, retained=False):
+            self.assertEqual(set(names), set(self.current.units))
+            events.append("recheck" if retained else "watch")
+            return len(events) != unready
+        def step(name):
+            events.append(name)
+            clock.advance(6 if name == slow else 3)
+        def opening(name):
+            def run(*args, authorize, **kwargs):
+                authorize()
+                step(name)
+                authorize()
+            return run
+        with patch.object(listeners, "time", clock), \
+                patch.object(self.services, "wait_ready_set", side_effect=ready), \
+                patch.object(certificates, "ensure_hostnames", side_effect=lambda *_, **__: step("certificate")), \
+                patch.object(edge, "open_runtime", side_effect=opening("routes")), \
+                patch.object(firewall, "open_runtime", side_effect=opening("firewall")), \
+                patch.object(firewall, "withdraw") as closing:
+            proved_at = None if age is None else clock.monotonic() - age
+            if unready is None:
+                self.seam.open_public(self.host, self.entry, self.current.resolution, evidence, proved_at=proved_at)
+                closing.assert_not_called()
+            else:
+                with self.assertRaises(c.DeployError) as caught:
+                    self.seam.open_public(self.host, self.entry, self.current.resolution, evidence, proved_at=proved_at)
+                self.assertEqual(caught.exception.code, "network_readiness")
+                closing.assert_called_once()
+        return events
+
+    def test_opening_rechecks_a_proved_set_and_watches_it_again_under_public_traffic(self):
+        evidence = self.start()
+        steps = ["recheck", "certificate", "recheck", "routes", "recheck", "recheck", "firewall", "recheck", "watch"]
+        self.assertEqual(self.opening_events(evidence, age=5), steps)
+        for unready in (1, 3, 6, len(steps)):
+            with self.subTest(unready=unready):
+                self.assertEqual(self.opening_events(evidence, age=5, unready=unready), steps[:unready])
+
+    def test_opening_watches_a_set_again_that_was_not_seen_ready_within_the_window(self):
+        evidence = self.start()
+        for age, slow, watched in ((None, None, 0), (6, None, 0), (0, "certificate", 2), (0, "routes", 4)):
+            with self.subTest(age=age, slow=slow):
+                steps = ["recheck", "certificate", "recheck", "routes", "recheck", "recheck", "firewall", "recheck", "watch"]
+                steps[watched] = "watch"
+                self.assertEqual(self.opening_events(evidence, age=age, slow=slow), steps)
 
     def test_tls_postcondition_is_required_before_public_firewall_opening(self):
         self.entry, self.old, self.current, self.transition, self.store = fixture.build(

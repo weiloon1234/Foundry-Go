@@ -24,6 +24,8 @@ from topology import (ArgumentKind, BuiltinRole, ExecutableRole, parse_profile,
                       parse_topology, expand_placement, role_unit_name)
 
 READINESS_INSPECTIONS = 16
+READINESS_POLL_SECONDS = .1  # Until a unit is ready.
+STABILITY_POLL_SECONDS = .25  # While a ready unit is watched for a change.
 
 RUNTIME_ENTRY = "/usr/local/lib/foundry/runtime-v1"
 TEMPLATES = Path(__file__).resolve().parents[1] / "server/templates"
@@ -877,8 +879,10 @@ def wait_ready(host, inventory, name, deadline):
     return wait_ready_set(host, inventory, (name,), deadline)
 
 
-def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained=False):
+def wait_ready_set(host, inventory, names, deadline, *, starting=(), retained=False):
     """Prove each unit within its own budget, and keep proved peers healthy.
+    The budget of a unit in starting begins when systemd starts its main process. Until all of these are
+    proved, a proved peer outside starting that stops being ready earns a new window and does not end the wait.
     With retained=True, count a unit's stability window from its current main
     process start time unless an observation in this wait found it not ready.
     """
@@ -892,7 +896,8 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained
     require(names, "readiness_failed", "Cannot verify readiness: no units selected.")
     require(len(names) == len(set(names)) and len(names) <= MAX_UNITS and set(names) <= inventory.units.keys(),
             "service_selection", "Select unique, known readiness units within the instance cap.")
-    selected = set(names)
+    selected, starting = set(names), set(starting)
+    require(starting <= selected, "service_selection", "Watch every starting unit.")
     names = tuple(name for name in inventory.units if name in selected)
     paused = False
     if inventory.identity("http") in names:
@@ -922,8 +927,9 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained
                 f"[{endpoint.address}]:{endpoint.port}" if ":" in endpoint.address else f"{endpoint.address}:{endpoint.port}")
         checks[name] = (role, executable, endpoint, local)
         limits[name] = (contract.timeout_seconds if contract else None)
-    expires = {} if starting else {name: min(deadline, observation_start + seconds) if seconds else deadline
-                                    for name, seconds in limits.items()}
+    def expiry(name, since):
+        return min(deadline, since + limits[name]) if limits[name] else deadline
+    expires = {name: expiry(name, observation_start) for name in names if name not in starting}
     tokens, stable_since, proved, unready = {}, {}, set(), set()
     from host import ObservationBudget
     # A unit owns its observer for the entire group wait. Only short local
@@ -943,7 +949,7 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained
                     return True  # The queued start has not reached ExecStart yet.
                 started = int(start) / 1_000_000
                 require(started <= time.monotonic(), "service_start_time", "Unit start timestamp is in the future.")
-                expires[name] = min(deadline, started + limits[name]) if limits[name] else deadline
+                expires[name] = expiry(name, started)
             budget.deadline = deadline if name in proved else expires[name]
             budget.check()
             current = (observed["MainPID"], (observed.get("process") or {}).get("start"))
@@ -973,6 +979,10 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained
             if not ready:
                 unready.add(name)
                 stable_since.pop(name, None)
+                with judgement:
+                    if name in proved and name not in starting and not starting <= proved:
+                        proved.remove(name)
+                        expires[name] = expiry(name, time.monotonic())
                 return name not in proved
             after = service(host, inventory.units[name], timeout=min(5, budget.deadline - time.monotonic()))
             budget.check()
@@ -1001,6 +1011,7 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained
             return True
 
     finish, recheck, changed = threading.Event(), threading.Event(), threading.Event()
+    judgement = threading.Lock()  # The set is never accepted while a unit loses its proof.
     drained = {name: threading.Event() for name in names}
     inspections = threading.BoundedSemaphore(READINESS_INSPECTIONS)
     budgets = {name: ObservationBudget(expires.get(name, deadline), inspections) for name in names}
@@ -1011,7 +1022,7 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained
             while not finish.is_set():
                 if not observe(name, budget):
                     return False
-                finish.wait(.1)
+                finish.wait(STABILITY_POLL_SECONDS if name in stable_since else READINESS_POLL_SECONDS)
             drained[name].set()
             changed.set()
             while not recheck.wait(.02):
@@ -1037,8 +1048,9 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=False, retained
                 break
             if any(time.monotonic() >= budget.deadline for budget in budgets.values()):
                 break
-            if len(proved) == len(names):
-                finish.set()
+            with judgement:
+                if len(proved) == len(names):
+                    finish.set()
             if all(event.is_set() for event in drained.values()):
                 recheck.set()
             changed.wait(min(.02, max(0, deadline - time.monotonic())))

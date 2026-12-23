@@ -174,7 +174,7 @@ class OfflineValidationTests(unittest.TestCase):
         self.assertEqual(checked, sources)
         request = {"profile": self.read("deploy/environments/acceptance.json")}
         stage = self.root / "stage"
-        metadata.prepare(request, self.root, stage)
+        metadata.prepare(request, self.root, stage, 2)
         self.assertEqual({path.relative_to(stage).as_posix() for path in stage.rglob("*") if path.is_file()}, sources)
         for source in sorted(sources):
             path = self.root / source
@@ -183,7 +183,7 @@ class OfflineValidationTests(unittest.TestCase):
             path.unlink()
             self.failed("service_configuration", "declaration_file")
             with self.assertRaises(cli.DeployError) as caught:
-                metadata.prepare(request, self.root, self.root / ("missing-" + path.name))
+                metadata.prepare(request, self.root, self.root / ("missing-" + path.name), 2)
             self.assertEqual(caught.exception.code, "build_source")
             path.write_bytes(data)
 
@@ -456,7 +456,7 @@ class OfflineValidationTests(unittest.TestCase):
                 with self.assertRaises(cli.DeployError) as raised, \
                         patch.object(metadata.subprocess, "run", side_effect=AssertionError("build started")):
                     metadata.prepare({"profile": self.read("deploy/environments/acceptance.json")},
-                                     self.root, self.root / "stage")
+                                     self.root, self.root / "stage", 2)
                 self.assertEqual(raised.exception.code, next(c["errors"][0]["code"] for c in result["checks"] if c["kind"] == "release"))
 
     def test_release_export_collisions_and_private_bundle_exports(self):
@@ -482,7 +482,7 @@ class OfflineValidationTests(unittest.TestCase):
         self.write("deploy/topology.json", raw)
         self.failed("release", "build_source")
         with self.assertRaises(cli.DeployError) as raised:
-            metadata.prepare({"profile": self.read("deploy/environments/acceptance.json")}, self.root, self.root / "stage")
+            metadata.prepare({"profile": self.read("deploy/environments/acceptance.json")}, self.root, self.root / "stage", 2)
         self.assertEqual(raised.exception.code, "build_source")
 
     def test_proxy_and_managed_dns_declarations(self):

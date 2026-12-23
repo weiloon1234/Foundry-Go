@@ -1087,6 +1087,15 @@ def _process(host, pid):
         return None
 
 
+def _sample_denied(host, pid):
+    """An account that may not read another account's process is refused again by every later sample."""
+    try:
+        os.readlink(host.paths.p(f"/proc/{pid}/exe"))
+    except OSError as error:
+        return isinstance(error, PermissionError)
+    return False
+
+
 def service(host, unit, timeout=5):
     deadline = time.monotonic() + timeout
     result = None
@@ -1112,7 +1121,8 @@ def service(host, unit, timeout=5):
         pid = result["MainPID"]
         remaining = deadline - time.monotonic()
         if (process is not None or result["ActiveState"] not in ("active", "activating")
-                or not isinstance(pid, str) or not pid.isdecimal() or int(pid) == 0 or remaining <= 0):
+                or not isinstance(pid, str) or not pid.isdecimal() or int(pid) == 0 or remaining <= 0
+                or _sample_denied(host, pid)):
             return result
         # A missing /proc sample is not evidence of a different process. Reobserve
         # systemd too, so PID reuse or a real restart still reaches identity checks.

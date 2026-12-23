@@ -119,7 +119,7 @@ class CopyFoundationTests(unittest.TestCase):
         inventory, entry, _ = numbered_inventory(128)
         began = self.clock.monotonic()
         deadline = began + release.READINESS_SECONDS
-        started, probes, batches = set(), set(), []
+        started, probes, batches, groups = set(), set(), [], []
         def start(argv, **kwargs):
             self.assertEqual(argv[:2], ["systemctl", "start"])
             self.assertEqual(argv[2], "--no-block")
@@ -135,6 +135,7 @@ class CopyFoundationTests(unittest.TestCase):
         wait = services.wait_ready_set
         def prove_group(host, current, names, until, **kwargs):
             names = tuple(names)
+            groups.append(len(names))
             checkpoints, counts = Checkpoints(), {}
             def observed_probe(host, current, identity, deadline):
                 counts[identity] = counts.get(identity, 0) + 1
@@ -163,12 +164,12 @@ class CopyFoundationTests(unittest.TestCase):
                     patch.object(release, "STABILITY_SECONDS", 5), \
                     patch.object(services, "readiness_probe", return_value=None), \
                     patch.object(services, "wait_ready_set", side_effect=prove_group):
-                lifecycle.start_units(host, entry, inventory, inventory.units, deadline)
-                self.assertTrue(services.wait_ready_set(host, inventory, inventory.units, deadline))
+                lifecycle.start_units(host, entry, inventory, inventory.units, deadline, running=inventory.units)
         self.assertEqual(started, set(inventory.units.values()))
         self.assertEqual(probes, set(inventory.units))
         self.assertEqual([len(batch) for batch in batches], [1, 128, 1])
-        self.assertEqual(self.clock.monotonic() - began, 20)
+        self.assertEqual(groups, [1, 128, 130])
+        self.assertEqual(self.clock.monotonic() - began, 15)
         self.assertLess(self.clock.monotonic(), deadline)
 
     def test_identity_is_frozen_ordered_and_bounded(self):

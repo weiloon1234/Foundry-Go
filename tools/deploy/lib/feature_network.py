@@ -305,7 +305,8 @@ def withdraw(host, entry, transition, resolution, units, *, cleanup=False):
     return capability().feature_withdraw(host, entry, transition, resolution, units, **({"cleanup": True} if cleanup else {}))
 
 
-def open_public(host, entry, resolution, evidence, *, deadline=None):
+def open_public(host, entry, resolution, evidence, *, deadline=None, proved_at=None):
     require(capability().feature_open(host, entry, resolution, evidence,
-            **({"deadline": deadline} if deadline is not None else {})) is True,
+            **({"deadline": deadline} if deadline is not None else {}),
+            **({"proved_at": proved_at} if proved_at is not None else {})) is True,
             "public_opening_unverified", "Network owner did not verify public opening for the selected resolution.")

@@ -864,8 +864,11 @@ def feature_close(host, entry, transition, resolution, units, *, boot_proof=None
                             wildcards=wildcard_listeners(inventory.topology))
 
 
-def feature_open(host, entry, resolution, evidence, *, deadline=None):
-    """Verify the enabled, unheld graph and open only the proven affected scope."""
+def feature_open(host, entry, resolution, evidence, *, deadline=None, proved_at=None):
+    """Verify the enabled, unheld graph and open only the proven affected scope.
+
+    proved_at is when the caller finished watching the whole running set for a stability window.
+    """
     import edge
     import recovery_rehearsal
     if recovery_rehearsal.active(entry):
@@ -874,7 +877,7 @@ def feature_open(host, entry, resolution, evidence, *, deadline=None):
     import firewall
     import certificates
     from contracts import AdmissionDisposition, HelperInvocation, RuntimeResolution
-    from release import READINESS_SECONDS
+    from release import READINESS_SECONDS, STABILITY_SECONDS
     deadline = time.monotonic() + READINESS_SECONDS if deadline is None else deadline
     resolution = RuntimeResolution.parse(record_document(resolution))
     evidence = ClosureEvidence.parse(record_document(evidence))
@@ -906,7 +909,11 @@ def feature_open(host, entry, resolution, evidence, *, deadline=None):
                   (name for name, state in retained.items() if state["exposure"])))
     retained_claims = tuple(c for c in public_claims(inventory.profile) if c.identity in exposed)
     claims = tuple(c for c in public_claims(inventory.profile) if c.identity in opening)
-    def authorize():
+    def authorize(*, opened=False):
+        """Prove the whole set before and after each step. One ready sample is enough while the set was last seen
+        ready within a stability window; after a slower step, such as issuing a certificate, it is watched for a
+        whole window again. The last call always does that, under public traffic."""
+        nonlocal proved_at
         selection, selected = store._selection()
         require(selected == resolution and selection.admission.operation_id == evidence.operation_id
                 and configured_enabled == set(services.enabled_units(host, inventory.units)) - set(unit_selection_identities(inventory.profile.instance_id, selection.maintenance_holds))
@@ -931,8 +938,10 @@ def feature_open(host, entry, resolution, evidence, *, deadline=None):
             with store.preparation(invocation, permit_id=permit) as authorized:
                 require(authorized == resolution, "network_readiness", "Selected workload admission is unverified.")
             owners[role] = process_members(host, unit)
-        require(not enabled or services.wait_ready_set(host, inventory, enabled, deadline),
+        recent = proved_at is not None and time.monotonic() - proved_at <= STABILITY_SECONDS
+        require(not enabled or services.wait_ready_set(host, inventory, enabled, deadline, retained=recent and not opened),
                 "network_readiness", "The complete enabled set did not remain ready.")
+        proved_at = time.monotonic()
         private = tuple(c for c in private_claims(inventory.profile.instance_id, resolution, inventory.topology) if c.identity in enabled)
         observed = tuple(s for s in observe_sockets(host) if any(conflicts(s.socket, reservation_socket(claim)) for claim in private))
         require(not ownership_findings(private, observed, owners), "network_readiness", "Private listener ownership is unverified.")
@@ -954,7 +963,7 @@ def feature_open(host, entry, resolution, evidence, *, deadline=None):
             certificates.verify_network_postcondition(host, entry)
         firewall.open_runtime(host, inventory.profile.instance_id, claims, inventory.profile.listeners,
                               closed_sha256=closed.sha256, authorize=authorize, retained_claims=retained_claims)
-        authorize()
+        authorize(opened=True)
         expected = {name: value for name, value in projection.items() if name != "http"
                     and any(edge.route_belongs_to(name, identity) for identity in opening)}
         if inventory.identity("http") in opening:

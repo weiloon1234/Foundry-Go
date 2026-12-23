@@ -300,7 +300,10 @@ when the app has no frontend. It builds `cmd/artisan`, packages
 `config/deploy.toml`, and includes public assets and private source maps when
 present. Existing `client` and `web` packages use their declared build scripts.
 The module's build tools are mounted read-only separately from the app source.
-No compiler runs on the server.
+The builder compiles `cmd/artisan` and the declared application executables with as many
+Go packages at once as the Docker engine has CPUs, but no more than one for each 2 GiB of
+its memory. A release artifact's own build command sets its own limit. No compiler runs on
+the server.
 
 `DEPLOY_BUILDER_ARCHITECTURE` selects the builder's Linux userland:
 
@@ -323,8 +326,8 @@ can run `linux/<architecture>`, as checked by that preflight. They are slower th
 native builders. On an Apple-silicon Mac with Docker Desktop's Rosetta, the
 deploy-acceptance fixture release took 511 seconds with an emulated amd64 builder.
 A native arm64 build of the same input took 111 seconds, including building its
-builder image. Both started with an empty Go build cache. Expect roughly five times
-the native build time. Acceptance and rehearsal host runs still require native
+builder image. Both started with an empty Go build cache and compiled one package at a
+time. Expect roughly five times the native build time. Acceptance and rehearsal host runs still require native
 platforms; this support applies to compiling and packaging releases.
 
 Caches are named `foundry-cache-<project-id>-<architecture>`. A volume without the

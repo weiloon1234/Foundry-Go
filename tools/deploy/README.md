@@ -177,14 +177,15 @@ pool of up to four workers and starts two CPU-burning processes. `--repeat` must
 at least 4 and `--output` must name a directory that does not exist yet.
 Real-systemd contracts are opt-in locally and run in framework CI.
 The same [Verify and security workflow](../../.github/workflows/verify.yml) runs
-container acceptance on native amd64 Ubuntu 24.04 runners for pushes that change
-`tools/deploy`, the acceptance fixture or `verify.yml` (Markdown and generated fixture
-files do not count), for the weekly schedule and for manual dispatches. Pull requests skip this matrix. Its six cells cover Ubuntu
+container acceptance on native amd64 Ubuntu 24.04 runners for pushes that change a
+[deployment path](../../docs/guides/deployment-acceptance.md#container-acceptance),
+for the weekly schedule and for manual dispatches. Pull requests skip this matrix. Its six cells cover Ubuntu
 24.04 and 26.04, each with `--fresh`, `--foreign --upgrade`, and
 `--fresh --feature-preview`.
-Each cell builds one archive, has a 75-minute timeout, and runs independently
-with fail-fast disabled. The same trigger also runs six real-SSH VM jobs
-(`tests/run_vm_acceptance.sh`: operator and recovery scenarios on Ubuntu 24.04 and 26.04).
+Each cell builds one archive, divides its phases between two hosts that work side by
+side, has a 60-minute timeout, and runs independently with fail-fast disabled. The same
+trigger also runs eight real-SSH VM jobs (`tests/run_vm_acceptance.sh`: the operator and
+recovery scenarios of each topology on Ubuntu 24.04 and 26.04).
 Failure artifacts retain only top-level `.log`, `.txt`,
 and `.out` files for 14 days. Private files and directories are excluded, and
 the runner still cleans up its containers, volumes, and private material.
@@ -229,8 +230,8 @@ archive serves both baseline and candidate tools. When their bundle digests matc
 the phase asserts an unchanged result and registry; otherwise it asserts replacement.
 The foreign-service isolation checks run in either case.
 
-The runner bootstraps and deploys using the published bundle, upgrades through the
-candidate's `tools-plan`/`tools-apply`, then deploys again. It proves the active
+On both hosts the runner bootstraps and deploys using the published bundle, upgrades through
+the candidate's `tools-plan`/`tools-apply`, then deploys again. It proves the active
 bundle matches the candidate and excludes removed files, role files and loaded
 units have no `ExecStartPre`, roles are healthy, and the report is clean except
 for the same container-only failed units tolerated by the host phase. The host,
@@ -272,8 +273,11 @@ verifies and publishes release artifacts before building frozen `Deployment`,
 migrations and selection. Validation starts run in dependency/readiness order with
 one allowance per unit and a live operation executor. Immediately before public
 opening, the entire enabled set must pass identity, probe and stability checks
-together under the original shared deadline. Boot uses the same final check.
-Completion commits admission.
+together under the original shared deadline. The last start level is proved in that
+same stability window instead of one of its own. Each opening step requires the same
+processes to be ready, for a whole window again after a step that took longer than one,
+and a last window with the public side open precedes the commit.
+Boot opens with the same checks. Completion commits admission.
 A failed transition remains pending for reconciliation; it never rolls back code
 or credentials automatically.
 

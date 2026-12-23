@@ -64,6 +64,13 @@ outcome is collected. Specific inspection or confinement errors take precedence
 over generic readiness failure, in inventory order, including errors raised
 during cancellation. Concurrent command failures append to the private journal
 under thread and file locks. Consumers start only after their prerequisites pass.
+The last level is watched together with every unit that keeps running, so one
+stability window proves the whole running set. Until the last level is proved, a unit
+that ran before and misses a probe must hold a new window within its own readiness
+timeout; after that, a missed probe ends the wait. Each opening step then requires the same processes to be ready. When the
+set was last seen ready longer ago than one window, for example because a certificate was
+issued, the step watches it for a whole window again. One more window with the routes
+open precedes the commit.
 Startup and final readiness still share one overall 90-second deadline.
 
 Build the changed profile into a release archive, then review and activate its

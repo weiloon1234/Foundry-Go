@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch, Mock
 import sys
@@ -369,7 +370,7 @@ class FeaturePreviewTests(unittest.TestCase):
         import shared_directories
         from test_admission import attempt
         from test_host_capabilities import BOOT, INVOCATION
-        events = []
+        events, proofs = [], []
         running = attempt()
         running.update(action="deploy", operation_id=OPERATION)
         state = {"last_attempt": running, "previous": None, "current": {}, "history": []}
@@ -397,7 +398,7 @@ class FeaturePreviewTests(unittest.TestCase):
             stack.enter_context(patch.object(lifecycle, "stop_units", side_effect=lambda *_: events.append("stopped")))
             stack.enter_context(patch.object(network, "withdraw", return_value=None))
             stack.enter_context(patch.object(network, "close", side_effect=lambda *_: (events.append("closed"), evidence)[1]))
-            stack.enter_context(patch.object(network, "open_public", side_effect=lambda *_: events.append("opened")))
+            stack.enter_context(patch.object(network, "open_public", side_effect=lambda *_, proved_at: events.append("opened" if proved_at >= proofs[-1] else "stale")))
             stack.enter_context(patch.object(runtime_config, "effective_environment_path", return_value=Path("/effective.env")))
             status = stack.enter_context(patch.object(release, "migration_status", return_value=True))
             stack.enter_context(patch.object(release, "app", side_effect=lambda *args, **kw:
@@ -406,12 +407,14 @@ class FeaturePreviewTests(unittest.TestCase):
             stack.enter_context(patch.object(release, "finish", side_effect=finish))
             stack.enter_context(patch.object(services, "wait_ready_set", side_effect=lambda host, inv, names, deadline, **kwargs:
                 (events.append("ready-set" if set(names) == set(inv.units) else
-                               "ready:" + ",".join(name.record_key for name in names)), True)[1]))
+                               "ready:" + ",".join(name.record_key for name in names)), proofs.append(time.monotonic()), True)[-1]))
             lifecycle.transition(self.host, {"tools": {"generation": upgrades.protocol()["generation"]}},
                                  self.entry, self.inventory, state, running)
         status.assert_called_once_with(self.host, self.entry, release.release_path(self.host, self.entry, self.inventory.deployment.release), env_file=Path("/effective.env"))
-        ordered = ["pending", "stopped", "closed", "migrate", "db:seed", "switched", "shared-prepared", "ready:http", "ready:relay", "ready:worker", "ready-set", "opened", "finished", "committed"]
+        ordered = ["pending", "stopped", "closed", "migrate", "db:seed", "switched", "shared-prepared", "ready:http", "ready:relay", "ready-set", "opened", "finished", "committed"]
         self.assertEqual(ordered, [event for event in events if event in ordered])
+        # The worker starts last, so the window that proves it is the one of the whole set.
+        self.assertEqual([event for event in events if event.startswith("ready:")], ["ready:http", "ready:relay"])
 
     def test_feature_worker_uses_frozen_arguments_without_legacy_worker_environment(self):
         content = services.render_unit(self.inventory, self.inventory.identity("worker"), self.entry, "a" * 64)

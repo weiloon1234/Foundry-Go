@@ -2,12 +2,19 @@
 
 ## Unreleased
 
-- Corrected: on Linux, `Backend.Prune` of a local disk refused the current time as the cutoff with
-  `storage_invalid`, because `time.Now()` is finer there than the framework's clock. Only a call that
-  removes every unfinished upload up to now was affected.
-- Corrected: a `GROUP BY`, `HAVING`, `ORDER BY` or `DISTINCT ON` list with more than 10,000 entries is
-  refused at once. Such a statement was refused before too, but when its entries were also invalid, the
-  error text first took gigabytes of memory.
+## v1.5.1 — 2026-12-23
+
+A deploy of an instance with host features and a release build finish sooner, and two corrections. No migration, no new configuration key and no change of generated code. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+
+Faster, with the same guarantees:
+
+- Deploy tools: a deploy, a rollback, a restart, `ACTION=down` and `up`, a copy action and a boot of an instance with host features finish sooner, and its public side is closed for a shorter time. After the last roles started, the tools watched the whole running set for five seconds up to seven times in a row. They watch it once together with the last roles, require the same processes to be ready at every step of the opening, and watch it once more with the public side open. After a step that took longer than five seconds, such as issuing a certificate, they watch it again before the next step. A role that fails, restarts or is not ready at one of these checks is refused as before. On one Mac, with seven units in three start levels, a restart took 29 seconds instead of 63, `down` 14 instead of 35, `up` 17 instead of 43 and a change of the number of copies 20 to 25 instead of 46 to 52. An instance without host features is unchanged. See [how copies start](docs/guides/host-capabilities-copies.md).
+- Deploy tools: a release build compiles as many packages at once as the Docker engine has CPUs, with one for each 2 GiB of its memory at most, instead of one at a time, and compresses the archive at gzip's normal level instead of its highest. The binaries stay the same byte for byte; an archive is about 0.4 percent larger. On a 16-core Mac the first compile of an application took 21 seconds instead of 51, and a repeated build of a small application 6 seconds instead of 9.
+
+Corrected behaviour:
+
+- On Linux, `Backend.Prune` of a local disk refused the current time as the cutoff with `storage_invalid`, because `time.Now()` is finer there than the framework's clock. Only a call that removes every unfinished upload up to now was affected.
+- A `GROUP BY`, `HAVING`, `ORDER BY` or `DISTINCT ON` list with more than 10,000 entries is refused at once. Such a statement was refused before too, but when its entries were also invalid, the error text first took gigabytes of memory.
 
 ## v1.5.0 — 2026-12-23
 

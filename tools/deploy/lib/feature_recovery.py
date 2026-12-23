@@ -276,14 +276,13 @@ def execute(host, request, pin):
             store.issue_permit(permit, closure)
             atomic_write(store.runtime / 'active-permit', permit.id, mode=0o600)
         deadline = time.monotonic() + release.READINESS_SECONDS
-        lifecycle.start_units(host, entry, inventory, running, deadline)
-        require(not running or services.wait_ready_set(host, inventory, running, deadline),
-                'readiness_failed', 'Recovered graph did not pass private readiness.')
+        lifecycle.start_units(host, entry, inventory, running, deadline, running=running)
+        proved_at = time.monotonic()
         import dns
         dns.recovery_apply(host, entry, journal['intent'], old_server_stopped=request['old_server_stopped_confirmed_at'],
                            private_healthy=True)
         if running:
-            feature_network.open_public(host, entry, resolution, closure)
+            feature_network.open_public(host, entry, resolution, closure, proved_at=proved_at)
         state['status'] = 'stopped' if not running else 'healthy' if running | holds == set(inventory.units) else 'degraded'
         release.queue_redis_narrowing(state, patterns)
         release.finish(host, entry, state, 'succeeded')

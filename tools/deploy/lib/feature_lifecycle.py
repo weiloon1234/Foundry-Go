@@ -511,9 +511,13 @@ def stop_units(host, inventory, names=None):
         services.stopped_unit(host, unit)
 
 
-def start_units(host, entry, inventory, names, deadline):
-    """Takeover/lifecycle interface: start an explicit enabled graph without enabling it."""
-    names = set(names)
+def start_units(host, entry, inventory, names, deadline, *, running=()):
+    """Takeover/lifecycle interface: start an explicit enabled graph without enabling it.
+
+    The last level shares one readiness and stability window with the whole running set, which
+    must hold together before public opening. Every earlier level is proved before the next starts.
+    """
+    names, running = set(names), set(running)
     enabled = services.enabled_units(host, inventory.units)
     require(names <= set(enabled), "service_enablement", "Cannot start a deliberately disabled role.")
     inventory.start_order(enabled)
@@ -533,15 +537,20 @@ def start_units(host, entry, inventory, names, deadline):
             for name in selected:
                 _require_namespace_ready(host, inventory.units[name])
             raise
+    waiting = set(names)
     def await_ready(level, until):
         selected = tuple(name for name in level if name in names)
-        if selected and not services.wait_ready_set(host, inventory, selected, until, starting=True):
+        waiting.difference_update(selected)
+        watched = selected if waiting else running.union(selected)
+        if selected and not services.wait_ready_set(host, inventory, watched, until, starting=selected):
             # systemd 255 can report a skipped ExecCondition as a successful start.
             for name in selected:
                 _require_namespace_ready(host, inventory.units[name])
             return False
         return True
     inventory.start_in_order(enabled, deadline, start, await_ready)
+    require(names or not running or services.wait_ready_set(host, inventory, running, deadline),
+            "readiness_failed", "The selected running set did not remain ready before public opening.")
 
 
 def _require_namespace_ready(host, unit):
@@ -649,7 +658,7 @@ def named_selection(host, entry, inventory, selection, action, request):
         for identity, unit in inventory.units.items()}
     observed = {identity for identity in prerequisites if states[identity].enabled and states[identity].running}
     release.settle_restarts(host, [inventory.units[identity] for identity in sorted(observed)])
-    if observed and services.wait_ready_set(host, inventory, observed, deadline):
+    if observed and services.wait_ready_set(host, inventory, observed, deadline, retained=True):
         states = {identity: replace(state, ready=identity in observed) for identity, state in states.items()}
     return set(inventory.named_operation(action, selected, states))
 
@@ -905,13 +914,12 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
             host.run(["systemctl", "reset-failed", *(inventory.units[name] for name in inventory.units if name in starting)],
                      check=False, timeout=5)
         deadline = time.monotonic() + release.READINESS_SECONDS
-        start_units(host, entry, inventory, starting, deadline)
-        require(not running or services.wait_ready_set(host, inventory, running, deadline),
-                "readiness_failed", "The selected running set did not remain ready before public opening.")
+        start_units(host, entry, inventory, starting, deadline, running=running)
+        proved_at = time.monotonic()
         if review is not None:
             dns.apply(host, entry, review.get("managed_dns", []), attempt["operation_id"], track_public_admission=True)
         if running:
-            feature_network.open_public(host, entry, inventory.resolution, evidence)
+            feature_network.open_public(host, entry, inventory.resolution, evidence, proved_at=proved_at)
     missing_enablement = review is not None and any(
         copy["evidence"] == "missing" for copy in review.get("restored_copies", ()))
     state["status"] = "degraded" if missing_enablement else "stopped" if not enabled else (
@@ -1007,7 +1015,7 @@ def open_boot(host, entry, inventory):
         deadline = time.monotonic() + release.READINESS_SECONDS
         require(services.wait_ready_set(host, inventory, enabled, deadline),
                 "readiness_failed", "The complete enabled set did not remain ready before boot opening.")
-        feature_network.open_public(host, entry, resolution, evidence)
+        feature_network.open_public(host, entry, resolution, evidence, proved_at=time.monotonic())
 
 
 def configuration_request(host, project, profile, changes, *, outer_operation_id=None):

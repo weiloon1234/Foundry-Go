@@ -225,7 +225,7 @@ The live test skips unless `FOUNDRY_TEST_CLOUDFLARE_REQUIRED=1`. Supply
 the test zone or a subdomain of it. The test creates random names under
 `foundry-dns-test.<domain>` and deletes only IDs with its own creation receipt and
 matching random hostname. It never resets the zone. The container feature scenario
-also invokes `tools/deploy/tests/acceptance_dns.py` (from `acceptance_feature.py`) against the controlled loopback provider.
+also runs `tools/deploy/tests/acceptance_dns.py`, as its `managed-dns` phase, against the controlled loopback provider.
 Ordinary application rehearsal continues to use external local DNS.
 
 ## External DNS and Docker-host NAT

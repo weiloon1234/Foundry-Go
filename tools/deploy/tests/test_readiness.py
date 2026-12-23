@@ -1,4 +1,5 @@
 """Concurrent readiness observations and cancellation of owned blocking I/O."""
+from collections import Counter
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -68,10 +69,11 @@ class ReadinessTests(unittest.TestCase):
     def test_readiness_missing_process_identity_expires_at_deadline(self):
         self.assertFalse(self.process_sample_scenario(unavailable=True))
 
-    def service_retry_fixture(self):
+    def service_retry_fixture(self, *, denied=False):
         clock = ManualClock(start=0)
         self.enterContext(patch.object(release, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=clock.advance)))
         self.enterContext(patch.object(release, "_process", return_value=None))
+        self.enterContext(patch.object(release, "_sample_denied", side_effect=lambda host, pid: denied))
         response = subprocess.CompletedProcess([], 0, "LoadState=loaded\nActiveState=active\nMainPID=20\n", "")
         return clock, response
 
@@ -104,6 +106,24 @@ class ReadinessTests(unittest.TestCase):
         self.assertIsNone(observed["process"])
         self.assertEqual(calls, [.04])
         self.assertEqual(clock.monotonic(), .04)
+
+    def test_service_does_not_repeat_a_sample_the_account_may_not_read(self):
+        clock, response = self.service_retry_fixture(denied=True)
+        calls = []
+        def run(args, **kwargs):
+            calls.append(args)
+            return response
+        observed = release.service(SimpleNamespace(run=run), "foundry-test.service", timeout=.2)
+        self.assertIsNone(observed["process"])
+        self.assertEqual((observed["ActiveState"], len(calls), clock.monotonic()), ("active", 1, 0))
+
+    def test_only_a_refused_permission_ends_the_process_samples(self):
+        with tempfile.TemporaryDirectory() as root:
+            for error, denied in ((PermissionError(), True), (FileNotFoundError(), False), (None, False)):
+                with self.subTest(error=type(error).__name__), patch.object(
+                        release.os, "readlink", side_effect=error, return_value="/selected") as read:
+                    self.assertIs(release._sample_denied(Host(Paths(root)), "20"), denied)
+                    self.assertTrue(str(read.call_args.args[0]).endswith("/proc/20/exe"))
 
     def test_service_first_command_errors_still_raise(self):
         self.service_retry_fixture()
@@ -208,7 +228,7 @@ class ReadinessTests(unittest.TestCase):
                 patch.object(services, "probe", side_effect=probe), \
                 patch.object(services, "readiness_probe", side_effect=contract), \
                 patch.object(release, "STABILITY_SECONDS", 5), checkpoints.drive(clock, scenario):
-            self.assertTrue(services.wait_ready_set(host, inventory, names, started + 35, starting=True))
+            self.assertTrue(services.wait_ready_set(host, inventory, names, started + 35, starting=names))
         self.assertEqual(len(proved), len(fast))
         self.assertEqual(peak_commands, min(len(names), services.READINESS_INSPECTIONS))
         self.assertEqual(active_commands, 0)
@@ -235,7 +255,7 @@ class ReadinessTests(unittest.TestCase):
             completed.append(identity.role)
             raise c.DeployError("confinement" if identity.role == "relay" else "inspection", identity.role + " proof failed")
         with patch.object(release, "service", side_effect=inspect), self.assertRaises(c.DeployError) as caught:
-            services.wait_ready_set(host, inventory, reversed(inventory.units), started + 3, starting=True)
+            services.wait_ready_set(host, inventory, reversed(inventory.units), started + 3, starting=inventory.units)
         self.assertEqual(set(completed), {"relay", "worker"})
         self.assertEqual(caught.exception.code, "confinement")
         self.assertIn("relay proof failed", caught.exception.detail)
@@ -276,7 +296,7 @@ class ReadinessTests(unittest.TestCase):
                 patch.object(services, "probe", side_effect=probe), \
                 patch.object(services, "readiness_probe", return_value=None), \
                 patch.object(release, "STABILITY_SECONDS", 5), checkpoints.drive(clock, scenario):
-            self.assertTrue(services.wait_ready_set(host, inventory, inventory.units, started + 30, starting=True))
+            self.assertTrue(services.wait_ready_set(host, inventory, inventory.units, started + 30, starting=inventory.units))
         self.assertEqual(set(counts), set(inventory.units))
         self.assertTrue(all(count >= 2 for count in counts.values()))
         self.assertEqual(peak, len(inventory.units))
@@ -349,8 +369,9 @@ class ReadinessTests(unittest.TestCase):
                         patch.object(services, "probe", side_effect=probe), \
                         patch.object(services, "readiness_probe", side_effect=contract), \
                         patch.object(release, "STABILITY_SECONDS", 0), checkpoints.drive(clock, cancel):
-                    self.assertFalse(services.wait_ready_set(host, inventory, inventory.select(roles=("http", "relay")),
-                                     started + (30 if cause == "overall_deadline" else 300), starting=True))
+                    selected = inventory.select(roles=("http", "relay"))
+                    self.assertFalse(services.wait_ready_set(host, inventory, selected,
+                                     started + (30 if cause == "overall_deadline" else 300), starting=selected))
                 self.assertEqual(len(processes), 1)
                 process = processes[0]
                 self.assertIsNotNone(process.returncode)
@@ -400,7 +421,7 @@ class ReadinessTests(unittest.TestCase):
                 try:
                     with patch.object(host, "run", return_value=CompletedProcess([], 0, f'LISTEN 0 5 127.0.0.1:{port} *:* users:(("role",pid=20,fd=5))\n', "")), \
                             Checkpoints().drive(clock, expire):
-                        self.assertFalse(services.wait_ready_set(host, inventory, (identity,), started + 30, starting=True))
+                        self.assertFalse(services.wait_ready_set(host, inventory, (identity,), started + 30, starting=(identity,)))
                     self.assertTrue(accepted.is_set())
                     self.assertTrue(closed.wait(10))
                     self.assertFalse(any(t.name.startswith("foundry-ready") for t in threading.enumerate()))
@@ -408,6 +429,56 @@ class ReadinessTests(unittest.TestCase):
                     finish.set()
                     server.join(10)
                     self.assertFalse(server.is_alive())
+
+    def watch_level(self, starting, late, missed, steps):
+        """Watch every unit while `starting` start; return the result and the second at which it ended.
+
+        `late` is ready from second 8 and has 30 seconds. Every other unit has 10, and http misses the probes at `missed`.
+        """
+        clock = self.enterContext(readiness_clock(ManualClock()))
+        host, inventory, started, _ = self.fixture(clock=clock)
+        roles, seen, ended, condition = {name.role for name in inventory.units}, Counter(), [], threading.Condition()
+        def probe(host, current, identity, deadline):
+            now = clock.monotonic() - started
+            with condition:
+                seen[identity.role, now] += 1
+                condition.notify_all()
+            return now >= 8 if identity.role == late else identity.role != "http" or now not in missed
+        def scenario():
+            now = 0
+            for step in steps:
+                with condition:
+                    self.assertTrue(condition.wait_for(lambda: all(seen[role, now] > 1 for role in roles), 10))
+                clock.advance(step)
+                now += step
+            with condition:
+                if not condition.wait_for(lambda: ended, 10):
+                    clock.advance(30)  # The wait should have ended by now; its own deadline ends it.
+        def contract(role):
+            return SimpleNamespace(timeout_seconds=30 if role.common.name == late else 10, listener="unused")
+        with patch.object(services, "probe", side_effect=probe), \
+                patch.object(services, "readiness_probe", side_effect=contract), \
+                patch.object(services, "READINESS_POLL_SECONDS", .001), \
+                patch.object(services, "STABILITY_POLL_SECONDS", .001), \
+                patch.object(release, "STABILITY_SECONDS", 5), Checkpoints().drive(clock, scenario):
+            result = services.wait_ready_set(host, inventory, inventory.units, started + 30,
+                                             starting=inventory.select(roles=starting) if starting else ())
+            with condition:
+                ended.append(clock.monotonic() - started)
+                condition.notify_all()
+        return result, ended[0]
+
+    def test_only_a_running_peer_of_an_unproved_starting_unit_may_miss_a_probe(self):
+        # Proved at 5, http misses the probe at 6 and is ready again from 7, so its new window ends at 12.
+        self.assertEqual(self.watch_level(("relay",), "relay", {6}, (5, 1, 1, 1, 4, 1)), (True, 13))
+        for starting, late in ((("relay",), "worker"),         # Every starting unit is proved already.
+                               (("http", "relay"), "relay"),   # The unit that misses is a starting one.
+                               ((), "relay")):
+            with self.subTest(starting=starting, late=late):
+                self.assertEqual(self.watch_level(starting, late, {6}, (5, 1)), (False, 6))
+
+    def test_a_peer_that_lost_its_proof_has_its_own_readiness_timeout_again(self):
+        self.assertEqual(self.watch_level(("relay",), "relay", range(6, 30), (5, 1, 9, 1)), (False, 16))
 
     def test_retained_old_process_proves_without_waiting_stability_window(self):
         frozen = self.enterContext(readiness_clock(ManualClock()))
@@ -642,6 +713,39 @@ class ReadinessTests(unittest.TestCase):
             with self.assertRaises(c.DeployError) as caught:
                 services.wait_ready_set(
                     host, inventory, inventory.select(roles=("relay",)),
-                    started + 5, starting=True, retained=True)
+                    started + 5, starting=inventory.select(roles=("relay",)), retained=True)
             pool.assert_not_called()
         self.assertEqual(caught.exception.code, "service_selection")
+
+    def test_a_starting_unit_outside_the_watched_set_is_refused_before_spawning(self):
+        host, inventory, started, _ = self.fixture()
+        with patch.object(services, "ThreadPoolExecutor") as pool, self.assertRaises(c.DeployError) as caught:
+            services.wait_ready_set(host, inventory, inventory.select(roles=("relay",)), started + 5,
+                                    starting=inventory.select(roles=("http",)))
+        pool.assert_not_called()
+        self.assertEqual(caught.exception.code, "service_selection")
+
+    def test_only_a_starting_unit_spends_its_budget_from_its_own_process_start(self):
+        clock = self.enterContext(readiness_clock(ManualClock()))
+        for starting, allowance in ((True, 1), (False, 2)):
+            with self.subTest(starting=starting):
+                host, inventory, started, observation = self.fixture(clock=clock)
+                relay = inventory.identity("relay")
+                checkpoints, deadlines = Checkpoints(), []
+                def probe(host, current, identity, deadline):
+                    deadlines.append(deadline - started)
+                    checkpoints.hold("probed")
+                    return False
+                def expire():
+                    checkpoints.wait("probed")
+                    clock.advance(3)
+                    checkpoints.release("probed")
+                running_since = {**observation, "ExecMainStartTimestampMonotonic": str(int((started - 1) * 1_000_000))}
+                with patch.object(release, "service", return_value=running_since), \
+                        patch.object(services, "probe", side_effect=probe), \
+                        patch.object(services, "readiness_probe",
+                                     return_value=SimpleNamespace(timeout_seconds=2, listener="unused")), \
+                        checkpoints.drive(clock, expire):
+                    self.assertFalse(services.wait_ready_set(host, inventory, (relay,), started + 30,
+                                                             starting=(relay,) if starting else ()))
+                self.assertEqual(deadlines, [allowance])

@@ -86,8 +86,8 @@ def build_artifact(arguments, work, environment):
     require(result == 0, "build_source", "Release artifact build failed; inspect the application build command.")
 
 
-def prepare(request, work, stage):
-    """Copy/build only explicitly declared sources from the frozen snapshot."""
+def prepare(request, work, stage, jobs):
+    """Copy/build only explicitly declared sources from the frozen snapshot, jobs packages at once."""
     work, stage = Path(work), Path(stage)
     topology = parse_topology(read_json(check_path(work / "deploy/topology.json", "file")))
     if topology.schema == 1:
@@ -108,7 +108,7 @@ def prepare(request, work, stage):
             destination.parent.mkdir(parents=True, exist_ok=True)
             require(not destination.exists(), "build_conflict", "Declared binary destination already exists.")
             environment = {**os.environ, "GOWORK": "off", "GOOS": "linux", "GOARCH": profile.architecture}
-            subprocess.run(["go", "build", "-p", "1", "-trimpath", "-o", str(destination), binary.go_package],
+            subprocess.run(["go", "build", "-p", str(jobs), "-trimpath", "-o", str(destination), binary.go_package],
                            cwd=work, env=environment, check=True, timeout=1200)
         else:
             path = dict(binary.platforms)[platform]
@@ -284,7 +284,8 @@ def package(request, stage, output):
     temporary = output / "app.tar.gz.partial"
     raw = temporary.open("xb")
     try:
-        with raw, gzip.GzipFile(filename="", mode="xb", fileobj=_ArchiveOutput(raw, budget), mtime=0) as compressed, \
+        # gzip's own level: Python's default of 9 takes three times as long to save 0.35 percent.
+        with raw, gzip.GzipFile(filename="", mode="xb", compresslevel=6, fileobj=_ArchiveOutput(raw, budget), mtime=0) as compressed, \
                 tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as tar:
             for path in sorted(stage.rglob("*")):
                 info = tar.gettarinfo(str(path), path.relative_to(stage).as_posix())
@@ -312,7 +313,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "package":
         package(request, sys.argv[3], sys.argv[4])
     elif sys.argv[1] == "prepare":
-        prepared = prepare(request, sys.argv[3], sys.argv[4])
-        Path(sys.argv[5]).write_text(json.dumps(prepared, sort_keys=True) + "\n", encoding="utf-8")
+        prepared = prepare(request, sys.argv[3], sys.argv[4], int(sys.argv[5]))
+        Path(sys.argv[6]).write_text(json.dumps(prepared, sort_keys=True) + "\n", encoding="utf-8")
     else:
         raise SystemExit("unknown build metadata operation")
