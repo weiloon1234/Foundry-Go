@@ -1342,15 +1342,81 @@ class RefusedInTimeTests(ReconcileFixture):
         self.assertEqual(self.request("restart")["status"], "healthy")
         self.assertEqual((self.unfollowed(), self.running()), ("", {"http", "relay", "worker"}))
 
-    def test_a_pause_while_the_configuration_is_held_is_reported(self):
+    def test_status_does_not_name_a_pause_or_a_resume_while_no_role_runs(self):
         self.live()
-        with failing(self.host, "start"), redirect_stderr(io.StringIO()), self.assertRaises(c.DeployError):
-            self.configure(TOKEN, "changed")
-        self.assertEqual(self.unfollowed(), "")
+
+        def restart():
+            with failing(self.host, "start"), redirect_stderr(io.StringIO()):
+                self.refused("injected_failure", "restart")
+            self.request("reconcile", confirm=True)
+
+        def config():
+            with failing(self.host, "start"), redirect_stderr(io.StringIO()), self.assertRaises(c.DeployError):
+                self.configure(TOKEN, "changed")
+
+        def stop():
+            with failing(feature_network, "withdraw", error=PowerLoss()), redirect_stderr(io.StringIO()), self.assertRaises(PowerLoss):
+                self.request("stop")
+            self.request("reconcile", confirm=True)
+
+        for operation, repair in ((restart, lambda: self.request("restart")), (config, lambda: self.configure(TOKEN, "corrected")),
+                                  (stop, lambda: self.request("restart"))):
+            for paused in (False, True):
+                with self.subTest(operation=operation.__name__, paused=paused):
+                    if paused:
+                        self.request("down", confirm=True)
+                    operation()
+                    self.assertEqual(self.running(), set())
+                    self.host.maintenance_down = not paused
+                    self.assertEqual(self.unfollowed(), "")
+                    self.assertEqual(repair()["status"], "healthy")
+                    self.assertEqual((self.unfollowed(), self.running()), ("", {"http"} if not paused else {"http", "relay", "worker"}))
+                    self.host.maintenance_down = False
+                    self.assertEqual(self.unfollowed(), "")
+
+    def test_status_does_not_name_a_pause_that_has_no_role_to_stop(self):
+        self.live()
+        self.request("stop", role="worker")
+        self.failed_restart("relay")
+        self.assertEqual(self.running(), {"http"})
         self.host.maintenance_down = True
-        self.assertIn("submit corrective config", self.unfollowed())
-        self.assertEqual(self.configure(TOKEN, "corrected")["status"], "healthy")
-        self.assertEqual((self.unfollowed(), self.running()), ("", {"http"}))
+        self.assertEqual(self.unfollowed(), "")
+        self.assertEqual(self.request("restart", role="all")["status"], "healthy")
+
+    def test_status_does_not_name_a_resume_that_has_no_role_to_start(self):
+        self.live()
+        self.request("down", confirm=True)
+        for role in ("relay", "worker"):
+            self.request("stop", role=role)
+        with self.changed(self.program("http")):
+            self.host.maintenance_down = False
+            self.assertEqual((self.unfollowed(), self.running()), ("", {"http"}))
+
+    def test_status_answers_when_a_failed_operation_left_nothing_to_compare(self):
+        self.live()
+        self.failed_restart("relay")
+        self.host.maintenance_down = True
+        self.assertNotEqual(self.unfollowed(), "")
+        record = self.store().durable / "maintenance.json"
+        with self.changed(f"/{record.relative_to(self.host.paths.root)}"):
+            self.assertRaises(c.DeployError, feature_maintenance.record, self.host, self.registered())
+            self.assertEqual(self.unfollowed(), "")
+        self.assertNotEqual(self.unfollowed(), "")
+
+    def test_a_command_does_not_wait_for_the_application_once_more_after_a_failed_operation(self):
+        self.live()
+        with failing(self.host, "start"), redirect_stderr(io.StringIO()):
+            self.refused("injected_failure", "restart", role="relay")
+        self.host.maintenance_down = True
+        for reconciled in (False, True):
+            if reconciled:
+                self.request("reconcile", confirm=True)
+            for action, expected in (("status", 1), ("logs", 0)):
+                with self.subTest(action=action, reconciled=reconciled), \
+                        patch.object(self.host, "run", wraps=self.host.run) as run:
+                    self.request(action)
+                    self.assertEqual(sum("maintenance:status" in call.args[0] for call in run.call_args_list), expected)
+        self.assertNotEqual(self.unfollowed(), "")
 
     def test_a_deploy_after_a_resume_starts_a_held_role_that_it_does_not_change(self):
         self.live(artifact_kind="none")

@@ -288,9 +288,10 @@ Use deploy `down` for immediate fencing of supervised service listeners. Direct
 application record. The next privileged instance action reconciles that record
 through the owned lifecycle operation. If that is refused before anything changes, for
 example because a program changed on disk or the last restart of a role failed, the
-requested action still runs and the next one tries again. `ACTION=status` names the cause
-as `maintenance_not_followed`. A host report identifies stopped-policy services that are
-still admitting while the shared record is down.
+requested action still runs and the next one tries again. While a role runs that the
+pause should stop, or roles run and an enabled one is still held, `ACTION=status` names
+the cause as `maintenance_not_followed`. A host report identifies stopped-policy services
+that are still admitting while the shared record is down.
 
 Restore drills, backups, logs, configuration-key inspection, release planning and
 stop may reconcile toward down or do nothing; they never restore held workloads

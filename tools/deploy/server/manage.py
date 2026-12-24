@@ -247,12 +247,14 @@ def execute(host, action, request):
         result = {"instance": entry, "state": state, "maintenance": live,
                   "live_version": version, "services": services_document(observations)}
         findings = []
-        if unfollowed is not None:
-            report_problem(findings, "maintenance_not_followed", profile["instance_id"],
-                           detail=f"The services do not follow the maintenance mode of the application ({unfollowed.code}): {unfollowed.detail}")
         if "deployment_selection" in entry:
             from admission import use
             from feature_lifecycle import load, unfinished_releases
+            import feature_maintenance
+            unfollowed = feature_maintenance.unfollowed(host, project, profile, entry, live, observations, unfollowed)
+            if unfollowed is not None:
+                report_problem(findings, "maintenance_not_followed", profile["instance_id"],
+                               detail=f"The services do not follow the maintenance mode of the application ({unfollowed.code}): {unfollowed.detail}")
             result["release_unfinished"] = version in unfinished_releases(host, entry)
             try:
                 result["admission_use"] = use(host, entry["profile"]["instance_id"], load(host, entry)[2])

@@ -3,7 +3,6 @@ import os
 import uuid
 
 import admission
-import services
 from contracts import unit_selection_names, unit_selection_identities
 from contracts import HOST_PATHS, DeployError, atomic_json, atomic_write, require
 from topology import EndpointBinding
@@ -173,10 +172,14 @@ def shared_change(host, entry, request):
     return maintenance.run(host, entry, path, action, maintenance.arguments(action, request.get("maintenance", {})))
 
 
-def required_action(host, entry, store, *, allow_start):
-    """Return the down or up with which the units follow the application, or None when they do."""
+def maintainable(store):
+    """Whether a down or up can run. After a failed operation a repair or a release comes first."""
+    return not (store.durable / "configuration-hold.json").exists() and store.maintainable()
+
+
+def required_action(host, entry, store, observed, *, allow_start=True):
+    """Return the down or up with which the units follow the observed application, or None when they do."""
     import feature_lifecycle as lifecycle
-    observed = live(host, entry)
     if observed is None:
         return None  # Unavailable shared state never clears a hold.
     if not allow_start and not observed["down"]:
@@ -194,34 +197,56 @@ def required_action(host, entry, store, *, allow_start):
     return None if recorded == expected == applied else "down" if observed["down"] else "up"
 
 
+def follow(host, project, profile, action, **options):
+    """Run the down or up, or return its refusal when nothing has changed."""
+    import feature_lifecycle as lifecycle
+    import operations
+    operation = str(uuid.uuid4())
+    try:
+        lifecycle.request_operation(host, action, project, profile, operation_id=operation, maintenance_reconcile=True, **options)
+    except DeployError as error:
+        # ACTION=reconcile comes first. A change refuses by itself then, and an observation still has to answer.
+        if error.code == "operation_cleanup_pending":
+            return None
+        if (operations.directory(host, operation) / "maintenance-intent.json").exists():
+            raise
+        return error  # A repair or a deploy comes first, and these have to work.
+
+
 def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None):
     """Observe first; the owned executor rechecks before any marker or stop.
 
     Return the refusal when the instance cannot follow its application and nothing has changed.
     """
-    import feature_lifecycle as lifecycle
-    import operations
     with host.lock("host"), host.lock(profile["instance_id"]):
         _, entry = host.require_identity(project, profile)
         if "deployment_selection" not in entry:
-            return
+            return None
         store = admission.AdmissionStore(host, profile["instance_id"])
-        try:
-            action = required_action(host, entry, store, allow_start=allow_start)
-        except (DeployError, OSError):
-            if (store.durable / "configuration-hold.json").exists() or not store.maintainable():
-                return  # A failed operation can leave nothing to compare. The next one on the whole instance recomputes the holds.
-            raise
-        if action is None:
-            return
-    operation = str(uuid.uuid4())
+        if not maintainable(store):
+            return None  # The next operation on the whole instance recomputes the holds. `unfollowed` tells status about it.
+        action = required_action(host, entry, store, live(host, entry), allow_start=allow_start)
+    return action and follow(host, project, profile, action, outer_operation_id=outer_operation_id,
+                             **({"maintenance_no_start": True} if not allow_start else {}))
+
+
+def unfollowed(host, project, profile, entry, observed, units, refusal):
+    """Return why running units contradict the application, as status has just observed both, or None.
+
+    After a failed operation `reconcile` returns no refusal, because the application can take long to answer then.
+    """
+    import feature_lifecycle as lifecycle
+    if observed is None:
+        return refusal
+    action = "down" if observed["down"] else "up"
+    store = admission.AdmissionStore(host, profile["instance_id"])
     try:
-        lifecycle.request_operation(host, action, project, profile, operation_id=operation,
-            outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
-    except DeployError as error:
-        # ACTION=reconcile comes first. A change refuses by itself then, and an observation still has to answer.
-        if error.code == "operation_cleanup_pending":
-            return
-        if (operations.directory(host, operation) / "maintenance-intent.json").exists():
-            raise
-        return error  # A repair or a deploy comes first, and these have to work.
+        if refusal is None and (maintainable(store) or required_action(host, entry, store, observed) is None):
+            return None
+        held = affected_units(host, entry, lifecycle.load(host, entry)[2])
+    except (DeployError, OSError):
+        return refusal  # A failed operation can leave nothing to compare.
+    running = {name for name, unit in units.items() if unit["ActiveState"] in ("active", "activating")}
+    if not (running & held if action == "down" else running and any(units[name].get("enabled") for name in units.keys() & held - running)):
+        return None  # The pause has nothing to stop, or its end has nothing to start beside a running unit.
+    return refusal or follow(host, project, profile, action)
