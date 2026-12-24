@@ -981,7 +981,9 @@ def verify_bundle(host, view):
                 and digest(path) == member.sha256, "service_bundle",
                 f"{view.source}/{name} is not the file of its artifact. Restore it, or deploy a release with another version of the artifact.")
         files.add(name)
-    require(files == set(expected), "service_bundle", "Bundle export has missing members.")
+    missing = min(expected.keys() - files, default=None)
+    require(missing is None, "service_bundle",
+            f"{view.source}/{missing} is missing. Restore it, or deploy a release with another version of the artifact.")
 
 
 def prepare_bundle_views(host, views):

@@ -343,8 +343,9 @@ def captured_references(host):
     path = _captured_path(host)
     if not path.exists():
         return ()
-    value, current = read_owned(host, path, lambda value: value), boot_id(host)
+    current = boot_id(host)
     try:
+        value = read_owned(host, path, lambda value: value)
         return tuple(SocketIdentity(**v) for v in value["sockets"]) if value["boot_id"] == current else ()
     except (DeployError, KeyError, TypeError, ValueError):
         raise DeployError("nginx_references_missing", "The upstream inventory of this server, /var/lib/foundry/network/"

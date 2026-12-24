@@ -194,6 +194,26 @@ def coverage(topology, instance):
             for name, directory in topology.shared_directories]
 
 
+def _own_mount(host, instance, name, uid, gid):
+    """Return the path of a directory and whether it is mounted. Refuse a mount that is not one of this instance."""
+    path = check_path(host.paths.p(shared_directory_path(instance, name)), "directory")
+    record = _mount(host, path) if path.exists() else None
+    if record is not None:
+        _verify_mount(record, instance, name)
+        info = path.lstat()
+        # A role can change the mode of its own directory. That must not end a deploy after its stop.
+        require(info.st_uid == uid and info.st_gid == gid, "shared_directory_owner",
+                f"{shared_directory_path(instance, name)} no longer belongs to the instance account. Restore its owner.")
+    return path, record is not None
+
+
+def check_discard(host, topology, instance, uid, gid):
+    """Refuse before a stop what discard refuses after it."""
+    _host_parent(host, instance, tighten=True)
+    for name, _ in topology.shared_directories:
+        _own_mount(host, instance, name, uid, gid)
+
+
 def discard(host, topology, instance, uid, gid):
     """Discard only declared caches after the lifecycle owner proves every role stopped.
 
@@ -203,16 +223,10 @@ def discard(host, topology, instance, uid, gid):
     from admission import protected_path
     _host_parent(host, instance, tighten=True)
     for name, _ in topology.shared_directories:
-        path = check_path(host.paths.p(shared_directory_path(instance, name)), "directory")
+        path, mounted = _own_mount(host, instance, name, uid, gid)
         if not path.exists():
             continue
-        record = _mount(host, path)
-        if record is not None:
-            _verify_mount(record, instance, name)
-            info = path.lstat()
-            # A role can change the mode of its own directory. That must not end a deploy after its stop.
-            require(info.st_uid == uid and info.st_gid == gid,
-                    "shared_directory_owner", "Refusing to discard a directory with unexpected ownership.")
+        if mounted:
             host.run(["umount", str(path)], timeout=10)
         require(_mount(host, path) is None, "shared_directory_mount", "Shared directory is still mounted.")
         protected_path(host, path, "directory").rmdir()

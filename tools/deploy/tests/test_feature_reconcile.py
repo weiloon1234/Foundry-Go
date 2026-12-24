@@ -152,6 +152,16 @@ class ReconcileFixture(FeatureWiringFixture):
         yield
         write(content)
 
+    @contextmanager
+    def deleted(self, name):
+        path, aside = self.host.paths.p(name), self.host.paths.root / "deleted"
+        mode = path.parent.stat().st_mode
+        path.parent.chmod(0o755)
+        path.rename(aside)
+        yield
+        aside.rename(path)
+        path.parent.chmod(mode)
+
     def reboot(self, refusal="admission_pending", *, nginx=True):
         """A new kernel boot: every process and everything below /run is gone, and boot starts what it may."""
         self.host.running.clear()
@@ -1194,10 +1204,25 @@ class RefusedInTimeTests(ReconcileFixture):
         self.reboot("service_executable")  # The site stays closed.
         self.assertEqual(self.request("restart")["status"], "healthy")
 
+    def mounted_file(self):
+        root = self.host.paths.opt(self.registered()["name"]) / "artifacts"
+        return "/" + next(path for path in sorted(root.rglob("*")) if path.is_file()).relative_to(self.host.paths.root).as_posix()
+
+    def test_a_deleted_file_of_the_release_is_named(self):
+        self.live(artifact_kind="bundle")
+        application, member = self.program("http"), self.mounted_file()
+        with self.deleted(member):
+            self.refused_while_running("service_bundle", member, "restart", "restart worker", "config", "down")
+        with self.deleted(application):
+            self.refused_while_running("service_executable", application, "restart", "down")
+            self.refused_while_running("release_conflict", "artisan", "config")
+        with self.deleted(application.removesuffix("artisan") + "manifest.json"):
+            self.refused_while_running("release_conflict", "manifest.json", "config")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
     def test_a_mounted_file_of_an_artifact_that_changed_on_disk(self):
         self.live(artifact_kind="bundle")
-        root = self.host.paths.opt(self.registered()["name"]) / "artifacts"
-        member = "/" + next(path for path in sorted(root.rglob("*")) if path.is_file()).relative_to(self.host.paths.root).as_posix()
+        member = self.mounted_file()
         with self.changed(member):
             self.refused_while_running("service_bundle", member, "restart", "restart relay", "restart worker", "stop relay", "config", "down")
         self.assertEqual(self.request("restart")["status"], "healthy")
@@ -1206,6 +1231,9 @@ class RefusedInTimeTests(ReconcileFixture):
         self.live()
         with patch.object(shared_directories, "prepare", side_effect=c.DeployError("shared_directory_owner", "Drifted.")):
             self.refused_while_running("shared_directory_owner", "Drifted.", "restart", "restart relay", "stop relay", "config", "down")
+        self.build(CORRECTED, worker=True, scheduler=False)
+        with patch.object(shared_directories, "check_discard", side_effect=c.DeployError("shared_directory_owner", "Drifted.")):
+            self.refused_while_running("shared_directory_owner", "Drifted.", "deploy")
         for unit in services.admission_units(self.profile["instance_id"]):
             path = self.host.paths.p("/etc/systemd/system/" + unit)
             content = path.read_text()
@@ -1221,14 +1249,14 @@ class RefusedInTimeTests(ReconcileFixture):
         """Why the services do not follow an application that paused or resumed itself, as status tells it."""
         return "".join(item["detail"] for item in self.request("status").get("problems", ()) if item["code"] == "maintenance_not_followed")
 
-    def test_a_pause_that_failed_between_two_stops_is_reported_and_repeated(self):
+    def test_a_pause_that_failed_between_two_stops_is_reported_and_its_cleanup_stops_the_rest(self):
         self.live()
         self.host.maintenance_down = True
         between = lambda args, **options: args[:2] == ["systemctl", "stop"] and len(self.host.running) == 2
         with failing(self.host, "run", between), redirect_stderr(io.StringIO()):
             self.refused("injected_failure", "status")
-        self.assertEqual(self.unfollowed(), "")
         self.assertEqual(self.running(), {"http"})
+        self.assertEqual((self.unfollowed(), self.running()), ("", {"http"}))
 
     def test_a_pause_that_was_recorded_but_not_carried_out_is_reported_and_repeated(self):
         self.live()
@@ -1257,6 +1285,18 @@ class RefusedInTimeTests(ReconcileFixture):
         self.request("up", confirm=True)
         self.assertEqual(self.running(), {"http", "relay", "scheduler"})
 
+    def test_a_stop_of_one_role_does_not_count_a_pause_that_was_only_recorded(self):
+        self.live()
+        self.host.maintenance_down = True
+        with failing(admission.AdmissionStore, "begin"):
+            self.refused("injected_failure", "status")
+        with self.changed(self.program("http")):
+            self.request("stop", role="worker")
+            self.assertEqual(self.running(), {"http", "relay"})
+            self.assertNotEqual(self.unfollowed(), "")
+        self.assertEqual(self.unfollowed(), "")
+        self.assertEqual(self.running(), {"http"})
+
     def test_a_stop_of_one_role_does_not_hide_a_resume_that_was_not_followed(self):
         self.live()
         self.request("down", confirm=True)
@@ -1276,6 +1316,41 @@ class RefusedInTimeTests(ReconcileFixture):
         self.assertEqual(self.running(), {"http"})
         self.request("up", confirm=True)
         self.assertEqual(self.running(), {"http", "worker"})
+
+    def failed_restart(self, role):
+        with failing(self.host, "start"), redirect_stderr(io.StringIO()):
+            self.refused("injected_failure", "restart", role=role)
+        self.request("reconcile", confirm=True)
+        self.assertEqual(self.unfollowed(), "")
+
+    def test_a_pause_after_a_failed_restart_of_one_role_is_reported(self):
+        self.live()
+        self.failed_restart("relay")
+        self.host.maintenance_down = True
+        self.assertIn("Run a plain ACTION=restart", self.unfollowed())
+        self.assertEqual(self.running(), {"http", "worker"})
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual((self.unfollowed(), self.running()), ("", {"http"}))
+
+    def test_a_resume_after_a_failed_restart_of_one_role_is_reported(self):
+        self.live(maintenance="continue")
+        self.request("down", confirm=True)
+        self.failed_restart("relay")
+        self.host.maintenance_down = False
+        self.assertIn("Run a plain ACTION=restart", self.unfollowed())
+        self.assertEqual(self.running(), {"http"})
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual((self.unfollowed(), self.running()), ("", {"http", "relay", "worker"}))
+
+    def test_a_pause_while_the_configuration_is_held_is_reported(self):
+        self.live()
+        with failing(self.host, "start"), redirect_stderr(io.StringIO()), self.assertRaises(c.DeployError):
+            self.configure(TOKEN, "changed")
+        self.assertEqual(self.unfollowed(), "")
+        self.host.maintenance_down = True
+        self.assertIn("submit corrective config", self.unfollowed())
+        self.assertEqual(self.configure(TOKEN, "corrected")["status"], "healthy")
+        self.assertEqual((self.unfollowed(), self.running()), ("", {"http"}))
 
     def test_a_deploy_after_a_resume_starts_a_held_role_that_it_does_not_change(self):
         self.live(artifact_kind="none")

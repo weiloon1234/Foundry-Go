@@ -267,12 +267,12 @@ while everything still runs when one of these does not hold:
   stays closed.
 - No service of the instance has a systemd override, such as one from `systemctl edit`
   (`provision_conflict`).
-- Each shared directory still has its owner and mode (`shared_directory_owner`). Only a
-  deploy or rollback to another release discards such a directory instead.
+- Each shared directory still has its owner and mode (`shared_directory_owner`). A deploy
+  or rollback to another release discards the directories, so there only the owner counts.
 
-An override, a changed mounted file and such a shared directory also refuse `down` and the
-stop of one role, which write the service files again. A plain `ACTION=stop` checks none
-of this.
+An override, a changed mounted file and such a shared directory refuse every operation that
+writes the service files again, so also `down` and the restart or stop of another role. A
+plain `ACTION=stop` checks none of this.
 
 ## Maintenance holds and shared application state
 
@@ -287,10 +287,10 @@ Use deploy `down` for immediate fencing of supervised service listeners. Direct
 `artisan down` and maintenance changes from another host only update the shared
 application record. The next privileged instance action reconciles that record
 through the owned lifecycle operation. If that is refused before anything changes, for
-example because a program changed on disk, the requested action still runs and the next
-one tries again. `ACTION=status` names the cause as `maintenance_not_followed`. A host
-report identifies stopped-policy services that are still admitting while the shared record
-is down.
+example because a program changed on disk or the last restart of a role failed, the
+requested action still runs and the next one tries again. `ACTION=status` names the cause
+as `maintenance_not_followed`. A host report identifies stopped-policy services that are
+still admitting while the shared record is down.
 
 Restore drills, backups, logs, configuration-key inspection, release planning and
 stop may reconcile toward down or do nothing; they never restore held workloads

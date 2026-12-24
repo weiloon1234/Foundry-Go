@@ -381,13 +381,17 @@ class SharedPreparationTests(unittest.TestCase):
     def test_discard_accepts_a_mode_that_a_role_changed_and_refuses_another_owner(self):
         self.path.mkdir(parents=True, mode=0o755)
         self.path.parent.chmod(0o700)
-        for uid, gid in ((self.uid + 1, self.gid), (self.uid, self.gid + 1)):
-            with self.subTest(uid=uid, gid=gid), patch.object(shared, "_mount", return_value=self.record), \
-                    patch.object(self.host, "run") as run, self.assertRaises(c.DeployError) as refusal:
-                shared.discard(self.host, self.topology, INSTANCE, uid, gid)
-            self.assertEqual(refusal.exception.code, "shared_directory_owner")
+        for action in (shared.check_discard, shared.discard):
+            for uid, gid in ((self.uid + 1, self.gid), (self.uid, self.gid + 1)):
+                with self.subTest(action=action.__name__, uid=uid, gid=gid), patch.object(shared, "_mount", return_value=self.record), \
+                        patch.object(self.host, "run") as run, self.assertRaises(c.DeployError) as refusal:
+                    action(self.host, self.topology, INSTANCE, uid, gid)
+                self.assertEqual(refusal.exception.code, "shared_directory_owner")
+                self.assertIn(c.shared_directory_path(INSTANCE, "render-cache"), refusal.exception.detail)
+                run.assert_not_called()
+        with patch.object(shared, "_mount", side_effect=[self.record, self.record, None]), patch.object(self.host, "run") as run:
+            shared.check_discard(self.host, self.topology, INSTANCE, self.uid, self.gid)
             run.assert_not_called()
-        with patch.object(shared, "_mount", side_effect=[self.record, None]), patch.object(self.host, "run") as run:
             shared.discard(self.host, self.topology, INSTANCE, self.uid, self.gid)
         run.assert_called_once_with(["umount", str(self.path)], timeout=10)
         self.assertFalse(self.path.exists())

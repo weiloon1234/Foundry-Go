@@ -1372,6 +1372,7 @@ class LocalDeploymentTests(unittest.TestCase):
                 raise AssertionError(f"unexpected action {action}")
 
         with patch.object(cli, "ROOT", self.root), \
+                patch.object(cli.tempfile, "gettempdir", return_value=str(self.root)), \
                 patch.object(cli, "SSH", return_value=EmptyServerDeployRemote()), \
                 patch.object(cli, "execute", side_effect=fake_execute), \
                 patch.object(cli, "source_snapshot", side_effect=lambda p, pr, req, work: work), \

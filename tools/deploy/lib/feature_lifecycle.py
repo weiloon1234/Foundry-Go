@@ -222,6 +222,10 @@ def executable(host, reference, declaration, release_path, roots):
     else:
         require(isinstance(reference, ApplicationExecutable), "service_executable", "Unknown executable source.")
         path = release_path / dict(declaration.application_executables)[reference.application]
+    return executable_file(host, path)
+
+
+def executable_file(host, path):
     path = admission.protected_path(host, path, "file")
     require(path.is_file() and path.stat().st_mode & 0o111, "service_executable",
             f"{absolute(host, path)} is missing or cannot be executed.")
@@ -382,8 +386,8 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
                                 tuple(public_listener_bindings), shared_directories.bindings(topology, profile.instance_id, name),
                                 runtime_config.resolve_copies_bindings(host, entry, topology, profile, role, seed, paths=private_paths))
         if isinstance(role, BuiltinRole):
-            path = release_path / "artisan"
-            binary, checksum = absolute(host, path), reviewed(unit, None, digest(path))
+            binary, checksum = executable_file(host, release_path / "artisan")
+            checksum = reviewed(unit, None, checksum)
             command = BUILTIN_COMMANDS[name]
             environment = host.paths.instance_config(entry["name"]) / next(e.path for e in environments if e.role == name)
             args = [command]
@@ -499,6 +503,7 @@ def check_installation(host, entry, previous, inventory, launch, starting, retai
     """Refuse before a stop what install_units, or the preparation of a start, refuses after it."""
     import provision
     import release
+    import shared_directories
     provision._unit_checks(host, entry, inventory.units)
     for unit in services.admission_units(inventory.profile.instance_id):
         check_path(host.paths.p("/etc/systemd/system/" + unit), "file")
@@ -513,6 +518,9 @@ def check_installation(host, entry, previous, inventory, launch, starting, retai
         runtime_config._service_source(host, release.release_path(host, entry, inventory.deployment.release), members[source])
     if keep_shared:  # They did not change, so this mounts only what is missing.
         prepare_shared_directories(host, entry, inventory)
+    else:
+        shared_directories.check_discard(host, previous.topology, inventory.profile.instance_id,
+                                         entry["allocations"]["uid"], entry["allocations"]["gid"])
 
 
 def install_units(host, registry, entry, inventory, launch, tools_dir):
