@@ -431,6 +431,31 @@ def report(host):
 
 
 
+def external_listeners(host):
+    """Declare a service that Foundry does not manage, on a server whose applications keep running."""
+    import acceptance_external as external
+    project, profile = fixtures()[0]
+    units = [unit for entry in host.read_registry()["instances"].values() for unit in instance_units(entry).values()]
+    def starts():
+        return host.run(["systemctl", "show", *units, "nginx.service", "-p", "ExecMainStartTimestampMonotonic", "-p", "NRestarts"]).stdout
+    before = starts()
+    external.start()
+    tcp = {("tcp", 5349)}  # A server without host features has no declared UDP ports, so its report judges TCP only.
+    assert external.observed() == ({}, tcp, []), "The report must name an undeclared service"
+    names = external.declaration()
+    prepare(host, (project, {**profile, "external_listeners": names}))
+    external.assert_verified()
+    external.stop()
+    assert external.observed() == ({"turn-tls": "absent", "turn": "absent", "turn-relay": "verified"}, set(), ["external_listener_absent"] * 2)
+    external.start(external.STRANGER)
+    assert external.observed() == (dict.fromkeys(names, "owner_unverified"), tcp, ["external_listener_owner_unverified"] * 3)
+    external.stop(external.STRANGER)
+    prepare(host, (project, profile))
+    assert external.observed() == ({}, set(), [])
+    assert starts() == before, "A declaration must not restart an application or nginx"
+    print("PASS a declared external service completes the report, and its absence or another owner is named", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
@@ -545,6 +570,7 @@ def main():
         report(host)
         print("PASS repeated concurrent deployments; retained registry, credentials and nonroot report", flush=True)
         isolation(host, lease_script)
+        external_listeners(host)
         report(host)
     assert counter == host.run(["systemctl", "show", unrelated.name, "-p", "ActiveEnterTimestampMonotonic", "-p", "NRestarts"]).stdout
     print("PASS unrelated service remained running without restart; external DNS/ACME unverified", flush=True)

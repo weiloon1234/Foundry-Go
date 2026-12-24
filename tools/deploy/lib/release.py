@@ -124,7 +124,9 @@ def runtime_declaration(value):
 
 def legacy_profile(profile):
     from contracts import PROFILE_SCHEMA
-    return {**{key: value for key, value in profile.items() if key not in ("placement", "listeners", "schema")}, "schema": PROFILE_SCHEMA}
+    # A release of a feature instance can change these, so releases may differ in them.
+    released = ("placement", "listeners", "external_listeners", "schema")
+    return {**{key: value for key, value in profile.items() if key not in released}, "schema": PROFILE_SCHEMA}
 
 
 def declaration_index(host, entry, manifest):

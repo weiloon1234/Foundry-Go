@@ -21,6 +21,8 @@ PREPARE_GUIDE = "See docs/guides/deployment.md#prepare-a-new-server."
 HTTPS_CLOSED = "firewall_https_closed"
 HTTPS_PORT = 443
 HTTP_PORTS = (80, HTTPS_PORT)
+# SSH and the web ports are public on every host, whatever serves them.
+PUBLIC_PORTS = frozenset({22, *HTTP_PORTS})
 TEMPLATES = Path(__file__).resolve().parents[1] / "server/templates"
 FILES = ("/etc/default/ufw", "/etc/ufw/ufw.conf", "/etc/ufw/before.rules", "/etc/ufw/user.rules",
          "/etc/ufw/after.rules", "/etc/ufw/before6.rules", "/etc/ufw/user6.rules", "/etc/ufw/after6.rules")
@@ -444,7 +446,7 @@ def exposure_rules(instance_id, claims, bindings, family):
 
 def _ports(claims):
     ports = tuple(sorted({claim.socket.port for claim in claims}))
-    require(ports and not set(ports) & {22, *HTTP_PORTS, POSTGRES_PORT, REDIS_PORT},
+    require(ports and not set(ports) & {*PUBLIC_PORTS, POSTGRES_PORT, REDIS_PORT},
             "firewall_scope", "Firewall ownership requires exclusive nonshared TCP ports.")
     return ports
 

@@ -501,6 +501,20 @@ class OfflineValidationTests(unittest.TestCase):
         self.write("deploy/environments/acceptance.json", value)
         self.assertEqual(self.invoke()[0], 1)
 
+    def test_external_listener_declaration(self):
+        external = {"turn-tls": {"service": "coturn.service", "transport": "tcp", "addresses": ["203.0.113.10"], "port": 5349}}
+        for prepare in (lambda: None, self.feature):  # Both profile schemas.
+            prepare()
+            value = self.read("deploy/environments/acceptance.json")
+            value["external_listeners"] = external
+            self.write("deploy/environments/acceptance.json", value)
+            status, result = self.invoke()
+            self.assertEqual(status, 0, result)
+            value["external_listeners"] = {"turn-tls": {**external["turn-tls"], "service": "nginx.service"}}
+            self.write("deploy/environments/acceptance.json", value)
+            result = self.failed("profile", "invalid_profile")
+            self.assertIn("External listener turn-tls: nginx.service is managed by Foundry.", json.dumps(result))
+
     def test_shared_directory_declaration(self):
         raw = self.feature()
         raw["shared_directories"] = {"render-cache": {"state": "disposable", "max_bytes": 1048576,

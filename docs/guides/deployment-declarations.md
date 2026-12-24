@@ -1,6 +1,6 @@
 # Deployment declarations and offline validation
 
-The files an application commits for deployment (project identity, environment profile, topology schema 1, `config/deploy.toml`) and the `ACTION=validate` check that runs them offline in CI. Application agents and operators read it before bootstrap and whenever a profile changes.
+The files an application commits for deployment (project identity, environment profile, topology schema 1, `config/deploy.toml`), the [public listeners of other services](#public-listeners-of-other-services) on the same server, and the `ACTION=validate` check that runs them offline in CI. Application agents and operators read it before bootstrap and whenever a profile changes.
 
 ## Validate declarations offline
 
@@ -163,3 +163,68 @@ must be explicit in `config/deploy.toml` or the corresponding server environment
 setting, including a supported `_FILE` alias. Restart resolves that selection
 into the root-owned `worker.env` consumed by systemd. No product-specific queue
 name is assumed.
+
+## Public listeners of other services
+
+A server can run a service that Foundry does not manage, such as a TURN server, an
+MQTT broker or a game server. `ACTION=report` names its public TCP port as
+`unexpected_public_listener`, on a server with [host features](host-capabilities.md)
+also its UDP port, and `complete` stays false. The optional `external_listeners` object
+of a schema 2 or schema 3 environment profile declares such a port:
+
+```json
+{
+  "external_listeners": {
+    "turn-tls": {"service": "coturn.service", "transport": "tcp", "addresses": ["203.0.113.10"], "port": 5349},
+    "turn": {"service": "coturn.service", "transport": "udp", "addresses": ["203.0.113.10"], "port": 3478},
+    "turn-relay": {"service": "coturn.service", "transport": "udp", "addresses": ["203.0.113.10"],
+                   "port_range": {"first": 49152, "last": 65535}}
+  }
+}
+```
+
+A profile declares up to 32 listeners. You choose their names: a lowercase
+letter, then up to 63 lowercase letters, digits, `-` and `_`.
+
+| Field | Value |
+| --- | --- |
+| `service` | The full name of the systemd service that has the socket open. The services that Foundry manages are refused, such as `nginx.service` |
+| `transport` | `tcp` or `udp` |
+| `addresses` | The 1 to 16 addresses on which the service listens. A report shows each one as `socket.address`; declare `::ffff:203.0.113.10` as `203.0.113.10`. `0.0.0.0` and `::` mean a socket that listens on every address, and match nothing else |
+| `port` | A port that is always open |
+| `port_range` | In place of `port`: the `first` and `last` port that the service opens when it needs them. None of them has to be open |
+
+A report accepts a socket when its transport, address and port are declared and every
+process that has it open belongs to the declared service. The control group of the
+service decides that, not the name of a program. The declaration covers no other socket:
+a report still judges a port that another process opens as it did before. The
+[host report](deployment.md#host-report) lists each declared listener with its state.
+
+Foundry never starts, stops, configures, updates or backs up the service, and opens no
+firewall port for it. The declaration changes what a report accepts. Foundry also does
+not choose a declared TCP `port` for a role of its own. A recovery to another server
+keeps the declaration, but does not bring the service: install it there, and update
+`addresses` when they changed. Until then the report names a listener with a `port` as
+absent. One with a `port_range` is `verified` while nothing else uses those ports, also
+when the service is missing, so declare a fixed port of the service too.
+
+One profile declares a service for the whole server. To add, change or remove a
+declaration:
+
+1. Update the tools on the server with `ACTION=tools-plan` and `ACTION=tools-apply`.
+   Tools from before this key refuse the profile.
+2. With a schema 2 profile, run `ACTION=prepare make bootstrap`. Its review names each
+   change, and it restarts no application. Until then the commands that work on the
+   instance, such as a deploy, are refused with `profile_drift`. A schema 3 profile
+   changes with the next deploy, whose review lists the change under
+   `external_listeners`, and a rollback restores the declaration of that release.
+3. Run `ACTION=report`.
+
+Three limits:
+
+- A report on a server without [host features](host-capabilities.md) looks for unexpected
+  TCP sockets only. It checks a declared UDP listener, but does not name an undeclared one.
+- The ports 22, 80 and 443 over TCP are never named, so they cannot be declared.
+- Some sockets cannot be proven, and stay `owner_unverified`: those of a socket-activated
+  service, which systemd itself holds open, and those of the kernel, such as WireGuard's.
+  A published port of a Docker container belongs to `docker.service`.

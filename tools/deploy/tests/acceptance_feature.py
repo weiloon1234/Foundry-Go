@@ -46,6 +46,7 @@ import network_confinement
 import services
 import acceptance_copies_consumers
 import acceptance_copies_ops
+import acceptance_external as external
 
 PORT = 8554
 RELAY_BODY = "feature-relay-ready"
@@ -765,7 +766,7 @@ def assert_unix_binding(host, inventory, entry):
 
 
 def feature_archive(source, destination, host_id, *, confined=False, copies=0, version=None,
-                    extra_files=None, pending_secret=False):
+                    extra_files=None, pending_secret=False, external_listeners=None):
     with tarfile.open(source, "r:gz") as incoming:
         files = {item.name: incoming.extractfile(item).read() for item in incoming if item.isfile()}
     manifest = json.loads(files.pop("manifest.json"))
@@ -785,6 +786,8 @@ def feature_archive(source, destination, host_id, *, confined=False, copies=0, v
         "source_cidrs": [network.PEER_ADDRESSES[0] + "/32", network.PEER_ADDRESSES[1] + "/128"],
         "dns": {"mode": "external", "hostname": "relay." + profile["domain"],
                 "public_addresses": list(network.ADDRESSES), "proxied": False}}}
+    if external_listeners:
+        profile["external_listeners"] = external_listeners
     checksum = hashlib.sha256(files["artisan"]).hexdigest()
     platform = "linux-" + profile["architecture"]
     # Containers mount the framework at /verification/foundry-go; unit tests run from the repository.
@@ -1222,7 +1225,7 @@ def assert_history_compacted(host, project, profile, entry, seeded, selected_ope
     return len(gone)
 
 
-def next_release(host, project, profile, inventory, entry, source, count):
+def next_release(host, project, profile, inventory, entry, source, count, external_listeners=None):
     """Plan and activate a release newer than every retained one, with this many copies."""
     from contracts import VERSION_PATTERN
     from feature_lifecycle import load
@@ -1233,7 +1236,8 @@ def next_release(host, project, profile, inventory, entry, source, count):
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(release_version_time(newest) + 1))
     version = stamp + "-" + hashlib.sha256((inventory.deployment.release + str(count) + uuid.uuid4().hex).encode()).hexdigest()[:40]
     _, target, _, _ = feature_archive(source, archive, profile["host"]["host_id"],
-                                      confined=True, copies=count, version=version)
+                                      confined=True, copies=count, version=version,
+                                      external_listeners=external_listeners)
     activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
     plan = action("release-plan", activation)
     assert plan["start_check"] == {name: "can_start" for name in plan["enabled_roles"] if name.partition("@")[0] in BUILTIN_COMMANDS}
@@ -1255,15 +1259,15 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     original_snapshot = previous
     private_paths = check_copy_consumers(host, entry, inventory)
     original_secrets = {name: Path(path).read_bytes() for name, path in private_paths.items()}
-    rollback_target = None
-    restored_snapshot = None
 
-    def resize(count):
+    def resize(count, declared=None):
         nonlocal profile, inventory, entry, previous, private_paths
         before_units = set(inventory.copies(COPIES_ROLE))
         after_units = {UnitIdentity(profile["instance_id"], COPIES_ROLE, ordinal) for ordinal in range(1, count + 1)}
         added, removed = after_units - before_units, before_units - after_units
-        plan, result, profile, inventory, entry = next_release(host, project, profile, inventory, entry, source, count)
+        reviewed = declared != profile.get("external_listeners")
+        plan, result, profile, inventory, entry = next_release(host, project, profile, inventory, entry, source, count, declared)
+        assert ("external_listeners" in plan) is reviewed, "The review must name a changed declaration, and only that"
         assert set(plan["added_units"]) == set(unit_selection_names(sorted(added)))
         assert set(plan["removed_units"]) == set(unit_selection_names(sorted(removed)))
         assert set(unit_selection_names(sorted(before_units & after_units))) <= set(plan["retained_units"])
@@ -1289,11 +1293,12 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
         previous = current
         return result
 
-    for count in (4, 2):
-        if count == 2:
-            rollback_target = inventory.deployment.release
-            restored_snapshot = previous
-        resize(count)
+    external.start()
+    resize(4, external.declaration())
+    external.assert_verified()
+    rollback_target = inventory.deployment.release
+    restored_snapshot = previous
+    resize(2)
     import backup
     files, metadata = backup._archive_files(host, entry)
     import runtime_config
@@ -1323,6 +1328,8 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
         "revision_confirmed": revision_confirmed,
     }), flush=True)
     profile = result["profile_update"]
+    external.assert_verified()  # The rollback restored the declaration of that release.
+    external.stop()
     _, entry = host.require_identity(project, profile)
     _, _, inventory, _ = load(host, entry)
     current = assert_numbered_copies(host, inventory, entry, 4)

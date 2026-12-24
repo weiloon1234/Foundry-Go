@@ -74,7 +74,7 @@ containers="$local_tools/containers.py"
 if ((upgrade)); then
   [[ -f "$tests/acceptance_upgrade.py" ]] || { echo 'Missing upgrade acceptance driver' >&2; exit 2; }
 fi
-for required in acceptance_host.py acceptance_nginx.py acceptance_foreign.py acceptance_roles.py acceptance_backup.py acceptance_recover.py acceptance_edge.py acceptance_support.py acceptance_http.py acceptance_diagnostics.py acceptance_phase.py acceptance_uploads.py acceptance_package_upgrade.py; do
+for required in acceptance_host.py acceptance_nginx.py acceptance_foreign.py acceptance_external.py acceptance_roles.py acceptance_backup.py acceptance_recover.py acceptance_edge.py acceptance_support.py acceptance_http.py acceptance_diagnostics.py acceptance_phase.py acceptance_uploads.py acceptance_package_upgrade.py; do
   [[ -f "$tests/$required" ]] || { echo "Missing integrated fixture: $required" >&2; exit 2; }
 done
 if [[ -n "${ACCEPTANCE_LOG_DIR:-}" ]]; then

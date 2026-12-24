@@ -108,7 +108,7 @@ INSTALLED_REQUIRED_FILES = frozenset({
 }) | REHEARSAL_FILES
 # A candidate ships all of these. The first missing module or template would otherwise fail after the upgrade.
 REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {
-    "lib/boot_admission.py", "lib/disposable.py", "lib/payload_inventory.py", "lib/rehearsal_storage.py",
+    "lib/boot_admission.py", "lib/disposable.py", "lib/external_listeners.py", "lib/payload_inventory.py", "lib/rehearsal_storage.py",
     "lib/release_retention.py", "lib/release_review.py", "lib/start_check.py", "lib/unix_socket_probe.py",
     "server/templates/foundry-certbot-renew.service", "server/templates/foundry-certbot-renew.timer",
     "server/templates/foundry-postgresql-apt.conf", "server/templates/foundry-postgresql-dpkg-hook.sh",

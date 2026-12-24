@@ -7,6 +7,10 @@ Each public listener's nginx stream server admits only loopback and the profile'
 connection after 120 seconds with no traffic (`proxy_timeout 120s`). A protocol
 with longer idle periods needs its own keepalive.
 
+A public port of a service that Foundry does not manage is no listener of a role. Its
+profile declares it in
+[`external_listeners`](deployment-declarations.md#public-listeners-of-other-services).
+
 ## Outbound PROXY protocol
 
 The example opts its `ingress` listener into `"proxy_protocol": "v1"`. This is a

@@ -28,7 +28,7 @@ CHECK_TIMEOUT = 1.0
 REPORT_BUDGET = 15.0
 MAX_INSTANCES = 256
 MAX_FAILED_UNITS = 32
-PUBLIC_PORTS = frozenset({22, *firewall.HTTP_PORTS})
+PUBLIC_PORTS = firewall.PUBLIC_PORTS
 RESOURCE_LOW_PERCENT = 10
 DISK_LOW_BYTES = 2 * 1024 ** 3
 CERTIFICATE_EXPIRING_SECONDS = 14 * 24 * 60 * 60
@@ -136,7 +136,16 @@ def listener_problem(problems, finding):
                                + ", ".join(finding.get("processes", ["unknown"]))})
 
 
-def network(host, problems, deadline, *, claims=(), confined=(), observed_network=None):
+def external_network(host, registry, problems):
+    """The declared listeners of services that Foundry does not manage, or None when they could not be observed."""
+    import external_listeners
+    observed = checked(problems, "external_listeners_unavailable", None, external_listeners.observe, host, registry)
+    for finding in observed.findings if observed else ():
+        problem(problems, finding["code"], finding["instance_id"], detail=finding["detail"])
+    return observed
+
+
+def network(host, problems, deadline, *, claims=(), confined=(), external=None, observed_network=None):
     import listeners as socket_owners
     from dataclasses import asdict
     result = observed_network if observed_network is not None else {}
@@ -163,7 +172,8 @@ def network(host, problems, deadline, *, claims=(), confined=(), observed_networ
             if pids and any(s.socket == identity and pids <= set(s.pids) for s in confined):
                 continue
             ports.add(identity.port)
-            if identity.port not in PUBLIC_PORTS and not any(c.socket == identity for c in claims):
+            if (identity.port not in PUBLIC_PORTS and not any(c.socket == identity for c in claims)
+                    and not (external is not None and external.accepts(item))):
                 listener_problem(problems, {**asdict(identity),
                     "processes": socket_owners.process_names(socket_owners.socket_processes(host, pids))})
         listeners = sorted(ports)
@@ -563,7 +573,7 @@ def backup_freshness(entry, problems, instance_id):
             "restore_drill_outcome": drill_outcome}
 
 
-def instance_report(host, entry, deadline, problems, *, payload_rows, host_claims=(), host_confinement=None, https_closed=None):
+def instance_report(host, entry, deadline, problems, *, payload_rows, host_claims=(), host_confinement=None, host_external=None, https_closed=None):
     name = entry.get("name")
     instance_id = identifier(entry.get("profile", {}).get("instance_id"))
     if not isinstance(name, str) or len(name) > 31 or not SLUG_PATTERN.fullmatch(name) or not instance_id:
@@ -755,7 +765,7 @@ def instance_report(host, entry, deadline, problems, *, payload_rows, host_claim
                 problem(problems, directory["finding"], instance_id)
         from feature_lifecycle import network_report
         result["network"] = checked(problems, "declared_network_unavailable", instance_id,
-                                    network_report, host, entry, host_claims, host_confinement)
+                                    network_report, host, entry, host_claims, host_confinement, host_external)
         if result["network"]:
             for finding in result["network"]["findings"]:
                 problem(problems, finding["code"], instance_id)
@@ -857,7 +867,7 @@ def confined_network(host, registry):
     return {"roles": rows, "sockets": tuple(private)}
 
 
-def declared_network(host, profile, *, topology, entry=None, resolution=None, closure=None, dns_observations=(), host_claims=None, host_confinement=None):
+def declared_network(host, profile, *, topology, entry=None, resolution=None, closure=None, dns_observations=(), host_claims=None, host_confinement=None, host_external=None):
     """The caller may supply its selected resolution/closure; never read private envs.
 
     Without that selection a declared port is not silently accepted as owned.
@@ -908,7 +918,7 @@ def declared_network(host, profile, *, topology, entry=None, resolution=None, cl
     findings.extend({"code": "network_confinement_unverified", "role": row["role"]}
                     for row in own_confinement if row["state"] == "unverified")
     for finding in listeners.ownership_findings(inventory, tuple(s for s in observed if s not in confined), owners,
-                                               edge_verified=edge_verified, host=host):
+                                               edge_verified=edge_verified, host=host, external=host_external):
         # Unclaimed exposure belongs to the host scanner. Other instances' socket
         # ownership is assessed with their own selected projection, not this one.
         if finding.get("instance_id") == profile.instance_id:
@@ -1107,15 +1117,19 @@ def collect_inventory(host, result, deadline, payload_rows):
         raise
     except Exception:
         problem(problems, "registry_unavailable")
-        result["host"]["network"] = {}
+        result["host"]["network"] = {"external_listeners": None}
         network(host, problems, deadline, observed_network=result["host"]["network"])
         return
     claims = checked(problems, "host_listener_inventory_unverified", None, claim_inventory, registry) or ()
     confinement = checked(problems, "network_confinement_unverified", None, confined_network, host, registry) or {"roles": [], "sockets": ()}
     if any(row["state"] == "unverified" for row in confinement["roles"]):
         problem(problems, "network_confinement_unverified")
-    result["host"]["network"] = {}
-    network(host, problems, deadline, claims=claims, confined=confinement["sockets"], observed_network=result["host"]["network"])
+    result["host"]["network"] = {"external_listeners": None}
+    external = external_network(host, registry, problems)
+    if external:
+        result["host"]["network"]["external_listeners"] = external.rows
+    network(host, problems, deadline, claims=claims, confined=confinement["sockets"], external=external,
+            observed_network=result["host"]["network"])
     result["host"].update({"host_id": registry["host_id"], "layout_version": registry["layout_version"], "registry_updated_at": string(registry.get("updated_at"))})
     closed = firewall.closed_http_detail(result["host"]["network"]["http_ports"])
     observe_shared_services(host, registry, deadline, problems, observed=result["shared_services"])
@@ -1129,7 +1143,7 @@ def collect_inventory(host, result, deadline, payload_rows):
             problem(problems, "instance_identity_invalid")
             continue
         item = instance_report(host, entry, deadline, problems, payload_rows=payload_rows,
-                               host_claims=claims, host_confinement=confinement, https_closed=closed)
+                               host_claims=claims, host_confinement=confinement, host_external=external, https_closed=closed)
         if item is None:
             continue
         project = projects.get(entry["project_id"])

@@ -22,6 +22,7 @@ from runtime_config import (CREDENTIAL_KEYS, read_credentials as _credentials, r
     validate_runtime_environment, initialize_bootstrap_secrets, _instance_group, _read_value_file)
 from edge import edge_findings, edge_template, nginx_variable
 import firewall
+import external_listeners
 import uploads
 import packages
 import postgres
@@ -410,6 +411,8 @@ def bootstrap_plan(host, project, profile, tools_dir=None, *, topology):
         used.update(snapshot["listeners"])
         from listeners import reserved_wildcard_ports
         used.update(reserved_wildcard_ports(host, registry))
+        used.update(claim.socket.port for claim in external_listeners.reservations(
+            (bound, *(owner["profile"] for owner in registry["instances"].values()))))
         port = next((p for p in range(PORT_FIRST, PORT_LAST + 1) if p not in used), None)
         require(port is not None, "ports_exhausted", "No free HTTP allocation remains.")
         entry = new_entry(project, bound, topology, port, upgrades.protocol(tools_dir))
@@ -433,6 +436,8 @@ def bootstrap_plan(host, project, profile, tools_dir=None, *, topology):
     if "uploads" in profile:
         observations["uploads"] = uploads.inspect(host, entry)
     findings = edge_findings(bound, tools_dir / "lib", topology=parsed if feature else None)
+    findings.extend({"kind": "change", "code": "external_listeners", "detail": detail}
+                    for detail in external_listeners.changes(existing["profile"] if existing else {}, bound))
     try:
         status = firewall.ufw_status(host.run(["ufw", "status"], check=False, timeout=5))
         closed = firewall.closed_http_detail(firewall.http_port_states(host, status))

@@ -5,6 +5,7 @@ from dataclasses import asdict
 import admission
 import artifacts
 import dns
+import external_listeners
 import feature_lifecycle as lifecycle
 import feature_network
 import listeners
@@ -235,6 +236,9 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
             restored = restoration_plan(host, entry, lifecycle.load(host, entry)[2], inventory)
             if restored:
                 public["restored_copies"] = restored
+        external = external_listeners.changes(entry["profile"], candidate_profile.projection())
+        if external:
+            public["external_listeners"] = external
         public["managed_dns"] = managed_dns
         public["plan_token"] = canonical_digest(public)
         admission.protected_directory(host, path.parent, 0o700)

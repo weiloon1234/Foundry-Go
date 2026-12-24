@@ -102,20 +102,21 @@ def observed_status(host, entry):
     return "stopped" if not running else "healthy" if set(running) | holds == set(inventory.units) else "degraded"
 
 
-def network_report(host, entry, host_claims, host_confinement=None):
+def network_report(host, entry, host_claims, host_confinement=None, host_external=None):
     from contracts import ClosureEvidence
     from report import declared_network
     if "deployment_selection" not in entry:
         topology = parse_topology(entry["topology"], registered=True)
         return declared_network(host, parse_profile(entry["profile"], topology), topology=topology,
-                                entry=entry, host_claims=host_claims, host_confinement=host_confinement)
+                                entry=entry, host_claims=host_claims, host_confinement=host_confinement, host_external=host_external)
     store, selection, inventory, _ = load(host, entry)
     require(entry["deployment_selection"] == record_document(selection),
             "network_selection", "Registry and private network selection differ.")
     path = store.runtime / "boot.json"
     closure = admission.read_owned(host, path, ClosureEvidence.parse) if path.exists() else None
     return declared_network(host, inventory.profile, topology=inventory.topology, entry=entry,
-                            resolution=inventory.resolution, closure=closure, host_claims=host_claims, host_confinement=host_confinement)
+                            resolution=inventory.resolution, closure=closure, host_claims=host_claims,
+                            host_confinement=host_confinement, host_external=host_external)
 
 
 MAX_SELECTED_RELEASES = 4096

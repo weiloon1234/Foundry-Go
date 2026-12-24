@@ -298,6 +298,43 @@ class FoundationProvisionTests(unittest.TestCase):
             self.plan(topology={"schema": 1, "roles": [{"name": "http"}]})
         self.assertEqual("topology_change_required", error.exception.code)
 
+    def test_a_declared_external_port_is_reviewed_and_never_allocated(self):
+        external = {"mqtt": {"service": "mosquitto.service", "transport": "tcp", "addresses": ["203.0.113.10"], "port": 8100},
+                    "audio": {"service": "game.service", "transport": "udp", "addresses": ["0.0.0.0"], "port": 8101},
+                    "data": {"service": "game.service", "transport": "tcp", "addresses": ["0.0.0.0"], "port_range": {"first": 8101, "last": 8999}}}
+        self.profile["external_listeners"] = external
+        first = self.plan()
+        self.assertEqual(first["entry"]["allocations"]["http_port"], 8101)
+        self.assertEqual([f for f in first["findings"] if f["code"] == "external_listeners"], [
+            {"kind": "change", "code": "external_listeners", "detail":
+             f"A report accepts {sockets} while only {service} holds it. Foundry does not start, stop, configure or firewall that service."}
+            for sockets, service in (("udp [0.0.0.0]:8101 (audio)", "game.service"), ("tcp [0.0.0.0]:8101-8999 (data)", "game.service"),
+                                     ("tcp [203.0.113.10]:8100 (mqtt)", "mosquitto.service"))])
+        self.register(first)
+        self.host.ports = [8101]
+        self.assertNotIn("external_listeners", [f["code"] for f in self.plan()["findings"]])
+        self.profile["external_listeners"] = {**external, "mqtt": {**external["mqtt"], "addresses": ["203.0.113.10", "2001:db8::10"]}}
+        del self.profile["external_listeners"]["audio"]
+        changed = self.plan()
+        self.assertEqual([f["detail"] for f in changed["findings"] if f["code"] == "external_listeners"], [
+            "A report no longer accepts udp [0.0.0.0]:8101 (audio) of game.service.",
+            "A report accepts tcp [203.0.113.10]:8100, tcp [2001:db8::10]:8100 (mqtt) while only mosquitto.service holds it. "
+            "Foundry does not start, stop, configure or firewall that service."])
+        self.assertEqual(changed["entry"]["allocations"], first["entry"]["allocations"])
+        self.assertEqual(changed["entry"]["profile"]["external_listeners"], self.profile["external_listeners"])
+        self.assertNotEqual(changed["plan_token"], first["plan_token"])
+
+    def test_a_new_instance_avoids_the_declared_ports_of_every_instance(self):
+        self.profile["external_listeners"] = {"mqtt": {"service": "mosquitto.service", "transport": "tcp", "addresses": ["::"], "port": 8101}}
+        first = self.plan()
+        self.assertEqual(first["entry"]["allocations"]["http_port"], 8100)
+        self.register(first)
+        self.profile = copy.deepcopy(self.profile)
+        del self.profile["external_listeners"]
+        self.profile.update(instance_id=str(uuid.uuid4()), environment="staging", domain="staging.example.org")
+        self.host.ports = [8100]
+        self.assertEqual(self.plan()["entry"]["allocations"]["http_port"], 8102)
+
     def test_upload_mount_evidence_is_reviewed_and_configured_allocations_are_fixed(self):
         from test_uploads import profile as upload_profile
         self.profile["uploads"] = upload_profile()

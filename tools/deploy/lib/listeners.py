@@ -288,14 +288,19 @@ def process_names(processes):
     return sorted(names or {"unknown"})
 
 
-def ownership_findings(claims, observed, owners, *, edge_verified=False, host=None):
-    """owners maps UnitIdentity and 'nginx' to freshly observed cgroup PIDs."""
+def ownership_findings(claims, observed, owners, *, edge_verified=False, host=None, external=None):
+    """owners maps UnitIdentity and 'nginx' to freshly observed cgroup PIDs.
+
+    external holds the verified declarations of services that Foundry does not manage.
+    """
     findings = []
     for observed_socket in observed:
         identity = observed_socket.socket
         matching = [c for c in claims if matches(c, identity)]
         if not matching:
             if not ipaddress.ip_address(identity.address).is_loopback:
+                if external is not None and external.accepts(observed_socket):
+                    continue
                 processes = socket_processes(host, observed_socket.pids) if host is not None else {}
                 if host is not None and _network_client(host, observed_socket, processes):
                     continue
@@ -538,6 +543,9 @@ def _feature_availability(host, entry, topology, profile, operation_id):
     if shared_postgres.get("port"):
         reserved += (ListenerClaim(profile.instance_id, "postgresql", "postgresql", 1,
                      SocketIdentity("tcp", 6, "::", shared_postgres["port"]), "postgresql"),)
+    from external_listeners import reservations
+    reserved += reservations((profile.projection(), *(owner["profile"] for identity, owner in registry["instances"].items()
+                                                      if identity != profile.instance_id)))
     require_available(requested, (*other, *reserved), unknown)
     reserved += (*other, *requested, *(c for _, inv in history for c in public_claims(inv.profile)))
     # Reading the effective inventory is deliberately different from retain_global_references (which writes).

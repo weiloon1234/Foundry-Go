@@ -1018,9 +1018,12 @@ def validate_feature_profile(value, project=None):
             require(record.ownership_id not in owners or owners[record.ownership_id] == identity,
                     "invalid_profile", "A DNS ownership ID must identify exactly one record.")
             owners[record.ownership_id] = identity
+    from external_listeners import require_disjoint
+    from firewall import PUBLIC_PORTS
     ports = [p for _, listener in listeners for p in listener.ports]
-    require(len(ports) == len(set(ports)) and not {22, 80, 443}.intersection(ports),
+    require(len(ports) == len(set(ports)) and not PUBLIC_PORTS.intersection(ports),
             "invalid_profile", "Public listener ports overlap or conflict with reserved host services.")
+    require_disjoint(value, ports)
     return placement, listeners
 
 
