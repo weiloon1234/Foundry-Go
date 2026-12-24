@@ -15,11 +15,46 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 )
 
-func Marshal(input any, options ...jsonv2.Options) (data []byte, err error) {
-	err = callback.Isolated("marshal JSON", func() error {
-		state := marshalState{rootAddressable: reflect.ValueOf(input).IsValid() && reflect.TypeOf(input).Kind() == reflect.Pointer}
-		data, err = jsonv2.Marshal(input, marshalOptions(&state, options)...)
-		return state.finish("JSON encoding failed", err)
+// Within tells where an operation runs. The zero value is the goroutine of any
+// caller, on which no method of an application may run, because such a method can
+// end its goroutine (runtime.Goexit).
+type Within struct {
+	// owned reports a goroutine of an operation, which may end.
+	owned bool
+}
+
+// Run calls fn for an operation that encodes a value of typ and does more than
+// one call of this package.
+func Run(operation string, typ reflect.Type, fn func(Within) error) error {
+	within := Within{owned: encodeReach(typ).apart()}
+	return Within{}.run(operation, within.owned, func() error { return fn(within) })
+}
+
+// Call runs a method of an application.
+func (w Within) Call(operation string, fn func() error) error {
+	if w.owned {
+		return callback.Invoke(operation, fn)
+	}
+	return callback.Isolated(operation, fn)
+}
+
+func (w Within) run(operation string, apart bool, fn func() error) error {
+	if apart && !w.owned {
+		return callback.Isolated(operation, func() error { callback.ReserveStack(); return fn() })
+	}
+	return callback.Invoke(operation, fn)
+}
+
+func Marshal(input any, options ...jsonv2.Options) ([]byte, error) {
+	return Within{}.Marshal(input, options...)
+}
+
+func (w Within) Marshal(input any, options ...jsonv2.Options) (data []byte, err error) {
+	hook := encodeHook(reflect.TypeOf(input), options)
+	hook.apart = hook.apart || w.owned
+	err = w.run("marshal JSON", hook.apart, func() (err error) {
+		data, err = jsonv2.Marshal(input, hook.marshalOptions(input, options)...)
+		return finish("JSON encoding failed", err)
 	})
 	if err != nil {
 		return nil, err
@@ -28,55 +63,30 @@ func Marshal(input any, options ...jsonv2.Options) (data []byte, err error) {
 }
 
 func MarshalWrite(output io.Writer, input any, options ...jsonv2.Options) error {
-	return callback.Isolated("marshal JSON", func() error {
-		if hookless(input, options) {
-			var state callbackState
-			return state.finish("JSON encoding failed", jsonv2.MarshalWrite(output, input, plainOptions(options)...))
-		}
-		state := marshalState{rootAddressable: reflect.ValueOf(input).IsValid() && reflect.TypeOf(input).Kind() == reflect.Pointer}
-		return state.finish("JSON encoding failed", jsonv2.MarshalWrite(output, input, marshalOptions(&state, options)...))
+	return Within{}.MarshalWrite(output, input, options...)
+}
+
+func (w Within) MarshalWrite(output io.Writer, input any, options ...jsonv2.Options) error {
+	hook := encodeHook(reflect.TypeOf(input), options)
+	hook.apart = hook.apart || w.owned
+	return w.run("marshal JSON", hook.apart, func() error {
+		return finish("JSON encoding failed", jsonv2.MarshalWrite(output, input, hook.marshalOptions(input, options)...))
 	})
 }
 
 func Unmarshal(data []byte, output any, options ...jsonv2.Options) error {
-	return callback.Isolated("unmarshal JSON", func() error {
-		state := unmarshalState{}
-		return state.finish("JSON decoding failed", jsonv2.Unmarshal(data, output, unmarshalOptions(&state, options, false)...))
-	})
-}
-
-func marshalOptions(state *marshalState, options []jsonv2.Options) []jsonv2.Options {
-	result := make([]jsonv2.Options, 0, len(options)+2)
-	result = append(result, json.DefaultOptionsV1())
-	result = append(result, options...)
-	return append(result, jsonv2.WithMarshalers(jsonv2.MarshalToFunc[any](state.marshal)))
-}
-
-// hookless reports that the method hook can be left out: the input's type has no
-// custom codec, and the caller installed no marshalers for the hook to override.
-// It also requires strict UTF-8, because lenient encoding orders the names of a
-// map with invalid UTF-8 keys differently without the hook.
-func hookless(input any, options []jsonv2.Options) bool {
-	if len(options) == 0 || !plainType(reflect.TypeOf(input)) {
-		return false
-	}
-	joined := jsonv2.JoinOptions(options...)
-	invalidAllowed, declared := jsonv2.GetOption(joined, jsontext.AllowInvalidUTF8)
-	_, installed := jsonv2.GetOption(joined, jsonv2.WithMarshalers)
-	return declared && !invalidAllowed && !installed
-}
-
-func plainOptions(options []jsonv2.Options) []jsonv2.Options {
-	result := make([]jsonv2.Options, 0, len(options)+1)
-	result = append(result, json.DefaultOptionsV1())
-	return append(result, options...)
+	return unmarshal(data, output, options, false)
 }
 
 // UnmarshalExact retains json.Number at dynamic interface boundaries.
 func UnmarshalExact(data []byte, output any, options ...jsonv2.Options) error {
-	return callback.Isolated("unmarshal JSON", func() error {
-		state := unmarshalState{}
-		return state.finish("JSON decoding failed", jsonv2.Unmarshal(data, output, unmarshalOptions(&state, options, true)...))
+	return unmarshal(data, output, options, true)
+}
+
+func unmarshal(data []byte, output any, options []jsonv2.Options, exact bool) error {
+	hook := decodeHook(reflect.TypeOf(output), options)
+	return Within{}.run("unmarshal JSON", hook.apart, func() error {
+		return finish("JSON decoding failed", jsonv2.Unmarshal(data, output, hook.unmarshalOptions(options, exact)...))
 	})
 }
 
@@ -91,15 +101,4 @@ func unmarshalNumber(dec *jsontext.Decoder, output *any) error {
 	native := json.NewDecoder(bytes.NewReader(data))
 	native.UseNumber()
 	return native.Decode(output)
-}
-
-func unmarshalOptions(state *unmarshalState, options []jsonv2.Options, exact bool) []jsonv2.Options {
-	result := make([]jsonv2.Options, 0, len(options)+2)
-	result = append(result, json.DefaultOptionsV1())
-	result = append(result, options...)
-	methods := jsonv2.UnmarshalFromFunc[any](state.unmarshal)
-	if exact {
-		methods = jsonv2.JoinUnmarshalers(methods, jsonv2.UnmarshalFromFunc[*any](unmarshalNumber))
-	}
-	return append(result, jsonv2.WithUnmarshalers(methods))
 }

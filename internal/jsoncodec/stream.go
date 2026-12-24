@@ -16,15 +16,30 @@ import (
 // their implementation and native invocation belong to that caller; this boundary
 // contains the JSON/text methods selected after those functions decline.
 func MarshalEncode(enc *jsontext.Encoder, input any) error {
-	state := marshalState{rootDepth: enc.StackDepth(), rootAddressable: reflect.ValueOf(input).IsValid() && reflect.TypeOf(input).Kind() == reflect.Pointer}
-	methods := jsonv2.MarshalToFunc[any](state.marshal)
-	if inherited, ok := jsonv2.GetOption(enc.Options(), jsonv2.WithMarshalers); ok {
-		methods = jsonv2.JoinMarshalers(inherited, methods)
+	inherited, _ := jsonv2.GetOption(enc.Options(), jsonv2.WithMarshalers)
+	if inherited == marshalers || inherited == apartMarshalers {
+		// A List inside an operation of this package, whose hook knows its elements.
+		return MethodError(callback.Invoke("encode JSON stream", func() error {
+			return finish("JSON stream encoding failed", jsonv2.MarshalEncode(enc, input))
+		}))
 	}
-	err := callback.Isolated("encode JSON stream", func() error {
-		return state.finish("JSON stream encoding failed", jsonv2.MarshalEncode(enc, input, jsonv2.WithMarshalers(methods)))
-	})
-	return MethodError(err)
+	allowed, _ := jsonv2.GetOption(enc.Options(), jsontext.AllowInvalidUTF8)
+	omitted, _ := jsonv2.GetOption(enc.Options(), jsonv2.OmitZeroStructFields)
+	options := []jsonv2.Options{jsontext.AllowInvalidUTF8(allowed), jsonv2.OmitZeroStructFields(omitted)}
+	if inherited != nil {
+		options = append(options, jsonv2.WithMarshalers(inherited))
+	}
+	hook := encodeHook(reflect.TypeOf(input), options)
+	return MethodError(Within{}.run("encode JSON stream", hook.apart, func() error {
+		methods := hook.marshalers(input, enc.StackDepth())
+		if methods == nil {
+			return finish("JSON stream encoding failed", jsonv2.MarshalEncode(enc, input))
+		}
+		if inherited != nil {
+			methods = jsonv2.JoinMarshalers(inherited, methods)
+		}
+		return finish("JSON stream encoding failed", jsonv2.MarshalEncode(enc, input, jsonv2.WithMarshalers(methods)))
+	}))
 }
 
 // MethodError returns a safe native JSON callback failure. Native JSON owns the

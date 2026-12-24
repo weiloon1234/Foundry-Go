@@ -6,6 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/weiloon1234/Foundry-Go/internal/jsoncodec"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 )
@@ -180,7 +181,7 @@ func oracleOmitted(v reflect.Value, tag string) (bool, error) {
 				}
 			}
 		case "omitzero":
-			zero, err := jsonInputIsZero(v)
+			zero, err := jsonInputIsZero(jsoncodec.Within{}, v)
 			if zero || err != nil {
 				return zero, err
 			}

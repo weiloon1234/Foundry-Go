@@ -7,7 +7,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/jsoncodec"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 )
@@ -20,6 +20,7 @@ type jsonInputBudget struct {
 	ctx                 context.Context
 	limits              *JSONEncodingLimits
 	allowNUL            bool
+	within              jsoncodec.Within
 }
 type jsonInputWrapper interface{ jsonInput() reflect.Value }
 type jsonInputFrame struct {
@@ -176,7 +177,7 @@ func (b *jsonInputBudget) check(input reflect.Value, depth int) error {
 				if !exists {
 					continue
 				}
-				omitted, err := jsonInputOmitted(child, field.omit)
+				omitted, err := jsonInputOmitted(b.within, child, field.omit)
 				if err != nil {
 					return err
 				}
@@ -246,7 +247,7 @@ func jsonOmissions(tag string) []jsonOmission {
 
 // Follow ordinary omission without reading ignored fields. Custom IsZero methods
 // share the codec's deterministic, bounded-work requirement and isolation boundary.
-func jsonInputOmitted(v reflect.Value, rules []jsonOmission) (bool, error) {
+func jsonInputOmitted(within jsoncodec.Within, v reflect.Value, rules []jsonOmission) (bool, error) {
 	for _, rule := range rules {
 		switch rule {
 		case omitEmpty:
@@ -263,7 +264,7 @@ func jsonInputOmitted(v reflect.Value, rules []jsonOmission) (bool, error) {
 				}
 			}
 		case omitZero:
-			zero, err := jsonInputIsZero(v)
+			zero, err := jsonInputIsZero(within, v)
 			if zero || err != nil {
 				return zero, err
 			}
@@ -272,7 +273,7 @@ func jsonInputOmitted(v reflect.Value, rules []jsonOmission) (bool, error) {
 	return false, nil
 }
 
-func jsonInputIsZero(v reflect.Value) (bool, error) {
+func jsonInputIsZero(within jsoncodec.Within, v reflect.Value) (bool, error) {
 	if (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil() {
 		return true, nil
 	}
@@ -281,7 +282,7 @@ func jsonInputIsZero(v reflect.Value) (bool, error) {
 		if v.Kind() == reflect.Interface && v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil() {
 			return true, nil
 		}
-		return callJSONIsZero(v.Interface().(interface{ IsZero() bool }))
+		return callJSONIsZero(within, v.Interface().(interface{ IsZero() bool }))
 	}
 	if reflect.PointerTo(v.Type()).Implements(zeroType) && v.CanInterface() {
 		if !v.CanAddr() {
@@ -289,26 +290,21 @@ func jsonInputIsZero(v reflect.Value) (bool, error) {
 			boxed.Set(v)
 			v = boxed
 		}
-		return callJSONIsZero(v.Addr().Interface().(interface{ IsZero() bool }))
+		return callJSONIsZero(within, v.Addr().Interface().(interface{ IsZero() bool }))
 	}
 	return v.IsZero(), nil
 }
 
-func callJSONIsZero(v interface{ IsZero() bool }) (bool, error) {
-	switch v.(type) {
-	case jsonOptional, jsonContent:
-		// An application type can promote a wrapper's private marker and
-		// replace IsZero. Trust only types defined by this package.
-		typ := reflect.TypeOf(v)
-		if typ.Kind() == reflect.Pointer {
-			typ = typ.Elem()
-		}
-		if typ.PkgPath() == reflect.TypeFor[Optional[struct{}]]().PkgPath() {
-			return v.IsZero(), nil
-		}
+func callJSONIsZero(within jsoncodec.Within, v interface{ IsZero() bool }) (bool, error) {
+	typ := reflect.TypeOf(v)
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if jsoncodec.Own(typ) {
+		return v.IsZero(), nil
 	}
 	var zero bool
-	err := callback.Isolated("inspect JSON omission", func() error {
+	err := within.Call("inspect JSON omission", func() error {
 		zero = v.IsZero()
 		return nil
 	})

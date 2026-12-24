@@ -6,7 +6,6 @@ import (
 	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/jsoncodec"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -63,13 +62,12 @@ func encodeJSON(ctx context.Context, input any, limits JSONEncodingLimits) ([]by
 		return nil, err
 	}
 	output := jsonOutput{ctx: ctx, limit: limits.Bytes}
-	// Native inspection runs inline. Application methods own their isolation.
-	err := callback.Invoke("encode JSON value", func() error {
-		budget := jsonInputBudget{ctx: ctx, limits: &limits, allowNUL: true}
+	err := jsoncodec.Run("encode JSON value", reflect.TypeOf(input), func(within jsoncodec.Within) error {
+		budget := jsonInputBudget{ctx: ctx, limits: &limits, allowNUL: true, within: within}
 		if err := budget.check(reflect.ValueOf(input), 0); err != nil {
 			return err
 		}
-		return jsoncodec.MarshalWrite(&output, input,
+		return within.MarshalWrite(&output, input,
 			jsontext.AllowInvalidUTF8(false), jsontext.AllowDuplicateNames(false))
 	})
 	if safeerror.IsPanic(err) {

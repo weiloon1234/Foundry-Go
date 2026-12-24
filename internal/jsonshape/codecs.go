@@ -37,3 +37,20 @@ func hasCodec(typ reflect.Type, addressable bool, codecs []reflect.Type) bool {
 	}
 	return false
 }
+
+// NeedsAddress reports an encoder that only the pointer to typ has. Whether
+// encoding/json calls such a method depends on where the value lives.
+func NeedsAddress(typ reflect.Type) bool {
+	for _, codec := range encoders {
+		if !typ.Implements(codec) && reflect.PointerTo(typ).Implements(codec) {
+			return true
+		}
+	}
+	return false
+}
+
+// Streams reports a method that reads or writes with the coder of its caller.
+func Streams(typ reflect.Type) bool {
+	pointer := reflect.PointerTo(typ)
+	return pointer.Implements(reflect.TypeFor[jsonv2.MarshalerTo]()) || pointer.Implements(reflect.TypeFor[jsonv2.UnmarshalerFrom]())
+}

@@ -6,13 +6,13 @@ import (
 	"errors"
 	"reflect"
 	"runtime"
-	"runtime/metrics"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -322,20 +322,18 @@ func BenchmarkEncodeJSONOmittedOptionals(b *testing.B) {
 	input := make([]item, count)
 	limits := value.JSONEncodingLimits{Bytes: 4096, Depth: 16, Nodes: 2000, Steps: 4000}
 	want := "[" + strings.Repeat("{},", count-1) + "{}]"
-	samples := []metrics.Sample{{Name: "/sched/goroutines-created:goroutines"}}
-	metrics.Read(samples)
-	before := samples[0].Value.Uint64()
 	b.ReportAllocs()
 	var data []byte
 	var err error
-	for b.Loop() {
-		data, err = value.EncodeJSON(b.Context(), input, limits)
-		if err != nil {
-			b.Fatal(err)
+	started := goroutinetest.Started(func() {
+		for b.Loop() {
+			data, err = value.EncodeJSON(b.Context(), input, limits)
+			if err != nil {
+				b.Fatal(err)
+			}
 		}
-	}
-	metrics.Read(samples)
-	b.ReportMetric(float64(samples[0].Value.Uint64()-before)/float64(b.N), "goroutines/op")
+	})
+	b.ReportMetric(float64(started)/float64(b.N), "goroutines/op")
 	if string(data) != want {
 		b.Fatal("encoding changed the omitted fields")
 	}

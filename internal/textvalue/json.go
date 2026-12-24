@@ -18,6 +18,9 @@ func Decode[T any](data []byte, parse func(string) (T, error)) (T, error) {
 }
 
 func decodeString(data []byte) (string, error) {
+	if text, ok := Plain(data); ok {
+		return text, nil
+	}
 	var text *string
 	if err := json.Unmarshal(data, &text); err != nil {
 		return "", safeerror.WrapFault(fault.Invalid, "expected a JSON string", err)
@@ -26,4 +29,19 @@ func decodeString(data []byte) (string, error) {
 		return "", safeerror.NewFault(fault.Invalid, "non-nullable value cannot decode null")
 	}
 	return *text, nil
+}
+
+// Plain returns a JSON string of printable ASCII without escapes, as identifiers,
+// numbers and times are. It needs no decoder.
+func Plain(data []byte) (string, bool) {
+	if len(data) < 2 || data[0] != '"' || data[len(data)-1] != '"' {
+		return "", false
+	}
+	text := data[1 : len(data)-1]
+	for _, b := range text {
+		if b < ' ' || b > '~' || b == '"' || b == '\\' {
+			return "", false
+		}
+	}
+	return string(text), true
 }

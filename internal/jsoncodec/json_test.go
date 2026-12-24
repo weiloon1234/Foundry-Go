@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/jsoncodec"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 type hostile struct {
@@ -228,7 +230,13 @@ func (stringKey) MarshalText() ([]byte, error) { return []byte("mapped"), nil }
 
 func TestJSONPreservesNativeMethodSelection(t *testing.T) {
 	pointer := pointerOnly(1)
-	inputs := []any{pointer, &pointer, []pointerOnly{1}, map[string]pointerOnly{"key": 1}, struct{ Value pointerOnly }{1}, &struct{ Value pointerOnly }{1}, streamingFallback(42), prioritized(1), textPriority(1), map[stringKey]int{"key": 1}, map[textPriority]int{1: 1}, (*pointerOnly)(nil)}
+	inputs := []any{pointer, &pointer, []pointerOnly{1}, map[string]pointerOnly{"key": 1}, struct{ Value pointerOnly }{1}, &struct{ Value pointerOnly }{1}, streamingFallback(42), prioritized(1), textPriority(1), map[stringKey]int{"key": 1}, map[textPriority]int{1: 1}, (*pointerOnly)(nil),
+		// A nil pointer must not lend its address to the map value in the same place.
+		struct {
+			Listed []*pointerOnly
+			Mapped map[string]pointerOnly
+		}{[]*pointerOnly{&pointer, nil}, map[string]pointerOnly{"key": 1}},
+	}
 	for _, input := range inputs {
 		expected, expectedErr := jsonv2.Marshal(input, json.DefaultOptionsV1())
 		// The shared owner retains encoding/json's persisted string-key contract,
@@ -351,6 +359,33 @@ func TestStreamingMethodNativeNestedCallsKeepTheirOwnAddressability(t *testing.T
 		actual, actualErr := jsoncodec.Marshal(input)
 		if expectedErr != nil || actualErr != nil || string(actual) != string(expected) {
 			t.Fatalf("%s: got %s (%v), want %s (%v)", mode, actual, actualErr, expected, expectedErr)
+		}
+	}
+}
+
+// A function of the caller can write any value with the encoder that it gets, so
+// that the type of its elements does not tell a list what it meets.
+func TestListKeepsItsHookForFunctionsOfTheCaller(t *testing.T) {
+	type shape struct{ N int }
+	type row struct{ Shape shape }
+	type timedRow struct {
+		Shape shape
+		At    time.Time
+	}
+	for _, test := range []struct {
+		list, content any
+		want          string
+	}{
+		{value.List[row]{{}}, pointerOnly(1), `[{"Shape":"pointer"}]`},
+		{value.List[row]{{}}, map[string]pointerOnly{"key": 1}, `[{"Shape":{"key":1}}]`},
+		{value.List[timedRow]{{}}, map[string]pointerOnly{"key": 1}, `[{"Shape":{"key":1},"At":"0001-01-01T00:00:00Z"}]`},
+	} {
+		write := jsonv2.WithMarshalers(jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, _ shape) error {
+			return jsonv2.MarshalEncode(enc, test.content)
+		}))
+		data, err := jsonv2.Marshal(test.list, json.DefaultOptionsV1(), write)
+		if err != nil || string(data) != test.want {
+			t.Errorf("%T of %T: got %s (%v), want %s", test.list, test.content, data, err, test.want)
 		}
 	}
 }

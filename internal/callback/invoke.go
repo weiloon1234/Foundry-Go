@@ -60,6 +60,17 @@ func Isolated(operation string, fn func() error) error {
 	return <-result
 }
 
+// ReserveStack is for the start of an isolated callback that runs much code, such
+// as native JSON. A new goroutine has a small stack, which Go doubles with a copy
+// whenever it is full. This takes a large one at once.
+func ReserveStack() {
+	var frame [14 << 10]byte // 16 KiB is the largest stack that Go keeps for reuse.
+	touch(&frame)
+}
+
+//go:noinline
+func touch(frame *[14 << 10]byte) { frame[0] = 1 }
+
 // panicFrames runs inside Invoke's deferred recovery, where the panicking
 // goroutine's stack is still intact. It records function/file/line only.
 func panicFrames() []fault.Frame {
