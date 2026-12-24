@@ -215,17 +215,27 @@ NETWORK_CLIENTS = {
     "/usr/sbin/NetworkManager": ("/system.slice/NetworkManager.service",),
     "/usr/sbin/dhclient": ("/system.slice/NetworkManager.service", "/system.slice/networking.service"),
 }
+# It waits for the answer of a time server on a port that the kernel selected, without a connection.
+CLOCK_CLIENTS = {"/usr/lib/systemd/systemd-timesyncd": ("/system.slice/systemd-timesyncd.service",)}
+
+
+def _clients(identity):
+    """The programs of the system that hold such a socket to ask, and never to serve."""
+    if identity.transport != "udp":
+        return {}
+    if (identity.family, identity.port) in ((4, 68), (6, 546)):
+        return NETWORK_CLIENTS
+    return CLOCK_CLIENTS if identity.port >= 1024 else {}
 
 
 def _network_client(host, observed, processes):
     from admission import protected_path
-    identity = observed.socket
-    if (identity.transport != "udp" or (identity.family, identity.port) not in ((4, 68), (6, 546))
-            or observed.inode is None or not processes or any(process is None for process in processes.values())):
+    clients = _clients(observed.socket)
+    if not clients or observed.inode is None or not processes or any(process is None for process in processes.values()):
         return False
     for pid, process in processes.items():
         verified = False
-        for executable, groups in NETWORK_CLIENTS.items():
+        for executable, groups in clients.items():
             path = host.paths.p(executable)
             try:
                 resolved = path.resolve(strict=True)

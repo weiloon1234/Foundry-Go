@@ -110,6 +110,22 @@ class NetworkClientTests(unittest.TestCase):
                     self.host.paths.p("/proc/42/cgroup").write_text("0::/user.slice/session.scope\n")
                     self.assertTrue(self.findings(), "A manually launched namesake must not count as an OS client")
 
+    def test_the_clock_client_waits_for_an_answer_on_a_port_of_the_kernel(self):
+        (executable, (group,)), = listeners.CLOCK_CLIENTS.items()
+        self.process(executable, group)
+        for family in (4, 6):
+            for port in (1024, 34399, 65535):
+                self.assertEqual(self.findings(family=family, port=port), [])
+        for kwargs in ({"transport": "tcp"}, {"port": 123}, {"port": 1023}, {"port": 68}, {"family": 6, "port": 546},
+                       {"inode": 78}, {"pids": ()}, {"pids": (42, 99)}):
+            with self.subTest(**kwargs):
+                self.assertEqual(self.findings(**{"port": 34399, **kwargs})[0]["code"], "unexpected_public_listener")
+        self.host.paths.p("/proc/42/cgroup").write_text("0::/user.slice/session.scope\n")
+        self.assertTrue(self.findings(port=34399), "A manually launched namesake must not count as an OS client")
+        self.host.paths.p("/proc/42/exe").unlink()
+        self.process("/usr/lib/systemd/systemd-networkd", "/system.slice/systemd-networkd.service")
+        self.assertTrue(self.findings(port=34399), "A DHCP client has nothing to ask on another port")
+
     def test_unknown_or_unprotected_dhcp_owner_is_reported_with_safe_details(self):
         executable = self.process("/tmp/private/systemd-networkd", "/system.slice/systemd-networkd.service", installed=False)
         finding = self.findings()[0]

@@ -23,6 +23,7 @@ Corrected behaviour:
 - When a role had changed the mode of its shared directory, a deploy of another release stopped every role and failed then (`shared_directory_owner`), and `ACTION=reconcile` was refused until somebody restored the mode. The deploy discards such a directory like any other. When an administrator has changed its owner, the deploy is refused before anything stops.
 - After a first deploy that failed before it installed anything, `restart`, `stop`, `down` and `up` are refused with `no_release`, as `ACTION=config` already is. A `stop` succeeded there, and every later deploy was refused with `service_enablement`. On an instance in that state the next deploy ends `stopped`, and a plain `ACTION=restart` then starts the release. An instance on which the earlier tools ran `restart` there stays blocked (`operation_cleanup_evidence`) and has to be set up again.
 - `ACTION=report` and `status` name `boot_closure_missing` and `boot_closure_stale` only while a role is enabled.
+- `ACTION=report` named the socket on which the time service of Ubuntu (`systemd-timesyncd`) waits for an answer as `unexpected_public_listener`, when it ran in that moment. It proves the owner of such a socket now, as it does for the DHCP client.
 
 ## v1.5.1 — 2026-12-23
 
