@@ -97,7 +97,7 @@ func mfaSetup(t *testing.T) *mfaFixture {
 	s := &mfaFixture{db: mfaDatabase(t), clock: testkit.NewClock(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)), namespace: keyspace.Namespace{Application: "foundry-mfa-tests", Environment: "test"}}
 	s.schema = pgtest.Namespace(t, s.db)
 	config := password.DefaultConfig()
-	config.Parameters = password.Parameters{MemoryKiB: 19 * 1024, Iterations: 2, Parallelism: 1}
+	config.Parameters = password.TestParameters()
 	var err error
 	s.hasher, err = password.New(config)
 	if err != nil {

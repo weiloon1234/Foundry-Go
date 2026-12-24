@@ -91,7 +91,8 @@ instance's memory budget. Parameters and salt/key lengths are bounded before
 any Argon2 allocation. A hash above this instance's ceiling is rejected; configure
 an explicit ceiling suitable for supported imported hashes rather than letting stored
 parameters choose unbounded memory/CPU work. New hashing requires at least 19 MiB
-and two passes. New hashes are always version 19 Argon2id PHC values.
+and two passes; only [a test binary](#recipe-test-hash-cost) accepts one lower cost. New
+hashes are always version 19 Argon2id PHC values.
 
 Password import is a permanent feature, independent of framework upgrades.
 Imported hashes are accepted for verification only: version 19 Argon2i PHC values
@@ -125,6 +126,31 @@ it completes, and the caller receives the result even if the deadline passed in
 the meantime. Each call owns its temporary byte buffers; the framework
 does not promise that passwords or Argon2 working memory can be securely erased from
 Go's process memory. Rate limiting and model login policy remain separate controls.
+
+<a id="recipe-test-hash-cost"></a>
+## Hash at the lowest cost in tests
+
+A test that creates an account or logs in pays for every hash, and with the race detector
+a hash can take many times longer, for example on an Apple Silicon Mac.
+`password.TestParameters()` returns the lowest cost: 8 KiB, one pass and one lane. Use it
+where the cost itself is not under test.
+
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `auth/password`.
+
+<!-- compiled-source: tests/fixtures/consumer/passwords/lockout_postgres_test.go#test-hash-cost -->
+```go
+config := password.DefaultConfig()
+config.Parameters = password.TestParameters()
+hasher, err := password.New(config)
+```
+
+A hash of this cost protects nothing. `Config.Validate` therefore accepts exactly this
+value, and only in a binary that `go test` built. A program from `go build` or `go run`
+refuses it with `fault.Invalid`, even when its configuration supplies the three
+numbers, and every other cost below 19 MiB or two passes is refused in tests too. A
+test may pass the numbers by configuration to a program that it starts from its own
+test binary. When a real program verifies a hash of this cost, for example from a
+copied test database, `NeedsRehash` reports it like any other changed cost.
 
 ## Typed stored model fields
 

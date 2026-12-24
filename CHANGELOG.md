@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Additions:
+
+- `password.TestParameters()` returns the lowest Argon2id cost (8 KiB, one pass, one lane) for the [tests of an application](docs/guides/password-hashing.md#recipe-test-hash-cost). `password.Config.Validate` accepts it only in a binary that `go test` built; every other program refuses it, and every other cost below the policy stays refused in tests too. Set it where a test application gets its password settings: with the race detector on an Apple Silicon Mac, a hash of the lowest ordinary cost (19 MiB, two passes) takes 182 ms, and one of the test cost 0.3 ms.
+
 Faster. The API and the results are the same, except where a line says otherwise. The times are those of one Apple M4 Max.
 
 - Database reads are several times faster. The framework started up to two goroutines for each value of a row and for each bound argument, so that a panic or `runtime.Goexit` in a codec of an application cannot reach the driver. It started them for the built-in codecs too, which run no code of an application. Now only code of an application runs in a goroutine of its own, and the rows of one collection share it. With a local PostgreSQL, a typed query of 100 rows takes 0.22 ms instead of 2.1, one of 1,000 rows 1.2 ms instead of 17.6, an insert of 100 models that returns them 1.0 ms instead of 3.8, and the check of a request's bearer token 0.11 ms instead of 0.18. A codec of an application must not change the type map that pgx passes to it. After a [query rewriter](docs/guides/postgresql.md#custom-postgresql-types) of an application (not `pgx.NamedArgs` or `pgx.StrictNamedArgs`) has run on a connection, reads on that connection are less than twice as fast as before.

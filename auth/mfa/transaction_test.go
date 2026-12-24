@@ -87,7 +87,7 @@ func (b *protocolBackend) Within(ctx context.Context, address Address, identity 
 
 func TestMFATransactionRejectsOmittedRepeatedOrSuppressedCallbacks(t *testing.T) {
 	config := password.DefaultConfig()
-	config.Parameters = password.Parameters{MemoryKiB: 19 * 1024, Iterations: 2, Parallelism: 1}
+	config.Parameters = password.TestParameters()
 	hasher, err := password.New(config)
 	if err != nil {
 		t.Fatal(err)

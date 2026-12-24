@@ -23,9 +23,11 @@ import (
 
 func TestConsumerPasswordLockoutAndRequestRateComposition(t *testing.T) {
 	passwordModels(t, func(tx *database.Tx) error {
+		// doc-example:begin test-hash-cost
 		config := password.DefaultConfig()
-		config.Parameters = password.Parameters{MemoryKiB: 19 * 1024, Iterations: 2, Parallelism: 1}
+		config.Parameters = password.TestParameters()
 		hasher, err := password.New(config)
+		// doc-example:end test-hash-cost
 		if err != nil {
 			return err
 		}

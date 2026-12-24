@@ -4,6 +4,7 @@
 package password
 
 import (
+	"testing"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -32,6 +33,7 @@ const (
 // affect resource use, not password validation rules. No implicit normalization
 // or truncation is performed. ParseHash accepts bounded older costs; new hashing
 // requires at least 19 MiB and two passes, with 64 MiB/three passes the default.
+// TestParameters is the one exception, in a test binary only.
 type Parameters struct {
 	// MemoryKiB is the Argon2 memory cost in KiB, from 8 times Parallelism up to MaxMemoryKiB; Config.Validate requires at least 19 MiB for new hashes.
 	MemoryKiB uint32
@@ -64,7 +66,7 @@ func (p Parameters) within(limit Parameters) bool {
 // its result is returned even if the deadline passed while it ran.
 type Config struct {
 	// Parameters are the Argon2id costs Hash uses and NeedsRehash compares against: at least 19 MiB and two
-	// passes, within VerifyLimit (DefaultConfig: 64 MiB, 3 passes, 4 lanes).
+	// passes, or TestParameters in a test binary, within VerifyLimit (DefaultConfig: 64 MiB, 3 passes, 4 lanes).
 	Parameters Parameters
 	// VerifyLimit is the highest cost of a stored Argon2 hash that Check runs; a costlier hash is an error,
 	// not a mismatch (DefaultConfig: 128 MiB, 6 passes, 8 lanes).
@@ -87,8 +89,16 @@ func DefaultConfig() Config {
 		MaxBcryptCost: 13, MaxConcurrent: 4, Timeout: 5 * time.Second}
 }
 
+// TestParameters returns the lowest Argon2id cost: 8 KiB, one pass, one lane.
+// A hash of this cost does not protect a password. Config.Validate accepts the
+// value only in a binary that go test built; every other program refuses it, even
+// when its configuration supplies it.
+func TestParameters() Parameters {
+	return Parameters{MemoryKiB: 8, Iterations: 1, Parallelism: 1}
+}
+
 // Validate checks hash strength, verification ceilings, bcrypt cost and operation
-// bounds.
+// bounds. TestParameters passes the strength check in a test binary only.
 func (c Config) Validate() error {
 	if err := c.Parameters.Validate(); err != nil {
 		return err
@@ -96,7 +106,14 @@ func (c Config) Validate() error {
 	if err := c.VerifyLimit.Validate(); err != nil {
 		return err
 	}
-	if c.Parameters.MemoryKiB < 19*1024 || c.Parameters.Iterations < 2 || !c.Parameters.within(c.VerifyLimit) || c.MaxConcurrent < 1 || c.MaxConcurrent > 64 || c.Timeout <= 0 || c.MaxBcryptCost != 0 && (c.MaxBcryptCost < 4 || c.MaxBcryptCost > 31) {
+	strong := c.Parameters.MemoryKiB >= 19*1024 && c.Parameters.Iterations >= 2
+	if c.Parameters == TestParameters() {
+		if !testing.Testing() {
+			return safeerror.NewFault(fault.Invalid, "password test parameters are refused outside a test binary")
+		}
+		strong = true
+	}
+	if !strong || !c.Parameters.within(c.VerifyLimit) || c.MaxConcurrent < 1 || c.MaxConcurrent > 64 || c.Timeout <= 0 || c.MaxBcryptCost != 0 && (c.MaxBcryptCost < 4 || c.MaxBcryptCost > 31) {
 		return safeerror.NewFault(fault.Invalid, "invalid password hashing policy or capacity")
 	}
 	return nil

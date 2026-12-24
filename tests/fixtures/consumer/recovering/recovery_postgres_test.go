@@ -59,7 +59,7 @@ func prepare(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	config := password.DefaultConfig()
-	config.Parameters = password.Parameters{MemoryKiB: 19 * 1024, Iterations: 2, Parallelism: 1}
+	config.Parameters = password.TestParameters()
 	var err error
 	s.hasher, err = password.New(config)
 	if err != nil {

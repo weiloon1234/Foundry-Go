@@ -12,6 +12,7 @@ PostgreSQL transaction per write. Handlers contain no test schema argument.
 - [See why a request failed](#recipe-failure-cause)
 - [Test credential routes over HTTPS](#recipe-https)
 - [Act as a user without logging in](#recipe-acting-as)
+- [Hash passwords at the lowest cost](password-hashing.md#recipe-test-hash-cost)
 - [Record mail and assert dispatched jobs](#recipe-side-effects)
 - [Fail every HTTP test on repeated statements](database-runtime.md#recipe-fail-on-repeated-statements)
 - [Retain failed test schemas](#recipe-schema-cleanup)
