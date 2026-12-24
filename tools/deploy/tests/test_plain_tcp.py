@@ -128,8 +128,8 @@ class PlainTCPTests(unittest.TestCase):
         profile, topology, resolution = case.profile, fixture.network_topology("none"), fixture.runtime()
         directory = edge._runtime(case.host, fixture.INSTANCE)
         with patch.object(edge, "retain_global_references"), patch.object(edge, "_validate_reload"), \
-                patch.object(edge, "_reload_workers"), \
-                patch.object(edge, "observe_projection"):
+                patch.object(edge, "_reload_workers", return_value=((), ())), \
+                patch.object(edge, "observe_projection", return_value=edge.EdgeObservation(fixture.INSTANCE, "", (), True, "", ())):
             before = firewall.observe(case.host, fixture.INSTANCE, case.claims)
             self.assertTrue(before.closed)
             authority = Mock(return_value=True)

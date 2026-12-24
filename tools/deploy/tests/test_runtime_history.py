@@ -139,6 +139,9 @@ class RuntimeHistoryTests(FeatureWiringFixture):
         self.assertGreater(removed, 0)
         self.assertLessEqual(removed, admission.MAX_REMOVALS_PER_PASS)
         self.entry = self.host.require_identity(self.project, self.profile)[1]
+        # The restart has recorded the release again. The record that it replaced stays with it.
+        expected.add(self.entry["deployment_selection"]["selected_resolution_id"])
+        self.assertEqual(3, len(expected))
         while launches.keys() != expected:
             before = len(launches)
             self.compact()

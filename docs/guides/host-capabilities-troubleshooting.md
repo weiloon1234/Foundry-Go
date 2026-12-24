@@ -20,13 +20,22 @@ A live invocation can refuse with `network_backend_alive` while an earlier closu
 is still current. The coordinator checks for live workloads before withdrawing ingress.
 `boot_nginx_unavailable` means it could not establish that nginx was loaded and active.
 `boot_observation_unavailable` means a required coordinator observation could not be made.
+`network_old_workers` means that the coordinator was started again in the same boot while an
+[open connection](host-capabilities-public-listeners.md#open-connections), also one to another
+site, kept an old nginx worker that can still reach the recorded addresses. A plain
+`ACTION=restart` uses new private ports and does not wait for it.
+`service_executable` means that a program is not the one on record, for example after an
+upgrade of its package. [A plain restart](host-capabilities-operations.md) starts the installed
+version of a package; a program of the release must be restored or replaced by a deploy.
 On a quiescent boot the old closure is invalidated before withdrawal. The new closure
 becomes visible after path preparation and the final job check.
 
 Closure `current` means the recorded evidence covers the selected copies on this boot.
 `stale` means a scope or boot check failed, `missing` means the record is absent,
 `invalid` means the evidence is malformed or unsafe, and `unknown` means the check
-could not finish. Check workload readiness and ingress separately. After correcting
+could not finish. A stopped instance can have a `stale` closure: it leaves out each address that an old
+connection can still reach, and a service with such an address cannot start by it. That is a problem
+only while a role is enabled. Check workload readiness and ingress separately. After correcting
 the reported cause, try a confirmed whole-instance `ACTION=restart` with no role or
 copy, or a reviewed deploy. A deploy can commit with `ok=true` and still report
 `degraded` for a currently failed coordinator or opener. The caller checks the units after completion.
@@ -62,7 +71,8 @@ instance by themselves when their closure is proven:
   correct the setting;
 - `down` or `up` (`failed`): repeat the command;
 - the first release of an instance, when it failed before its validation was complete:
-  correct it and deploy;
+  correct it and deploy. Until then `restart`, `stop`, `down`, `up` and `config` refuse
+  with `no_release`;
 - a deploy whose DNS change the provider
   [rejected](host-capabilities-public-listeners.md#managed-cloudflare-dns): deploy or
   roll back after you corrected the cause.
@@ -142,7 +152,6 @@ repeating it is safe.
 | Code | Cause |
 | --- | --- |
 | `feature_stop_unverified` | A unit, or the operation itself, still has a process, a queued job or a cgroup member. |
-| `network_old_workers` | Open sessions, also of other instances, still hold an old nginx worker. |
 | `dns_reconciliation` | A managed DNS write is still `pending` or `conflict` after it was read back. |
 | `operation_cleanup_evidence` | The records on the host do not describe one closed operation. Keep them and inspect `ACTION=status` and `ACTION=report`. |
 | `operation_cleanup_pending` | More than one operation is unresolved. |
@@ -318,7 +327,8 @@ stays until reboot. The cleanup owner and journal are removed after the operatio
   and commands still loaded by systemd retain their exact generations and launches. These commands
   can differ after a failed daemon reload. Cleanup also keeps an exact renderer of the on-disk
   site, preferring a kept launch, then the newest match with ID as tiebreaker.
-- At 256 physical launches a new launch refuses with `network_inventory`. Existing launches still
+- At 256 physical launches a new launch refuses with `network_inventory`. A plain restart makes a new
+  launch too, and is refused before it stops anything. A plain stop makes none. Existing launches still
   reserve listeners during withdrawal, closure and reconciliation. Cleanup removes an obsolete
   resolution's generations, retained record and private environment before retiring its launch tree.
 

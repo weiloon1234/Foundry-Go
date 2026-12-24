@@ -179,6 +179,46 @@ server '127.0.0.1:19100'; server "[::1]:19101";
                 with self.assertRaises(c.DeployError):
                     edge.upstream_references(host)
 
+    def test_only_a_site_with_an_untouched_closed_gate_is_left_out_of_what_nginx_serves(self):
+        gate = "$fdy_" + "a" * 32 + "_open"
+        closed = "if (" + gate + " = 0) { return 503; }"
+        def served(*, site=closed, values="default 0;", beside="", gate=gate):
+            host = Mock()
+            host.run.return_value.stdout = f'''# configuration file /etc/nginx/nginx.conf:
+http {{ map "" {gate} {{ {values} }} {beside}
+server {{ {site} location / {{ proxy_pass http://127.0.0.1:19001; }} }}
+server {{ location / {{ proxy_pass http://127.0.0.1:19002; }} }} }}
+stream {{ server {{ proxy_pass 127.0.0.1:19003; }} }}'''
+            self.assertEqual({s.port for s in edge.upstream_references(host)}, {19001, 19002, 19003})
+            return {s.port for s in edge.upstream_references(host, served=True)}
+        self.assertEqual(served(), {19002, 19003})
+        for name, changed in {
+                "opened": {"values": 'default 0; "" 1;'}, "open by default": {"values": "default 1;"},
+                "defined again": {"beside": "map $host " + gate + " { default 1; }"},
+                "defined again from the address": {"beside": "geo $remote_addr " + gate + " { default 1; }"},
+                "set before the check": {"site": "set " + gate + " 1; " + closed},
+                "checked after a rewrite": {"site": "rewrite ^ /other last; " + closed},
+                "another comparison": {"site": closed.replace("= 0", "= 1")},
+                "another answer": {"site": closed.replace("503", "302 https://example.org")},
+                "no check": {"site": ""}, "checked inside a location": {"site": "location /a { " + closed + " }"},
+                "a variable of another owner": {"gate": "$other_open", "site": closed.replace(gate, "$other_open")}}.items():
+            with self.subTest(name):
+                self.assertEqual(served(**changed), {19001, 19002, 19003})
+
+    def test_the_rendered_site_of_an_instance_is_served_only_while_its_gate_is_open(self):
+        from provision import _template
+        _, _, entry = fixture.fixture()
+        site = edge.gate_http(fixture.INSTANCE, _template(Path(__file__).resolve().parents[1], "nginx-https.conf", entry))
+        host = Mock()
+        dump = "# configuration file /etc/nginx/nginx.conf:\nhttp { include /etc/nginx/sites-enabled/*; }\n" \
+               "# configuration file /etc/nginx/sites-enabled/fixture.conf:\n" + site
+        opened = dump + "\n# configuration file /run/foundry/edge/" + fixture.INSTANCE + "/http-open.conf:\n" + edge.HTTP_GATE
+        port = entry["allocations"]["http_port"]
+        for text, ports in ((dump, set()), (opened, {port})):
+            host.run.return_value.stdout = text
+            self.assertEqual({s.port for s in edge.upstream_references(host)}, {port})
+            self.assertEqual({s.port for s in edge.upstream_references(host, served=True)}, ports)
+
 
 class RenewalReviewTests(unittest.TestCase):
     def test_certbot_zero_after_failed_hook_does_not_verify_issuance(self):

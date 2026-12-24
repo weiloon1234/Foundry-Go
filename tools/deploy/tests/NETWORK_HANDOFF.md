@@ -158,7 +158,7 @@ clients as acknowledged by `authentication: true`.
 | Selective withdrawal, plain and TLS | Withdraw one of two public roles: the other role keeps its route file, its open session and new connections; evidence names only the withdrawn role and stays `ingress_withdrawn`; completion without exit proof refuses; the withdrawn role reopens on a fresh backend |
 | Boot cleanup primitives, plain and TLS | Stop nginx and the old fixture; reload UFW to discard runtime allows; call `edge.prepare_boot`; restart nginx and prove closed; reopen a fresh backend and prove both families reachable |
 | Reports | Validate nginx cgroup/socket ownership against the instance claim inventory; flag an undeclared public binding; exclude the declared port from unexpected exposure; attribute absent listeners after withdrawal to the instance and report historical ingress-only evidence |
-| Application closure adapter | Run real systemd echo units with launch/transition records; refuse closure while the units live; stop them, drain old nginx workers, and emit scoped `application_admission_closed` evidence from real kernel and nginx observations |
+| Application closure adapter | Run real systemd echo units with launch/transition records; refuse closure while the units live; stop them and emit scoped `application_admission_closed` evidence from real kernel and nginx observations |
 
 The opening scenarios' `authorize` callback verifies only echo backend health, not
 the lifecycle owner's admission. The selective withdrawal scenario passes one that

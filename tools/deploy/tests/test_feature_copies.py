@@ -16,6 +16,7 @@ import feature_runtime
 import operations
 import release
 import report
+import runtime_config
 import services
 import shared_directories
 import upgrades
@@ -284,6 +285,53 @@ class FeatureCopiesTests(FeatureWiringFixture):
         self.assertEqual(selection.admission.disposition, c.AdmissionDisposition.COMMITTED)
         self.assertEqual(self.host.load_state(entry)["status"], "healthy")
         store.require_cleanup_clear()
+
+    def test_plain_restart_records_the_same_release_again_on_new_addresses(self):
+        entry, before = self.deploy_copies(2)
+        launch = lifecycle.load(self.host, entry)[3]
+        settings = lambda record: c.parse_env(runtime_config.effective_environment_path(self.host, entry, record).read_text())
+        recorded = settings(before.resolution)
+        # Only config-set changes a setting. A restart starts what is recorded, whatever the file says.
+        environment = self.host.paths.instance_config(entry["name"]) / "app.env"
+        environment.write_text(environment.read_text() + "APP__TEST__EDITED=by-hand\n")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, selection, after, renewed = lifecycle.load(self.host, entry)
+        self.assertEqual((selection.selected_resolution_id, selection.previous_resolution_id), (after.resolution.id, before.resolution.id))
+        self.assertNotEqual(after.resolution.id, before.resolution.id)
+        self.assertEqual(after.deployment.release, before.deployment.release)
+        self.assertEqual(after.resolution.private_revision, before.resolution.private_revision)
+        now = settings(after.resolution)
+        self.assertEqual({key for key in {*now, *recorded} if now.get(key) != recorded.get(key)}, {"APP__HTTP__SERVER__ADDRESS"})
+        self.assertEqual((renewed["declaration"], renewed["artifact_roots"]), (launch["declaration"], launch["artifact_roots"]))
+        old, new = ({(e.role, e.ordinal): e.port for e in record.resolution.endpoints} for record in (before, after))
+        self.assertEqual(old.keys(), new.keys())
+        self.assertFalse(set(old.values()) & set(new.values()))
+        self.assertEqual({inventory.resolution.id for _, inventory, _ in self.host.running.values()}, {after.resolution.id})
+        with self.assertRaises(c.DeployError) as refused:
+            lifecycle.renew(self.host, entry, {"current": {"version": "20261116T000000Z-abcdef12"}}, after, renewed, str(uuid.uuid4()))
+        self.assertEqual(refused.exception.code, "runtime_resolution_conflict")
+
+    def test_plain_restart_without_room_for_a_record_stops_nothing(self):
+        self.deploy_copies(2)
+        running = dict(self.host.running)
+        with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 1), self.assertRaises(c.DeployError) as refused:
+            self.request("restart")
+        self.assertEqual(refused.exception.code, "network_inventory")
+        self.assertEqual(self.host.running, running)
+        self.assertEqual(self.request("stop")["status"], "stopped", "a stop records nothing, so it never needs room")
+
+    def test_plain_restart_takes_over_a_program_that_its_package_has_upgraded(self):
+        self.build_archive(artifact_kind="none")
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        program = self.host.paths.p("/usr/bin/jq")
+        self.host.owned_write(program, program.read_bytes() + b"upgraded", 0o755)
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        _, entry = self.host.require_identity(self.project, self.profile)
+        inventory = lifecycle.load(self.host, entry)[2]
+        self.assertEqual(inventory.specs[inventory.identity("relay")].executable_sha256, c.digest(program))
 
     def test_plain_restart_after_stop_retains_maintenance_holds(self):
         import feature_maintenance

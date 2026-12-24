@@ -1647,3 +1647,12 @@ class RebootMeasurementTests(unittest.TestCase):
         self.assertIn('if self.mode == "feature":\n            self.reboot_serving(', source)
         self.assertLess(source.index('"tools-apply"'), source.index("self.reboot_serving("))
         self.assertLess(source.index("real CLI bootstrap, rebuilt releases"), source.index("self.reboot_serving("))
+
+    def test_a_connection_to_another_site_stays_open_from_before_the_first_deploy_until_the_reboot(self):
+        import inspect
+        source = inspect.getsource(vm.Run.operator)
+        steps = ['self.remote("open-connection",', 'invoke("deploy", "deploy", label=f"deploy-{number}"',
+                 'invoke("deploy", "tools-apply"', 'self.remote("open-connection-held",', "self.reboot_serving("]
+        self.assertEqual(sorted(steps, key=source.index), steps)
+        for script in (vm.OPEN_CONNECTION, vm.OPEN_CONNECTION_HELD):
+            subprocess.run(["sh", "-n", "-c", script], check=True)

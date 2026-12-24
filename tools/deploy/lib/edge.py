@@ -6,7 +6,7 @@ import ipaddress
 from pathlib import Path
 import stat
 from contracts import copy_key, unit_selection_identities
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import fnmatch
 import posixpath
@@ -96,6 +96,7 @@ class EdgeObservation:
     closed: bool
     sha256: str
     workers: tuple[tuple[int, int], ...]
+    replaced: tuple[tuple[int, int], ...] = ()  # The workers that ran before the reload of this change.
 
 
 def _runtime(host, instance_id):
@@ -236,12 +237,39 @@ def _expanded_configuration(text):
     return result
 
 
-def upstream_references(host):
-    """Exhaustively reserve literal upstreams across all dumped include contexts."""
+def _http_gate(variable):
+    """The first statement of every gated server. nginx runs it before it selects a location."""
+    return "if ($" + variable + " = 0) { return 503; }"
+
+
+def _served(nodes):
+    """Leave out each HTTP server whose Foundry gate is closed: it answers 503 and never reaches its upstreams."""
+    result = []
+    for words, children in nodes:
+        if words == ("http",):
+            defined, closed = [arguments[-1] for arguments, _ in children], []
+            for arguments, values in children:
+                variable = arguments[-1]
+                if (arguments == ("map", "", variable) and re.fullmatch(r"\$fdy_[a-f0-9]{32}_open", variable)
+                        and values == [(("default", "0"), None)] and defined.count(variable) == 1):
+                    closed += _directives(_http_gate(variable[1:]))
+            children = [(arguments, nested) for arguments, nested in children
+                        if not (arguments == ("server",) and nested and nested[0] in closed)]
+        result.append((words, children))
+    return result
+
+
+def upstream_references(host, *, served=False):
+    """Exhaustively reserve literal upstreams across all dumped include contexts.
+
+    With served=True only those that a request can reach: a closed Foundry site names its backend without using it.
+    """
     from listeners import SocketIdentity
     text = host.run(["nginx", "-T"], timeout=10).stdout
     require(len(text) <= 4 * 1024 * 1024, "nginx_observation", "Nginx configuration exceeds its bound.")
     nodes = _expanded_configuration(text)
+    if served:
+        nodes = _served(nodes)
     groups, passes, targets = {}, [], []
     def visit(nodes, context=()):
         for words, children in nodes:
@@ -303,33 +331,37 @@ def upstream_references(host):
     return tuple(sorted(references, key=lambda s: (s.family, s.address, s.port)))
 
 
-def retain_global_references(host):
-    """Host-wide quarantine, including unaffected/foreign upstreams, until reboot.
+def _captured_path(host):
+    return check_path(host.paths.p("/var/lib/foundry/network/nginx-references.json"), "file")
 
-    The first adoption requires old workers to drain naturally after a validated
-    reload. Never kill foreign sessions to establish that baseline. A busy host
-    may refuse until they drain. Subsequent changes capture before route writes.
+
+def captured_references(host):
+    """Upstreams of every site captured since this boot. An open connection keeps an old worker, which can still use them."""
+    from admission import read_owned
+    from firewall import boot_id
+    from listeners import SocketIdentity
+    path = _captured_path(host)
+    if not path.exists():
+        return ()
+    value = read_owned(host, path, lambda value: value)
+    require(isinstance(value, dict) and value.keys() == {"boot_id", "sockets"}, "nginx_references_missing",
+            "The upstream inventory of this server, /var/lib/foundry/network/nginx-references.json, is damaged.")
+    return tuple(SocketIdentity(**v) for v in value["sockets"]) if value["boot_id"] == boot_id(host) else ()
+
+
+def retain_global_references(host):
+    """Host-wide quarantine, including unaffected/foreign upstreams, until reboot. Every route change captures first.
+
+    Never wait for foreign sessions here: a WebSocket of any site keeps an old worker for hours. The first capture
+    of a boot therefore knows the configuration of that moment, not one that only an older worker still runs.
     """
     from dataclasses import asdict
     from firewall import boot_id
-    from listeners import SocketIdentity
-    path = check_path(host.paths.p("/var/lib/foundry/network/nginx-references.json"), "file")
-    boot = boot_id(host)
-    references = upstream_references(host)
-    value = read_json(path) if path.exists() else None
-    if value is None or value["boot_id"] != boot:
-        previous, _ = _reload(host)
-        deadline = time.monotonic() + 10
-        while set(previous) & set(_worker_identities(host)) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        require(not set(previous) & set(_worker_identities(host)), "nginx_baseline_unverified",
-                "Pre-adoption nginx sessions have not drained; fresh backend allocation remains blocked.")
-        previous_references = ()
-    else:
-        previous_references = tuple(SocketIdentity(**v) for v in value["sockets"])
-    combined = tuple(sorted(set((*previous_references, *references)), key=lambda s: (s.family, s.address, s.port)))
+    combined = tuple(sorted({*captured_references(host), *upstream_references(host, served=True)},
+                            key=lambda s: (s.family, s.address, s.port)))
     require(len(combined) <= 65536, "nginx_reference_capacity", "Global upstream reservation capacity exhausted.")
-    host.owned_write(path, json.dumps({"boot_id": boot, "sockets": [asdict(s) for s in combined]}, sort_keys=True) + "\n", mode=0o600)
+    host.owned_write(_captured_path(host), json.dumps({"boot_id": boot_id(host), "sockets": [asdict(s) for s in combined]},
+                                                      sort_keys=True) + "\n", mode=0o600)
     return combined
 
 
@@ -411,7 +443,7 @@ def gate_http(instance_id, rendered_http):
             "nginx_http_projection", "Supply the complete ungated owned HTTP projection.")
     prefix = (TEMPLATES / "nginx-http-admission.conf").read_text()
     prefix = prefix.replace("@INSTANCE@", instance_id).replace("@VARIABLE@", variable)
-    return prefix + rendered_http.replace("server {\n", "server {\n    if ($" + variable + " = 0) { return 503; }\n")
+    return prefix + rendered_http.replace("server {\n", "server {\n    " + _http_gate(variable) + "\n")
 
 
 def listener_findings(profile, *, topology):
@@ -605,8 +637,8 @@ def withdraw(host, instance_id, roles):
     for path in directory.glob("*.conf"):
         if any(route_belongs_to(path.name, identity) for identity in identities):
             check_path(path, "file").unlink()
-    _reload(host)
-    return observe_projection(host, instance_id, roles)
+    replaced, _ = _reload(host)
+    return replace(observe_projection(host, instance_id, roles), replaced=replaced)
 
 
 def open_runtime(host, profile, resolution, lineage, roles, *, topology, authorize):

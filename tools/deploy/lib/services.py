@@ -20,7 +20,7 @@ import threading
 from contracts import (Deployment, RuntimeResolution, UnitIdentity, canonical_digest,
                        contract_digest, contract_path, contract_uuid, instance_paths,
                        marker, record_document, require, SERVICE_ROLES, unit_name, MAX_UNITS, DeployError)
-from topology import (ArgumentKind, BuiltinRole, ExecutableRole, parse_profile,
+from topology import (ArgumentKind, BuiltinRole, ExecutableRole, PackageExecutable, parse_profile,
                       parse_topology, expand_placement, role_unit_name)
 
 READINESS_INSPECTIONS = 16
@@ -875,6 +875,20 @@ def _probe(host, inventory, name, deadline, *, paused=False):
         return False
 
 
+def recorded_program(host, inventory, name):
+    """The program of one unit, refused when the file is not the one on record."""
+    from admission import protected_path
+    from contracts import digest
+    role, spec = inventory.roles[name.role], inventory.specs[name]
+    path = protected_path(host, host.paths.p(spec.executable), "file")
+    packaged = isinstance(role, ExecutableRole) and isinstance(role.executable, PackageExecutable)
+    require(path.exists() and path.stat().st_mode & 0o111 and digest(path) == spec.executable_sha256, "service_executable",
+            f"{spec.executable}, the program of {inventory.units[name]}, is not the one on record. " + (
+                "After an upgrade of its package, run a plain ACTION=restart." if packaged else
+                "Restore this file, or deploy a release that contains another version of it."))
+    return path
+
+
 def wait_ready(host, inventory, name, deadline):
     return wait_ready_set(host, inventory, (name,), deadline)
 
@@ -886,8 +900,6 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=(), retained=Fa
     With retained=True, count a unit's stability window from its current main
     process start time unless an observation in this wait found it not ready.
     """
-    from contracts import digest
-    from admission import protected_path
     from host import OperationTimeout, wall_clock_budget
     from release import STABILITY_SECONDS, _matches_executable, service
     require(not (starting and retained), "service_selection",
@@ -914,11 +926,9 @@ def wait_ready_set(host, inventory, names, deadline, *, starting=(), retained=Fa
     checks, limits = {}, {}
     observation_start = time.monotonic()
     for name in names:
-        role, spec = inventory.roles[name.role], inventory.specs[name]
+        role = inventory.roles[name.role]
         contract = readiness_probe(role)
-        executable = protected_path(host, host.paths.p(spec.executable), "file")
-        require(executable.exists() and executable.stat().st_mode & 0o111 and digest(executable) == spec.executable_sha256,
-                "service_executable", "Selected executable fingerprint has drifted.")
+        executable = recorded_program(host, inventory, name)
         endpoint = next((e for e in (*inventory.resolution.endpoints, *inventory.resolution.unix_endpoints)
                          if (e.role, e.ordinal) == (name.role, name.ordinal) and contract and e.listener == contract.listener), None)
         local = None

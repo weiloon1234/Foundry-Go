@@ -35,7 +35,8 @@ import artifacts
 from contracts import HOST_PATHS, DeployError, ReleaseDeclaration, digest, read_json, valid_timestamp
 from host import Host
 from topology import parse_topology, parse_profile
-from acceptance_support import LAUNCHER, action, guard, request, run, wait_for
+from acceptance_support import (LAUNCHER, OPEN_CONNECTION, OPEN_CONNECTION_END, OPEN_CONNECTION_HELD, action, guard,
+                                request, run, wait_for)
 import acceptance_host as shared
 import acceptance_network as network
 import edge
@@ -2023,14 +2024,19 @@ def changes(host, args, cleanup):
     real_before = len(list((admission.AdmissionStore(host, profile["instance_id"]).durable / "operations").iterdir()))
     seeded = seed_operation_history(host, project, profile, entry)
     runtime_seed = seed_runtime_history(host, entry, inventory)
+    run(["sh", "-c", OPEN_CONNECTION])
     assert action("restart", request(project, profile, operation_id=str(uuid.uuid4())))["ok"]
+    run(["sh", "-c", OPEN_CONNECTION_HELD])
+    earlier = {(e.address, e.port) for e in inventory.resolution.endpoints}
+    _, entry = host.require_identity(project, profile)
+    _, _, inventory, _ = load(host, entry)
+    assert earlier.isdisjoint((e.address, e.port) for e in inventory.resolution.endpoints), \
+        "A restart used an address that an old nginx worker can still reach"
     assert_history_compacted(host, project, profile, entry, seeded, activation["operation_id"], real_before)
     assert_runtime_history_compacted(host, project, profile, entry, inventory, runtime_seed)
     second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
     assert first.strip() and second.strip() and first != second
     assert services.wait_ready(host, inventory, inventory.identity("http"), time.monotonic() + 90)
-    _, entry = host.require_identity(project, profile)
-    _, _, inventory, _ = load(host, entry)
     assert_public_listener_binding(inventory, profile)
     assert_confined_wildcard(host, inventory)
     assert assert_secret_template(host, inventory, entry, secret) != first_config, "Restart reused a prepared template"
@@ -2051,6 +2057,10 @@ def changes(host, args, cleanup):
     cache.parent.rmdir()
     feature_network.prepare_boot(host)
     boot, opener = services.admission_units(inventory.profile.instance_id)
+    # A second start in one boot uses the same addresses again, so it does have to wait for that connection.
+    assert run(["systemctl", "start", boot], check=False).returncode != 0
+    assert boot_refusal(phase_identity(boot)["InvocationID"]) == "feature_runtime_refused: boot: network_old_workers"
+    run(["sh", "-c", OPEN_CONNECTION_END])
     run(["systemctl", "start", boot])
     assert cache.is_mount(), "Boot did not prepare the cache before unit startup"
     for name in inventory.start_order(services.enabled_units(host, inventory.units)):
@@ -2062,6 +2072,7 @@ def changes(host, args, cleanup):
     failure = assert_refusal_reports(host, project, profile, reported)
     public_observation(host, topology, profile, inventory=inventory, opened=True)
     second = run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout
+    run(["sh", "-c", OPEN_CONNECTION])
     for operation in ("down", "up"):
         changed = action(operation, request(project, profile, confirm=True, operation_id=str(uuid.uuid4())))
         assert changed["maintenance"]["down"] is (operation == "down")
@@ -2071,6 +2082,8 @@ def changes(host, args, cleanup):
         assert run(["systemctl", "show", inventory.units[inventory.identity("relay")], "-p", "InvocationID", "--value"]).stdout == second
     public_observation(host, topology, profile, inventory=inventory, opened=True)
     profile, inventory, entry, last_deploy = numbered_count_changes(host, project, profile, inventory, entry, args.archive)
+    run(["sh", "-c", OPEN_CONNECTION_HELD])
+    run(["sh", "-c", OPEN_CONNECTION_END])
     assert_degraded_deploy(host, entry, last_deploy)
     launches, intents, unfinished, generation = runtime_seed[:4]
     store = admission.AdmissionStore(host, profile["instance_id"])
@@ -2087,7 +2100,7 @@ def changes(host, args, cleanup):
         cold_transaction(host, entry, inventory, held=held)
     assert_cold_admission_reports(project, profile, failure)
     assert_stop(host, project, profile, topology, inventory)
-    print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3->4->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, 66 bounded real starts, maintenance continuity and stop closure")
+    print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3->4->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, 66 bounded real starts, maintenance continuity, an open connection to another site and stop closure")
 
 
 def removal(host, args, cleanup):
@@ -2100,14 +2113,20 @@ def removal(host, args, cleanup):
     # Only a release that changes the number of copies keeps the unchanged roles running. After
     # these the relay still runs from the first release and the last copy from the second to last.
     copies = profile["placement"][COPIES_ROLE]
+    run(["sh", "-c", OPEN_CONNECTION])
     for count in (copies - 1, copies + 1, copies):
         _, _, profile, inventory, entry = next_release(host, project, profile, inventory, entry, args.archive, count)
     inventory, entry, check_paused_opener = assert_feature_release_removal(
         host, project, profile, inventory, entry, args.archive, activation)
+    run(["sh", "-c", OPEN_CONNECTION_HELD])
+    run(["sh", "-c", OPEN_CONNECTION_END])
     cold_transaction(host, entry, inventory, while_opener_paused=check_paused_opener)
+    run(["sh", "-c", OPEN_CONNECTION])
     assert_stop(host, project, profile, topology, inventory)
     restarted = action("restart", request(project, profile, operation_id=str(uuid.uuid4())))
     assert restarted["ok"] and restarted["status"] == "healthy", restarted
+    run(["sh", "-c", OPEN_CONNECTION_HELD])
+    run(["sh", "-c", OPEN_CONNECTION_END])
     _, entry = host.require_identity(project, profile)
     store, selection, inventory, _ = load(host, entry)
     assert set(services.enabled_units(host, inventory.units)) == set(inventory.units)

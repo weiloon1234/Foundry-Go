@@ -81,6 +81,8 @@ class WiringHost(Host):
         self.account, self.nginx, self.postgres = None, False, False
         self.account_sequence = 0
         self.worker = 90
+        # A test sets open_connection: a client of any site then keeps every old nginx worker alive.
+        self.open_connection, self.old_workers = False, []
         self.sequence = 100
         self.running = {}
         self.start_times = {}
@@ -127,14 +129,16 @@ class WiringHost(Host):
         pin = c.HelperInvocation(admission.boot_id(self), inventory.specs[role].identity, process, bundle,
                                 c.canonical_digest(c.record_document(inventory.specs[role])), inventory.resolution.id, 1, None)
         self.owned_write(self.paths.p("/proc/self/cgroup"), "0::/system.slice/" + unit)
-        with patch.object(shared_directories, "prepare", side_effect=AssertionError("Unit hooks must not prepare host caches")), \
-                patch.object(shared_directories, "verify", wraps=shared_directories.verify) as verified:
-            for action in ("admit", "prepare"):
-                c.require(feature_runtime.run(action, c.record_document(pin), launch) == 0,
-                          "service_start", "Runtime helper refused the start.")
-            verified.assert_called_once_with(self, inventory.topology, inventory.specs[role].identity.instance_id, role.role,
-                                             entry["allocations"]["uid"], entry["allocations"]["gid"])
-        self.proc(process.pid, invocation, alive=False)
+        try:
+            with patch.object(shared_directories, "prepare", side_effect=AssertionError("Unit hooks must not prepare host caches")), \
+                    patch.object(shared_directories, "verify", wraps=shared_directories.verify) as verified:
+                for action in ("admit", "prepare"):
+                    c.require(feature_runtime.run(action, c.record_document(pin), launch) == 0,
+                              "service_start", "Runtime helper refused the start.")
+                verified.assert_called_once_with(self, inventory.topology, inventory.specs[role].identity.instance_id, role.role,
+                                                 entry["allocations"]["uid"], entry["allocations"]["gid"])
+        finally:
+            self.proc(process.pid, invocation, alive=False)
         main = self.proc(process.pid + 1, invocation, self.paths.p(inventory.specs[role].executable), unit)
         self.running[unit] = (main, inventory, role)
         self.start_times[unit] = str(int(self.clock.monotonic() * 1_000_000))
@@ -292,6 +296,8 @@ class WiringHost(Host):
             elif action == "is-enabled":
                 output, code = ("enabled", 0) if unit in self.enabled else (("disabled", 1) if loaded else ("not-found", 4))
             elif action == "reload":
+                if self.open_connection:
+                    self.old_workers.append(self.worker)
                 self.worker += 1
             elif action == "start" and unit.startswith("foundry-"):
                 for selected in args[2:]:
@@ -445,8 +451,8 @@ class FeatureWiringFixture(unittest.TestCase):
             (provision.backup, "configure", {"side_effect": lambda h, r, e: provision._step(h, r, e, "backup")}),
             (certificates, "provision", {"side_effect": lambda h, r, e: provision._step(h, r, e, "certificate")}),
             (release, "reconcile_redis_grants", {}),
-            (edge, "_worker_identities", {"side_effect": lambda h: ((h.worker, 42),)}),
-            (listeners, "process_members", {"side_effect": lambda h, u: frozenset({h.worker}) if u == "nginx.service" else frozenset({h.running[u][0].pid})}),
+            (edge, "_worker_identities", {"side_effect": lambda h: tuple((pid, 42) for pid in (*h.old_workers, h.worker))}),
+            (listeners, "process_members", {"side_effect": lambda h, u: frozenset({*h.old_workers, h.worker}) if u == "nginx.service" else frozenset({h.running[u][0].pid})}),
             (services, "probe", {"side_effect": self.probe}),
             (operations, "Host", {"return_value": self.host}),
             (feature_runtime, "Host", {"return_value": self.host}),
@@ -502,7 +508,7 @@ class FeatureWiringFixture(unittest.TestCase):
         for name in ("ufw-init", "ufw-init-functions"):
             self.host.owned_write(self.host.paths.p("/usr/lib/ufw/" + name), (ROOT / name).read_text())
 
-    def build_archive(self, *, artifact_kind="executable", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, arguments=(), version="20261114T000000Z-abcdef12"):
+    def build_archive(self, *, artifact_kind="executable", artifact_version="1", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, arguments=(), version="20261114T000000Z-abcdef12"):
         binary = elf("linux-arm64")
         checksum = hashlib.sha256(binary).hexdigest()
         self.topology = parse_topology({"schema": 2, "roles": [
@@ -525,7 +531,7 @@ class FeatureWiringFixture(unittest.TestCase):
             *([{"name": "worker", "kind": "builtin"}] if worker else []),
             *([{"name": "scheduler", "kind": "builtin"}] if scheduler else [])],
             **({"secrets": {"relay-token": {"prompt": "Relay token"}}} if secrets else {}),
-            "artifacts": {"relay": {"version": "1", "format": "file", "executables": {"server": "relay"},
+            "artifacts": {"relay": {"version": artifact_version, "format": "file", "executables": {"server": "relay"},
                 "platforms": {"linux-arm64": {"url": "https://example.invalid/relay", "sha256": checksum}}}}})
         payload_bytes = binary
         if artifact_kind == "tar-executable":
@@ -2784,6 +2790,7 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.assertTrue(self.request("restart", operation_id=str(uuid.uuid4()))["ok"])
         self.assertEqual(self.host.started, ["relay", "http", "relay", "http"])
         registry, entry = self.host.require_identity(self.project, self.profile)
+        inventory = lifecycle.load(self.host, entry)[2]
         lifecycle.stop_units(self.host, inventory)
         # A new kernel boot has a fresh /run, including the instance route directory.
         shutil.rmtree(self.host.paths.p(edge.RUNTIME) / self.profile["instance_id"])

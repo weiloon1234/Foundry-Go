@@ -157,6 +157,14 @@ class SocketTests(unittest.TestCase):
                                            reserved=candidate.endpoints, old_references=old.endpoints)
         self.assertIs(closed.stage, c.ClosureStage.APPLICATION_CLOSED)
         self.assertEqual(c.ClosureEvidence.parse(c.record_document(closed)), closed)
+        # An operation that starts nothing is never refused. Its evidence leaves the reachable address out.
+        stopped = listeners.complete_closure(evidence, candidate, backend_exit_sha256=DIGEST, reserved=candidate.endpoints,
+                                             old_references=(*old.endpoints, candidate.endpoints[0]), starts=False)
+        self.assertEqual(set(closed.endpoints) - set(stopped.endpoints), {candidate.endpoints[0]})
+        self.assertIs(stopped.stage, c.ClosureStage.APPLICATION_CLOSED)
+        with self.assertRaises(c.DeployError):
+            listeners.complete_closure(evidence, candidate, backend_exit_sha256=None, reserved=candidate.endpoints,
+                                       old_references=(), starts=False)
         with self.assertRaises(c.DeployError):
             listeners.ingress_evidence(OPERATION, BOOT, old, candidate, units, DIGEST, replace(fw, sockets=()), ng, claims=claims)
 
@@ -390,6 +398,30 @@ class NetworkHostTests(unittest.TestCase):
         read.assert_called_once_with(reference)
         self.assertEqual(reference.read_bytes(), before)
         self.assertEqual(gate.read_text(), edge.HTTP_GATE)
+
+    def test_a_capture_adds_what_nginx_serves_and_never_reloads_or_waits_for_a_worker(self):
+        served = []
+        def nginx(args, **kwargs):
+            self.assertEqual(args, ["nginx", "-T"], "a capture only reads")
+            body = "".join(f"server {{ location / {{ proxy_pass http://127.0.0.1:{port}; }} }}" for port in served)
+            return subprocess.CompletedProcess(args, 0, "# configuration file /etc/nginx/nginx.conf:\nhttp { " + body + " }\n", "")
+        ports = lambda references: [reference.port for reference in references]
+        with patch.object(self.host, "run", side_effect=nginx), \
+                patch.object(edge, "_worker_identities", side_effect=AssertionError("waited for another site")):
+            self.assertEqual(edge.captured_references(self.host), ())
+            for now, captured in (([19001], [19001]), ([19002], [19001, 19002]), ([], [19001, 19002])):
+                served[:] = now
+                self.assertEqual(ports(edge.retain_global_references(self.host)), captured)
+                self.assertEqual(ports(edge.captured_references(self.host)), captured)
+            # No worker survives a restart of the server, so its capture starts again.
+            self.host.owned_write(self.host.paths.p("/proc/sys/kernel/random/boot_id"), OLD)
+            self.assertEqual(edge.captured_references(self.host), ())
+            served[:] = [19003]
+            self.assertEqual(ports(edge.retain_global_references(self.host)), [19003])
+            for damaged in ("{}", "[]", "null"):  # Never read as a server without routes.
+                self.host.owned_write(edge._captured_path(self.host), damaged, mode=0o600)
+                with self.subTest(damaged), self.assertRaisesRegex(c.DeployError, "nginx-references.json, is damaged"):
+                    edge.captured_references(self.host)
 
     def test_rejected_tls_open_removes_new_gate_and_stream_before_another_nginx_check(self):
         directory = edge._runtime(self.host, INSTANCE)

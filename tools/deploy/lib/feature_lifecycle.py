@@ -26,7 +26,7 @@ from contracts import (AdmissionDisposition, AdmissionRecord, Deployment,
                        ProcessIdentity, ReleaseDeclaration, ResolvedBundleBinding, ResolvedEndpointBinding,
                        ResolvedExecutableBinding, RoleBindings, RuntimeResolution, UnitIdentity, UnitSpec,
                        ValidationPermit, atomic_json, atomic_write, canonical_digest, check_path, contract_uuid,
-                       digest, is_feature, marker, read_json, record_document, require)
+                       digest, is_feature, marker, parse_env, read_json, record_document, require)
 from topology import (BUILTIN_COMMANDS, ApplicationExecutable, ArtifactExecutable, BuiltinRole, BundleDirectoryBinding,
                       CopiesBinding, EndpointBinding, ExecutableBinding, ExecutableRole, PackageExecutable, PublicListenerReference, parse_profile, parse_topology, expand_placement)
 
@@ -315,6 +315,14 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
                 break
             affected.update(consumers)
     retained = (set(previous.units) & expanded.keys()) - affected if previous else set()
+    recorded = previous.specs if previous is not None and previous.deployment.release == manifest["version"] else {}
+    def reviewed(unit, reference, checksum, binding=None):
+        """A release keeps the programs that it was deployed with. Only an installed package can replace its own."""
+        if unit not in recorded or isinstance(reference, PackageExecutable):
+            return checksum
+        spec = recorded[unit]
+        return spec.executable_sha256 if binding is None else next(
+            value.source_sha256 for value in spec.bindings.executables if value.name == binding)
     endpoints, nginx = feature_network.allocate(host, entry, topology, profile, operation_id,
         retained=tuple(e for e in previous.resolution.endpoints if UnitIdentity(profile.instance_id, e.role, e.ordinal) in retained | reusable) if previous else None)
     resolution_id = str(uuid.uuid4())
@@ -353,6 +361,7 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
         for binding_name, binding in role.common.bindings:
             if isinstance(binding, ExecutableBinding):
                 path, checksum = executable(host, binding.executable, declaration, release_path, roots)
+                checksum = reviewed(unit, binding.executable, checksum, binding_name)
                 executable_bindings.append(ResolvedExecutableBinding(binding_name, path, checksum))
             elif isinstance(binding, EndpointBinding):
                 endpoint = next((e for e in (*endpoints, *unix) if (e.role, e.ordinal, e.listener) == (binding.role, 1, binding.listener)), None)
@@ -373,7 +382,7 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
                                 runtime_config.resolve_copies_bindings(host, entry, topology, profile, role, seed, paths=private_paths))
         if isinstance(role, BuiltinRole):
             path = release_path / "artisan"
-            binary, checksum = absolute(host, path), digest(path)
+            binary, checksum = absolute(host, path), reviewed(unit, None, digest(path))
             command = BUILTIN_COMMANDS[name]
             environment = host.paths.instance_config(entry["name"]) / next(e.path for e in environments if e.role == name)
             args = [command]
@@ -386,6 +395,7 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
                                            "environment_path": next(e.path for e in environments if e.role == name)})
         else:
             binary, checksum = executable(host, role.executable, declaration, release_path, roots)
+            checksum = reviewed(unit, role.executable, checksum)
             config_sha = services.configuration_digest(role, declaration.inventory, views, secrets[unit])
             draft = UnitSpec(unit, binary, checksum, (), canonical_digest(raw_roles[name]), bindings, config_sha)
             args = [services.resolve_argument(a, role, draft, seed, paths, views, secrets[unit]) for a in role.arguments]
@@ -419,6 +429,24 @@ def save_launch(host, entry, inventory, declaration, roots, secret_paths, *, bef
     return launch
 
 
+def renew(host, entry, state, previous, launch, operation_id, *, names=None):
+    """Record the same release again for the named units, or for every unit.
+
+    An old nginx session keeps the addresses that it was started with. What starts again therefore gets others,
+    except a named unit that nginx has no route to. Without names the settings are those of the previous record.
+    """
+    import release
+    declaration, roots = release.runtime_declaration(launch["declaration"]), launch["artifact_roots"]
+    require((state["current"] or {}).get("version") == previous.deployment.release,
+            "runtime_resolution_conflict", "The recorded release differs from the selected one.")
+    values = None if names is not None else parse_env(
+        runtime_config.effective_environment_path(host, entry, previous.resolution).read_text(encoding="utf-8"))
+    inventory, paths = resolve(host, entry, state["current"], declaration,
+        release.release_path(host, entry, previous.deployment.release), roots, operation_id,
+        values=values, previous=previous, affected=names, profile=previous.profile.projection(), preserve_private=names is not None)
+    return inventory, save_launch(host, entry, inventory, declaration, roots, paths)
+
+
 def publish_pending_launch(host, entry, identifier):
     """Promote the exact sealed recovery candidate under the caller's host lock."""
     directory = host.paths.opt(entry["name"]) / "runtime" / contract_uuid(identifier)
@@ -441,6 +469,44 @@ def prepare_shared_directories(host, entry, inventory):
                                    entry["allocations"]["uid"], entry["allocations"]["gid"])
 
 
+def unit_sources(host, entry, inventory, launch, origins):
+    """Each unit with the record and the bundles that it starts from. A unit that keeps running keeps its own record."""
+    from release import runtime_declaration
+    for name, spec in inventory.specs.items():
+        source, source_launch = load_resolution(host, entry, origins[name]) if name in origins else (inventory, launch)
+        require(source.specs[name] == spec, "admission_retained", "Retained generation differs from its selected specification.")
+        views = services.bundle_views(source.roles[name.role], services.ServicePaths.for_unit(name, source.resolution.id),
+                                      source.topology, source.profile.architecture, source_launch["artifact_roots"],
+                                      runtime_declaration(source_launch["declaration"]).artifacts)
+        yield name, source, source_launch, views
+
+
+def check_programs(host, inventory, running, retained):
+    """Refuse before a stop what the readiness check refuses after it: a program that is not the one on record."""
+    import release
+    for name in sorted(running):
+        program = services.recorded_program(host, inventory, name)
+        observed = release.service(host, inventory.units[name]) if name in retained else {"ActiveState": None}
+        require(observed["ActiveState"] != "active" or release._matches_executable(observed, program), "service_executable",
+                f"{inventory.units[name]} still runs an earlier file of {inventory.specs[name].executable}. "
+                "Run a plain ACTION=restart first.")
+
+
+def check_installation(host, entry, previous, inventory, launch, retained, *, keep_shared):
+    """Refuse before a stop what install_units refuses after it."""
+    import provision
+    provision._unit_checks(host, entry, inventory.units)
+    for unit in services.admission_units(inventory.profile.instance_id):
+        check_path(host.paths.p("/etc/systemd/system/" + unit), "file")
+    kept = admission.AdmissionStore(host, inventory.profile.instance_id).origins(previous.resolution)
+    origins = {name: kept.get(name, previous.resolution.id) for name in retained}
+    bundles = {view.source: view for *_, views in unit_sources(host, entry, inventory, launch, origins) for view in views}
+    for view in bundles.values():
+        runtime_config.verify_bundle(host, view)
+    if keep_shared:  # They did not change, so this mounts only what is missing.
+        prepare_shared_directories(host, entry, inventory)
+
+
 def install_units(host, registry, entry, inventory, launch, tools_dir):
     import provision
     import upgrades
@@ -448,28 +514,18 @@ def install_units(host, registry, entry, inventory, launch, tools_dir):
     require(registry["tools"]["bundle_sha256"] == checksum, "host_upgrade_required", "Install the selected preview tools first.")
     operations.install_runtime(host, tools_dir)
     store = admission.AdmissionStore(host, inventory.profile.instance_id)
-    from release import runtime_declaration
     provision._unit_checks(host, entry)
     prepare_shared_directories(host, entry, inventory)
-    origins = store._retained_records(inventory.resolution)
     generations = {}
-    for name, spec in inventory.specs.items():
-        source, source_launch = inventory, launch
-        if name in origins:
-            source, source_launch = load_resolution(host, entry, origins[name]["resolution_id"])
-            require(source.specs[name] == spec, "admission_retained", "Retained generation differs from its selected specification.")
+    for name, source, source_launch, views in unit_sources(host, entry, inventory, launch, store.origins(inventory.resolution)):
+        spec = inventory.specs[name]
         reference = services.UnitGeneration(spec.identity, source.resolution.id, checksum, canonical_digest(record_document(spec)))
         generation = store.durable / "generations" / reference.filename
         admission.protected_directory(host, generation.parent, 0o700)
         generations[name] = {"unit": asdict(spec.identity), "resolution_id": source.resolution.id,
                             "launch_file": entry["allocations"]["paths"]["application"] + "/runtime/" + source.resolution.id + "/launch.json"}
         atomic_json(generation, generations[name], mode=0o600)
-        declaration = runtime_declaration(source_launch["declaration"])
-        role = source.roles[name.role]
-        paths = services.ServicePaths.for_unit(spec.identity, source.resolution.id)
-        views = services.bundle_views(role, paths, source.topology, source.profile.architecture,
-                                      source_launch["artifact_roots"], declaration.artifacts)
-        runtime_config.prepare_unit_paths(host, role, spec, source.resolution, views=views,
+        runtime_config.prepare_unit_paths(host, source.roles[name.role], spec, source.resolution, views=views,
                                           socket_account=(entry["allocations"]["uid"], entry["allocations"]["gid"]))
         content = services.render_unit(source, name, entry, checksum, views=views,
                                        secret_paths=source_launch["secret_paths"].get(name.record_key, {}),
@@ -818,6 +874,10 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
     unfinished = attempt["action"] == "config" and inventory.deployment.release in unfinished_releases(host, entry)
     # Every start bound is checked before the first state write and stop: a refusal later would leave the site down.
     store.require_start_capacity(inventory, set() if stop_only else running & names)
+    if not stop_only:
+        check_programs(host, inventory, running, retained)
+    if launch is not None:
+        check_installation(host, entry, previous, inventory, launch, retained, keep_shared=not discard_shared)
     host.save_state(entry, state)
     selected = DeploymentSelection(inventory.profile.instance_id, selection_minimum_generation(), tuple(sorted(FEATURE_CAPABILITIES)),
                  inventory.resolution.id, None if old == inventory.resolution.id else old,
@@ -845,7 +905,8 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
         import shared_directories
         shared_directories.discard(host, previous.topology, inventory.profile.instance_id,
                                    entry["allocations"]["uid"], entry["allocations"]["gid"])
-    evidence = feature_network.close(host, entry, request, inventory.resolution, units)
+    # A stop of every unit starts and opens nothing, so an old nginx session cannot hold it up.
+    evidence = feature_network.close(host, entry, request, inventory.resolution, units, cleanup=stop_only and not retained)
     store.record_boot_closure(evidence)
     store._write(store.durable / "transition.json", replace(request, closure_id=evidence.id))
     atomic_json(operations.directory(host, attempt["operation_id"]) / "validated.json", {"operation_id": attempt["operation_id"]}, mode=0o600)
@@ -958,9 +1019,9 @@ def boot(host, invocation):
         try:
             entry = host.read_registry()["instances"][instance]
             selected, resolution = store._selection()
-            inventory, _ = load_resolution(host, entry, resolution.id)
+            inventory, launch = load_resolution(host, entry, resolution.id)
             http = inventory.identity("http")
-            origins = store._retained_records(resolution)
+            origins = store.origins(resolution)
             require(inventory.resolution == resolution and inventory.profile.instance_id == instance
                     and invocation.unit == http and invocation.boot_id == admission.boot_id(host)
                     and invocation.unit_spec_sha256 == canonical_digest(record_document(inventory.specs[http]))
@@ -980,16 +1041,8 @@ def boot(host, invocation):
         store.invalidate_boot_closure_locked()
         evidence = feature_network.close(host, entry, request, resolution, inventory.units, boot_proof=proof)
         prepare_shared_directories(host, entry, inventory)
-        for name, spec in inventory.specs.items():
-            origin = origins.get(name, {}).get("resolution_id", resolution.id)
-            source, launch = load_resolution(host, entry, origin)
-            from release import runtime_declaration
-            declaration = runtime_declaration(launch["declaration"])
-            role = source.roles[name.role]
-            paths = services.ServicePaths.for_unit(spec.identity, origin)
-            views = services.bundle_views(role, paths, source.topology, source.profile.architecture,
-                                          launch["artifact_roots"], declaration.artifacts)
-            runtime_config.prepare_unit_paths(host, role, spec, source.resolution, views=views,
+        for name, source, _, views in unit_sources(host, entry, inventory, launch, origins):
+            runtime_config.prepare_unit_paths(host, source.roles[name.role], inventory.specs[name], source.resolution, views=views,
                                               socket_account=(entry["allocations"]["uid"], entry["allocations"]["gid"]))
         proof.check(host, inventory)
         store._record_boot_closure_locked(evidence)
@@ -1201,17 +1254,14 @@ def execute(host, request, *, pin=None):
             elif action == "config-set":
                 inventory, launch, names, attempt, answers = configuration_candidate(host, registry, entry, state, request)
             elif action not in ("activate", "rollback"):
-                store, selected, inventory, launch = load(host, entry)
+                store, selected, previous, prior_launch = load(host, entry)
+                inventory, launch = previous, None
                 if request.get("role", "all") != "all" or request.get("copy") is not None:
-                    names = named_selection(host, entry, inventory, selected, action, request)
-                    previous = inventory
-                    declaration = release.runtime_declaration(launch["declaration"])
-                    inventory, secrets = resolve(host, entry, state["current"], declaration,
-                        release.release_path(host, entry, inventory.deployment.release), launch["artifact_roots"],
-                        request["operation_id"], previous=previous, affected=names, profile=inventory.profile.projection(), preserve_private=True)
-                    launch = save_launch(host, entry, inventory, declaration, launch["artifact_roots"], secrets)
+                    names = named_selection(host, entry, previous, selected, action, request)
+                if names is not None or action == "restart":
+                    inventory, launch = renew(host, entry, state, previous, prior_launch, request["operation_id"], names=names)
                     # Binding consumers cannot be restarted outside the reviewed named scope.
-                    require(changed_units(previous, inventory) <= names,
+                    require(names is None or changed_units(previous, inventory) <= names,
                             "service_dependents", "Include affected binding consumers; use plain restart/stop.")
                 attempt = release.begin(host, entry, state, "restart" if action == "restart" else "stop", inventory.deployment.release,
                                         metadata={"operation_id": request["operation_id"], **({"role": request["role"],
@@ -1242,7 +1292,7 @@ def execute(host, request, *, pin=None):
                 state["previous"] = previous_release(host, entry, state, manifest["version"])
                 state["current"] = manifest
             maintenance_result = transition(host, registry, entry, inventory, state, attempt, stop_only=action == "stop", names=names,
-                       configuration=request.get("configuration_intent"), launch=launch if names is not None or action in ("activate", "rollback", "config-set", "down", "up") else None, review=review,
+                       configuration=request.get("configuration_intent"), launch=launch, review=review,
                        maintenance_request=request if action in ("down", "up") else None)
         except (DeployError, OSError) as error:
             if attempt is None:
@@ -1392,17 +1442,19 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
     store = admission.AdmissionStore(host, profile["instance_id"])
     store.require_cleanup_clear()
     if action not in ("activate", "rollback"):
+        # A first deploy that failed early leaves a selection which was never registered or installed.
+        require("deployment_selection" in entry, "no_release", "This feature instance has no active release. Deploy one first.")
         state = host.load_state(entry)
         # A configuration change can store what the next deploy needs, but it stops every role that still runs.
         require(action == "config-set" and state["status"] != "degraded"
                 or (state["current"] or {}).get("version") not in unfinished_releases(host, entry), "release_unfinished",
                 "The deploy of the current release ended before its migrations and seeding were complete, so it cannot run. "
                 "Deploy it again, deploy a corrected release, or roll back.")
-    needs_launch = (action in ("restart", "stop") and
-                    (arguments.get("role", "all") != "all" or arguments.get("copy") is not None))
+    partial = (action in ("restart", "stop") and
+               (arguments.get("role", "all") != "all" or arguments.get("copy") is not None))
     if action in ("down", "up"):
-        needs_launch = feature_maintenance.affected_units(host, entry, load(host, entry)[2])
-    if needs_launch:
+        partial = feature_maintenance.affected_units(host, entry, load(host, entry)[2])
+    if partial or action == "restart":
         store.require_launch_slot(entry)
     if action not in ("activate", "rollback", "stop"):
         require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
@@ -1415,7 +1467,7 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
             "The last release or restart of this instance did not complete, so maintenance cannot change. "
             "Run a plain ACTION=restart, a deploy or a rollback first.")
     # A change of some units keeps the others running, and proves them.
-    require(not (needs_launch or action in ("down", "up")) or not unstarted_units(host, entry, store, load(host, entry)[2]),
+    require(not (partial or action in ("down", "up")) or not unstarted_units(host, entry, store, load(host, entry)[2]),
             "admission_pending", "No role of this instance is running, so one role or the maintenance state cannot change alone. "
             "Run a plain ACTION=restart, a deploy or a rollback first.")
     if action in ("activate", "rollback"):

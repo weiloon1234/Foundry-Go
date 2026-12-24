@@ -282,7 +282,11 @@ def allocate(host, entry, topology, profile, operation_id, *, retained=None):
 
 
 def close(host, entry, transition, resolution, units, *, boot_proof=None, cleanup=False):
-    """Observe complete application closure for the exact transition's units/addresses."""
+    """Observe complete application closure for the exact transition's units/addresses.
+
+    With cleanup=True nothing starts afterwards. The evidence may then leave out an address that an old nginx
+    session still reaches, and no start can rely on it.
+    """
     from contracts import record_document, UnitIdentity
     evidence = capability().feature_close(host, entry, transition, resolution, units,
                                           **({"boot_proof": boot_proof} if boot_proof else {}),
@@ -291,7 +295,8 @@ def close(host, entry, transition, resolution, units, *, boot_proof=None, cleanu
     require(evidence.stage is ClosureStage.APPLICATION_CLOSED and evidence.operation_id == transition.operation_id
             and evidence.candidate_resolution_id == resolution.id
             and set(transition.affected_units) == set(evidence.units)
-            and {e for e in resolution.endpoints if UnitIdentity(transition.instance_id, e.role, e.ordinal) in transition.affected_units} <= set(evidence.endpoints),
+            and (cleanup or {e for e in resolution.endpoints if UnitIdentity(transition.instance_id, e.role, e.ordinal)
+                             in transition.affected_units} <= set(evidence.endpoints)),
             "admission_closed_required", "Network owner did not prove complete closure for this transition.")
     return evidence
 

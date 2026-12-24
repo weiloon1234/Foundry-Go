@@ -244,11 +244,27 @@ deploy or rollback starts an enabled role that is failed or restarting. It does
 not start one that an operator stopped (inactive), or the roles that require it. The public port
 must be closed before first activation and after stop. Plain restart re-enables every
 declared role and placed copy, including after stop, and resumes the selected
-instance through admission and readiness in dependency order. Maintenance holds
+instance through admission and readiness in dependency order. It starts the selected
+release with its recorded settings on new private ports, and writes its service files
+again. Maintenance holds
 still prevent held copies from starting; use `up` to lift them. Named restarts
 retain their selected scope and refuse held copies. Report lists the listener under its instance with
 exposure and DNS observations. Read status after a lost SSH connection; a lost
 reply does not establish whether the operation completed.
+
+An operation that starts roles again first checks what their start needs. It is refused
+while everything still runs when one of these does not hold:
+
+- A program or mounted file that came with the release is unchanged since the deploy
+  (`service_executable`, `service_bundle`). The refusal names the file. Restore it, or
+  deploy a release that contains another version of it.
+- No service of the instance has a systemd override, such as one from `systemctl edit`
+  (`provision_conflict`).
+- A program of an installed package is still the one on record (`service_executable`).
+  After an upgrade of that package, run a plain `ACTION=restart`: it records and starts
+  the installed version. Until then the role does not start again. The instance stays
+  closed after a reboot, and an operation that would keep this role running, such as a
+  restart of another role, is refused.
 
 ## Maintenance holds and shared application state
 
@@ -262,7 +278,9 @@ record or a different HTTP failure does not establish maintenance readiness.
 Use deploy `down` for immediate fencing of supervised service listeners. Direct
 `artisan down` and maintenance changes from another host only update the shared
 application record. The next privileged instance action reconciles that record
-through the owned lifecycle operation. A host report identifies stopped-policy
+through the owned lifecycle operation. If that is refused before anything stops, for
+example because a program changed on disk, the requested action still runs and the next
+one tries again; `down` or `up` shows the cause. A host report identifies stopped-policy
 services that are still admitting while the shared record is down.
 
 Restore drills, backups, logs, configuration-key inspection, release planning and

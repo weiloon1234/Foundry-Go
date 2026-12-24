@@ -747,6 +747,7 @@ class NetworkPreviewAcceptance(unittest.TestCase):
             entry, old, candidate, transition, _ = seam_fixture.build(host, instance_id=self.instance_id,
                 ports=(self.old.endpoints[0].port, self.candidate.endpoints[0].port))
             host.owned_write(PREVIEW / "registry.json", json.dumps({"instances": {self.instance_id: entry}}), mode=0o600)
+            edge.prepare_boot(host, self.instance_id)  # As bootstrap does.
             self.http_site.unlink()
             self.http_site = Path("/etc/nginx/sites-available/foundry-" + entry["name"] + ".conf")
             self.assertFalse(self.http_site.exists())
@@ -797,7 +798,8 @@ class NetworkPreviewAcceptance(unittest.TestCase):
             self.assertIsNotNone(evidence.old_reference_isolation_sha256)
             workers = edge._worker_identities(host)
             repeated = seam.close(host, entry, transition, candidate.resolution, candidate.units)
-            self.assertEqual(workers, edge._worker_identities(host))
+            # No reload, so no new worker; one of the first withdrawal may still leave.
+            self.assertLessEqual(set(edge._worker_identities(host)), set(workers))
             for field in ("stage", "units", "endpoints", "ingress_sha256", "backend_exit_sha256", "old_reference_isolation_sha256"):
                 self.assertEqual(getattr(evidence, field), getattr(repeated, field))
             self.reachable(False)

@@ -29,6 +29,7 @@ DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY / "local"))
 sys.path.insert(0, str(DEPLOY / "lib"))
 import containers
+from acceptance_support import OPEN_CONNECTION, OPEN_CONNECTION_HELD
 from build_acceptance import FIXTURE, acceptance_execute, prepare_candidate
 from contracts import atomic_json, instance_name
 from disposable import ACCEPTANCE_CA, VM_MARKER
@@ -1314,6 +1315,7 @@ class Run:
                           version, initial, repository, certs)
             return
 
+        self.remote("open-connection", "sudo -n sh -c " + shlex.quote(OPEN_CONNECTION), publish=True)
         for number in (1, 2):
             version = build(str(number))
             output = invoke("deploy", "deploy", label=f"deploy-{number}", RELEASE=version, delay=number == 2)
@@ -1370,7 +1372,9 @@ class Run:
                 raise Failure("Feature host tools plan must retain helper bundles and journals with a retention notice")
         if plan["upgrade"] is not None or plan["prune_bundles"] or plan["prune_upgrade_journals"]:
             invoke("deploy", "tools-apply", PLAN_TOKEN=plan["plan_token"], OPERATION=str(uuid.uuid4()))
-        self.note(f"PASS {self.scenario}/{self.mode}: real CLI bootstrap, rebuilt releases, recovery and tools plan")
+        self.remote("open-connection-held", OPEN_CONNECTION_HELD, publish=True)
+        self.note(f"PASS {self.scenario}/{self.mode}: real CLI bootstrap, rebuilt releases, recovery and tools plan, "
+                  "with a connection to another site open since before the first deploy")
         if self.mode == "feature":
             self.reboot_serving(healthy, target, list(units.values()), profile["instance_id"], profile["domain"])
 

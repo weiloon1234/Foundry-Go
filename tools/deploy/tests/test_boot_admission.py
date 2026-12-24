@@ -268,6 +268,10 @@ class BootObservationTests(FeatureWiringFixture):
             with self.subTest(stale=invalid):
                 self.store._write(path, invalid)
                 check("stale", "boot_closure_stale")
+                # Nothing starts by the closure of an instance whose every role is stopped.
+                stopped = {**self.entry, "deployment_selection": {**self.entry["deployment_selection"], "enabled_roles": []}}
+                observed, findings = diag.observe(self.host, stopped, time.monotonic() + 1)
+                self.assertEqual((observed["closure"]["state"], findings), ("stale", []))
         path.unlink()
         check("missing", "boot_closure_missing")
         self.rows[0] = ("inactive", "success", "0")

@@ -258,10 +258,10 @@ class FeatureCleanupTests(FeatureWiringFixture):
         with patch.object(feature_network, "close", side_effect=self.unproven(feature_network.close)):
             self.incident(cleanup="pending")
         self.assertFalse((self.root / "cleanup-closure.json").exists())
-        with patch.object(feature_network, "close", side_effect=c.DeployError("network_old_workers", "Still draining")), \
+        with patch.object(feature_network, "close", side_effect=c.DeployError("network_backend_alive", "Still listening")), \
                 self.assertRaises(c.DeployError) as refused:
             self.request("reconcile", confirm=True)
-        self.assertEqual(refused.exception.code, "network_old_workers")
+        self.assertEqual(refused.exception.code, "network_backend_alive")
         self.assertEqual(c.read_json(self.cleanup_path)["status"], "pending")
         for unchanged in (False, True):
             result = self.request("reconcile", confirm=True)
@@ -272,7 +272,7 @@ class FeatureCleanupTests(FeatureWiringFixture):
     @staticmethod
     def unproven(close):
         def cannot(*args, cleanup=False, **options):
-            c.require(not cleanup, "network_old_workers", "Still draining")
+            c.require(not cleanup, "network_backend_alive", "Still listening")
             return close(*args, **options)
         return cannot
 

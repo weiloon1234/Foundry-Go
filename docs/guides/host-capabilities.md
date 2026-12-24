@@ -39,7 +39,7 @@ Read the row for your task and the file it names. Each file works alone and link
 | Back up and recover a feature instance onto a replacement host | [host-capabilities-recovery.md](host-capabilities-recovery.md) |
 | Declare the app and relay; load bindings in the application | [host-capabilities-declarations.md](host-capabilities-declarations.md) |
 | Look up a topology or profile field | [host-capabilities-reference.md](host-capabilities-reference.md) |
-| Expose public TCP: PROXY v1, managed or external DNS, Docker NAT, one port per copy | [host-capabilities-public-listeners.md](host-capabilities-public-listeners.md) |
+| Expose public TCP: PROXY v1, managed or external DNS, Docker NAT, open connections, one port per copy | [host-capabilities-public-listeners.md](host-capabilities-public-listeners.md) |
 | Unix sockets; loopback-confined roles | [host-capabilities-private-listeners.md](host-capabilities-private-listeners.md) |
 | Secret configuration templates; release-carried artifacts | [host-capabilities-service-files.md](host-capabilities-service-files.md) |
 | Numbered copies | [host-capabilities-copies.md](host-capabilities-copies.md) |

@@ -192,8 +192,8 @@ def _site_checks(host, entry):
     _unit_checks(host, entry)
 
 
-def _unit_checks(host, entry):
-    for name in instance_units(entry).values():
+def _unit_checks(host, entry, units=None):
+    for name in (instance_units(entry) if units is None else units).values():
         unit = host.paths.p(f"/etc/systemd/system/{name}")
         check_path(unit)
         if unit.exists() and not _read(unit).startswith("# " + _marker(entry) + "\n"):
@@ -207,7 +207,7 @@ def _unit_checks(host, entry):
             base = host.paths.p(directory)
             for candidate in (base / template, base / (template + ".d"), base / (name + ".d")):
                 if candidate.exists() or candidate.is_symlink():
-                    raise DeployError("provision_conflict", "service template or override has unregistered ownership")
+                    raise DeployError("provision_conflict", f"service template or override {directory}/{candidate.name} has unregistered ownership")
             alternate = base / name
             if alternate != unit and (alternate.exists() or alternate.is_symlink()):
                 raise DeployError("provision_conflict", "service unit has an alternate unregistered definition")

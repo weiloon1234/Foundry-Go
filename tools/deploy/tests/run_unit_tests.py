@@ -15,7 +15,8 @@ from pathlib import Path
 
 PART_BYTES = 60_000
 # Files whose tests take long for their size: start them first, in this many parts.
-SLOW_PARTS = {"test_feature_reconcile": 6, "test_feature_recovery": 4, "test_operations": 2, "test_feature_copies": 2}
+SLOW_PARTS = {"test_feature_reconcile": 6, "test_feature_recovery": 4, "test_operations": 2, "test_feature_copies": 2,
+              "test_feature_open_connections": 2}
 
 
 def plan(directory):

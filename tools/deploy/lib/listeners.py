@@ -327,12 +327,22 @@ def ingress_evidence(operation_id, boot_id, old, candidate, units, retained_unit
     return evidence
 
 
-def complete_closure(evidence, candidate, *, backend_exit_sha256, reserved, old_references, wildcards=()):
+def referenced_endpoints(endpoints, references, wildcards=()):
+    """The endpoints that one of these nginx upstreams reaches. A wildcard listener answers on every address."""
+    targets = {SocketIdentity("tcp", ipaddress.ip_address(r.address).version, r.address, r.port) for r in references}
+    return tuple(e for e in endpoints if any(
+        conflicts(SocketIdentity("tcp", 6, "::", e.port) if (e.role, e.listener) in wildcards else
+                  SocketIdentity("tcp", ipaddress.ip_address(e.address).version, e.address, e.port), target)
+        for target in targets))
+
+
+def complete_closure(evidence, candidate, *, backend_exit_sha256, reserved, old_references, wildcards=(), starts=True):
     """The caller supplies fresh cgroup/job/control-process exit proof for this scope.
 
     Reference inventory includes HTTP, all old workers and unaffected upstreams.
     Reservations stay live until their owner proves those references retired.
     This conservative path never reuses a possibly referenced address (A/B/A).
+    An operation that starts nothing leaves such an address out of its evidence, which then allows no start on it.
     """
     require(evidence.stage is ClosureStage.INGRESS_WITHDRAWN and evidence.candidate_resolution_id == candidate.id,
             "admission_closed_required", "Complete the current ingress withdrawal before closure.")
@@ -341,12 +351,10 @@ def complete_closure(evidence, candidate, *, backend_exit_sha256, reserved, old_
     require(set(endpoints) <= set(reserved) and set(endpoints) <= set(evidence.endpoints),
             "backend_reservation_required", "Candidate backends must retain their exact reservations.")
     references = {(e.address, e.port) for e in old_references}
-    require(not any(conflicts(SocketIdentity("tcp", 6, "::", e.port) if (e.role, e.listener) in wildcards else
-                              SocketIdentity("tcp", ipaddress.ip_address(e.address).version, e.address, e.port),
-                              SocketIdentity("tcp", ipaddress.ip_address(address).version, address, port))
-                    for e in endpoints for address, port in references),
-            "old_backend_reference", "An old nginx reference can still reach a candidate backend.")
-    result = replace(evidence, backend_exit_sha256=backend_exit_sha256,
+    reachable = referenced_endpoints(endpoints, old_references, wildcards)
+    require(not (starts and reachable), "old_backend_reference", "An old nginx reference can still reach a candidate backend.")
+    result = replace(evidence, endpoints=tuple(e for e in evidence.endpoints if e not in reachable),
+                     backend_exit_sha256=backend_exit_sha256,
                      old_reference_isolation_sha256=canonical_digest({"reserved": [asdict(e) for e in endpoints],
                          "references": sorted(references)}), observed_at=now(), stage=ClosureStage.APPLICATION_CLOSED)
     record_document(result)
@@ -522,16 +530,8 @@ def _feature_availability(host, entry, topology, profile, operation_id):
                      SocketIdentity("tcp", 6, "::", shared_postgres["port"]), "postgresql"),)
     require_available(requested, (*other, *reserved), unknown)
     reserved += (*other, *requested, *(c for _, inv in history for c in public_claims(inv.profile)))
-    # Reading the effective inventory is deliberately different from retain_global_references (which reloads/writes).
-    references = edge.upstream_references(host)
-    from contracts import check_path
-    path = check_path(host.paths.p("/var/lib/foundry/network/nginx-references.json"), "file")
-    if path.exists():
-        admission, _ = _feature_owners()
-        value = admission.read_owned(host, path, lambda value: value)
-        from firewall import boot_id
-        if value["boot_id"] == boot_id(host):
-            references += tuple(SocketIdentity(**v) for v in value["sockets"])
+    # Reading the effective inventory is deliberately different from retain_global_references (which writes).
+    references = (*edge.upstream_references(host), *edge.captured_references(host))
     for _, inv in history:
         references += tuple(SocketIdentity("tcp", ipaddress.ip_address(e.address).version, e.address, e.port)
                             for e in edge.retained_references(host, inv.profile.instance_id))
@@ -715,7 +715,6 @@ def feature_withdraw(host, entry, transition, resolution, units, *, cleanup=Fals
                 and all(isinstance(w, list) and len(w) == 2 and all(type(n) is int and n > 0 for n in w)
                         for w in previous["workers"]), "network_withdrawal", "Invalid retained worker identities.")
     workers = {tuple(w) for w in previous["workers"]} if same else set()
-    references = set(tuple(r) for r in previous.get("references", [])) if same else set()
     if same and "retained" in previous:
         kept = {name: {key: value for key, value in state.items() if key != "process"}
                 for name, state in previous["retained"].items()} if cleanup else previous["retained"]
@@ -735,8 +734,7 @@ def feature_withdraw(host, entry, transition, resolution, units, *, cleanup=Fals
         def record(state):
             require(0 < len(workers) <= 4096, "network_withdrawal", "Nginx worker observation exceeds its bound.")
             host.owned_write(path, json.dumps({"context": context, "boot_id": boot, "workers": sorted(workers),
-                                              "state": state, "retained": before, "references": sorted(references)}) + "\n", mode=0o600)
-        references.update((r.address, r.port) for r in edge.upstream_references(host))
+                                              "state": state, "retained": before}) + "\n", mode=0o600)
         workers.update(edge._worker_identities(host))
         record("in_progress")
         firewall.withdraw(host, transition.instance_id, claims, retained_claims=retained_claims, bindings=old.profile.listeners)
@@ -745,7 +743,8 @@ def feature_withdraw(host, entry, transition, resolution, units, *, cleanup=Fals
         record("in_progress")
         if inventory.identity("http") in scoped:
             _feature_http(host, entry, inventory, history, closed=True)
-        edge.withdraw(host, transition.instance_id, unit_selection_names(scoped))
+        # Somebody else can reload nginx after the observation above. That worker has the old routes too.
+        workers.update(edge.withdraw(host, transition.instance_id, unit_selection_names(scoped)).replaced)
         record("complete")
     require(_retained_state(host, inventory, retained, processes=not cleanup) == before,
             "network_retained_changed", "Withdrawal changed a retained unit or route.")
@@ -826,42 +825,44 @@ def require_boot_quiescent(host, inventory, proof):
 
 
 def feature_close(host, entry, transition, resolution, units, *, boot_proof=None, cleanup=False):
-    """Prove scoped backend exit and reference isolation after withdrawing ingress."""
+    """Prove scoped backend exit and reference isolation after withdrawing ingress.
+
+    A connection to any site of this nginx keeps an old worker with the routes it was started with. That only
+    matters when a unit starts again on an address of those routes, so only then does this wait and refuse.
+    """
     import edge
     import recovery_rehearsal
     if recovery_rehearsal.active(entry):
         return recovery_rehearsal.close(host, entry, transition, resolution, units, boot_proof=boot_proof)
-    import time
     evidence = feature_withdraw(host, entry, transition, resolution, units, cleanup=cleanup)
-    transition, inventory, old, scoped, retained = _transition_scope(host, entry, transition, resolution, units)
+    transition, inventory, _, scoped, retained = _transition_scope(host, entry, transition, resolution, units)
     resolution = inventory.resolution
     exits = boot_proof.check(host, inventory) if boot_proof else _feature_exit(host, inventory, scoped)
     admission, _ = _feature_owners()
     path = host.paths.p(f"/var/lib/foundry/network/{transition.instance_id}/withdrawal.json")
-    record = admission.read_owned(host, path, lambda value: value)
-    references = edge.upstream_references(host)
-    previous_workers = {tuple(w) for w in record["workers"]}
+    previous_workers = {tuple(w) for w in admission.read_owned(host, path, lambda value: value)["workers"]}
     candidate = tuple(e for e in resolution.endpoints if UnitIdentity(transition.instance_id, e.role, e.ordinal) in scoped)
-    historical = tuple(e for e in old.resolution.endpoints if UnitIdentity(transition.instance_id, e.role, e.ordinal) in scoped)
-    reuse = not retained or bool({(e.address, e.port) for e in candidate} &
-                                ({(e.address, e.port) for e in historical} | {tuple(r) for r in record["references"]}))
-    if reuse:
-        deadline = time.monotonic() + 10
+    wildcards = wildcard_listeners(inventory.topology)
+    # The journal of an exposure names every endpoint of its resolution, also those that nginx has no route to.
+    routed = {("http", "http"), *(tuple(name.split(".")) for name, _ in inventory.profile.listeners)}
+    earlier = (*edge.captured_references(host), *(e for e in edge.retained_references(host, transition.instance_id)
+                                                  if e not in candidate or (e.role, e.listener) in routed))
+    retired = []
+    if referenced_endpoints(candidate, earlier, wildcards):
+        deadline = time.monotonic() + (0 if cleanup else 10)
         while previous_workers & set(edge._worker_identities(host)) and time.monotonic() < deadline:
             time.sleep(.05)
-        require(not previous_workers & set(edge._worker_identities(host)),
-                "network_old_workers", "Old nginx sessions can still reach a reused backend.")
-    else:
-        # Old workers may keep serving retained roles. Their affected old addresses
-        # stay reserved and cannot reach any freshly allocated candidate backend.
-        references = (*references, *historical, *edge.retained_references(host, transition.instance_id))
+        if not previous_workers & set(edge._worker_identities(host)):
+            earlier, retired = (), sorted(previous_workers)
+        require(cleanup or not earlier, "network_old_workers", "Old nginx sessions can still reach a reused backend.")
+    references = (*edge.upstream_references(host), *earlier)
     _require_free_backends(host, scoped, inventory)
     require(canonical_digest(_retained_state(host, inventory, retained, processes=not cleanup)) == evidence.retained_units_sha256,
             "network_retained_changed", "Retained workloads changed before complete closure.")
     proof = canonical_digest({"transition": record_document(replace(transition, closure_id=None)), "boot_id": evidence.boot_id,
-                              "units": exits, "retired_workers": sorted(previous_workers) if reuse else []})
+                              "units": exits, "retired_workers": retired})
     return complete_closure(evidence, resolution, backend_exit_sha256=proof, reserved=candidate, old_references=references,
-                            wildcards=wildcard_listeners(inventory.topology))
+                            wildcards=wildcards, starts=not cleanup)
 
 
 def feature_open(host, entry, resolution, evidence, *, deadline=None, proved_at=None):

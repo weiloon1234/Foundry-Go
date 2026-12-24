@@ -1374,6 +1374,10 @@ class AdmissionStore:
                 "admission_retained", "Retained origins differ from the selected deployment.")
         return dict(zip(unit_selection_identities(self.instance_id, record["roles"]), record["roles"].values()))
 
+    def origins(self, resolution):
+        """The earlier record of each unit that has kept running since then."""
+        return {name: record["resolution_id"] for name, record in self._retained_records(resolution).items()}
+
     def retained_origin(self, invocation, resolution):
         record = self._retained_records(resolution).get(invocation.unit)
         if record is None or record["resolution_id"] != invocation.resolution_id:

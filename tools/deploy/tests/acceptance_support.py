@@ -16,6 +16,27 @@ from disposable import disposable_host
 WORK = Path("/var/lib/foundry-acceptance-f4a")
 LAUNCHER = "/usr/local/sbin/foundry-host"
 ROOTS = "/etc/ssl/certs/ca-certificates.crt"
+# Another site of the same nginx with one visitor who stays, as a WebSocket or a large download does. nginx keeps the
+# worker of that visitor, with the routes of that moment, through every reload. The script makes the first such reload,
+# because a deploy without host features makes none. The commands are for a root shell: the VM scenario has only SSH.
+OPEN_CONNECTION_HELD = ("systemctl is-active --quiet acceptance-open-connection"
+                        " && pgrep --full '[n]ginx: worker process is shutting down'")
+OPEN_CONNECTION = """umask 022
+set -eu
+mkdir -p /srv/open-connection
+truncate -s 100M /srv/open-connection/page
+echo 'server { listen 127.0.0.1:8099; root /srv/open-connection; limit_rate 1k; }' > /etc/nginx/conf.d/open-connection.conf
+nginx -t -q
+systemctl reload nginx
+until ss -Hltn 'sport = :8099' | grep -q .; do sleep 0.1; done
+rm -f /run/open-connection
+visitor='import urllib.request as web; page = web.urlopen("http://127.0.0.1:8099/page"); open("/run/open-connection", "x"); page.read()'
+systemd-run --quiet --collect --unit=acceptance-open-connection python3 -c "$visitor"
+until test -e /run/open-connection; do sleep 0.1; done
+systemctl reload nginx
+until """ + OPEN_CONNECTION_HELD + """; do sleep 0.1; done
+"""
+OPEN_CONNECTION_END = "systemctl stop acceptance-open-connection"
 
 
 def guard():

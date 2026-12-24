@@ -374,7 +374,7 @@ Public opening requires all three adapters in `listeners.py`, reached through
 | Function | Handoff |
 | --- | --- |
 | `feature_allocate(host, entry, topology, profile, operation_id, *, retained=None)` | No effects; returns allocated endpoints and nginx projection SHA-256 |
-| `feature_close(host, entry, transition, resolution, units, *, boot_proof=None)` | Idempotently withdraws ingress, then returns observed, complete `ClosureEvidence` covering exact units and endpoints; cleanup may first call it while units are still running, then again after proven exit |
+| `feature_close(host, entry, transition, resolution, units, *, boot_proof=None, cleanup=False)` | Idempotently withdraws ingress, then returns observed, complete `ClosureEvidence` covering exact units and endpoints; `cleanup=True` says that nothing starts afterwards, and leaves out an endpoint that an old nginx worker can still reach; cleanup may first call it while units are still running, then again after proven exit |
 | `feature_open(host, entry, resolution, evidence, *, deadline=None)` | Opens only the validated selection and returns `True` after verification |
 
 No caller fabricates closure when that integration is missing. The fixed

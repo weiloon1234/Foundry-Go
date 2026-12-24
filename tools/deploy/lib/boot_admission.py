@@ -139,7 +139,9 @@ def observe(host, entry, deadline):
     result["closure"] = _closure(store, entry)
     remaining(deadline)
     start = result["boot"]["exec_main_start_timestamp_monotonic"]
-    if start and int(start) > 0 and result["closure"]["state"] in ("missing", "stale"):
+    # Only an enabled role starts by that closure. A stop can leave one that allows no start.
+    if (start and int(start) > 0 and result["closure"]["state"] in ("missing", "stale")
+            and entry["deployment_selection"]["enabled_roles"]):
         codes.append("boot_closure_" + result["closure"]["state"])
     return result, codes
 

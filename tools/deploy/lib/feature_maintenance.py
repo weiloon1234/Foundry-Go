@@ -1,5 +1,6 @@
 """Persistent per-copy holds; application pause and systemd enablement are distinct."""
 import os
+import uuid
 
 import admission
 import services
@@ -68,17 +69,11 @@ def affected_units(host, entry, inventory):
 
 def candidate(host, entry, state, request):
     import feature_lifecycle as lifecycle
-    import release
     _, _, previous, launch = lifecycle.load(host, entry)
     affected = affected_units(host, entry, previous)
     if not affected:
         return previous, launch, affected
-    declaration = release.runtime_declaration(launch["declaration"])
-    inventory, paths = lifecycle.resolve(host, entry, state["current"], declaration,
-        release.release_path(host, entry, previous.deployment.release), launch["artifact_roots"], request["operation_id"],
-        previous=previous, affected=affected, profile=previous.profile.projection(), preserve_private=True)
-    launch = lifecycle.save_launch(host, entry, inventory, declaration, launch["artifact_roots"], paths)
-    return inventory, launch, affected
+    return *lifecycle.renew(host, entry, state, previous, launch, request["operation_id"], names=affected), affected
 
 
 def selection(host, entry, inventory, enabled, running, action, *, allow_start=True):
@@ -195,10 +190,12 @@ def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=No
             expected |= actual
         if actual == expected:
             return
+    operation = str(uuid.uuid4())
     try:
-        lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile,
+        lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile, operation_id=operation,
             outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
     except DeployError as error:
-        # ACTION=reconcile comes first. A change refuses by itself then, and an observation still has to answer.
-        if error.code != "operation_cleanup_pending":
+        # ACTION=reconcile comes first, and a refusal before anything stopped needs a repair or a deploy first.
+        # A change refuses by itself then, and an observation still has to answer.
+        if error.code != "operation_cleanup_pending" and store.begun(operation):
             raise

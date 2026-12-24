@@ -196,13 +196,16 @@ class CopiesConsumerTests(unittest.TestCase):
         first, second = root / "stream-relay.ingress.conf", root / "stream-relay.ingress@2.conf"
         first.write_text("first route")
         second.write_text("second route")
-        with patch.object(edge, "retain_global_references"), patch.object(edge, "_reload"), patch.object(edge, "observe_projection") as observe:
-            edge.withdraw(self.host, self.profile.instance_id, ("relay@2",))
+        observation = edge.EdgeObservation(self.profile.instance_id, "", (), True, "", ())
+        with patch.object(edge, "retain_global_references"), patch.object(edge, "_reload", return_value=(((1, 2),), ((3, 4),))), \
+                patch.object(edge, "observe_projection", return_value=observation) as observe:
+            self.assertEqual(edge.withdraw(self.host, self.profile.instance_id, ("relay@2",)).replaced, ((1, 2),))
         self.assertEqual(first.read_text(), "first route")
         self.assertFalse(second.exists())
         observe.assert_called_once_with(self.host, self.profile.instance_id, ("relay@2",))
         second.write_text("second route")
-        with patch.object(edge, "retain_global_references"), patch.object(edge, "_reload"), patch.object(edge, "observe_projection"):
+        with patch.object(edge, "retain_global_references"), patch.object(edge, "_reload", return_value=((), ())), \
+                patch.object(edge, "observe_projection", return_value=observation):
             edge.withdraw(self.host, self.profile.instance_id, ("relay",))
         self.assertFalse(first.exists())
         self.assertEqual(second.read_text(), "second route")

@@ -32,19 +32,23 @@ class FeatureAdapterTests(unittest.TestCase):
         self.host.run = Mock(side_effect=self.command)
         self.running = False
         self.manager_override = {}
-        self.workers = [(91, 101)]
+        # With an open connection the worker of the old routes outlives every reload.
+        self.workers, self.open_connection = [(91, 101)], False
         self.enterContext(patch.object(edge, "_worker_identities", side_effect=lambda host: tuple(self.workers)))
         self.retain = self.enterContext(patch.object(edge, "retain_global_references", return_value=()))
         self.references = self.enterContext(patch.object(edge, "upstream_references", return_value=()))
-        self.enterContext(patch.object(edge, "retained_references", return_value=()))
+        self.captured = self.enterContext(patch.object(edge, "captured_references", return_value=()))
+        self.exposed = self.enterContext(patch.object(edge, "retained_references", return_value=()))
         self.sockets = self.enterContext(patch.object(listeners, "observe_sockets", return_value=()))
         self.enterContext(patch.object(listeners, "process_members", side_effect=lambda host, unit: frozenset({91}) if unit == "nginx.service" else frozenset({self.pid(unit)})))
         self.fw = firewall.FirewallObservation(self.instance, BOOT, True, DIGEST, (8554,), tuple(cl.socket for cl in listeners.public_claims(self.current.profile)))
         self.enterContext(patch.object(firewall, "withdraw", return_value=self.fw))
         self.enterContext(patch.object(firewall, "observe", side_effect=lambda *a, **kw: replace(self.fw, closed=not kw.get("opened", False))))
         def withdraw(host, instance, roles):
-            self.workers = [(self.workers[0][0] + 1, self.workers[0][1] + 1)]
-            return edge.EdgeObservation(instance, BOOT, tuple(roles), True, DIGEST, tuple(self.workers))
+            replaced = tuple(self.workers)
+            if not self.open_connection:
+                self.workers = [(self.workers[0][0] + 1, self.workers[0][1] + 1)]
+            return edge.EdgeObservation(instance, BOOT, tuple(roles), True, DIGEST, tuple(self.workers), replaced)
         self.withdraw = self.enterContext(patch.object(edge, "withdraw", side_effect=withdraw))
         self.enterContext(patch.object(edge, "observe_projection", side_effect=lambda host, instance, roles, **kw:
             edge.EdgeObservation(instance, BOOT, tuple(roles), not kw.get("expected"), DIGEST, tuple(self.workers))))
@@ -68,8 +72,8 @@ class FeatureAdapterTests(unittest.TestCase):
         values.update(self.manager_override)
         return subprocess.CompletedProcess(args, 0, "\n".join(k + "=" + v for k, v in values.items()), "")
 
-    def close(self):
-        return self.seam.close(self.host, self.entry, self.transition, self.current.resolution, self.current.units)
+    def close(self, **options):
+        return self.seam.close(self.host, self.entry, self.transition, self.current.resolution, self.current.units, **options)
 
     def start(self, *, committed=False):
         evidence = self.close()
@@ -108,9 +112,11 @@ class FeatureAdapterTests(unittest.TestCase):
 
     def test_allocate_is_read_only_and_reserves_every_history_and_live_reference(self):
         self.references.return_value = (listeners.SocketIdentity("tcp", 4, "127.0.0.1", 18004),)
+        self.captured.return_value = (listeners.SocketIdentity("tcp", 4, "127.0.0.1", 18006),)
         before = {p: p.read_bytes() for p in self.host.paths.root.rglob("*") if p.is_file()}
         endpoints, projection = self.seam.allocate(self.host, self.entry, self.current.topology, self.current.profile, OPERATION)
-        self.assertEqual([e.port for e in endpoints], [18005, 18006])
+        self.assertEqual([e.port for e in endpoints], [18005, 18007])
+        self.references.assert_called_once_with(self.host)  # Also what a closed site names.
         self.assertEqual(projection, c.canonical_digest(listeners._feature_projection(self.entry, self.current.topology, self.current.profile, endpoints)))
         self.assertEqual(before, {p: p.read_bytes() for p in self.host.paths.root.rglob("*") if p.is_file()})
         self.retain.assert_not_called()
@@ -173,6 +179,7 @@ class FeatureAdapterTests(unittest.TestCase):
         # an upstream that disappears from nginx -T after the following reload.
         self.host.owned_write(self.site, listeners._feature_projection(self.entry, self.current.topology,
                              self.current.profile, self.current.resolution.endpoints)["http"])
+        self.exposed.return_value = self.current.resolution.endpoints
         retiring = (201, 301)
         self.workers = [retiring]
         reloaded = []
@@ -278,11 +285,61 @@ class FeatureAdapterTests(unittest.TestCase):
         with self.assertRaises(c.DeployError):
             self.close()
 
-    def test_undrained_old_workers_refuse_closure(self):
-        self.withdraw.side_effect = lambda *args: None
-        with patch("time.monotonic", side_effect=(0, 11)), self.assertRaises(c.DeployError) as raised:
-            self.close()
-        self.assertEqual(raised.exception.code, "network_old_workers")
+    def upstream(self, endpoint):
+        return listeners.SocketIdentity("tcp", 4, endpoint.address, endpoint.port)
+
+    def test_a_start_where_an_old_worker_still_routes_waits_and_then_refuses(self):
+        self.open_connection = True
+        endpoints = self.current.resolution.endpoints
+        for name, exposed, captured in (("an earlier exposure of this instance", endpoints, ()),
+                                        ("an earlier upstream of any site", (), (self.upstream(endpoints[-1]),))):
+            with self.subTest(name):
+                self.exposed.return_value, self.captured.return_value = exposed, captured
+                with patch("time.monotonic", side_effect=(0, 9, 11)), patch("time.sleep") as wait, \
+                        self.assertRaises(c.DeployError) as raised:
+                    self.close()
+                self.assertEqual(raised.exception.code, "network_old_workers")
+                wait.assert_called_once()
+        with patch("time.sleep", side_effect=lambda seconds: setattr(self, "workers", [(92, 102)])):
+            evidence = self.close()
+        self.assertEqual(set(evidence.endpoints), {*self.old.resolution.endpoints, *endpoints})
+
+    def test_an_old_worker_does_not_hold_up_a_start_on_an_address_it_never_knew(self):
+        self.open_connection = True
+        self.exposed.return_value = self.old.resolution.endpoints
+        self.captured.return_value = tuple(self.upstream(e) for e in self.old.resolution.endpoints)
+        with patch("time.sleep", side_effect=AssertionError("waited for another site")):
+            evidence = self.close()
+        self.assertIs(evidence.stage, c.ClosureStage.APPLICATION_CLOSED)
+        self.assertEqual(set(evidence.endpoints), {*self.old.resolution.endpoints, *self.current.resolution.endpoints})
+
+    def test_a_stop_never_waits_and_leaves_an_address_out_that_an_old_worker_still_routes(self):
+        self.open_connection = True
+        self.exposed.return_value = self.current.resolution.endpoints[:1]
+        with patch("time.sleep", side_effect=AssertionError("waited for another site")):
+            evidence = self.close(cleanup=True)
+        self.assertIs(evidence.stage, c.ClosureStage.APPLICATION_CLOSED)
+        self.assertEqual(set(evidence.units), set(self.transition.affected_units))
+        self.assertEqual(set(evidence.endpoints), {*self.old.resolution.endpoints, *self.current.resolution.endpoints[1:]})
+        # Neither a start by systemd nor a public opening can rely on it.
+        self.store.record_boot_closure(evidence)
+        http, relay = (self.current.identity(role) for role in ("http", "relay"))
+        with self.assertRaises(c.DeployError) as refused:
+            self.store.require_boot_scope(evidence, BOOT, self.current.resolution, http, None)
+        self.assertEqual(refused.exception.code, "admission_boot_required")
+        self.store.require_boot_scope(evidence, BOOT, self.current.resolution, relay, None)
+        with self.assertRaises(c.DeployError) as refused:
+            listeners.feature_open(self.host, self.entry, self.current.resolution, evidence)
+        self.assertEqual(refused.exception.code, "network_selection")
+        # The worker has gone: the next proof is complete.
+        self.workers = [(92, 102)]
+        self.assertEqual(set(self.close(cleanup=True).endpoints), {*self.old.resolution.endpoints, *self.current.resolution.endpoints})
+
+    def test_a_stop_still_proves_that_every_process_has_ended(self):
+        self.running = True
+        with self.assertRaises(c.DeployError) as alive:
+            self.close(cleanup=True)
+        self.assertEqual(alive.exception.code, "network_backend_alive")
 
     def test_same_resolution_restart_requires_fresh_drain_and_exit_proof(self):
         self.transition = replace(self.transition, old_resolution_id=self.current.resolution.id)

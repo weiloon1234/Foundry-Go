@@ -250,6 +250,12 @@ class ConfinementTests(unittest.TestCase):
                 reserved=candidate.endpoints, wildcards=listeners.wildcard_listeners(topology),
                 old_references=(listeners.SocketIdentity("tcp", 6, "::1", 18000),))
         self.assertEqual(error.exception.code, "old_backend_reference")
+        reached = {(address, port): bool(listeners.referenced_endpoints(candidate.endpoints,
+                       (listeners.SocketIdentity("tcp", 6 if ":" in address else 4, address, port),), wildcards))
+                   for wildcards in (listeners.wildcard_listeners(topology),)
+                   for address, port in (("::1", 18000), ("127.0.0.2", 18000), ("127.0.0.1", 18001))}
+        self.assertEqual(reached, {("::1", 18000): True, ("127.0.0.2", 18000): True, ("127.0.0.1", 18001): False})
+
     def test_rehearsal_rejects_any_upstream_that_can_reach_the_wildcard(self):
         import tempfile
         from types import SimpleNamespace

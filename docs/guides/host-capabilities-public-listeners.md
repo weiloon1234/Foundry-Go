@@ -1,6 +1,6 @@
 # Host capabilities: public listeners, PROXY protocol and DNS
 
-Exposing a raw TCP listener: outbound PROXY v1, managed Cloudflare DNS, external DNS, Docker-host NAT and one public port per copy. Operators and application agents read it when a service needs a public port.
+Exposing a raw TCP listener: outbound PROXY v1, managed Cloudflare DNS, external DNS, Docker-host NAT, open connections and one public port per copy. Operators and application agents read it when a service needs a public port.
 
 Each public listener's nginx stream server admits only loopback and the profile's
 `source_cidrs`, waits at most 5 seconds to connect to its backend, and closes a
@@ -283,12 +283,27 @@ same observed namespace. Test reachability from a peer namespace or another
 machine, not from the host loopback; verify permitted traffic reaches the relay
 through nginx stream and that stop closes it.
 
-A closure that stops the whole instance or would reuse a closed backend address,
-and first adoption, wait up to ten seconds for old nginx workers to drain.
-Remaining sessions, including other instances' sessions, cause refusal; Foundry
-never kills them. A closure that keeps other roles and reuses no address does not
-wait, and the old addresses stay reserved. Dynamic or DNS upstream references in the nginx configuration
-also refuse address-isolation proof.
+## Open connections
+
+An open connection to any site of this nginx, for example a WebSocket or a large
+download, keeps an old nginx worker running with the routes it was started with.
+Foundry never stops an old worker, and no deploy, rollback, configuration change,
+restart, `down`, `up`, `stop` or reconcile waits for one. A connection to a service
+that Foundry stops ends with that service.
+
+A service behind nginx starts on a new private port. No route that Foundry has seen
+since the last boot points to that port, so an old worker cannot reach the service.
+Foundry reads the routes of every site before each change of its own routes. It does
+not know a route that another site dropped before the first of these readings: an old
+connection of that site could then reach a service that Foundry starts on that port.
+
+One case still waits: a service that starts again on a port that nginx has already
+used since the last boot. That happens when you start the boot coordinator again by
+hand. It waits up to ten seconds for the old workers, then refuses with
+`network_old_workers`. After a reboot no port has been used yet, so nothing waits.
+
+Dynamic or DNS upstream references in the nginx configuration make Foundry refuse,
+because it cannot prove where nginx sends requests.
 
 ## One public port per copy
 

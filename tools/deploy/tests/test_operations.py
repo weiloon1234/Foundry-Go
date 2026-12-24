@@ -345,7 +345,8 @@ class OperationTests(unittest.TestCase):
             self.assertEqual(argv[-6:], operations.command("operation", OPERATION, DIGEST))
             c.atomic_json(root / "result.json", {"ok": True})
             return subprocess.CompletedProcess(argv, 0, "", "")
-        with patch.object(self.host, "require_identity", return_value=(self.registry, self.entry)), \
+        entry = {**self.entry, "deployment_selection": {}}  # Only an instance with a release can be restarted.
+        with patch.object(self.host, "require_identity", return_value=(self.registry, entry)), \
                 patch.object(network, "capability"), patch.object(operations, "prepare", side_effect=prepare), \
                 patch.object(self.host, "run", side_effect=run):
             self.assertEqual(lifecycle.request_operation(self.host, "restart", {}, self.entry["profile"], operation_id=OPERATION), {"ok": True})

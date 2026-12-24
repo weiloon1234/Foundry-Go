@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## v1.5.2 — 2026-12-24
+
+An open connection to any site on a server no longer makes a deploy fail. Corrections of the deploy tools only, on servers with host features: the Go packages, generated code and configuration keys are unchanged, and there is no migration. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+
+What needs a look before the upgrade:
+
+- **Blocked server fix.** One open connection, such as a WebSocket or a large download, could block an instance. It could belong to any site of the same nginx, also to one that Foundry does not manage. A deploy, a rollback, a plain restart, `ACTION=config` or `stop`, and in some cases a restart of one role, `down` or `up`, then failed with `network_old_workers` after the application had been stopped, and `ACTION=reconcile` refused for the same reason until the connection ended. The first change of the nginx routes on a server and after each reboot failed with `nginx_baseline_unverified`, so a first deploy failed and an instance could stay down after a reboot. None of these operations waits for an open connection any more. A service behind nginx starts on a new private port, and no route that Foundry has seen since the last boot points to it. A server that the older tools left blocked is released by `ACTION=reconcile` after `ACTION=tools-apply`. See [open connections](docs/guides/host-capabilities-public-listeners.md#open-connections).
+- **Behaviour change.** A plain `ACTION=restart` starts every role on a new private port and writes the service files of the instance again, as a deploy does. It used the same ports and files again, so a change that somebody had made in such a file by hand is gone now. Like a deploy it is refused before anything stops when the instance has no room for another runtime record (`network_inventory`).
+- **Behaviour change.** When somebody added a systemd override to a service of the instance, for example with `systemctl edit`, a deploy, a rollback, `ACTION=config`, a restart or stop of one role, `down` and `up` stopped roles first and were refused then (`provision_conflict`). They are refused before anything stops, with the path of the override. A plain `ACTION=restart` accepted such an override and is refused too.
+- **Behaviour change.** When a program or a mounted file of the release changed on disk after its deploy, a restart, `ACTION=config`, `down` and `up` are refused before anything stops, also when it belongs to a role that would keep running (`service_executable`, `service_bundle`). The refusal names the file: restore it, or deploy a release that contains another version of it. These commands stopped roles first and failed then, or started the changed program.
+
+Corrected behaviour:
+
+- After an upgrade of the package that contains the program of a role, a plain `ACTION=restart` stopped the instance and could not start it again (`service_executable`). It starts the installed version. Until that restart, an operation that would keep the role running, such as a restart of another role, is refused before anything stops; it stopped its own roles first and failed then. See [operations](docs/guides/host-capabilities-operations.md).
+- When an application had paused or resumed itself, the tools follow with `down` or `up` before the next command. When that was refused, for example because of an override, `status`, `logs`, `stop` and a deploy could be refused with it, every time. They work now.
+- After a first deploy that failed before it installed anything, `restart`, `stop`, `down` and `up` are refused with `no_release`, as `ACTION=config` already is. A `stop` succeeded there, and every later deploy was refused with `service_enablement`. On an instance in that state the next deploy ends `stopped`, and a plain `ACTION=restart` then starts the release.
+- `ACTION=report` and `status` name `boot_closure_missing` and `boot_closure_stale` only while a role is enabled.
+
 ## v1.5.1 — 2026-12-23
 
 A deploy of an instance with host features and a release build finish sooner, and three corrections. No migration, no new configuration key and no change of generated code. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.

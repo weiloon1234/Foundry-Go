@@ -342,7 +342,7 @@ def _reconcile_closed(host, registry, entry, store, state, operation, request):
     import feature_lifecycle
     import feature_network
     import release
-    from contracts import ClosureEvidence, ClosureStage, UnitIdentity, unit_selection_identities
+    from contracts import ClosureEvidence, ClosureStage, unit_selection_identities
     attempt = state.get("last_attempt") or {}
     recovered = cleanup_reconciled(attempt)
     root = directory(host, operation)
@@ -395,8 +395,6 @@ def _reconcile_closed(host, registry, entry, store, state, operation, request):
             and evidence.old_resolution_id == transition.old_resolution_id
             and evidence.candidate_resolution_id == transition.candidate_resolution_id
             and set(evidence.units) == affected
-            and {e for e in inventory.resolution.endpoints
-                 if UnitIdentity(store.instance_id, e.role, e.ordinal) in affected} <= set(evidence.endpoints)
             and attempt["release"] == inventory.deployment.release == (state.get("current") or {}).get("version")
             and (registered == record_document(selected) or not published and (registered is None and first or registered is not None
                  and registered["selected_resolution_id"] in (transition.old_resolution_id, inventory.resolution.id)))
