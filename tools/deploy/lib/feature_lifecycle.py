@@ -1435,6 +1435,42 @@ def _after_receipt(host, project, profile):
         return release.backup.initial_backup(host, entry)
 
 
+def require_admissible(host, entry, store, action, *, partial=False):
+    """Refuse an operation that the state of the instance does not allow. This changes nothing."""
+    store.require_cleanup_clear()
+    if action not in ("activate", "rollback"):
+        # A first deploy that failed early leaves a selection which was never registered or installed.
+        require("deployment_selection" in entry, "no_release", "This feature instance has no active release. Deploy one first.")
+        state = host.load_state(entry)
+        # A configuration change can store what the next deploy needs, but it stops every role that still runs.
+        require(action == "config-set" and state["status"] != "degraded"
+                or (state["current"] or {}).get("version") not in unfinished_releases(host, entry), "release_unfinished",
+                "The deploy of the current release ended before its migrations and seeding were complete, so it cannot run. "
+                "Deploy it again, deploy a corrected release, or roll back.")
+    if action not in ("activate", "rollback", "stop"):
+        require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
+                        for item in dns.load(host, entry)["operations"].values()),
+                "dns_review_required", "Rejected or unfinished DNS admission requires a newly reviewed release or rollback before admission.")
+    require(action not in ("restart", "down", "up") or not (store.durable / "configuration-hold.json").exists(),
+            "configuration_held", "The published configuration is held; submit corrective config or a reviewed release transition.")
+    # Maintenance changes the shared pause first, so it refuses before that.
+    require(action not in ("down", "up") or store.maintainable(), "admission_pending",
+            "The last release or restart of this instance did not complete, so maintenance cannot change. "
+            "Run a plain ACTION=restart, a deploy or a rollback first.")
+    # A change of some units keeps the others running, and proves them.
+    require(not (partial or action in ("down", "up")) or not unstarted_units(host, entry, store, load(host, entry)[2]),
+            "admission_pending", "No role of this instance is running, so one role or the maintenance state cannot change alone. "
+            "Run a plain ACTION=restart, a deploy or a rollback first.")
+
+
+def refusal(host, entry, store, action):
+    """Return why the operation cannot run now, or None when it can, or when another one comes first."""
+    try:
+        require_admissible(host, entry, store, action)
+    except DeployError as error:
+        return error if error.code != "operation_cleanup_pending" else None
+
+
 def _prepare_request(host, registry, entry, action, project, profile, operation_id, *, before_request_write=None, **arguments):
     """Publish the request and reserve its cleanup owner under the caller-held host lock."""
     directory = operations.directory(host, operation_id)
@@ -1458,36 +1494,11 @@ def _prepare_request(host, registry, entry, action, project, profile, operation_
         raise DeployError("capability_unavailable", "This operation was submitted before and recorded no result, so its UUID cannot "
                           "run again. Inspect ACTION=status. When no operation is running, run ACTION=reconcile, then use a new operation UUID.")
     store = admission.AdmissionStore(host, profile["instance_id"])
-    store.require_cleanup_clear()
-    if action not in ("activate", "rollback"):
-        # A first deploy that failed early leaves a selection which was never registered or installed.
-        require("deployment_selection" in entry, "no_release", "This feature instance has no active release. Deploy one first.")
-        state = host.load_state(entry)
-        # A configuration change can store what the next deploy needs, but it stops every role that still runs.
-        require(action == "config-set" and state["status"] != "degraded"
-                or (state["current"] or {}).get("version") not in unfinished_releases(host, entry), "release_unfinished",
-                "The deploy of the current release ended before its migrations and seeding were complete, so it cannot run. "
-                "Deploy it again, deploy a corrected release, or roll back.")
     partial = (action in ("restart", "stop") and
                (arguments.get("role", "all") != "all" or arguments.get("copy") is not None))
-    if action in ("down", "up"):
-        partial = feature_maintenance.affected_units(host, entry, load(host, entry)[2])
-    if partial or action == "restart":
+    require_admissible(host, entry, store, action, partial=partial)
+    if partial or action == "restart" or action in ("down", "up") and feature_maintenance.affected_units(host, entry, load(host, entry)[2]):
         store.require_launch_slot(entry)
-    if action not in ("activate", "rollback", "stop"):
-        require(not any(item.get("public_admission") == dns.PublicAdmission.FAILED.value
-                        for item in dns.load(host, entry)["operations"].values()),
-                "dns_review_required", "Rejected or unfinished DNS admission requires a newly reviewed release or rollback before admission.")
-    require(action not in ("restart", "down", "up") or not (store.durable / "configuration-hold.json").exists(),
-            "configuration_held", "The published configuration is held; submit corrective config or a reviewed release transition.")
-    # Maintenance changes the shared pause first, so it refuses before that.
-    require(action not in ("down", "up") or store.maintainable(), "admission_pending",
-            "The last release or restart of this instance did not complete, so maintenance cannot change. "
-            "Run a plain ACTION=restart, a deploy or a rollback first.")
-    # A change of some units keeps the others running, and proves them.
-    require(not (partial or action in ("down", "up")) or not unstarted_units(host, entry, store, load(host, entry)[2]),
-            "admission_pending", "No role of this instance is running, so one role or the maintenance state cannot change alone. "
-            "Run a plain ACTION=restart, a deploy or a rollback first.")
     if action in ("activate", "rollback"):
         import release
         state = host.load_state(entry)

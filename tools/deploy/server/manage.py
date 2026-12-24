@@ -251,7 +251,7 @@ def execute(host, action, request):
             from admission import use
             from feature_lifecycle import load, unfinished_releases
             import feature_maintenance
-            unfollowed = feature_maintenance.unfollowed(host, project, profile, entry, live, observations, unfollowed)
+            unfollowed = feature_maintenance.unfollowed(host, entry, live, observations, unfollowed)
             if unfollowed is not None:
                 report_problem(findings, "maintenance_not_followed", profile["instance_id"],
                                detail=f"The services do not follow the maintenance mode of the application ({unfollowed.code}): {unfollowed.detail}")

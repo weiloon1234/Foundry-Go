@@ -197,27 +197,13 @@ def required_action(host, entry, store, observed, *, allow_start=True):
     return None if recorded == expected == applied else "down" if observed["down"] else "up"
 
 
-def follow(host, project, profile, action, **options):
-    """Run the down or up, or return its refusal when nothing has changed."""
-    import feature_lifecycle as lifecycle
-    import operations
-    operation = str(uuid.uuid4())
-    try:
-        lifecycle.request_operation(host, action, project, profile, operation_id=operation, maintenance_reconcile=True, **options)
-    except DeployError as error:
-        # ACTION=reconcile comes first. A change refuses by itself then, and an observation still has to answer.
-        if error.code == "operation_cleanup_pending":
-            return None
-        if (operations.directory(host, operation) / "maintenance-intent.json").exists():
-            raise
-        return error  # A repair or a deploy comes first, and these have to work.
-
-
 def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None):
     """Observe first; the owned executor rechecks before any marker or stop.
 
     Return the refusal when the instance cannot follow its application and nothing has changed.
     """
+    import feature_lifecycle as lifecycle
+    import operations
     with host.lock("host"), host.lock(profile["instance_id"]):
         _, entry = host.require_identity(project, profile)
         if "deployment_selection" not in entry:
@@ -226,27 +212,45 @@ def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=No
         if not maintainable(store):
             return None  # The next operation on the whole instance recomputes the holds. `unfollowed` tells status about it.
         action = required_action(host, entry, store, live(host, entry), allow_start=allow_start)
-    return action and follow(host, project, profile, action, outer_operation_id=outer_operation_id,
-                             **({"maintenance_no_start": True} if not allow_start else {}))
+    if action is None:
+        return None
+    operation = str(uuid.uuid4())
+    try:
+        lifecycle.request_operation(host, action, project, profile, operation_id=operation, outer_operation_id=outer_operation_id,
+                                    maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
+    except DeployError as error:
+        # ACTION=reconcile comes first. A change refuses by itself then, and an observation still has to answer.
+        if error.code == "operation_cleanup_pending":
+            return None
+        if (operations.directory(host, operation) / "maintenance-intent.json").exists():
+            raise
+        return error  # A repair or a deploy comes first, and these have to work.
+    return None
 
 
-def unfollowed(host, project, profile, entry, observed, units, refusal):
+def unfollowed(host, entry, observed, units, refusal):
     """Return why running units contradict the application, as status has just observed both, or None.
 
     After a failed operation `reconcile` returns no refusal, because the application can take long to answer then.
+    This holds no lock and submits nothing: another command can have repaired the instance since the observation.
     """
     import feature_lifecycle as lifecycle
     if observed is None:
         return refusal
     action = "down" if observed["down"] else "up"
-    store = admission.AdmissionStore(host, profile["instance_id"])
+    store = admission.AdmissionStore(host, entry["profile"]["instance_id"])
     try:
         if refusal is None and (maintainable(store) or required_action(host, entry, store, observed) is None):
             return None
         held = affected_units(host, entry, lifecycle.load(host, entry)[2])
+        reason = refusal or lifecycle.refusal(host, entry, store, action)
     except (DeployError, OSError):
         return refusal  # A failed operation can leave nothing to compare.
+    # What systemd did not answer can be the contradiction, so it does not hide one.
     running = {name for name, unit in units.items() if unit["ActiveState"] in ("active", "activating")}
-    if not (running & held if action == "down" else running and any(units[name].get("enabled") for name in units.keys() & held - running)):
-        return None  # The pause has nothing to stop, or its end has nothing to start beside a running unit.
-    return refusal or follow(host, project, profile, action)
+    possible = running | {name for name, unit in units.items() if unit["ActiveState"] == "unknown"}
+    if action == "down":
+        contradicts = possible & held
+    else:
+        contradicts = possible and any(units[name].get("enabled") is not False for name in units.keys() & held - running)
+    return reason if contradicts else None

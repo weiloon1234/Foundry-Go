@@ -1245,6 +1245,12 @@ class RefusedInTimeTests(ReconcileFixture):
             path.write_text(content)
         self.assertEqual(self.request("restart")["status"], "healthy")
 
+    def test_an_operation_without_room_for_its_runtime_record_is_refused_before_anything_stops(self):
+        self.live()
+        with patch.object(admission, "MAX_RUNTIME_RESOLUTIONS", 1):
+            self.refused_while_running("network_inventory", "bound 1", "restart", "restart relay", "stop relay", "down")
+        self.assertEqual(self.request("restart")["status"], "healthy")
+
     def unfollowed(self):
         """Why the services do not follow an application that paused or resumed itself, as status tells it."""
         return "".join(item["detail"] for item in self.request("status").get("problems", ()) if item["code"] == "maintenance_not_followed")
@@ -1402,6 +1408,61 @@ class RefusedInTimeTests(ReconcileFixture):
             self.assertRaises(c.DeployError, feature_maintenance.record, self.host, self.registered())
             self.assertEqual(self.unfollowed(), "")
         self.assertNotEqual(self.unfollowed(), "")
+
+    def test_status_names_what_systemd_does_not_answer(self):
+        self.live(scheduler=True)
+        self.request("down", confirm=True)
+        self.host.maintenance_down = False
+        run = self.host.run
+
+        def missing(args, **options):
+            if args[:2] == ["systemctl", "is-enabled"] and "worker" in args[2]:
+                return subprocess.CompletedProcess(args, 4, "not-found\n", "")
+            return run(args, **options)
+
+        with patch.object(self.host, "run", side_effect=missing):
+            for _ in range(2):
+                self.assertIn("service_enablement", self.unfollowed())
+                self.assertEqual(self.running(), {"http"})
+        self.assertEqual((self.unfollowed(), self.running()), ("", {"http", "relay", "scheduler", "worker"}))
+        self.request("stop", role="scheduler")
+        self.failed_restart("relay")
+        self.assertEqual(self.running(), {"http", "worker"})
+        self.host.maintenance_down = True
+        service = release.service
+
+        def unanswered(host, unit, **options):
+            if "worker" in unit:
+                raise c.DeployError("service_inspection", "Cannot inspect the service.")
+            return service(host, unit, **options)
+
+        with patch.object(release, "service", side_effect=unanswered):
+            self.assertIn("Run a plain ACTION=restart", self.unfollowed())
+
+    def test_status_does_not_repeat_what_another_command_repairs_meanwhile(self):
+        self.live(maintenance="continue")
+        self.request("down", confirm=True)
+        self.failed_restart("relay")
+        self.host.maintenance_down = False
+        observe, stop, compared = release.services, lifecycle.stop_units, []
+
+        def stop_units(*args, **options):
+            compared.append(feature_maintenance.unfollowed(self.host, self.registered(), {"down": False}, observed, None))
+            return stop(*args, **options)
+
+        def repaired(host, entry):
+            nonlocal observed
+            observed = observe(host, entry)
+            with patch.object(release, "services", observe), patch.object(lifecycle, "stop_units", stop_units):
+                self.assertEqual(self.request("restart")["status"], "healthy")
+            return observed
+
+        observed, attempts = None, len(self.state()["history"])
+        self.assertNotEqual(self.unfollowed(), "")
+        with patch.object(release, "services", repaired):
+            self.assertEqual(self.unfollowed(), "")
+        self.assertEqual(len(self.state()["history"]), attempts + 1)
+        self.assertEqual((set(compared), self.running()), ({None}, {"http", "relay", "worker"}))
 
     def test_a_command_does_not_wait_for_the_application_once_more_after_a_failed_operation(self):
         self.live()
