@@ -2717,6 +2717,7 @@ auth/password	func	DefaultConfig	() github.com/weiloon1234/Foundry-Go/auth/passw
 auth/password	func	New	(github.com/weiloon1234/Foundry-Go/auth/password.Config) (*github.com/weiloon1234/Foundry-Go/auth/password.Hasher, error)
 auth/password	func	NewPlaintext	(github.com/weiloon1234/Foundry-Go/secret.String) (github.com/weiloon1234/Foundry-Go/auth/password.Plaintext, error)
 auth/password	func	ParseHash	(github.com/weiloon1234/Foundry-Go/secret.String) (github.com/weiloon1234/Foundry-Go/auth/password.Hash, error)
+auth/password	func	TestParameters	() github.com/weiloon1234/Foundry-Go/auth/password.Parameters
 auth/password	method	Config.Validate	() error
 auth/password	method	Hash.Encoded	() github.com/weiloon1234/Foundry-Go/secret.String
 auth/password	method	Hash.Format	(fmt.State, int32)
@@ -4583,6 +4584,7 @@ database/codec	func	Decimal	() github.com/weiloon1234/Foundry-Go/database/codec.
 database/codec	func	Float	[$0 github.com/weiloon1234/Foundry-Go/database/codec.floating]() github.com/weiloon1234/Foundry-Go/database/codec.Codec[$0]
 database/codec	func	FoundryID	[$0 interface{}, $1 comparable](github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/database/codec.Codec[$1]
 database/codec	func	FoundryPrimitive	[$0 interface{}](github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal) github.com/weiloon1234/Foundry-Go/database/codec.Codec[$0]
+database/codec	func	FoundryValidated	[$0 interface{}](github.com/weiloon1234/Foundry-Go/internal/sqlowner.MetadataSeal, github.com/weiloon1234/Foundry-Go/database/codec.Codec[$0], func($0) error) github.com/weiloon1234/Foundry-Go/database/codec.Codec[$0]
 database/codec	func	ID	[$0 interface{}]() github.com/weiloon1234/Foundry-Go/database/codec.Codec[github.com/weiloon1234/Foundry-Go/model.ID[$0]]
 database/codec	func	Interval	() github.com/weiloon1234/Foundry-Go/database/codec.Codec[github.com/weiloon1234/Foundry-Go/temporal.Interval]
 database/codec	func	JSON	[$0 interface{}]() github.com/weiloon1234/Foundry-Go/database/codec.Codec[github.com/weiloon1234/Foundry-Go/value.JSON[$0]]
