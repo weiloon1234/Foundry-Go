@@ -147,6 +147,15 @@ func TestReferenceRejectsInvalidIdentityBoundariesWithoutChangingDestination(t *
 	}
 }
 
+// handwrittenKeyCodec contains no failure itself, unlike a codec.Codec.
+type handwrittenKeyCodec struct {
+	bind   func(int) (driver.Value, error)
+	decode func(any) (int, error)
+}
+
+func (c handwrittenKeyCodec) Bind(v int) (driver.Value, error) { return c.bind(v) }
+func (c handwrittenKeyCodec) Decode(v any) (int, error)        { return c.decode(v) }
+
 func TestReferenceIsolatesCustomCodecFailures(t *testing.T) {
 	sentinel := errors.New("private identity codec failure")
 	for _, decode := range []bool{false, true} {
@@ -160,26 +169,29 @@ func TestReferenceIsolatesCustomCodecFailures(t *testing.T) {
 				}
 				return sentinel
 			}
-			c := codec.New(func(v int) (driver.Value, error) {
+			bind := func(v int) (driver.Value, error) {
 				if !decode {
 					return nil, fail()
 				}
 				return int64(v), nil
-			}, func(any) (int, error) { return 0, fail() })
-			ref := model.NewReference[referencedMember]("members", 7, c)
-			identity, err := ref.Identity()
-			if decode {
-				if err != nil {
-					t.Fatal(err)
+			}
+			restore := func(any) (int, error) { return 0, fail() }
+			for _, c := range []model.KeyCodec[int]{codec.New(bind, restore), handwrittenKeyCodec{bind, restore}} {
+				ref := model.NewReference[referencedMember]("members", 7, c)
+				identity, err := ref.Identity()
+				if decode {
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = ref.Parse(identity)
 				}
-				_, err = ref.Parse(identity)
-			}
-			expected := error(fault.Panicked)
-			if failure == "error" {
-				expected = sentinel
-			}
-			if !errors.Is(err, expected) || strings.Contains(fmt.Sprintf("%v %#v", err, err), "private") {
-				t.Fatal("identity callback failure escaped or leaked", decode, failure, err)
+				expected := error(fault.Panicked)
+				if failure == "error" {
+					expected = sentinel
+				}
+				if !errors.Is(err, expected) || strings.Contains(fmt.Sprintf("%v %#v", err, err), "private") {
+					t.Fatalf("identity callback failure of %T escaped or leaked: %v %s %v", c, decode, failure, err)
+				}
 			}
 		}
 	}

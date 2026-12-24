@@ -12,7 +12,21 @@ import (
 
 // Invoke seals a callback error before a foreign library can inspect its cause.
 func Invoke(operation string, fn func() error) error {
-	return safeerror.Seal(operation+" failed", callback.Isolated(operation, fn))
+	return sealed(operation, callback.Isolated(operation, fn))
+}
+
+// Direct is Invoke for code that reaches application callbacks only inside their
+// own containment. Nothing else there calls runtime.Goexit, so it contains a
+// panic on the caller's goroutine instead of starting one for every call.
+func Direct(operation string, fn func() error) error {
+	return sealed(operation, callback.Invoke(operation, fn))
+}
+
+func sealed(operation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return safeerror.Seal(operation+" failed", err)
 }
 
 const pointerLimit = 64
@@ -56,7 +70,11 @@ func Destinations(values []any) []any {
 
 // ScanBuffer owns adapter scratch for one sequential stream. It never mutates
 // or retains the caller's slice; Reset drops retained destinations on closure.
-type ScanBuffer struct{ values []any }
+// Batch is the stream's collection, or nil.
+type ScanBuffer struct {
+	Batch  *RowBatch
+	values []any
+}
 
 func (b *ScanBuffer) Reset() { clear(b.values); b.values = nil }
 
@@ -70,6 +88,7 @@ func (b *ScanBuffer) Prepare(values []any) []any {
 				b.values = append(b.values[:0], values...)
 				result = b.values
 			}
+			s.native.batch = b.Batch
 			result[i] = &s.native
 			continue
 		}
@@ -94,7 +113,7 @@ func (b *ScanBuffer) Prepare(values []any) []any {
 			b.values = append(b.values[:0], values...)
 			result = b.values
 		}
-		result[i] = scanner{reflect.ValueOf(v)}
+		result[i] = scanner{target: reflect.ValueOf(v), batch: b.Batch}
 	}
 	if result == nil {
 		return values
@@ -102,10 +121,23 @@ func (b *ScanBuffer) Prepare(values []any) []any {
 	return result
 }
 
-type scanner struct{ target reflect.Value }
+// IsOwnedScanner reports a destination of NewScanner or Prepare. It runs an
+// application decoder or sql.Scanner only inside that callback's containment.
+func IsOwnedScanner(destination any) bool {
+	switch destination.(type) {
+	case scanner, *codecScanner, *nativeCodecScanner:
+		return true
+	}
+	return false
+}
+
+type scanner struct {
+	target reflect.Value
+	batch  *RowBatch
+}
 
 func (s scanner) Scan(value any) error {
-	return Invoke("scan SQL value", func() error {
+	return sealed("scan SQL value", s.batch.isolated("scan SQL value", func() error {
 		target := s.target
 		for n := 0; n < pointerLimit; n++ {
 			if n > 0 && value == nil && target.Kind() == reflect.Pointer && target.CanSet() {
@@ -130,7 +162,7 @@ func (s scanner) Scan(value any) error {
 			target = target.Elem()
 		}
 		return safeerror.New("SQL destination pointer depth exceeded")
-	})
+	}))
 }
 
 type rejectedArgument struct{}

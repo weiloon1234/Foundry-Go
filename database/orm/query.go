@@ -361,6 +361,9 @@ type rowSource = ormcore.RowSource
 func consume(ctx context.Context, rows rowSource, scan func(database.Row) error) error {
 	return ormcore.Consume(ctx, rows, scan)
 }
+func consumeMany(ctx context.Context, rows rowSource, scan func(database.Row) error) error {
+	return ormcore.ConsumeMany(ctx, rows, scan)
+}
 func readModels(ctx context.Context, ex database.Executor, q queryState, scan func(database.Row) error, callbacks *ormcore.ReadCallbacks) error {
 	if err := executionContext(ctx, ex); err != nil {
 		return err

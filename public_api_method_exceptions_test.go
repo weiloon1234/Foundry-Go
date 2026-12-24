@@ -37,7 +37,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Existing database row and encryption adapters.
 	"database.collectedRow": "FieldEncryption Scan",
 	// Existing transaction, clock, executor, and audit codec adapters.
-	"database/orm.auditKeyCodec":   "Bind Decode",
+	"database/orm.auditKeyCodec":   "Bind ContainsCallbacks Decode",
 	"database/orm.eachTransaction": "Transaction",
 	"database/orm.fixedNow":        "Now",
 	"database/orm.readExecutor":    "Query",
@@ -49,6 +49,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"database/postgres.compositeGetter":     "Index IsNull",
 	"database/postgres.compositeSetter":     "ScanIndex ScanNull",
 	"database/postgres.encodeNativePlan":    "Encode",
+	"database/postgres.encodePlainPlan":     "Encode",
 	"database/postgres.encodeValuePlan":     "Encode",
 	"database/postgres.envelopeEncodePlan":  "Encode SetNext",
 	"database/postgres.envelopeScanPlan":    "Scan SetNext",
@@ -58,15 +59,16 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"database/postgres.multirangeSetter":    "ScanIndex ScanIndexType ScanNull SetLen",
 	"database/postgres.privateSQLValue":     "Format",
 	"database/postgres.protectedCodec":      "DecodeDatabaseSQLValue DecodeValue FormatSupported PlanEncode PlanScan PreferredFormat",
-	"database/postgres.protectedConnection": "CheckNamedValue Close ExecContext Prepare PrepareContext QueryContext",
+	"database/postgres.protectedConnection": "CheckNamedValue Close ContainsCallbacks ExecContext Prepare PrepareContext QueryContext",
 	"database/postgres.protectedConnector":  "Connect Driver",
 	"database/postgres.protectedRewriter":   "RewriteQuery",
-	"database/postgres.protectedRows":       "ScanColumn",
+	"database/postgres.protectedRows":       "ContainsCallbacks ScanColumn",
 	"database/postgres.protectedStatement":  "ExecContext QueryContext",
 	"database/postgres.rangeGetter":         "BoundTypes Bounds IsNull",
 	"database/postgres.rangeSetter":         "ScanBounds ScanNull SetBoundTypes",
 	"database/postgres.registrationPlan":    "Encode",
 	"database/postgres.scanNativePlan":      "Scan",
+	"database/postgres.scanPlainPlan":       "Scan",
 	"database/postgres.scanValuePlan":       "Scan",
 	// Existing bounded io.Reader implementations.
 	"datatable/importer.budgetReader": "Close Read",
@@ -175,6 +177,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"sanitize.contextInput":  "Read",
 	// Existing owned io.Reader implementations.
 	"storage.ownedReader": "Close Read",
+	"storage.piecewise":   "Read",
 	"storage.putReader":   "Read",
 	"storage.seekReader":  "Close Read Seek",
 	// Existing heap and io.ReadCloser implementations.

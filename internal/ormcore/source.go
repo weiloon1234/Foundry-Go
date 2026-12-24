@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 )
 
 // Source is a validated model/alias/join input without a result decoder.
@@ -184,6 +185,35 @@ func Consume(ctx context.Context, rows RowSource, scan func(database.Row) error)
 		}
 	}
 	return safeerror.Join("operation failed", ctx.Err(), rows.Err())
+}
+
+// rowCollection is database.Rows, also inside a source that embeds it.
+type rowCollection interface {
+	FoundryCollect(sqlowner.CollectionSeal, context.Context, func(database.Row) error) (int, error)
+}
+
+// ConsumeMany is Consume for a statement that can return more than one row. The
+// stream reads them all in one goroutine, instead of one for each. The failures are
+// those of Consume: the stream names an operation of its own, and its source
+// records the cause of a failed statement.
+func ConsumeMany(ctx context.Context, rows RowSource, scan func(database.Row) error) (err error) {
+	stream, ok := rows.(rowCollection)
+	if !ok {
+		return Consume(ctx, rows, scan)
+	}
+	defer func() { err = safeerror.Join("operation failed", err, rows.Close()) }()
+	var scanned error
+	_, failure := stream.FoundryCollect(sqlowner.Collections(), ctx, func(row database.Row) error {
+		scanned = scan(row)
+		return scanned
+	})
+	if scanned != nil {
+		return scanned
+	}
+	if err := safeerror.Join("operation failed", ctx.Err(), rows.Err()); err != nil {
+		return err
+	}
+	return failure
 }
 
 // Read centralizes projection/scalar execution and discards unfinished rows.

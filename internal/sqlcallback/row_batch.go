@@ -11,11 +11,18 @@ import (
 
 // RowBatch lends Next containment to a complete collection. The database owner
 // must hold its stream mutex throughout Run, including callback exit and cleanup.
-// ScanColumn and Close never borrow it: foreign scan/close frames need their own
-// Goexit containment to release locks before returning to the collection owner.
+// Close never borrows it, nor does ScanColumn of a driver that is not Contained:
+// foreign frames need their own Goexit containment to release locks before
+// returning to the collection owner. For the same reason an application decoder
+// runs in the batch's lane instead of on the collection's goroutine, which holds
+// those locks while it scans a column.
 type RowBatch struct {
 	active    atomic.Bool
 	operation string
+	// lends reports a driver that calls a destination only during ScanColumn and
+	// never two at once. Another driver may call them from anywhere.
+	lends bool
+	lane  callback.Lane
 }
 
 type rowBatchKey struct{}
@@ -46,6 +53,7 @@ func driverContext(ctx context.Context) context.Context {
 func (b *RowBatch) Run(operation string, fn func() error) (err error, driverExit bool) {
 	returned := false
 	err = callback.Isolated(operation, func() error {
+		defer b.lane.Close()
 		b.active.Store(true)
 		defer b.active.Store(false)
 		failure := fn()
@@ -58,10 +66,18 @@ func (b *RowBatch) Run(operation string, fn func() error) (err error, driverExit
 	return err, false
 }
 
+// isolated runs an application decoder of the scanned row. Outside a running
+// collection, and for a nil batch, it has a goroutine of its own.
+func (b *RowBatch) isolated(operation string, fn func() error) error {
+	if b != nil && b.lends && b.active.Load() {
+		return b.lane.Isolated(operation, fn)
+	}
+	return callback.Isolated(operation, fn)
+}
+
 func (b *RowBatch) call(operation string, fn func() error) error {
 	b.operation = operation
-	var original error
-	contained := callback.Invoke(operation, func() error { original = fn(); return nil })
+	err := callOwned(operation, fn)
 	b.operation = ""
-	return driverError(operation, original, contained)
+	return err
 }

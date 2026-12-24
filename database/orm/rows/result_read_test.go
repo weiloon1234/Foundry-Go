@@ -3,6 +3,8 @@ package rows
 import (
 	"database/sql/driver"
 	"errors"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
 	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 )
 
@@ -80,5 +83,47 @@ func TestResultLocksUseSharedCompilerAndPreservedTargets(t *testing.T) {
 	}
 	if _, err := q.All(t.Context(), nil); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
+	}
+}
+
+func TestEachReadDeliversItsRowsInOneGoroutineOfTheirOwn(t *testing.T) {
+	m := declareMembers()
+	q := Read(SelectValue(m.Query(), m.Name))
+	db := openTest(t, &driverState{columns: []string{"value"}, rows: [][]driver.Value{{"Ada"}, {"Lin"}, {"Mae"}}})
+	private := errors.New("private")
+	for _, mode := range []string{"", "error", "panic", "exit", "exit with a locked thread"} {
+		var used []string
+		err := EachRead(t.Context(), db, q, func(string) error {
+			if used = append(used, goroutinetest.Number()); len(used) < 2 {
+				return nil
+			}
+			switch mode {
+			case "error":
+				return private
+			case "panic":
+				panic(private)
+			case "exit with a locked thread":
+				runtime.LockOSThread()
+				runtime.Goexit()
+			case "exit":
+				runtime.Goexit()
+			}
+			return nil
+		})
+		rows := 2
+		if mode == "" {
+			rows = 3
+		}
+		if len(used) != rows || used[0] == goroutinetest.Number() || len(slices.Compact(slices.Clone(used))) != 1 {
+			t.Fatal(mode, "goroutines of the rows", used, "of the caller", goroutinetest.Number())
+		}
+		if (err == nil) != (mode == "") || errors.Is(err, private) != (mode == "error") || errors.Is(err, fault.Panicked) != (mode != "" && mode != "error") {
+			t.Fatal(mode, err)
+		}
+		// The stream, which holds its locks, did not run the callback itself.
+		if strings.HasPrefix(mode, "exit") && !strings.Contains(err.Error(), "query iteration exited") {
+			t.Fatal(mode, err)
+		}
+		goroutinetest.RequireEnded(t, used[0])
 	}
 }

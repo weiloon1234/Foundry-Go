@@ -195,3 +195,12 @@ func FoundryPrimitive[V any](seal sqlowner.MetadataSeal) Codec[V] {
 	}
 	return typed(parameter, func(v V) (driver.Value, error) { return bindPrimitive(kind, unsafe.Pointer(&v)) }, func(raw any) (v V, err error) { err = decodePrimitive(kind, raw, unsafe.Pointer(&v)); return })
 }
+
+// FoundryValidated is Validated for a rule of the framework, which calls no code
+// of an application on the caller's goroutine and never panics. The result keeps
+// the private framework capability of base.
+func FoundryValidated[V any](seal sqlowner.MetadataSeal, base Codec[V], validate func(V) error) Codec[V] {
+	checked := base.Validated(validate)
+	checked.trusted = seal.Valid() && base.trusted
+	return checked
+}

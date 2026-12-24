@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Faster. The API and the results are the same, except where a line says otherwise. The times are those of one Apple M4 Max.
+
+- Database reads are several times faster. The framework started up to two goroutines for each value of a row and for each bound argument, so that a panic or `runtime.Goexit` in a codec of an application cannot reach the driver. It started them for the built-in codecs too, which run no code of an application. Now only code of an application runs in a goroutine of its own, and the rows of one collection share it. With a local PostgreSQL, a typed query of 100 rows takes 0.22 ms instead of 2.1, one of 1,000 rows 1.2 ms instead of 17.6, an insert of 100 models that returns them 1.0 ms instead of 3.8, and the check of a request's bearer token 0.11 ms instead of 0.18. A codec of an application must not change the type map that pgx passes to it. After a [query rewriter](docs/guides/postgresql.md#custom-postgresql-types) of an application (not `pgx.NamedArgs` or `pgx.StrictNamedArgs`) has run on a connection, reads on that connection are less than twice as fast as before.
+
+Corrections:
+
 - CI: the container and VM acceptance jobs take Ubuntu packages from the mirror inside GitHub's data centre and fall back to Ubuntu's own servers. A slow server made single jobs up to 15 minutes longer.
 - CI: the `verify` job also runs `make verify-fixtures`, so a run with every gate has twenty jobs after `changes`, as many as GitHub runs at once. While no other run is active, its longest job does not wait for another one.
 

@@ -187,7 +187,7 @@ func eachCandidates[M any](ctx context.Context, tx *database.Tx, q queryState, s
 		return nil, nil, err
 	}
 	candidates := make([]M, 0)
-	err = consume(ctx, rows, func(row database.Row) error {
+	err = consumeMany(ctx, rows, func(row database.Row) error {
 		if len(candidates) >= limit+1 {
 			return querycore.DatabaseFailure("model write returned too many rows", database.TooManyRows)
 		}

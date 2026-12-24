@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +13,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/decimal"
 	"github.com/weiloon1234/Foundry-Go/enum"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
 	"github.com/weiloon1234/Foundry-Go/temporal"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 type namedInt int
@@ -117,5 +122,80 @@ func TestInvalidEnumDescriptorIsTyped(t *testing.T) {
 	}
 	if _, err := c.Bind("x"); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
+	}
+}
+
+type heldEnum string
+
+var heldEnums = enum.Describe("example.com/app/enums", "HeldEnum", enum.Case[heldEnum]{Name: "HeldOpen", Value: "open"})
+
+func (heldEnum) EnumDescriptor() enum.Descriptor[heldEnum] { return heldEnums }
+
+type panickingEnum string
+
+func (panickingEnum) EnumDescriptor() enum.Descriptor[panickingEnum] { panic("private declaration") }
+
+type exitingEnum string
+
+func (exitingEnum) EnumDescriptor() enum.Descriptor[exitingEnum] {
+	runtime.Goexit()
+	return enum.Descriptor[exitingEnum]{}
+}
+
+// The declaration of an enum is code of an application, its values are not.
+func TestEnumDeclarationIsContainedOnce(t *testing.T) {
+	brokenEnum[panickingEnum](t)
+	brokenEnum[exitingEnum](t)
+}
+
+func brokenEnum[E interface {
+	~string
+	EnumDescriptor() enum.Descriptor[E]
+}](t *testing.T) {
+	t.Helper()
+	c, check := EnumCodec[E]()
+	for range 2 {
+		_, bindErr := c.Bind("open")
+		_, decodeErr := c.Decode("open")
+		nullable := codec.Nullable(c)
+		_, nullableErr := nullable.Decode("open")
+		var target E
+		checkErr := callback.Isolated("check the declaration", check)
+		for _, err := range []error{checkErr, bindErr, decodeErr, nullableErr, c.Scan(&target).Scan("open")} {
+			if !errors.Is(err, fault.Panicked) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("%T: %v", target, err)
+			}
+		}
+	}
+}
+
+func TestEnumValuesStartNoGoroutines(t *testing.T) {
+	c, check := EnumCodec[heldEnum]()
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	nullable := codec.Nullable(c)
+	started := goroutinetest.Started(func() {
+		for range 100 {
+			bound, err := c.Bind("open")
+			if err != nil || bound != "open" {
+				t.Fatal(bound, err)
+			}
+			if decoded, err := c.Decode("open"); err != nil || decoded != "open" {
+				t.Fatal(decoded, err)
+			}
+			if decoded, err := nullable.Decode("open"); err != nil || decoded != value.Of[heldEnum]("open") {
+				t.Fatal(decoded, err)
+			}
+			if _, err := c.Decode("closed"); !errors.Is(err, fault.Invalid) {
+				t.Fatal(err)
+			}
+			if _, err := c.Bind("closed"); !errors.Is(err, fault.Invalid) {
+				t.Fatal(err)
+			}
+		}
+	})
+	if started > 20 {
+		t.Fatalf("%d goroutines for 500 enum values", started)
 	}
 }

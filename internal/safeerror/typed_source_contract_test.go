@@ -110,7 +110,7 @@ var typedDiagnosticOwners = map[string]int{
 	// Shared immutable diagnostic or opaque foreign-library capsule.
 	"internal/jsoncodec/stream.go#MethodError#streamFailure": 1,
 	// Immutable metadata attached to an opaque native JSON callback capsule.
-	"internal/jsoncodec/methods.go#invoke#callbackFailure": 1,
+	"internal/jsoncodec/methods.go#outcome#callbackFailure": 1,
 	// Shared immutable diagnostic or opaque foreign-library capsule.
 	"internal/safeerror/diagnostic.go#Panic#owned": 1,
 	// Shared immutable diagnostic or opaque foreign-library capsule.

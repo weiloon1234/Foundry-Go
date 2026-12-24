@@ -470,7 +470,7 @@ func writeInTransaction(ctx context.Context, tx *database.Tx, p writePlan, prepa
 		}
 		if p.returnLimit > 0 {
 			n := 0
-			e = consume(ctx, rows, func(row database.Row) error {
+			e = consumeMany(ctx, rows, func(row database.Row) error {
 				n++
 				if n > p.returnLimit {
 					return invalid("relation write exceeds its row limit")
@@ -506,15 +506,29 @@ func returningN(ctx context.Context, rows rowSource, scan func(database.Row) err
 	return err
 }
 func returningCount(ctx context.Context, rows rowSource, scan func(database.Row) error, expected int) (int, error) {
-	n := 0
-	err := consume(ctx, rows, func(row database.Row) error {
-		if n >= expected {
-			return querycore.DatabaseFailure("model write returned too many rows", database.TooManyRows)
-		}
-		n++
-		return scan(row)
-	})
-	return n, err
+	if expected > 1 {
+		returned := &returnedRows{scan: scan, expected: expected}
+		err := consumeMany(ctx, rows, returned.decode)
+		return returned.count, err
+	}
+	// Most writes return one row: this one stays on the stack.
+	returned := returnedRows{scan: scan, expected: expected}
+	err := consume(ctx, rows, returned.decode)
+	return returned.count, err
+}
+
+// returnedRows counts the rows of a model write and refuses more than it expects.
+type returnedRows struct {
+	scan            func(database.Row) error
+	expected, count int
+}
+
+func (r *returnedRows) decode(row database.Row) error {
+	if r.count >= r.expected {
+		return querycore.DatabaseFailure("model write returned too many rows", database.TooManyRows)
+	}
+	r.count++
+	return r.scan(row)
 }
 
 func (p writePlan) returnCount() int {

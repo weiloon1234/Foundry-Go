@@ -118,18 +118,25 @@ func (c protectedCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, v an
 		}
 	}
 	if _, ok := inputValue(v); ok {
-		return encodeValuePlan{m: m, oid: oid, format: format, descriptor: c.descriptor}
+		return encodeValuePlan{m: m, oid: oid, format: format, descriptor: c.descriptor, codecs: c.registry}
 	}
 	if c.native == nil {
 		return nil
 	}
+	contain, plain := sqlcallback.Invoke, plainEncoding(c.native, v)
+	if plain {
+		contain = sqlcallback.Direct
+	}
 	var plan pgtype.EncodePlan
-	err := sqlcallback.Invoke("plan PostgreSQL encoding", func() error { plan = c.native.PlanEncode(m, oid, format, encodeContainer(m, c.native, v)); return nil })
+	err := contain("plan PostgreSQL encoding", func() error { plan = c.native.PlanEncode(m, oid, format, encodeContainer(m, c.native, v)); return nil })
 	if err != nil {
 		return failedEncodePlan{err}
 	}
 	if plan == nil {
 		return nil
+	}
+	if plain {
+		return encodePlainPlan{native: plan}
 	}
 	return encodeNativePlan{m: m, codec: c.native, native: plan}
 }
@@ -138,18 +145,25 @@ func (c protectedCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, v an
 // It returns nil when no scan is available.
 func (c protectedCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, v any) pgtype.ScanPlan {
 	if _, ok := outputValue(v); ok {
-		return scanValuePlan{m: m, oid: oid, format: format}
+		return scanValuePlan{m: m, oid: oid, format: format, codecs: c.registry}
 	}
 	if c.native == nil {
 		return nil
 	}
+	contain, plain := sqlcallback.Invoke, plainScan(c.native, v)
+	if plain {
+		contain = sqlcallback.Direct
+	}
 	var plan pgtype.ScanPlan
-	err := sqlcallback.Invoke("plan PostgreSQL scanning", func() error { plan = c.native.PlanScan(m, oid, format, scanContainer(c.native, v)); return nil })
+	err := contain("plan PostgreSQL scanning", func() error { plan = c.native.PlanScan(m, oid, format, scanContainer(c.native, v)); return nil })
 	if err != nil {
 		return failedScanPlan{err}
 	}
 	if plan == nil {
 		return nil
+	}
+	if plain {
+		return scanPlainPlan{native: plan}
 	}
 	return scanNativePlan{codec: c.native, native: plan}
 }
@@ -181,82 +195,92 @@ type encodeValuePlan struct {
 	oid        uint32
 	format     int16
 	descriptor *pgtype.Type
+	codecs     *codecRegistry
 }
 
-// Encode unwraps and encodes a protected argument with SQL callback isolation.
+// Encode unwraps and encodes a protected argument, with SQL callback isolation
+// unless the value is a plain Go type and no rewriter has held the connection.
 // It validates driver.Valuer results before pgx can format invalid values.
 func (p encodeValuePlan) Encode(v any, buf []byte) (result []byte, err error) {
-	err = sqlcallback.Invoke("encode PostgreSQL argument", func() error {
-		source, _ := inputValue(v)
-		rv := reflect.ValueOf(source)
-		if !rv.IsValid() {
-			return nil
-		}
-		oid := p.oid
-		selected := p.descriptor
-		if oid == 0 {
-			selected, _ = p.m.TypeForValue(source)
-			if selected != nil {
-				oid = selected.OID
-			}
-		}
-		switch rv.Kind() {
-		case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.UnsafePointer, reflect.Interface, reflect.Slice:
-			if rv.IsNil() {
-				if _, ok := source.(driver.Valuer); !ok || rv.Kind() == reflect.Pointer && rv.Type().Elem().Implements(reflect.TypeFor[driver.Valuer]()) {
-					return nil
-				}
-			}
-		}
-
-		// driver.Valuer is pgx's final conversion fallback; validate its result before
-		// pgx can recursively format an invalid driver.Value.
-		candidate := reflect.ValueOf(source)
-		if _, textPreferred := source.(pgtype.TextValuer); textPreferred && p.format == pgtype.TextFormatCode {
-			candidate = reflect.Value{}
-		}
-		for depth := 0; candidate.IsValid() && depth < 64; depth++ {
-			if candidate.CanInterface() {
-				if valuer, ok := candidate.Interface().(driver.Valuer); ok {
-					var native pgtype.EncodePlan
-					if selected != nil {
-						if codec, ok := selected.Codec.(protectedCodec); ok && codec.native != nil {
-							switch codec.native.(type) {
-							case *pgtype.JSONCodec, *pgtype.JSONBCodec, *pgtype.XMLCodec:
-								// These codecs prefer driver.Valuer themselves, before pgx's
-								// wrapping hooks. Validate that result at the same boundary.
-							default:
-								native = codec.native.PlanEncode(p.m, oid, p.format, candidate.Interface())
-							}
-						}
-					}
-					if native == nil {
-						source = checkedValuer{valuer}
-					}
-					break
-				}
-			}
-			if candidate.Kind() != reflect.Pointer || candidate.IsNil() {
-				break
-			}
-			candidate = candidate.Elem()
-		}
-
-		var plan pgtype.EncodePlan
-		current, _ := p.m.TypeForOID(oid)
-		if selected != nil && current != selected {
-			plan = planSelectedType(p.m, selected, p.format, source)
-		} else {
-			plan = p.m.PlanEncode(oid, p.format, source)
-		}
-		if plan == nil {
-			return safeerror.New("unsupported PostgreSQL argument")
-		}
+	source, _ := inputValue(v)
+	contain := sqlcallback.Invoke
+	if plainValue(source) && !p.codecs.exposed {
+		contain = sqlcallback.Direct
+	}
+	err = contain("encode PostgreSQL argument", func() error {
 		var e error
-		result, e = plan.Encode(source, buf)
+		result, e = p.encode(source, buf)
 		return e
 	})
 	return
+}
+
+func (p encodeValuePlan) encode(source any, buf []byte) ([]byte, error) {
+	rv := reflect.ValueOf(source)
+	if !rv.IsValid() {
+		return nil, nil
+	}
+	oid := p.oid
+	selected := p.descriptor
+	if oid == 0 {
+		selected, _ = p.m.TypeForValue(source)
+		if selected != nil {
+			oid = selected.OID
+		}
+	}
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.UnsafePointer, reflect.Interface, reflect.Slice:
+		if rv.IsNil() {
+			if _, ok := source.(driver.Valuer); !ok || rv.Kind() == reflect.Pointer && rv.Type().Elem().Implements(reflect.TypeFor[driver.Valuer]()) {
+				return nil, nil
+			}
+		}
+	}
+
+	// driver.Valuer is pgx's final conversion fallback; validate its result before
+	// pgx can recursively format an invalid driver.Value.
+	candidate := reflect.ValueOf(source)
+	if _, textPreferred := source.(pgtype.TextValuer); textPreferred && p.format == pgtype.TextFormatCode {
+		candidate = reflect.Value{}
+	}
+	for depth := 0; candidate.IsValid() && depth < 64; depth++ {
+		if candidate.CanInterface() {
+			if valuer, ok := candidate.Interface().(driver.Valuer); ok {
+				var native pgtype.EncodePlan
+				if selected != nil {
+					if codec, ok := selected.Codec.(protectedCodec); ok && codec.native != nil {
+						switch codec.native.(type) {
+						case *pgtype.JSONCodec, *pgtype.JSONBCodec, *pgtype.XMLCodec:
+							// These codecs prefer driver.Valuer themselves, before pgx's
+							// wrapping hooks. Validate that result at the same boundary.
+						default:
+							native = codec.native.PlanEncode(p.m, oid, p.format, candidate.Interface())
+						}
+					}
+				}
+				if native == nil {
+					source = checkedValuer{valuer}
+				}
+				break
+			}
+		}
+		if candidate.Kind() != reflect.Pointer || candidate.IsNil() {
+			break
+		}
+		candidate = candidate.Elem()
+	}
+
+	var plan pgtype.EncodePlan
+	current, _ := p.m.TypeForOID(oid)
+	if selected != nil && current != selected {
+		plan = planSelectedType(p.m, selected, p.format, source)
+	} else {
+		plan = p.m.PlanEncode(oid, p.format, source)
+	}
+	if plan == nil {
+		return nil, safeerror.New("unsupported PostgreSQL argument")
+	}
+	return plan.Encode(source, buf)
 }
 
 // Native inference selects a name-mapped descriptor before resolving wrapper
@@ -326,15 +350,35 @@ func (p encodeNativePlan) Encode(v any, buf []byte) (result []byte, err error) {
 	return
 }
 
+// encodePlainPlan is encodeNativePlan for a codec and a value that plainEncoding accepts.
+type encodePlainPlan struct{ native pgtype.EncodePlan }
+
+// Encode invokes the native plan, which calls no code of an application.
+func (p encodePlainPlan) Encode(v any, buf []byte) (result []byte, err error) {
+	err = sqlcallback.Direct("encode PostgreSQL value", func() error {
+		var e error
+		result, e = p.native.Encode(v, buf)
+		return e
+	})
+	return
+}
+
 type scanValuePlan struct {
 	m      *pgtype.Map
 	oid    uint32
 	format int16
+	codecs *codecRegistry
 }
 
-// Scan unwraps a protected destination and scans it through the type map with SQL callback isolation.
+// Scan unwraps a protected destination and scans it through the type map, with SQL
+// callback isolation as Encode of encodeValuePlan.
 func (p scanValuePlan) Scan(src []byte, v any) error {
-	return sqlcallback.Invoke("scan PostgreSQL destination", func() error { target, _ := outputValue(v); return p.m.Scan(p.oid, p.format, src, target) })
+	target, _ := outputValue(v)
+	contain := sqlcallback.Invoke
+	if plainValue(target) && !p.codecs.exposed {
+		contain = sqlcallback.Direct
+	}
+	return contain("scan PostgreSQL destination", func() error { return p.m.Scan(p.oid, p.format, src, target) })
 }
 
 type scanNativePlan struct {
@@ -345,6 +389,14 @@ type scanNativePlan struct {
 // Scan protects container destinations and invokes the native plan with SQL callback isolation.
 func (p scanNativePlan) Scan(src []byte, v any) error {
 	return sqlcallback.Invoke("scan PostgreSQL value", func() error { return p.native.Scan(src, scanContainer(p.codec, v)) })
+}
+
+// scanPlainPlan is scanNativePlan for a codec and a target that plainScan accepts.
+type scanPlainPlan struct{ native pgtype.ScanPlan }
+
+// Scan invokes the native plan, which calls no code of an application.
+func (p scanPlainPlan) Scan(src []byte, v any) error {
+	return sqlcallback.Direct("scan PostgreSQL value", func() error { return p.native.Scan(src, v) })
 }
 
 type failedEncodePlan struct{ err error }

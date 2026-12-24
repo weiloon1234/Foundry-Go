@@ -28,7 +28,7 @@ func TestNativeCodecScannerSealsWithoutLosingPublicIdentity(t *testing.T) {
 	for _, trusted := range []bool{false, true} {
 		cause := &privateCodecFailure{}
 		destination := int64(7)
-		source := NewScanner(func(any) (int64, error) { return 99, cause }, &destination, trusted)
+		source := NewScanner(func(any) (int64, error) { return 99, cause }, nil, &destination, trusted)
 		public := source.Scan(int64(1))
 		values := []any{source}
 		native := Destinations(values)[0].(sql.Scanner).Scan(int64(1))
@@ -52,7 +52,7 @@ func TestNativeCodecScannerSealsWithoutLosingPublicIdentity(t *testing.T) {
 func TestOverriddenCodecScannerCannotInheritCapability(t *testing.T) {
 	for _, exit := range []bool{false, true} {
 		var destination int64
-		real := NewScanner(func(v any) (int64, error) { return v.(int64), nil }, &destination, true).(*codecScanner)
+		real := NewScanner(func(v any) (int64, error) { return v.(int64), nil }, nil, &destination, true).(*codecScanner)
 		for _, embedded := range []*codecScanner{real, nil} {
 			exited := false
 			forged := forgedCodecScanner{codecScanner: embedded, fail: func() {
@@ -75,7 +75,7 @@ func TestScanBufferPreservesBorrowedSlicesAndRefreshesDestinations(t *testing.T)
 	var buffer ScanBuffer
 	for i := int64(1); i <= 3; i++ {
 		var result int64
-		original := NewScanner(func(v any) (int64, error) { return v.(int64), nil }, &result, true)
+		original := NewScanner(func(v any) (int64, error) { return v.(int64), nil }, nil, &result, true)
 		input := []any{original}
 		if err := buffer.Prepare(input)[0].(sql.Scanner).Scan(i); err != nil || result != i || input[0] != original {
 			t.Fatal("scanner scratch retained a stale destination or mutated input")

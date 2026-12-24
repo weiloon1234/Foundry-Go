@@ -1,6 +1,7 @@
 package orm_test
 
 import (
+	"context"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -24,8 +26,16 @@ type containedReadTable struct {
 }
 
 func TestAllDiscardsBatchAndClosesRowsAfterApplicationDecodeFailure(t *testing.T) {
-	for _, mode := range []string{"error", "invalid", "panic", "exit"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, variant := range []struct {
+		mode              string
+		native, contained bool
+	}{
+		{mode: "error"}, {mode: "invalid"}, {mode: "panic"}, {mode: "exit"},
+		{mode: "error", native: true}, {mode: "panic", native: true}, {mode: "exit", native: true},
+		{mode: "error", contained: true}, {mode: "invalid", contained: true}, {mode: "panic", contained: true}, {mode: "exit", contained: true},
+	} {
+		mode := variant.mode
+		t.Run(fmt.Sprintf("%s/native=%v/contained=%v", mode, variant.native, variant.contained), func(t *testing.T) {
 			cause := &hostileQueryCallbackError{mode: "exit"}
 			var active atomic.Int32
 			failed := true
@@ -53,7 +63,15 @@ func TestAllDiscardsBatchAndClosesRowsAfterApplicationDecodeFailure(t *testing.T
 				return containedReadTable{Table: orm.TableOf(b, &row.ID), Name: orm.TextOf(b, &row.Name, orm.Codec(c))}
 			})
 			closed := 0
-			db := testDB(t, testConnector{columns: []string{"id", "name"}, values: [][]driver.Value{{int64(1), "first"}, {int64(2), "second"}, {int64(3), "third"}}, onClose: func() { closed++ }})
+			db, err := database.Open(t.Context(), database.Adapter{Connector: &batchDriver{native: variant.native, contained: variant.contained, testConnector: testConnector{columns: []string{"id", "name"}, values: [][]driver.Value{{int64(1), "first"}, {int64(2), "second"}, {int64(3), "third"}}, onClose: func() { closed++ }}}}, database.DefaultPoolConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := db.Close(context.Background()); err != nil {
+					t.Error(err)
+				}
+			})
 			for range 10 {
 				calls = 0
 				before := closed

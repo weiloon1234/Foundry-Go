@@ -14,17 +14,19 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlcallback"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 )
 
 type batchDriver struct {
 	testConnector
-	mode   string
-	native bool
-	failed atomic.Bool
-	active atomic.Int32
-	exited atomic.Int32
-	cause  *hostileQueryCallbackError
+	mode      string
+	native    bool
+	contained bool
+	failed    atomic.Bool
+	active    atomic.Int32
+	exited    atomic.Int32
+	cause     *hostileQueryCallbackError
 }
 
 func (d *batchDriver) Connect(context.Context) (driver.Conn, error) {
@@ -42,6 +44,9 @@ func (c batchConnection) QueryContext(ctx context.Context, s string, args []driv
 		return nil, err
 	}
 	rows := &batchDriverRows{testDriverRows: source.(*testDriverRows), driver: c.driver}
+	if c.driver.contained {
+		return &containedBatchDriverRows{nativeBatchDriverRows{rows}}, nil
+	}
 	if c.driver.native {
 		return &nativeBatchDriverRows{rows}, nil
 	}
@@ -97,6 +102,12 @@ func (r *nativeBatchDriverRows) ScanColumn(ctx driver.ScanContext, index int, ds
 	}
 	return sql.ConvertAssign(ctx, dst, r.values[r.index-1][index])
 }
+
+// containedBatchDriverRows declares, as the framework's PostgreSQL driver does,
+// that only the destination of a column runs code of an application.
+type containedBatchDriverRows struct{ nativeBatchDriverRows }
+
+func (*containedBatchDriverRows) ContainsCallbacks(sqlcallback.Contained) {}
 
 func TestCollectedDriverFailuresKeepContainmentAndReleaseSQLLocks(t *testing.T) {
 	for _, native := range []bool{false, true} {

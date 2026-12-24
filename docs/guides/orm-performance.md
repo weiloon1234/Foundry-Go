@@ -33,27 +33,29 @@ For current queries, use the [model query guide](model-queries.md). The
 [retired-names ledger](../../internal/retirement/denied.json) gives the replacement
 for documented retired names.
 
-## Recorded measurement, 2026-10-11
+## Recorded measurement, 2026-12-24
 
-Produced with `make benchmark-orm` (see above) on Go 1.27.1, an Apple M4 Max with
+Produced with `make benchmark-orm` (see above) on Go 1.27.5, an Apple M4 Max with
 64 GiB RAM and local PostgreSQL 18.6. Runtime GC and CPU settings were Go's
 defaults (16 logical CPUs). Compilation finished before timing; both paths include
 the same adapter's schema checkout checks. Each entry is the median of five
 one-second samples.
 
-| Rows per read | Direct SQL | Typed ORM | Added ORM cost |
+| Rows per read | Direct SQL | Typed ORM | Difference |
 | --- | ---: | ---: | ---: |
-| 1 | 62.4 µs | 67.4 µs | 5.0 µs / 8.1% |
-| 100 | 197.1 µs | 204.8 µs | 7.7 µs / 3.9% |
-| 1000 | 1.190 ms | 1.170 ms | Within sample variation |
+| 1 | 67.4 µs | 87.8 µs | +20.4 µs |
+| 100 | 405 µs | 225 µs | -181 µs |
+| 1000 | 2.62 ms | 1.22 ms | -1.40 ms |
 
-The 1000-row ORM and direct-SQL ranges overlap; their median difference is not
-evidence that the ORM is faster.
+The typed ORM is faster from a hundred rows on. Direct SQL here scans every column
+through the `sql.Scanner` of its codec, and the connector contains each step alone.
+The ORM scans built-in types into plain Go values and contains the iteration of a
+collection once.
 
 | Build, validate and compile | Time | Allocated bytes | Allocations |
 | --- | ---: | ---: | ---: |
-| List query | 3.01 µs | 4125 | 72 |
-| Filter-heavy query | 4.26 µs | 6057 | 106 |
+| List query | 3.14 µs | 4175 | 75 |
+| Filter-heavy query | 4.49 µs | 6100 | 113 |
 
 For large reads, result-slice growth and complete model storage dominate
 allocations. The result-equivalence test also verifies one application SELECT

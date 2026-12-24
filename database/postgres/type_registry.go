@@ -13,7 +13,9 @@ import (
 
 // TypeRegistry configures one physical connection during Config.RegisterTypes.
 // Methods serialize registration and fail after that callback returns. Registered
-// codecs and their application-owned state must remain immutable afterward.
+// codecs and their application-owned state must remain immutable afterward. A codec
+// must not change the type map that pgx passes to its plans: nothing contains the
+// code that it puts there, so that a runtime.Goexit in it can block the connection.
 type TypeRegistry struct {
 	mu      sync.Mutex
 	conn    *pgx.Conn
@@ -132,10 +134,12 @@ func initializeTypeRegistry(ctx context.Context, conn *pgx.Conn, configure func(
 	err := sqlcallback.Invoke("initialize PostgreSQL types", func() error {
 		protectCodecMap(conn.TypeMap())
 		registry = &TypeRegistry{conn: conn, owner: codecRegistryFor(conn.TypeMap())}
-		if configure != nil {
-			return configure(ctx, registry)
+		if configure == nil {
+			return nil
 		}
-		return nil
+		err := configure(ctx, registry)
+		registry.owner.protectReplaced()
+		return err
 	})
 	if registry != nil {
 		registry.mu.Lock()
@@ -154,6 +158,9 @@ func initializeTypeRegistry(ctx context.Context, conn *pgx.Conn, configure func(
 type codecRegistry struct {
 	m           *pgtype.Map
 	descriptors map[*pgtype.Type]*pgtype.Type
+	// exposed records that an application rewriter held the native connection. Its
+	// type map may then call application functions for plain values too.
+	exposed bool
 }
 
 func codecRegistryFor(m *pgtype.Map) *codecRegistry {
@@ -190,9 +197,23 @@ func (r *codecRegistry) decorate(typ *pgtype.Type) *pgtype.Type {
 	}
 	copied := &pgtype.Type{Name: typ.Name, OID: typ.OID}
 	r.descriptors[typ] = copied
-	native := typ.Codec
-	switch codec := native.(type) {
-	case protectedCodec:
+	r.protect(copied, typ.Codec)
+	return copied
+}
+
+// protectReplaced protects the descriptors again whose codec the configuration of
+// the connection has replaced. LoadType hands out those of elements, as pgx does.
+func (r *codecRegistry) protectReplaced() {
+	for _, owned := range r.descriptors {
+		if codec, ok := owned.Codec.(protectedCodec); !ok || codec.registry != r || codec.descriptor != owned {
+			r.protect(owned, owned.Codec)
+		}
+	}
+}
+
+// protect gives a descriptor of this connection a codec that contains its calls.
+func (r *codecRegistry) protect(owned *pgtype.Type, native pgtype.Codec) {
+	if codec, ok := native.(protectedCodec); ok {
 		native = codec.native
 	}
 	switch codec := native.(type) {
@@ -220,6 +241,5 @@ func (r *codecRegistry) decorate(typ *pgtype.Type) *pgtype.Type {
 	case *pgtype.JSONBCodec:
 		native = &pgtype.JSONBCodec{Marshal: protectedJSONMarshal(codec.Marshal), Unmarshal: protectedJSONUnmarshal(codec.Unmarshal)}
 	}
-	copied.Codec = protectedCodec{native: native, registry: r, descriptor: copied}
-	return copied
+	owned.Codec = protectedCodec{native: native, registry: r, descriptor: owned}
 }

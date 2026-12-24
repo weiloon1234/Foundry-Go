@@ -82,7 +82,7 @@ func queryStatement(ctx context.Context, executor sqlExecutor, classify classifi
 		instrument.finish(ctx, "query", statement, started, -1, failure)
 		return nil, failure
 	}
-	result = &Rows{raw: rows, batch: batch, classify: classify, observers: observers, observerOwner: owner, release: release, autocommit: autocommit, probe: instrument, started: started, statement: statement, ctx: ctx}
+	result = &Rows{raw: rows, batch: batch, scanBuffer: sqlcallback.ScanBuffer{Batch: batch}, classify: classify, observers: observers, observerOwner: owner, release: release, autocommit: autocommit, probe: instrument, started: started, statement: statement, ctx: ctx}
 	// A query can finish as its context ends. Publish the stop hook while
 	// holding the same mutex as Close, before the cancellation callback reads it.
 	result.mu.Lock()

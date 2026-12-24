@@ -125,7 +125,7 @@ func pivotRead(ctx context.Context, tx *database.Tx, q queryState, lock querycor
 		return nil, err
 	}
 	var result []unsafe.Pointer
-	err = consume(ctx, rows, func(row database.Row) error {
+	err = consumeMany(ctx, rows, func(row database.Row) error {
 		if len(result) >= limit {
 			if ordered {
 				return errPivotRows

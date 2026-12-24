@@ -60,7 +60,9 @@ config.RegisterTypes = func(ctx context.Context, types *postgres.TypeRegistry) e
 ```
 
 The registry is valid only while the hook runs. Do not retain it or mutate
-registered descriptors afterward. Foundry contains registry callbacks and keeps
+registered descriptors afterward, and let no codec change the type map that pgx
+passes to it: nothing contains the code that it puts there, so that a
+`runtime.Goexit` in it can block the connection. Foundry contains registry callbacks and keeps
 connection-owned descriptor graphs, including their shared child types and
 aliases. Registration failures prevent that connection from entering the pool.
 Use qualified names with `LoadType`. It resolves the target under the original
@@ -79,7 +81,10 @@ statement, directs the caller to `postgres.Config.RegisterTypes`, and discards
 the connection without automatically retrying the operation. Even re-registering
 the same descriptor pointer is rejected conservatively because pgx invalidates
 its cache for that call. Custom rewriters may still change SQL and arguments or
-execute their own SQL without changing the type registry.
+execute their own SQL without changing the type registry. A rewriter can also leave
+functions in the connection's type map, so after the first one Foundry converts each
+value on that connection in a goroutine of its own. Large reads are then several times
+slower; a rewriter that runs often deserves its own pool.
 
 ## Errors and transaction outcomes
 

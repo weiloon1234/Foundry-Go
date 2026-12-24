@@ -2,11 +2,9 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	pgx "github.com/jackc/pgx/v5"
 	"reflect"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -34,13 +32,17 @@ func (c protectedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		discardRewriterConnection(ctx, native.Conn())
 		return nil, err
 	}
-	return &protectedConnection{Conn: native, customTLSRand: c.customTLSRand}, nil
+	return &protectedConnection{Conn: native, codecs: codecRegistryFor(native.Conn().TypeMap()), customTLSRand: c.customTLSRand}, nil
 }
 
 type protectedConnection struct {
 	*stdlib.Conn
+	codecs        *codecRegistry
 	customTLSRand bool
 }
+
+// ContainsCallbacks reports that CheckNamedValue calls no code of an application.
+func (*protectedConnection) ContainsCallbacks(sqlcallback.Contained) {}
 
 // CheckNamedValue forwards argument checking to the underlying pgx connection.
 func (c *protectedConnection) CheckNamedValue(v *driver.NamedValue) error {
@@ -58,7 +60,7 @@ func (c *protectedConnection) QueryContext(ctx context.Context, q string, args [
 	if rows == nil {
 		return nil, err
 	}
-	return &protectedRows{Rows: rows.(*stdlib.Rows)}, err
+	return &protectedRows{Rows: rows.(*stdlib.Rows), codecs: c.codecs}, err
 }
 func (c *protectedConnection) arguments(args []driver.NamedValue) []driver.NamedValue {
 	copied := append([]driver.NamedValue(nil), args...)
@@ -95,6 +97,9 @@ func (r protectedRewriter) RewriteQuery(ctx context.Context, conn *pgx.Conn, que
 	}
 	var before *registrationPlan
 	if custom {
+		// The rewriter can reach the connection's type map and leave functions
+		// there that the sentinel below cannot see.
+		codecRegistryFor(r.types).exposed = true
 		before, err = registrySentinel(r.types)
 		if err != nil {
 			discardRewriterConnection(ctx, conn)
@@ -140,43 +145,33 @@ func (r protectedRewriter) RewriteQuery(ctx context.Context, conn *pgx.Conn, que
 	return
 }
 
-type protectedRows struct{ *stdlib.Rows }
-
-// ScanColumn preserves ordinary SQL destination rules and isolates pgx column scanning.
-// Custom destinations receive protected wrappers.
-func (r *protectedRows) ScanColumn(ctx driver.ScanContext, index int, dest any) error {
-	if !sqlDestination(reflect.TypeOf(dest)) {
-		dest = protectTarget(dest)
-	}
-	return sqlcallback.Invoke("scan PostgreSQL column", func() error { return r.Rows.ScanColumn(ctx, index, dest) })
+type protectedRows struct {
+	*stdlib.Rows
+	codecs *codecRegistry
 }
 
-// Keep the driver's ordinary database/sql scalar and Scanner conversion rules.
-func sqlDestination(t reflect.Type) bool {
-	for n := 0; t != nil && n < 64; n++ {
-		if t.Implements(reflect.TypeFor[sql.Scanner]()) {
-			return true
-		}
-		if t.Implements(reflect.TypeFor[pgtype.ArraySetter]()) || t.Implements(reflect.TypeFor[pgtype.BytesScanner]()) {
-			return false
-		}
-		if t.Kind() != reflect.Pointer {
-			break
-		}
-		t = t.Elem()
+// ContainsCallbacks reports that ScanColumn contains the application code it reaches.
+func (*protectedRows) ContainsCallbacks(sqlcallback.Contained) {}
+
+// ScanColumn preserves ordinary SQL destination rules and isolates pgx column scanning
+// that can reach application code. Custom destinations receive protected wrappers.
+func (r *protectedRows) ScanColumn(ctx driver.ScanContext, index int, dest any) error {
+	kind := ordinaryDestination
+	if !sqlcallback.IsOwnedScanner(dest) {
+		kind = destinationOf(reflect.TypeOf(dest))
 	}
-	if t == nil {
-		return true
+	if kind == ordinaryDestination && !r.codecs.exposed {
+		return sqlcallback.Direct("scan PostgreSQL column", func() error { return r.Rows.ScanColumn(ctx, index, dest) })
 	}
-	switch t.Kind() {
-	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64, reflect.String, reflect.Interface:
-		return true
-	case reflect.Slice:
-		return t.Elem().Kind() == reflect.Uint8
-	case reflect.Struct:
-		return t.ConvertibleTo(reflect.TypeFor[time.Time]())
+	if kind == nativeDestination {
+		dest = protectTarget(dest)
 	}
-	return false
+	return r.scanIsolated(ctx, index, dest)
+}
+
+// scanIsolated is a function of its own, because its closure moves what it uses to the heap.
+func (r *protectedRows) scanIsolated(ctx driver.ScanContext, index int, dest any) error {
+	return sqlcallback.Invoke("scan PostgreSQL column", func() error { return r.Rows.ScanColumn(ctx, index, dest) })
 }
 
 // Prepare prepares a protected statement using a background context.
@@ -209,5 +204,5 @@ func (s protectedStatement) QueryContext(ctx context.Context, args []driver.Name
 	if rows == nil {
 		return nil, err
 	}
-	return &protectedRows{Rows: rows.(*stdlib.Rows)}, err
+	return &protectedRows{Rows: rows.(*stdlib.Rows), codecs: s.owner.codecs}, err
 }

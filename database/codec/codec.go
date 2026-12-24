@@ -27,6 +27,9 @@ type Codec[T any] struct {
 	sensitive     bool
 	// Only typed, the private framework constructor, issues this capability.
 	trusted bool
+	// decodeIn is decode for the column of a collected row, or nil. It hands the
+	// collection's goroutine to an application decoder that this codec contains.
+	decodeIn func(*sqlcallback.RowBatch, any) (T, error)
 	// equal compares decoded values for change detection when binding is not
 	// deterministic, such as randomized encryption (see WithEquality).
 	equal func(T, T) bool
@@ -34,6 +37,7 @@ type Codec[T any] struct {
 
 // New is an explicit custom-codec boundary. Callbacks must be safe for concurrent
 // use, leave inputs unchanged, and return owned values without driver byte aliases.
+// The decoders of a collected read share a goroutine.
 // A custom codec owns its NULL semantics; built-ins reject NULL except Nullable.
 func New[T any](encode func(T) (driver.Value, error), decode func(any) (T, error)) Codec[T] {
 	return Codec[T]{encode: encode, decode: decode}
@@ -95,7 +99,7 @@ func (c Codec[T]) Decode(source any) (T, error) {
 	if err := c.Validate(); err != nil {
 		return *new(T), err
 	}
-	return sqlcallback.Decode("database value decoding", c.decode, source, c.trusted)
+	return sqlcallback.Decode(nil, "database value decoding", c.decode, source, c.trusted)
 }
 
 // Scan creates a standard SQL scanner. It changes the destination only after a
@@ -107,7 +111,7 @@ func (c Codec[T]) Scan(destination *T) sql.Scanner {
 	if c.encode == nil {
 		decode = nil
 	}
-	return sqlcallback.NewScanner(decode, destination, c.trusted)
+	return sqlcallback.NewScanner(decode, c.decodeIn, destination, c.trusted)
 }
 
 // Validated applies one typed rule at both persistence boundaries. Generated
@@ -136,7 +140,20 @@ func (c Codec[T]) Validated(validate func(T) error) Codec[T] {
 // Nullable adds explicit SQL NULL without conflating it with T's zero value.
 // An omitted mutation field is left out of the assignments; no column codec sees it.
 func Nullable[T any](base Codec[T]) Codec[value.Nullable[T]] {
-	return typed(base.parameterType, func(v value.Nullable[T]) (driver.Value, error) {
+	decode := func(batch *sqlcallback.RowBatch, source any) (value.Nullable[T], error) {
+		if base.encode == nil || base.decode == nil {
+			return value.Null[T](), invalid()
+		}
+		if source == nil {
+			return value.Null[T](), nil
+		}
+		item, err := sqlcallback.Decode(batch, "database value decoding", base.decode, source, base.trusted)
+		if err != nil {
+			return value.Null[T](), err
+		}
+		return value.Of(item), nil
+	}
+	nullable := typed(base.parameterType, func(v value.Nullable[T]) (driver.Value, error) {
 		if base.encode == nil || base.decode == nil {
 			return nil, invalid()
 		}
@@ -145,23 +162,15 @@ func Nullable[T any](base Codec[T]) Codec[value.Nullable[T]] {
 			return nil, nil
 		}
 		return base.Bind(item)
-	}, func(source any) (value.Nullable[T], error) {
-		if base.encode == nil || base.decode == nil {
-			return value.Null[T](), invalid()
-		}
-		if source == nil {
-			return value.Null[T](), nil
-		}
-		item, err := base.Decode(source)
-		if err != nil {
-			return value.Null[T](), err
-		}
-		return value.Of(item), nil
-	}).withNonCollation(base.nonCollatable).withSensitivity(base.sensitive).withClone(func(v value.Nullable[T]) value.Nullable[T] {
+	}, func(source any) (value.Nullable[T], error) { return decode(nil, source) }).withNonCollation(base.nonCollatable).withSensitivity(base.sensitive).withClone(func(v value.Nullable[T]) value.Nullable[T] {
 		item, present := v.Get()
 		if !present {
 			return value.Null[T]()
 		}
 		return value.Of(base.Clone(item))
 	}).withEquality(nullableEquality(base.equal))
+	if !base.trusted {
+		nullable.decodeIn = decode
+	}
+	return nullable
 }

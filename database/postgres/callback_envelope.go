@@ -5,6 +5,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlcallback"
 	"reflect"
+	"sync"
 )
 
 // A closure hides the value from pgx's argument formatting; the empty array keeps
@@ -12,12 +13,24 @@ import (
 // StructOf adds no methods, so this does not depend on promoted-method support.
 type envelopeSource func() any
 
-func sourceEnvelope(source any) any {
+// envelopeTypes holds the envelope of a Go type, which StructOf would otherwise
+// look up by its description for every argument.
+var envelopeTypes sync.Map // reflect.Type to reflect.Type
+
+func envelopeType(source reflect.Type) reflect.Type {
+	if known, ok := envelopeTypes.Load(source); ok {
+		return known.(reflect.Type)
+	}
 	typ := reflect.StructOf([]reflect.StructField{
 		{Name: "Source", Type: reflect.TypeFor[envelopeSource]()},
-		{Name: "Shape", Type: reflect.ArrayOf(0, reflect.TypeOf(source))},
+		{Name: "Shape", Type: reflect.ArrayOf(0, source)},
 	})
-	value := reflect.New(typ).Elem()
+	envelopeTypes.Store(source, typ)
+	return typ
+}
+
+func sourceEnvelope(source any) any {
+	value := reflect.New(envelopeType(reflect.TypeOf(source))).Elem()
 	value.Field(0).Set(reflect.ValueOf(envelopeSource(func() any { return source })))
 	return value.Interface()
 }

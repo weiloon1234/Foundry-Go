@@ -30,6 +30,25 @@ func call(operation string, fn func() error) error {
 	return driverError(operation, original, contained)
 }
 
+// callOwned is call on the caller's goroutine, for a driver that contains
+// application callbacks itself or for a caller that already owns a goroutine.
+func callOwned(operation string, fn func() error) error {
+	var original error
+	contained := callback.Invoke(operation, func() error { original = fn(); return nil })
+	return driverError(operation, original, contained)
+}
+
+// Contained is the capability of a framework driver value whose CheckNamedValue
+// or ScanColumn runs application callbacks only inside their own containment,
+// and of a key codec that does so in Bind and Decode. An application cannot name
+// this type, so its drivers and codecs stay isolated per call.
+type Contained struct{}
+
+type container interface{ ContainsCallbacks(Contained) }
+
+// ContainsCallbacks reports that value has the capability.
+func ContainsCallbacks(value any) bool { _, contained := value.(container); return contained }
+
 func driverError(operation string, original, contained error) error {
 	if contained != nil {
 		return safeerror.Seal(operation+" failed", contained)
@@ -117,7 +136,12 @@ func (c *connection) BeginTx(ctx context.Context, opts driver.TxOptions) (result
 }
 func (c *connection) CheckNamedValue(value *driver.NamedValue) error {
 	if s, ok := c.source.(driver.NamedValueChecker); ok {
-		err := call("check SQL argument", func() error { return s.CheckNamedValue(value) })
+		var err error
+		if ContainsCallbacks(c.source) {
+			err = callOwned("check SQL argument", func() error { return s.CheckNamedValue(value) })
+		} else {
+			err = call("check SQL argument", func() error { return s.CheckNamedValue(value) })
+		}
 		if err != driver.ErrSkip {
 			return err
 		}
@@ -314,7 +338,11 @@ func protectRows(source driver.Rows, batch ...*RowBatch) driver.Rows {
 		base.batch = batch[0]
 	}
 	if native, ok := source.(driver.RowsColumnScanner); ok {
-		return &columnRows{rows: base, native: native}
+		contained := ContainsCallbacks(source)
+		if contained && base.batch != nil {
+			base.batch.lends = true
+		}
+		return &columnRows{rows: base, native: native, contained: contained}
 	}
 	return base
 }
@@ -371,7 +399,8 @@ func (r *rows) ColumnTypePrecisionScale(i int) (int64, int64, bool) {
 
 type columnRows struct {
 	*rows
-	native driver.RowsColumnScanner
+	native    driver.RowsColumnScanner
+	contained bool
 }
 
 func (r *columnRows) NextRow() error {
@@ -381,5 +410,8 @@ func (r *columnRows) NextRow() error {
 	return call("iterate SQL native rows", r.native.NextRow)
 }
 func (r *columnRows) ScanColumn(ctx driver.ScanContext, i int, dst any) error {
+	if r.contained {
+		return callOwned("scan SQL native column", func() error { return r.native.ScanColumn(ctx, i, dst) })
+	}
 	return call("scan SQL native column", func() error { return r.native.ScanColumn(ctx, i, dst) })
 }

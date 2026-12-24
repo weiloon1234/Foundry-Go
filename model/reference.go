@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlcallback"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlvalue"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -69,6 +70,14 @@ func (r Reference[M, K]) validate() error {
 	return nil
 }
 
+// contain runs fn, which calls the key codec.
+func (r Reference[M, K]) contain(operation string, fn func() error) error {
+	if sqlcallback.ContainsCallbacks(r.codec) {
+		return callback.Invoke(operation, fn)
+	}
+	return callback.Isolated(operation, fn)
+}
+
 // Identity snapshots only the stored key through its database codec. Read
 // getters and presentation JSON marshalers do not run. Custom codec failures are
 // isolated without exposing panic payloads. SQL NULL is never a valid identity.
@@ -77,7 +86,7 @@ func (r Reference[M, K]) Identity() (Identity, error) {
 		return Identity{}, err
 	}
 	var result Identity
-	err := callback.Isolated("snapshot model identity", func() error {
+	err := r.contain("snapshot model identity", func() error {
 		bound, err := r.codec.Bind(r.key)
 		if err != nil {
 			return err
@@ -106,7 +115,7 @@ func (r Reference[M, K]) Parse(identity Identity) (Reference[M, K], error) {
 		return Reference[M, K]{}, safeerror.NewFault(fault.Invalid, "serialized identity does not match the expected model")
 	}
 	var key K
-	err := callback.Isolated("decode model identity", func() error {
+	err := r.contain("decode model identity", func() error {
 		bound, err := identity.key.Decode()
 		if err != nil {
 			return err

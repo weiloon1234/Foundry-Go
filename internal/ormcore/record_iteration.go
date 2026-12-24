@@ -14,12 +14,13 @@ import (
 )
 
 // Iteration owns cancellation and panic/Goexit isolation for result delivery.
-func Iteration(ctx context.Context, yield func() error) error {
+// isolated is callback.Isolated or, for a stream of single rows, that of a Lane.
+func Iteration(ctx context.Context, isolated func(string, func() error) error, yield func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	var returned error
-	if err := callback.Isolated("query iteration", func() error {
+	if err := isolated("query iteration", func() error {
 		returned = yield()
 		return nil
 	}); err != nil {
@@ -105,7 +106,7 @@ func RecordBatches(ctx context.Context, node querycore.SelectNode, primaryIndex 
 			}
 			node.Offset += count
 		}
-		if err := Iteration(ctx, func() error {
+		if err := Iteration(ctx, callback.Isolated, func() error {
 			for i := range count {
 				if err := ctx.Err(); err != nil {
 					return err

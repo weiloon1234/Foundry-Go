@@ -6,6 +6,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/decimal"
 	"github.com/weiloon1234/Foundry-Go/enum"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -106,14 +107,22 @@ func EnumCodec[E interface {
 		}
 		return nil
 	})
-	c := codec.FoundryPrimitive[E](sqlowner.Metadata()).WithoutCollation().Validated(func(v E) error {
-		if err := check(); err != nil {
+	// The declaration is code of an application and has a goroutine of its own for
+	// the first value. Every value is then only compared with the declared cases.
+	declared := sync.OnceValue(func() (invalid error) {
+		if err := callback.Isolated("enum descriptor", func() error { invalid = check(); return nil }); err != nil {
+			return err
+		}
+		return invalid
+	})
+	base := codec.FoundryPrimitive[E](sqlowner.Metadata()).WithoutCollation()
+	return codec.FoundryValidated(sqlowner.Metadata(), base, func(v E) error {
+		if err := declared(); err != nil {
 			return err
 		}
 		if !resolve().Contains(v) {
 			return Invalid("orm: invalid enum value")
 		}
 		return nil
-	})
-	return c, check
+	}), check
 }
