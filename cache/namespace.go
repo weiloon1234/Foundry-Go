@@ -1,6 +1,9 @@
 package cache
 
 import (
+	"bytes"
+	"strings"
+
 	"github.com/weiloon1234/Foundry-Go/internal/keyaddress"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 )
@@ -51,6 +54,17 @@ func NewNamespaceTagKey(namespace keyspace.Namespace) (EntryKey, error) {
 	key, err := NewEntryKey(namespace, "generation", "v1")
 	key.namespaceTag = true
 	return key, err
+}
+
+// compareEntryKeys orders two keys as strings.Compare of their String results,
+// which is the canonical batch order. Keys of one family differ only in their
+// hash, whose hexadecimal form sorts like the bytes, so no address is rendered.
+func compareEntryKeys(a, b EntryKey) int {
+	if a.namespaceTag == b.namespaceTag && a.address.Name == b.address.Name && a.address.Namespace == b.address.Namespace &&
+		a.Validate() == nil && b.Validate() == nil {
+		return bytes.Compare(a.address.Hash[:], b.address.Hash[:])
+	}
+	return strings.Compare(a.String(), b.String())
 }
 
 // Physical address families include the namespace generation metadata used by tags.

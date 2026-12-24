@@ -3,7 +3,6 @@ package cache
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -117,7 +116,7 @@ func (c Cache[K, V]) ForgetMany(ctx context.Context, keys ...K) (uint64, error) 
 			}
 			bases = append(bases, address)
 		}
-		slices.SortFunc(bases, func(a, b EntryKey) int { return strings.Compare(a.String(), b.String()) })
+		slices.SortFunc(bases, compareEntryKeys)
 		bases = slices.Compact(bases)
 		if err := ctx.Err(); err != nil {
 			return err
@@ -143,7 +142,7 @@ func (c Cache[K, V]) ForgetMany(ctx context.Context, keys ...K) (uint64, error) 
 					return err
 				}
 			}
-			slices.SortFunc(batch, func(a, b TaggedKey) int { return strings.Compare(a.DataKey().String(), b.DataKey().String()) })
+			slices.SortFunc(batch, func(a, b TaggedKey) int { return compareEntryKeys(a.DataKey(), b.DataKey()) })
 			if err := ctx.Err(); err != nil {
 				return err
 			}

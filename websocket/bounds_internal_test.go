@@ -330,3 +330,19 @@ func TestRateLimitedReplyRecoversOnlyALeadingRequestID(t *testing.T) {
 		}
 	}
 }
+
+// An application's own UnmarshalJSON receives the data of a member.
+func TestMemberFramesOwnTheirData(t *testing.T) {
+	key := subscriptionKey{channel: "room"}
+	hub := &Hub{presence: map[subscriptionKey]map[MemberID]*presenceMember{key: {"a": {data: []byte("first")}, "b": {data: []byte("other")}}}}
+	for round := range 64 { // The members have no fixed order in the shared buffer.
+		changed, frames := round%2, hub.memberFrames(key)
+		clear(append(frames[changed].Data, "more"...))
+		clear(frames[changed].Data)
+		for i, want := range []string{"first", "other"} {
+			if string(hub.presence[key][frames[i].ID].data) != want || i != changed && string(frames[i].Data) != want {
+				t.Fatal("changing one member changed", frames[i].ID)
+			}
+		}
+	}
+}

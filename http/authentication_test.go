@@ -15,6 +15,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -327,6 +328,42 @@ func TestCookieCredentialsReuseBoundedTypedCookieParser(t *testing.T) {
 	}
 	if !strings.Contains(w.Header().Get("Set-Cookie"), "session=private-secret") {
 		t.Fatal("secret cookie serialized redaction instead of credential")
+	}
+}
+
+type failingCookie struct{ fail func() }
+
+func (c failingCookie) Parse(string) (secret.String, error)  { c.fail(); return secret.String{}, nil }
+func (c failingCookie) Format(secret.String) (string, error) { return "", nil }
+
+func TestCredentialSourcesIsolateOnlyTheCookieCodecOfAnApplication(t *testing.T) {
+	var loads atomic.Int32
+	registry, _, _ := authSetup(t, "bearer", &loads)
+	r := httptest.NewRequest("GET", "/profile", nil)
+	r.Header.Set("Authorization", "Bearer valid")
+	r.Header.Set("Cookie", "session=valid")
+	capture := func(codec foundryhttp.CookieCodec[secret.String]) func() error {
+		cookie := foundryhttp.DefineCookie("session", codec, foundryhttp.DefaultCookieOptions())
+		transport, err := foundryhttp.NewAuthentication(registry, foundryhttp.BearerCredential("bearer"), foundryhttp.CookieCredential("session", cookie).WithoutOriginProtection())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() error { _, err := transport.CaptureCredentials(r); return err }
+	}
+	builtIn := capture(foundryhttp.SecretCookie())
+	var failed error
+	started := goroutinetest.Started(func() {
+		for range 100 {
+			failed = errors.Join(failed, builtIn())
+		}
+	})
+	if failed != nil || started > 20 {
+		t.Fatal("built-in credential sources started goroutines", started, failed)
+	}
+	for _, fail := range []func(){runtime.Goexit, func() { panic("private session") }} {
+		if err := capture(failingCookie{fail})(); !errors.Is(err, fault.Internal) || strings.Contains(err.Error(), "private") {
+			t.Fatal("the cookie codec of an application was not contained", err)
+		}
 	}
 }
 

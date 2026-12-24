@@ -212,11 +212,7 @@ func New(dependencies Dependencies, config Config, registrations ...Registration
 		return nil, err
 	}
 	for _, item := range registry.entries {
-		info, err := item.describe()
-		if err != nil {
-			return nil, err
-		}
-		if info.Exports && (dependencies.Labels == nil || i18n.ValidateLocaleCatalog(dependencies.Locales) != nil) {
+		if item.exports && (dependencies.Labels == nil || i18n.ValidateLocaleCatalog(dependencies.Locales) != nil) {
 			return nil, invalid("exports require a locale catalog and label resolver")
 		}
 	}

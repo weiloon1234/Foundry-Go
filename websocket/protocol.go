@@ -247,26 +247,26 @@ func DecodeRequest(data []byte, maxBytes int) (Request, error) {
 		return Request{}, codeFailure(Malformed)
 	}
 	var request Request
-	present, err := decodeObject(data, maxBytes, func(name string) wireMember {
+	present, err := decodeObject(data, maxBytes, func(name string) any {
 		switch name {
 		case "v":
-			return into(&request.Version)
+			return &request.Version
 		case "action":
-			return into(&request.Action)
+			return &request.Action
 		case "id":
-			return into(&request.ID)
+			return &request.ID
 		case "channel":
-			return into(&request.Channel)
+			return &request.Channel
 		case "room":
-			return into(&request.Room)
+			return &request.Room
 		case "event":
-			return into(&request.Event)
+			return &request.Event
 		case "payload":
-			return into(&request.Payload)
+			return &request.Payload
 		case "replay":
-			return into(&request.Replay)
+			return &request.Replay
 		case "resume":
-			return into(&request.Resume)
+			return &request.Resume
 		}
 		return nil
 	})

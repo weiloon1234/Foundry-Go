@@ -161,6 +161,19 @@ func (c *connectionState) read() {
 func (c *connectionState) write() {
 	defer c.cancel()
 	defer c.socket.CloseNow()
+	// One cancellable context and timer bound each frame's write, so that a
+	// broadcast does not build them again for every frame of every connection.
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+		timer  *time.Timer
+	)
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+			cancel()
+		}
+	}()
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -170,9 +183,18 @@ func (c *connectionState) write() {
 			return
 		case data := <-c.outbound:
 			c.release(len(data))
-			ctx, cancel := context.WithTimeout(c.transportContext, c.hub.config.WriteTimeout)
+			if timer == nil {
+				ctx, cancel = context.WithCancel(c.transportContext)
+				timer = time.AfterFunc(c.hub.config.WriteTimeout, cancel)
+			} else {
+				timer.Reset(c.hub.config.WriteTimeout)
+			}
 			err := c.socket.Write(ctx, transport.MessageText, data)
-			cancel()
+			if !timer.Stop() {
+				// The deadline passed: its context cannot bound another frame.
+				cancel()
+				timer = nil
+			}
 			if err != nil {
 				return
 			}

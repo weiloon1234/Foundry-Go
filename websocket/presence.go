@@ -130,12 +130,20 @@ type presenceMember struct {
 	connections map[ConnectionID]bool
 }
 
-// memberFrames runs under Hub.mu and returns a copy of the member data.
+// memberFrames runs under Hub.mu and returns a copy of the member data. The
+// copies share one buffer, so that a full scope costs one allocation for them.
 func (h *Hub) memberFrames(key subscriptionKey) []MemberFrame {
 	group := h.presence[key]
+	size := 0
+	for _, member := range group {
+		size += len(member.data)
+	}
+	buffer := make([]byte, 0, size)
 	result := make([]MemberFrame, 0, len(group))
 	for id, member := range group {
-		result = append(result, MemberFrame{ID: id, Data: slices.Clone(member.data), Connections: len(member.connections)})
+		start := len(buffer)
+		buffer = append(buffer, member.data...)
+		result = append(result, MemberFrame{ID: id, Data: buffer[start:len(buffer):len(buffer)], Connections: len(member.connections)})
 	}
 	slices.SortFunc(result, func(a, b MemberFrame) int { return cmp.Compare(a.ID, b.ID) })
 	return result

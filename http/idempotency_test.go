@@ -11,8 +11,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/postgres"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/idempotency"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 )
 
 func declarationStore(t *testing.T) *idempotency.Store {
@@ -152,5 +154,49 @@ func TestIdempotencyOverloadIsUnavailable(t *testing.T) {
 	}
 	if w.Code != stdhttp.StatusServiceUnavailable || w.Header().Get("Retry-After") != "1" || errors.Is(err, idempotency.Capacity) || errors.Is(err, idempotency.InProgress) {
 		t.Fatal("overload was not a retryable unavailable outcome", w.Code, w.Header())
+	}
+}
+
+// The router asks no registration for its complete description to know that a
+// route replays responses, however the route was declared and contributed.
+func TestEveryIdempotentRegistrationRefusesUnmarkedMiddleware(t *testing.T) {
+	store := declarationStore(t)
+	definition := idempotency.Definition{ID: "empty", Version: 1}
+	endpoint := DefineEndpoint(DefineRoute(RouteSpec{ID: "empty", Method: POST, Access: Public}, StaticPath("/empty")), EmptyQuery(), EmptyBody(), EmptyResponse(204))
+	unmarked := DefineMiddleware("custom", func(next stdhttp.Handler) (stdhttp.Handler, error) { return next, nil })
+	for name, declaration := range map[string]IdempotentEndpoint[NoPath, NoQuery, NoBody, NoContent]{
+		"plain":  Idempotent(endpoint, store, definition),
+		"signed": IdempotentSigned(Signed(endpoint, urlTestSigner(t, testkit.NewClock(urlTestTime))), store, definition),
+	} {
+		registration := declaration.Handle(
+			func(context.Context, Input[NoPath, NoQuery, NoBody]) (idempotency.Scope, error) {
+				return idempotency.NewScope("trusted", "caller")
+			},
+			func(context.Context, *database.Tx, Input[NoPath, NoQuery, NoBody]) (NoContent, error) {
+				return NoContent{}, nil
+			})
+		direct, err := NewRouter(registration)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		key := foundation.NewKey[*Router]("test." + name)
+		application, err := foundation.NewBuilder().Register(foundation.Module{Name: "test", OnRegister: func(r *foundation.Registrar) error {
+			if err := RegisterRouterWithRoutes(r, key, func(foundation.Resolver) ([]RouteRegistration, error) { return nil, nil }); err != nil {
+				return err
+			}
+			return RegisterIdempotentEndpoint(r, key, declaration, func(foundation.Resolver) (RouteRegistration, error) { return registration, nil })
+		}}).Build(t.Context())
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		contributed, err := foundation.Resolve(application.Services(), key)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, router := range []*Router{direct, contributed} {
+			if _, err := ApplyMiddleware(router, unmarked); !errors.Is(err, fault.Invalid) {
+				t.Fatal(name, "accepted middleware without a replay contract", err)
+			}
+		}
 	}
 }

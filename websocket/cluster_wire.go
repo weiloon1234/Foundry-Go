@@ -171,49 +171,45 @@ func (h *Hub) countHistoryMaintenance(channel ChannelID, total *atomic.Uint64, m
 // decodeEnvelope decodes a cluster envelope once, including its nested scope.
 func decodeEnvelope(data []byte, maximum int) (clusterEnvelope, error) {
 	var envelope clusterEnvelope
-	present, err := decodeObject(data, maximum, func(name string) wireMember {
+	present, err := decodeObject(data, maximum, func(name string) any {
 		switch name {
 		case "v":
-			return into(&envelope.Version)
+			return &envelope.Version
 		case "policy":
-			return into(&envelope.Policy)
+			return &envelope.Policy
 		case "instance":
-			return into(&envelope.Instance)
+			return &envelope.Instance
 		case "kind":
-			return into(&envelope.Kind)
+			return &envelope.Kind
 		case "frame":
-			return into(&envelope.Frame)
+			return &envelope.Frame
 		case "connection":
-			return into(&envelope.Connection)
+			return &envelope.Connection
 		case "subject":
-			return into(&envelope.Subject)
+			return &envelope.Subject
 		case "epoch":
-			return into(&envelope.Epoch)
+			return &envelope.Epoch
 		case "rev":
-			return into(&envelope.Rev)
+			return &envelope.Rev
 		case "prev_rev":
-			return into(&envelope.PrevRev)
+			return &envelope.PrevRev
 		case "scope":
-			return func(decoder *json.Decoder) error {
-				var raw json.RawMessage
-				if err := decoder.Decode(&raw); err != nil {
-					return err
-				}
+			return wireDecoder(func(raw []byte) error {
 				var scope Scope
-				_, err := decodeObject(raw, len(raw), func(name string) wireMember {
+				_, err := decodeObject(raw, len(raw), func(name string) any {
 					switch name {
 					case "channel":
-						return into(&scope.Channel)
+						return &scope.Channel
 					case "room":
-						return into(&scope.Room)
+						return &scope.Room
 					case "has_room":
-						return into(&scope.HasRoom)
+						return &scope.HasRoom
 					}
 					return nil
 				})
 				envelope.Scope = &scope
 				return err
-			}
+			})
 		}
 		return nil
 	})
@@ -366,32 +362,32 @@ func DecodePublication(data []byte, maxBytes int) (Response, error) {
 		return Response{}, safeerror.NewFault(fault.Invalid, "invalid publication frame bound")
 	}
 	var response Response
-	if _, err := decodeObject(data, maxBytes, func(name string) wireMember {
+	if _, err := decodeObject(data, maxBytes, func(name string) any {
 		switch name {
 		case "v":
-			return into(&response.Version)
+			return &response.Version
 		case "type":
-			return into(&response.Type)
+			return &response.Type
 		case "id":
-			return into(&response.ID)
+			return &response.ID
 		case "channel":
-			return into(&response.Channel)
+			return &response.Channel
 		case "room":
-			return into(&response.Room)
+			return &response.Room
 		case "event":
-			return into(&response.Event)
+			return &response.Event
 		case "message_id":
-			return into(&response.MessageID)
+			return &response.MessageID
 		case "payload":
-			return into(&response.Payload)
+			return &response.Payload
 		case "code":
-			return into(&response.Code)
+			return &response.Code
 		case "members":
-			return into(&response.Members)
+			return &response.Members
 		case "member":
-			return into(&response.Member)
+			return &response.Member
 		case "replayed":
-			return into(&response.Replayed)
+			return &response.Replayed
 		}
 		return nil
 	}); err != nil {

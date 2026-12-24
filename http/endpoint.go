@@ -279,6 +279,7 @@ func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStag
 	registration.endpoint = func() EndpointInfo { return endpointSnapshot(e, info) }
 	registration.attachErrors(declaredErrors(e.errors, e.translations), e.route.spec.Method, e.limits.Response)
 	if e.idempotency != nil {
+		registration.idempotent = true
 		registration.handler = idempotentHTTPHandler{registration.handler}
 	}
 	return registration

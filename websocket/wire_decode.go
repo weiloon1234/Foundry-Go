@@ -3,6 +3,7 @@ package websocket
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"unicode/utf8"
@@ -14,49 +15,72 @@ import (
 
 var errWireEnvelope = safeerror.NewFault(fault.Invalid, "invalid wire envelope")
 
-// wireMember decodes one registered object member from the shared decoder.
-type wireMember func(*json.Decoder) error
-
-func into(target any) wireMember {
-	return func(decoder *json.Decoder) error { return decoder.Decode(target) }
-}
+// wireDecoder is a member target that decodes its own value. Every other target
+// is a pointer that receives the value through encoding/json.
+type wireDecoder func([]byte) error
 
 // decodeObject strictly decodes one top-level JSON object in a single pass. It
 // rejects invalid UTF-8, unpaired surrogate escapes, duplicate or unknown
-// members and trailing data. Present reports each decoded member so callers can
+// members and trailing data. Member returns the target of one registered member,
+// or nil for an unknown one. Present reports each decoded member so callers can
 // distinguish an explicit null from omission. Nested values are decoded by their
 // registered targets; payload documents are validated later by their contract.
-func decodeObject(data []byte, maxBytes int, member func(string) wireMember) (map[string]bool, error) {
+func decodeObject(data []byte, maxBytes int, member func(string) any) (map[string]bool, error) {
 	if len(data) == 0 || len(data) > maxBytes || !utf8.Valid(data) || !pairedSurrogates(data) {
 		return nil, errWireEnvelope
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+	// The tokenizer reads whole values instead of boxing each token, which costs
+	// allocations for every frame of every connection.
+	decoder := jsontext.NewDecoder(bytes.NewBuffer(data), jsontext.AllowDuplicateNames(true))
+	if decoder.PeekKind() != '{' {
+		return nil, errWireEnvelope
+	}
+	if _, err := decoder.ReadToken(); err != nil {
 		return nil, errWireEnvelope
 	}
 	present := make(map[string]bool, 8)
-	for decoder.More() {
-		token, err := decoder.Token()
-		name, ok := token.(string)
-		if err != nil || !ok || present[name] {
+	for kind := decoder.PeekKind(); kind == '"'; kind = decoder.PeekKind() {
+		quoted, err := decoder.ReadValue()
+		if err != nil {
 			return present, errWireEnvelope
 		}
-		decode := member(name)
-		if decode == nil {
+		name, err := memberName(quoted)
+		if err != nil || present[name] {
+			return present, errWireEnvelope
+		}
+		target := member(name)
+		if target == nil {
 			return present, errWireEnvelope
 		}
 		present[name] = true
-		if err := decode(decoder); err != nil {
+		value, err := decoder.ReadValue()
+		if err != nil {
+			return present, errWireEnvelope
+		}
+		if decode, custom := target.(wireDecoder); custom {
+			err = decode(value)
+		} else {
+			err = json.Unmarshal(value, target)
+		}
+		if err != nil {
 			return present, errWireEnvelope
 		}
 	}
-	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+	if token, err := decoder.ReadToken(); err != nil || token.Kind() != '}' {
 		return present, errWireEnvelope
 	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+	if _, err := decoder.ReadToken(); !errors.Is(err, io.EOF) {
 		return present, errWireEnvelope
 	}
 	return present, nil
+}
+
+func memberName(quoted []byte) (string, error) {
+	if bytes.IndexByte(quoted, '\\') < 0 {
+		return string(quoted[1 : len(quoted)-1]), nil
+	}
+	name, err := jsontext.AppendUnquote(nil, quoted)
+	return string(name), err
 }
 
 // maxLeadingMembers bounds the members leadingRequestID inspects.

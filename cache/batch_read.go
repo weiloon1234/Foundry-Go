@@ -3,7 +3,6 @@ package cache
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
@@ -44,14 +43,14 @@ func (c Cache[K, V]) GetMany(ctx context.Context, keys ...K) ([]Lookup[V], error
 			}
 		}
 		unique := slices.Clone(addresses)
-		slices.SortFunc(unique, func(a, b EntryKey) int { return strings.Compare(a.String(), b.String()) })
+		slices.SortFunc(unique, compareEntryKeys)
 		unique = slices.Compact(unique)
 		values, err := c.readMemoizedBatch(ctx, unique)
 		if err != nil {
 			return err
 		}
 		for i, address := range addresses {
-			index, _ := slices.BinarySearchFunc(unique, address, func(a, b EntryKey) int { return strings.Compare(a.String(), b.String()) })
+			index, _ := slices.BinarySearchFunc(unique, address, compareEntryKeys)
 			stored := values[index]
 			if !stored.Found || len(stored.Data) > c.store.config.MaxValueBytes {
 				continue
@@ -175,7 +174,7 @@ func (c Cache[K, V]) readSnapshotBatch(ctx context.Context, snapshot accessSnaps
 			for i := range order {
 				order[i] = i
 			}
-			slices.SortFunc(order, func(a, b int) int { return strings.Compare(batch[a].DataKey().String(), batch[b].DataKey().String()) })
+			slices.SortFunc(order, func(a, b int) int { return compareEntryKeys(batch[a].DataKey(), batch[b].DataKey()) })
 			sorted := make([]TaggedKey, len(batch))
 			for i, index := range order {
 				sorted[i] = batch[index]

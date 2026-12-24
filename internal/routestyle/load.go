@@ -37,6 +37,7 @@ func check(ctx context.Context, dir string, patterns []string) (result []diagnos
 		a := NewAnalysis(pkg.TypesInfo, pkg.Fset)
 		a.Context = ctx
 		a.HTTPDependencies = pkg.HTTPDependencies
+		a.Importer = pkg.Importer
 		for _, file := range pkg.Syntax {
 			a.Index(file)
 		}
@@ -79,6 +80,7 @@ type Analysis struct {
 	stages           map[*types.Package]map[*types.TypeName]bool
 	HTTPDependencies map[string]bool
 	Declarations     map[string]generate.TransportDeclaration
+	Importer         types.Importer
 }
 
 func NewAnalysis(info *types.Info, files *token.FileSet) *Analysis {

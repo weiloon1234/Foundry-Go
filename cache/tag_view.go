@@ -45,6 +45,10 @@ func (s *Store) validateTags(tags []Tag) error {
 // canonicalKeys sorts and deduplicates by physical address, rendering each
 // address once instead of once per comparison.
 func canonicalKeys(keys []EntryKey) []EntryKey {
+	// One key is canonical already; a view without tags has only the namespace's.
+	if len(keys) < 2 {
+		return keys
+	}
 	type rendered struct {
 		key  EntryKey
 		text string

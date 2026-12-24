@@ -261,7 +261,8 @@ func (s *Span) EndWithRoute(result Result, diagnostic fault.Diagnostic, route at
 		// the last admitted span has released after sealing.
 		defer r.release()
 		entry := s.entry
-		if route.Validate() == nil {
+		// Most spans have no route, and an error only to discard it is not free.
+		if route != (attribution.Route{}) && route.Validate() == nil {
 			entry.Route = route
 		}
 		entry.Duration = max(time.Duration(0), time.Since(s.started))

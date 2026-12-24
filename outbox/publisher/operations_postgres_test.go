@@ -10,6 +10,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/outboxstore"
 	"github.com/weiloon1234/Foundry-Go/internal/outboxtest"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -405,4 +406,98 @@ func TestPostgresPublisherReportsConfirmedCommitWhenAfterCommitFails(t *testing.
 			t.Fatalf("confirmed prune reported %d deleted rows with its error, want 1", deleted)
 		}
 	})
+}
+
+// One statement records the rows that were published at the same attempt. Rows
+// that failed keep a deadline and a reason of their own.
+func TestPostgresPublisherRecordsEveryRowOfAMixedBatch(t *testing.T) {
+	writer := outboxtest.Open(t)
+	works := outboxstore.Address{Kind: "mixed", Destination: "works", Name: "notice", Version: 1}
+	fails := outboxstore.Address{Kind: "mixed", Destination: "fails", Name: "notice", Version: 1}
+	// The database's time makes a row due, so every row of the test must be older than this.
+	clock := testkit.NewClock(time.Now().Add(time.Minute).Truncate(time.Second))
+	config := publisher.DefaultConfig()
+	config.Clock, config.Jitter, config.MaxInFlight = clock, 0, 16
+	unavailable := true
+	publish := func(_ context.Context, message publisher.Message) error {
+		if unavailable || message.Destination() == fails.Destination {
+			return errors.New("broker unavailable")
+		}
+		return nil
+	}
+	p, err := publisher.New(writer, config, publisher.Route{Kind: works.Kind, Destination: works.Destination, Publish: publish}, publisher.Route{Kind: fails.Kind, Destination: fails.Destination, Publish: publish})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type expected struct {
+		address  outboxstore.Address
+		id       model.ID[outboxstore.Message]
+		attempts uint32
+	}
+	var rows []expected
+	enqueue := func(attempts uint32) {
+		for _, address := range []outboxstore.Address{works, fails, works, works, fails} {
+			rows = append(rows, expected{address, appendPublication(t, writer, address).ID, attempts})
+		}
+	}
+	enqueue(2)
+	if results, err := p.PublishBatch(t.Context()); err != nil || len(results) != 5 {
+		t.Fatal(len(results), err)
+	}
+	clock.Advance(config.RetryDelay)
+	unavailable = false
+	enqueue(1)
+	results, err := p.PublishBatch(t.Context())
+	if err != nil || len(results) != 10 {
+		t.Fatal(len(results), err)
+	}
+	for _, want := range rows {
+		row := readPublication(t, writer, want.address, want.id)
+		publishedAt, published := row.PublishedAt.Get()
+		if row.PublishAttempts != want.attempts || published != (want.address == works) {
+			t.Fatal(want.address.Destination, row.PublishState, row.PublishAttempts, "want attempts", want.attempts)
+		}
+		if published && (row.PublishState != outbox.Published || row.PublishReason != "" || !publishedAt.UTC().Equal(clock.Now())) {
+			t.Fatal(row.PublishState, row.PublishReason, publishedAt)
+		}
+		retry := config.RetryDelay * time.Duration(want.attempts)
+		if !published && (row.PublishState != outbox.Pending || row.PublishReason != "transient" || !row.PublishAfter.UTC().Equal(clock.Now().Add(retry))) {
+			t.Fatal(row.PublishState, row.PublishReason, row.PublishAfter)
+		}
+	}
+}
+
+// The statement for several rows does not hide that it missed one of them.
+func TestPostgresPublisherNoticesARowThatItDidNotStore(t *testing.T) {
+	writer := outboxtest.Open(t)
+	address := outboxstore.Address{Kind: "missed", Destination: "works", Name: "notice", Version: 1}
+	missed := address
+	missed.Version = 2
+	if err := writer.Transaction(t.Context(), func(tx *database.Tx) error {
+		for _, statement := range []string{
+			`CREATE FUNCTION miss() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.version = 2 THEN RETURN NULL; END IF; RETURN NEW; END $$`,
+			`CREATE TRIGGER miss BEFORE UPDATE ON foundry_outbox FOR EACH ROW EXECUTE FUNCTION miss()`,
+		} {
+			if _, err := tx.Exec(t.Context(), statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := publisher.New(writer, publisher.DefaultConfig(), publisher.Route{Kind: address.Kind, Destination: address.Destination, Publish: func(context.Context, publisher.Message) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := appendPublication(t, writer, address), appendPublication(t, writer, missed)
+	results, err := p.PublishBatch(t.Context())
+	if !errors.Is(err, fault.Conflict) || len(results) != 2 || results[0].Committed || results[1].Committed {
+		t.Fatal(results[0].Committed, results[1].Committed, err)
+	}
+	for _, row := range []outboxstore.Message{readPublication(t, writer, address, first.ID), readPublication(t, writer, missed, second.ID)} {
+		if row.PublishState != outbox.Pending || row.PublishAttempts != 0 {
+			t.Fatal(row.PublishState, row.PublishAttempts)
+		}
+	}
 }

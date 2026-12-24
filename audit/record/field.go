@@ -113,7 +113,9 @@ func captureStoredField(field FoundryStoredField, disclosure Disclosure) (captur
 		}
 		return result, nil
 	}
-	err := callback.Isolated("capture audit field", func() error {
+	// Bind is that of a codec, which has a goroutine of its own for an encoder of
+	// the application.
+	err := callback.Invoke("capture audit field", func() error {
 		if field.Bind == nil {
 			return safeerror.NewFault(fault.Invalid, "audit field has no stored codec")
 		}

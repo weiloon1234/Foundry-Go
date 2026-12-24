@@ -338,6 +338,7 @@ func (t Table[S, R, A]) Description() (Description, error) {
 type Registration struct {
 	identity *tableIdentity
 	id       contract.TableID
+	exports  bool
 	validate func() error
 	describe func() (Description, error)
 }
@@ -347,7 +348,7 @@ func (t Table[S, R, A]) Registration() Registration {
 	if t.definition == nil {
 		return Registration{}
 	}
-	return Registration{identity: t.definition.identity, id: t.ID(), validate: t.Validate, describe: t.Description}
+	return Registration{identity: t.definition.identity, id: t.ID(), exports: t.definition.metadata.info.Exports, validate: t.Validate, describe: t.Description}
 }
 
 // Registry owns the validated set of table registrations indexed by their typed identifiers.

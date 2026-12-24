@@ -21,6 +21,8 @@ type AnalysisPackage struct {
 	Syntax           []*ast.File
 	HTTPDependencies map[string]bool
 	Declarations     map[string]TransportDeclaration
+	// Importer completes a package that Types knows only through another one.
+	Importer types.Importer
 }
 
 // LoadAnalysis reuses the generator's Go listing, module selection and export
@@ -123,17 +125,23 @@ func loadAnalysis(ctx context.Context, dir string, patterns []string, tests bool
 			}
 		}
 	}
+	// Decoding export data takes most of a check, so that packages which resolve
+	// every import path to the same variant share one importer and its file set.
+	fset := token.NewFileSet()
+	importers := make(map[string]types.Importer)
 	for _, pkg := range selected {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		fset := token.NewFileSet()
-		exports := maps.Clone(g.exports)
-		for original, variant := range pkg.ImportMap {
-			exports[original] = g.exports[variant]
+		variants := fmt.Sprint(pkg.ImportMap)
+		if importers[variants] == nil {
+			exports := maps.Clone(g.exports)
+			for original, variant := range pkg.ImportMap {
+				exports[original] = g.exports[variant]
+			}
+			importers[variants] = (&packageGraph{fset: fset, exports: exports}).exportImporter()
 		}
-		imports := &packageGraph{fset: fset, exports: exports}
-		analysis := &AnalysisPackage{Declarations: declarations, Fset: fset, HTTPDependencies: g.httpDependencies, TypesInfo: &types.Info{
+		analysis := &AnalysisPackage{Declarations: declarations, Fset: fset, HTTPDependencies: g.httpDependencies, Importer: importers[variants], TypesInfo: &types.Info{
 			Types: make(map[ast.Expr]types.TypeAndValue), Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
 			Instances: make(map[*ast.Ident]types.Instance), Selections: make(map[*ast.SelectorExpr]*types.Selection), Implicits: make(map[ast.Node]types.Object),
 		}}
@@ -154,7 +162,7 @@ func loadAnalysis(ctx context.Context, dir string, patterns []string, tests bool
 			}
 			analysis.Syntax = append(analysis.Syntax, file)
 		}
-		config := types.Config{Importer: imports.exportImporter()}
+		config := types.Config{Importer: analysis.Importer}
 		path, _, _ := strings.Cut(pkg.ImportPath, " [")
 		analysis.Types, err = config.Check(path, fset, analysis.Syntax, analysis.TypesInfo)
 		if ctx.Err() != nil {

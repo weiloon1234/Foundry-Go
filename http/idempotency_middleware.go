@@ -44,10 +44,8 @@ func (r *Router) requiresIdempotentMiddleware() bool {
 	if r == nil {
 		return false
 	}
-	for _, snapshot := range r.endpoints {
-		if snapshot().Idempotency != nil {
-			return true
-		}
+	if r.idempotent {
+		return true
 	}
 	for _, fallback := range r.fallbacks {
 		if requiresIdempotentMiddleware(fallback.handler) {

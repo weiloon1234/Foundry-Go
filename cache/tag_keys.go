@@ -1,8 +1,6 @@
 package cache
 
 import (
-	"strings"
-
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
@@ -25,7 +23,7 @@ func ValidateTagKeys(keys []EntryKey) error {
 		if key.Namespace() != keys[0].Namespace() {
 			return safeerror.NewFault(fault.Invalid, "cache tags cross namespaces")
 		}
-		if i > 0 && strings.Compare(keys[i-1].String(), key.String()) >= 0 {
+		if i > 0 && compareEntryKeys(keys[i-1], key) >= 0 {
 			return safeerror.NewFault(fault.Invalid, "cache tags must be canonical and unique")
 		}
 	}

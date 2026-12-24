@@ -155,7 +155,8 @@ func (a *Authentication) validate() error {
 func (a *Authentication) inputs(r *stdhttp.Request) (auth.Credentials, error) {
 	var items []auth.Credential
 	var credentials auth.Credentials
-	err := callback.Isolated("HTTP credential extraction", func() error {
+	// Every source is one of this package, and a cookie contains its codec itself.
+	err := callback.Invoke("HTTP credential extraction", func() error {
 		for _, source := range a.sources {
 			if err := r.Context().Err(); err != nil {
 				return err

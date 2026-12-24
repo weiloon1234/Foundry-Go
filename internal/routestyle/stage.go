@@ -77,6 +77,11 @@ func (a *Analysis) IsStage(typ types.Type) bool {
 	pkg := named.Obj().Pkg()
 	stages, ok := a.stages[pkg]
 	if !ok {
+		if !pkg.Complete() && a.Importer != nil {
+			// A package that the checked one imports only through another lacks its
+			// functions. This adds them; without export data it stays as it is.
+			_, _ = a.Importer.Import(pkg.Path())
+		}
 		stages = stageTypes(pkg)
 		a.stages[pkg] = stages
 	}

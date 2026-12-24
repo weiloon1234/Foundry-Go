@@ -277,6 +277,7 @@ type RouteRegistration struct {
 	pattern        string
 	handler        stdhttp.Handler
 	endpoint       func() EndpointInfo
+	idempotent     bool // endpoint declares idempotency
 	errors         []ErrorDefinition
 	errorDetails   map[ErrorCode]*errorDetails
 	responseLimits contract.JSONLimits

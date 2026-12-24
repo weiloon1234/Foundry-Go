@@ -14,8 +14,9 @@ func TestAnalysisLoadsTestVariantsAndBodies(t *testing.T) {
 	t.Parallel()
 	dir := fixture(t, "package sample\nfunc Value() int { return 1 }\n")
 	for name, source := range map[string]string{
-		"local_test.go":    "package sample\nfunc testOnly() int { return Value() }\n",
-		"external_test.go": "package sample_test\nimport sample \"foundry.test/generator\"\nfunc external() int { return sample.Value() }\n",
+		"local_test.go": "package sample\nfunc OnlyInTests() int { return Value() }\n",
+		// Only the test variant of the package declares OnlyInTests.
+		"external_test.go": "package sample_test\nimport sample \"foundry.test/generator\"\nfunc external() int { return sample.OnlyInTests() }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0600); err != nil {
 			t.Fatal(err)
@@ -33,7 +34,7 @@ func TestAnalysisLoadsTestVariantsAndBodies(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"Value", "testOnly", "external"} {
+	for _, name := range []string{"Value", "OnlyInTests", "external"} {
 		if !found[name] {
 			t.Errorf("analysis omitted %s", name)
 		}

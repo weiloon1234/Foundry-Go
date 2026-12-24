@@ -339,16 +339,7 @@ func (p *Publisher) publish(ctx context.Context, limit int, logger *slog.Logger)
 			})
 		}
 		group.Wait()
-		for i, row := range rows {
-			draft, err := p.outcome(&results[i], row.PublishAttempts == results[i].Attempts)
-			if err != nil {
-				return err
-			}
-			if _, err := orm.Update(transaction, tx, outboxstore.Messages.Table.Query(), outboxstore.Messages.Table.Key(), row.ID, draft...); err != nil {
-				return err
-			}
-		}
-		return nil
+		return p.record(transaction, tx, rows, results)
 	})
 	if !sqloutcome.ConfirmedOuterCommit(err) {
 		return results, err
@@ -364,6 +355,39 @@ func (p *Publisher) publish(ctx context.Context, limit int, logger *slog.Logger)
 		}
 	}
 	return results, err
+}
+
+// record stores the outcome of every claimed row. Rows of a batch that were
+// published at the same attempt have the same progress, which one statement
+// records for all of them. Any other row has a deadline or a reason of its own.
+func (p *Publisher) record(ctx context.Context, tx *database.Tx, rows []outboxstore.Message, results []Result) error {
+	messages := outboxstore.Messages
+	published := make(map[uint32][]model.ID[outboxstore.Message])
+	progress := make(map[uint32][]orm.Assignment[outboxstore.Message])
+	for i, row := range rows {
+		draft, err := p.outcome(&results[i], row.PublishAttempts == results[i].Attempts)
+		if err != nil {
+			return err
+		}
+		if attempts := results[i].Attempts; results[i].State == outbox.Published && len(rows) > 1 {
+			published[attempts], progress[attempts] = append(published[attempts], row.ID), draft
+			continue
+		}
+		if _, err := orm.Update(ctx, tx, messages.Table.Query(), messages.Table.Key(), row.ID, draft...); err != nil {
+			return err
+		}
+	}
+	for attempts, ids := range published {
+		query := orm.WithoutModelHooks(messages.Query().Where(orm.In(messages.ID, ids...)))
+		updated, err := orm.UpdateAll(ctx, tx, query, progress[attempts]...)
+		if err != nil {
+			return err
+		}
+		if updated != int64(len(ids)) {
+			return safeerror.NewFault(fault.Conflict, "claimed outbox rows changed during publication")
+		}
+	}
+	return nil
 }
 
 // bookkeeping is the time the batch transaction keeps after the publication

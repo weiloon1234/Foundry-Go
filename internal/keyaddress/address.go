@@ -56,7 +56,9 @@ func (a Address) String(feature keyspace.Feature) string {
 	if !a.valid {
 		return ""
 	}
-	return Prefix(feature, a.Namespace) + a.Name + ":" + hex.EncodeToString(a.Hash[:])
+	var hash [2 * sha256.Size]byte
+	hex.Encode(hash[:], a.Hash[:])
+	return Prefix(feature, a.Namespace) + a.Name + ":" + string(hash[:])
 }
 
 // Version is the shared physical address format, independent of payload versions.

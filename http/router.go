@@ -27,6 +27,7 @@ type Router struct {
 	mux            *stdhttp.ServeMux
 	routes         []RouteInfo
 	endpoints      map[RouteID]func() EndpointInfo
+	idempotent     bool // one of endpoints declares idempotency
 	errors         []ErrorDefinition
 	errorDetails   map[ErrorCode]*errorDetails
 	ticketPatterns map[string]bool
@@ -189,6 +190,7 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 		router.routes = append(router.routes, registration.info.clone())
 		if registration.endpoint != nil {
 			router.endpoints[registration.info.ID] = registration.endpoint
+			router.idempotent = router.idempotent || registration.idempotent
 		}
 	}
 	slices.SortFunc(router.routes, func(a, b RouteInfo) int { return cmp.Compare(a.ID, b.ID) })

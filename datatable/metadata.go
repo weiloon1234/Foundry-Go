@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
@@ -34,7 +35,9 @@ type filterMetadataDeclaration struct {
 }
 
 type tableMetadata struct {
-	info           Description
+	info Description
+	// encoded is the JSON of the complete info, made once. Each snapshot decodes it.
+	encoded        func() ([]byte, error)
 	byColumn       map[string]int
 	byFilter       map[string]filterLocation
 	requestFilters map[string]bool
@@ -127,6 +130,7 @@ func (m *tableMetadata) initialize(id contract.TableID, row contract.Schema, des
 	if exportsEnabled && exports == 0 {
 		return invalid("export-enabled table requires exportable columns")
 	}
+	m.encoded = sync.OnceValues(func() ([]byte, error) { return json.Marshal(m.info) })
 	return m.validateSort(defaultSort)
 }
 func (m *tableMetadata) addFilter(f filterMetadataDeclaration, location filterLocation) error {
@@ -155,7 +159,7 @@ func (m *tableMetadata) filter(name string) (*FilterInfo, bool) {
 }
 
 func (m *tableMetadata) description() (Description, error) {
-	data, err := json.Marshal(m.info)
+	data, err := m.encoded()
 	if err != nil {
 		return Description{}, err
 	}

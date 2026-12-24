@@ -2,7 +2,6 @@ package cache
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -24,7 +23,7 @@ func ValidateBatchKeys(keys []EntryKey) error {
 		if key.Namespace() != keys[0].Namespace() {
 			return safeerror.NewFault(fault.Invalid, "cache batch crosses namespaces")
 		}
-		if i > 0 && strings.Compare(keys[i-1].String(), key.String()) >= 0 {
+		if i > 0 && compareEntryKeys(keys[i-1], key) >= 0 {
 			return safeerror.NewFault(fault.Invalid, "cache batch must be canonical and unique")
 		}
 	}
@@ -44,7 +43,7 @@ func ValidateTaggedBatch(keys []TaggedKey) error {
 		if key.DataKey().Namespace() != keys[0].DataKey().Namespace() || !slices.Equal(key.data.stamps, keys[0].data.stamps) {
 			return safeerror.NewFault(fault.Invalid, "cache batch requires one namespace and tag snapshot")
 		}
-		if i > 0 && strings.Compare(keys[i-1].DataKey().String(), key.DataKey().String()) >= 0 {
+		if i > 0 && compareEntryKeys(keys[i-1].DataKey(), key.DataKey()) >= 0 {
 			return safeerror.NewFault(fault.Invalid, "tagged cache batch must be canonical and unique")
 		}
 	}

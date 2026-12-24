@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -99,7 +98,7 @@ func (c Cache[K, V]) Flexible(ctx context.Context, key K, fresh, stale time.Dura
 			return err
 		}
 		bases := []EntryKey{address, markerAddress}
-		slices.SortFunc(bases, func(a, b EntryKey) int { return strings.Compare(a.String(), b.String()) })
+		slices.SortFunc(bases, compareEntryKeys)
 		values, snapshot, err := c.readBatchSnapshot(ctx, bases)
 		if err != nil {
 			return err
