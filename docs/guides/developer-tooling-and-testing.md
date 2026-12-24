@@ -1467,14 +1467,14 @@ Tag a commit whose `main` run passed, or start the workflow on it by hand to run
 Every job runs on Linux. Run `make verify` on a Mac yourself when you change code that has a
 `darwin` build constraint or `tools/measure-release.py`, which works only there.
 
-Five jobs always run, so path selection never skips unit checks. Together they are
-`make verify`: the `verify` job runs `make verify-static`, two `tests` jobs run
-`make verify-framework` and `make verify-fixtures`, and two `deploy-tools` jobs share
+Four jobs always run, so path selection never skips unit checks. Together they are
+`make verify`: the `verify` job runs `make verify-static` and `make verify-fixtures`, the `tests`
+job runs `make verify-framework`, and two `deploy-tools` jobs share
 `make deploy-tools-check`; the first also runs the contracts that need a real systemd. On pushes and pull
-requests the `tests` jobs have no PostgreSQL or Redis; weekly and manual runs start both,
+requests the `verify` and `tests` jobs have no PostgreSQL or Redis; weekly and manual runs start both,
 which also covers them without race detection. A run lasts as long as its longest job.
-GitHub runs twenty jobs of one account at once, and a run with every gate has one more,
-so split a slow job only when another one can go.
+GitHub runs twenty jobs of one account at once and does not start them in order. A run with every
+gate has exactly twenty, so split a slow job only when another one can go.
 For Go changes, two `backends` shards run `make test-postgres` with
 `TEST_POSTGRES_SHARD=1/2` and `2/2`. They require PostgreSQL and Redis, so the Redis
 packages run there with race detection too.

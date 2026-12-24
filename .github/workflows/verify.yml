@@ -21,9 +21,12 @@ env:
   GOWORK: 'off'
   GOFLAGS: '-trimpath -gcflags=all=-dwarf=false'
   FOUNDRY_TEST_TYPESCRIPT_REQUIRED: '1'
+  # The backends job requires both services on every Go change, with race detection.
+  # Weekly and manual runs also cover them in the other jobs, without it.
+  WITH_SERVICES: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
-# GitHub runs twenty jobs of one account at once. Only a run that enables every gate has more,
-# by one, which starts when the first short job ends. Keep it so: a long job must not wait.
+# GitHub runs twenty jobs of one account at once, and does not start them in order. A run that enables
+# every gate has exactly twenty after `changes`. Keep it so: with one more, the longest job may wait.
 jobs:
   changes:
     runs-on: ubuntu-24.04
@@ -125,6 +128,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: ./.github/actions/near-ubuntu-packages
       - name: Real-systemd container acceptance
         id: acceptance
         env:
@@ -226,6 +230,7 @@ jobs:
         with:
           path: ${{ env.VM_TOOL_PACKAGES }}/*.deb
           key: ${{ steps.runner.outputs.tools-key }}
+      - uses: ./.github/actions/near-ubuntu-packages
       - name: Real SSH ${{ matrix.scenario }} acceptance on Ubuntu VMs
         id: acceptance
         # Leave time for cleanup/artifact upload before the job deadline.
@@ -305,7 +310,7 @@ jobs:
 
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -313,10 +318,14 @@ jobs:
       - uses: ./.github/actions/setup-foundry
         with:
           profile: verify
-          services: 'false'
+          services: ${{ env.WITH_SERVICES }}
       - name: Static checks
         id: static
         run: make verify-static
+      - name: Fixture tests without race detection
+        id: fixtures
+        if: ${{ !cancelled() }}
+        run: make verify-fixtures
       - name: Install vulnerability scanner
         if: ${{ !cancelled() }}
         run: |
@@ -335,19 +344,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - uses: ./.github/actions/save-go-cache
-        if: ${{ !cancelled() && steps.static.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.static.outcome == 'success' && steps.fixtures.outcome == 'success' }}
 
   tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        modules: [framework, fixtures]
-    env:
-      # The backends job requires both services on every Go change, with race detection.
-      # Weekly and manual runs also cover them here, without it.
-      WITH_SERVICES: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -356,13 +357,8 @@ jobs:
         with:
           profile: tests
           services: ${{ env.WITH_SERVICES }}
-          cache-shard: ${{ matrix.modules }}
       - name: Tests without race detection
-        env:
-          FOUNDRY_TEST_POSTGRES_REQUIRED: ${{ env.WITH_SERVICES == 'true' && '1' || '0' }}
-          FOUNDRY_TEST_REDIS_REQUIRED: ${{ env.WITH_SERVICES == 'true' && '1' || '0' }}
-          FOUNDRY_TEST_REDIS_ADDR: ${{ env.WITH_SERVICES == 'true' && '127.0.0.1:6379' || '' }}
-        run: make verify-${{ matrix.modules }}
+        run: make verify-framework
       - uses: ./.github/actions/save-go-cache
 
   backends:
@@ -384,9 +380,6 @@ jobs:
           cache-shard: ${{ matrix.shard }}-of-${{ strategy.job-total }}
       - name: PostgreSQL, Redis and races
         env:
-          FOUNDRY_TEST_POSTGRES_REQUIRED: '1'
-          FOUNDRY_TEST_REDIS_REQUIRED: '1'
-          FOUNDRY_TEST_REDIS_ADDR: '127.0.0.1:6379'
           TEST_POSTGRES_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           TEST_POSTGRES_PARALLEL: '4'
         run: make test-postgres

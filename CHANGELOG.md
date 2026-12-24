@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- CI: the container and VM acceptance jobs take Ubuntu packages from the mirror inside GitHub's data centre and fall back to Ubuntu's own servers. A slow server made single jobs up to 15 minutes longer.
+- CI: the `verify` job also runs `make verify-fixtures`, so a run with every gate has twenty jobs after `changes`, as many as GitHub runs at once. While no other run is active, its longest job does not wait for another one.
+
 ## v1.5.2 — 2026-12-24
 
 An open connection to any site on a server no longer makes a deploy fail. Corrections of the deploy tools only, on servers with host features: the Go packages, generated code and configuration keys are unchanged, and there is no migration. The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.

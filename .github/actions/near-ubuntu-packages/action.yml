@@ -1,0 +1,80 @@
+name: Near Ubuntu packages
+description: Let the containers and virtual machines of a job load Ubuntu packages from the mirror inside GitHub's data centre.
+runs:
+  using: composite
+  steps:
+    # The images and hosts under test keep the names of Ubuntu's own servers. Those give a GitHub machine 0.6 to
+    # 3 MB/s and at times 0.05, which made single jobs up to 15 minutes longer; the near mirror gives about 85
+    # (eight machines, 832 downloads, 2026-12-24). It holds the same signed files under both names, but it
+    # refuses or stalls now and then, so nginx takes what it does not deliver from Ubuntu's own servers.
+    # This step only saves time: whatever goes wrong here, the packages come from those servers as before.
+    - name: Send package downloads to the near mirror
+      shell: bash
+      run: |
+        set +e -uo pipefail  # GitHub starts bash with -e.
+        log=/var/log/nginx/near-ubuntu-packages.log
+        config=$RUNNER_TEMP/near-ubuntu-packages.conf
+        cat > "$config" <<'EOF'
+        user www-data;
+        pid /run/near-ubuntu-packages.pid;
+        error_log /var/log/nginx/near-ubuntu-packages.log;
+        events {}
+        http {
+          access_log off;
+          upstream packages {
+            server azure.archive.ubuntu.com max_fails=3;
+            server archive.ubuntu.com backup;
+          }
+          server {
+            listen 3142;
+            add_header X-Near-Packages yes always;
+            location / {
+              proxy_pass http://packages;
+              proxy_set_header Host $host;
+              proxy_connect_timeout 3s;
+              proxy_read_timeout 10s;
+              proxy_next_upstream error timeout http_403 http_404 http_500 http_502 http_503 http_504;
+              proxy_max_temp_file_size 0;
+            }
+          }
+        }
+        EOF
+        # Prints the speed of one download that came through nginx, and fails for every other one.
+        measure() {
+          curl --silent --show-error --fail --max-time 30 --output /dev/null \
+            --write-out '%header{x-near-packages} %{speed_download}' "$@" \
+            http://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz | sed -n 's/^yes //p' | grep .
+        }
+        rules=()
+        redirect() {
+          local chain address
+          for address in "${addresses[@]}"; do
+            # Containers pass PREROUTING. A virtual machine sends through its QEMU process, which passes OUTPUT,
+            # as nginx itself does on its way to Ubuntu's own servers.
+            for chain in PREROUTING 'OUTPUT --match owner ! --uid-owner www-data'; do
+              rules+=("$chain --destination $address --protocol tcp --dport 80 --jump REDIRECT --to-ports 3142")
+              # The rule is a list of words without spaces of their own.
+              # shellcheck disable=SC2086
+              sudo iptables --table nat --insert ${rules[-1]} || return
+            done
+          done
+        }
+        near() {
+          command -v nginx >/dev/null || return
+          sudo nginx -c "$config" || return
+          measure --connect-to archive.ubuntu.com:80:127.0.0.1:3142 >/dev/null || return
+          mapfile -t addresses < <( (getent ahostsv4 archive.ubuntu.com; getent ahostsv4 security.ubuntu.com) | awk '{ print $1 }' | sort -u)
+          (( ${#addresses[@]} )) || return
+          redirect && speed=$(measure)
+        }
+        if near; then
+          echo "Ubuntu packages come through port 3142: $speed bytes per second."
+          exit 0
+        fi
+        for rule in "${rules[@]}"; do
+          # shellcheck disable=SC2086
+          sudo iptables --table nat --delete $rule
+        done
+        echo '::warning::The near mirror is not in use; packages come from the servers that apt names.'
+        sudo tail -n 20 "$log"
+        exit 0

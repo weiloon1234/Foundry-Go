@@ -113,7 +113,13 @@ runs:
         }
         for attempt in {1..30}; do ready && break; sleep 1; done
         ready
-        echo 'FOUNDRY_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/foundry_ci?sslmode=disable' >> "$GITHUB_ENV"
+        # With the services running, a test that needs one may not skip.
+        {
+          echo 'FOUNDRY_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/foundry_ci?sslmode=disable'
+          echo 'FOUNDRY_TEST_POSTGRES_REQUIRED=1'
+          echo 'FOUNDRY_TEST_REDIS_ADDR=127.0.0.1:6379'
+          echo 'FOUNDRY_TEST_REDIS_REQUIRED=1'
+        } >> "$GITHUB_ENV"
     - name: Prepare editor and TypeScript tools
       shell: bash
       run: |

@@ -23,6 +23,10 @@ Each job builds its own archive, avoiding an artifact transfer and keeping
 each cell self-contained. A native arm64 run of the same matrix is a
 maintainer-run check.
 
+Images and hosts under test keep the package sources of Ubuntu. In CI,
+`.github/actions/near-ubuntu-packages` sends those downloads through nginx on the runner, which
+takes them from the mirror inside GitHub's data centre and falls back to Ubuntu's own servers.
+
 CI invokes the Makefile entry point with a log directory that does not exist:
 
 ```sh
