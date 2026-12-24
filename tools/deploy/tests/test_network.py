@@ -418,8 +418,11 @@ class NetworkHostTests(unittest.TestCase):
             self.assertEqual(edge.captured_references(self.host), ())
             served[:] = [19003]
             self.assertEqual(ports(edge.retain_global_references(self.host)), [19003])
-            for damaged in ("{}", "[]", "null"):  # Never read as a server without routes.
-                self.host.owned_write(edge._captured_path(self.host), damaged, mode=0o600)
+            intact = json.loads(edge._captured_path(self.host).read_text())
+            known, = intact["sockets"]
+            for damaged in ({}, [], None, *({**intact, "sockets": sockets} for sockets in (
+                    None, [None], [{"port": 19003}], [{**known, "address": "x"}]))):  # Never read as a server without routes.
+                self.host.owned_write(edge._captured_path(self.host), json.dumps(damaged), mode=0o600)
                 with self.subTest(damaged), self.assertRaisesRegex(c.DeployError, "nginx-references.json, is damaged"):
                     edge.captured_references(self.host)
 

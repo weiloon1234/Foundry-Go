@@ -223,7 +223,8 @@ def executable(host, reference, declaration, release_path, roots):
         require(isinstance(reference, ApplicationExecutable), "service_executable", "Unknown executable source.")
         path = release_path / dict(declaration.application_executables)[reference.application]
     path = admission.protected_path(host, path, "file")
-    require(path.is_file() and path.stat().st_mode & 0o111, "service_executable", "Selected executable is unavailable.")
+    require(path.is_file() and path.stat().st_mode & 0o111, "service_executable",
+            f"{absolute(host, path)} is missing or cannot be executed.")
     return absolute(host, path), digest(path)
 
 
@@ -481,20 +482,23 @@ def unit_sources(host, entry, inventory, launch, origins):
         yield name, source, source_launch, views
 
 
-def check_programs(host, inventory, running, retained):
-    """Refuse before a stop what the readiness check refuses after it: a program that is not the one on record."""
+def check_programs(host, inventory, starting, kept):
+    """Refuse before a stop a program that is not the one on record, which the readiness check refuses after it."""
     import release
-    for name in sorted(running):
-        program = services.recorded_program(host, inventory, name)
-        observed = release.service(host, inventory.units[name]) if name in retained else {"ActiveState": None}
+    for name in sorted(kept):
+        program, observed = services.recorded_program(host, inventory, name), release.service(host, inventory.units[name])
         require(observed["ActiveState"] != "active" or release._matches_executable(observed, program), "service_executable",
                 f"{inventory.units[name]} still runs an earlier file of {inventory.specs[name].executable}. "
                 "Run a plain ACTION=restart first.")
+    for name in sorted(starting):
+        for binding in (None, *inventory.specs[name].bindings.executables):
+            services.recorded_program(host, inventory, name, binding)
 
 
-def check_installation(host, entry, previous, inventory, launch, retained, *, keep_shared):
-    """Refuse before a stop what install_units refuses after it."""
+def check_installation(host, entry, previous, inventory, launch, starting, retained, *, keep_shared):
+    """Refuse before a stop what install_units, or the preparation of a start, refuses after it."""
     import provision
+    import release
     provision._unit_checks(host, entry, inventory.units)
     for unit in services.admission_units(inventory.profile.instance_id):
         check_path(host.paths.p("/etc/systemd/system/" + unit), "file")
@@ -503,6 +507,10 @@ def check_installation(host, entry, previous, inventory, launch, retained, *, ke
     bundles = {view.source: view for *_, views in unit_sources(host, entry, inventory, launch, origins) for view in views}
     for view in bundles.values():
         runtime_config.verify_bundle(host, view)
+    members = {member.path: member for member in release.runtime_declaration(launch["declaration"]).inventory}
+    for source in sorted({file.source for name in starting for _, config in getattr(inventory.roles[name.role], "configs", ())
+                          for file in config.iter_files()}):
+        runtime_config._service_source(host, release.release_path(host, entry, inventory.deployment.release), members[source])
     if keep_shared:  # They did not change, so this mounts only what is missing.
         prepare_shared_directories(host, entry, inventory)
 
@@ -856,7 +864,8 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
     inventory.start_order(enabled)
     holds, running, maintenance_intent = feature_maintenance.selection(
         host, entry, inventory, enabled, running, maintenance_request["action"] if maintenance_request else None,
-        allow_start=not (maintenance_request and maintenance_request.get("maintenance_no_start")))
+        allow_start=not (maintenance_request and maintenance_request.get("maintenance_no_start")),
+        names=names if review is None else None)
     maintenance_intent["operation_id"] = attempt["operation_id"]
     running = set(running)
     if review is not None:
@@ -872,12 +881,14 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
     attempt["running_roles"] = sorted(unit_selection_names(running))
     # Only a deploy can start a release whose migrations and seeding are not complete.
     unfinished = attempt["action"] == "config" and inventory.deployment.release in unfinished_releases(host, entry)
+    starts = not (stop_only or unfinished)
+    starting = running & names if starts else set()
     # Every start bound is checked before the first state write and stop: a refusal later would leave the site down.
-    store.require_start_capacity(inventory, set() if stop_only else running & names)
-    if not stop_only:
-        check_programs(host, inventory, running, retained)
+    store.require_start_capacity(inventory, starting)
+    if starts:
+        check_programs(host, inventory, starting, running & retained)
     if launch is not None:
-        check_installation(host, entry, previous, inventory, launch, retained, keep_shared=not discard_shared)
+        check_installation(host, entry, previous, inventory, launch, starting, retained, keep_shared=not discard_shared)
     host.save_state(entry, state)
     selected = DeploymentSelection(inventory.profile.instance_id, selection_minimum_generation(), tuple(sorted(FEATURE_CAPABILITIES)),
                  inventory.resolution.id, None if old == inventory.resolution.id else old,
@@ -964,7 +975,6 @@ def transition(host, registry, entry, inventory, state, attempt, *, stop_only=Fa
         require(not unfinished, "release_unfinished", "The settings are stored, and nothing was started: the deploy of release "
                 f"{inventory.deployment.release} ended before its migrations and seeding were complete. "
                 "Deploy it again, deploy a corrected release, or roll back.")
-        starting = running & names
         if starting:
             permit = ValidationPermit(str(uuid.uuid4()), attempt["operation_id"], admission.boot_id(host), inventory.resolution.id,
                                       evidence.id, current_executor(host), tuple(inventory.specs[name].identity for name in sorted(starting)))

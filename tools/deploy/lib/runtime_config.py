@@ -912,14 +912,14 @@ def _service_source(host, root, member):
     from admission import protected_path
     path = protected_path(host, root / member.path, "file")
     require(member.size <= MAX_VALUE_BYTES and path.exists(),
-            "service_config_size", "Service configuration source is missing or exceeds its bound.")
+            "service_config_size", f"The configuration source {member.path} is missing or exceeds its bound.")
     with path.open("rb") as stream:
         info = os.fstat(stream.fileno())
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == member.size,
-                "service_config_source", "Configuration source differs from its regular-file inventory.")
+                "service_config_source", f"The configuration source {member.path} is not the file of its release.")
         data = stream.read(MAX_VALUE_BYTES + 1)
     require(len(data) == member.size and hashlib.sha256(data).hexdigest() == member.sha256,
-            "service_config_source", "Configuration source fingerprint differs from its inventory.")
+            "service_config_source", f"The configuration source {member.path} is not the file of its release.")
     return data
 
 

@@ -144,7 +144,8 @@ def prepare(host, topology, instance, uid, gid):
             # Validate ownership before allowing an explicit declaration resize.
             info = path.lstat()
             require(info.st_uid == uid and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o700,
-                    "shared_directory_owner", "Shared directory ownership has drifted.")
+                    "shared_directory_owner", f"{shared_directory_path(instance, name)} no longer belongs to the instance "
+                    "account with mode 0700. Restore its owner and mode.")
             capacity = os.statvfs(path)
             if capacity.f_blocks * capacity.f_frsize != directory.max_bytes or capacity.f_files != _inode_limit(directory):
                 host.run(["mount", "-t", "tmpfs", "-o", "remount," + options, _source(instance, name), str(path)], timeout=10)
@@ -209,7 +210,8 @@ def discard(host, topology, instance, uid, gid):
         if record is not None:
             _verify_mount(record, instance, name)
             info = path.lstat()
-            require(info.st_uid == uid and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o700,
+            # A role can change the mode of its own directory. That must not end a deploy after its stop.
+            require(info.st_uid == uid and info.st_gid == gid,
                     "shared_directory_owner", "Refusing to discard a directory with unexpected ownership.")
             host.run(["umount", str(path)], timeout=10)
         require(_mount(host, path) is None, "shared_directory_mount", "Shared directory is still mounted.")

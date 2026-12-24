@@ -875,16 +875,21 @@ def _probe(host, inventory, name, deadline, *, paused=False):
         return False
 
 
-def recorded_program(host, inventory, name):
-    """The program of one unit, refused when the file is not the one on record."""
+def recorded_program(host, inventory, name, binding=None):
+    """The program that one unit runs, or one that it binds, refused when the file is not the one on record."""
     from admission import protected_path
     from contracts import digest
     role, spec = inventory.roles[name.role], inventory.specs[name]
-    path = protected_path(host, host.paths.p(spec.executable), "file")
-    packaged = isinstance(role, ExecutableRole) and isinstance(role.executable, PackageExecutable)
-    require(path.exists() and path.stat().st_mode & 0o111 and digest(path) == spec.executable_sha256, "service_executable",
-            f"{spec.executable}, the program of {inventory.units[name]}, is not the one on record. " + (
-                "After an upgrade of its package, run a plain ACTION=restart." if packaged else
+    if binding is None:
+        reference = role.executable if isinstance(role, ExecutableRole) else None
+        recorded, checksum = spec.executable, spec.executable_sha256
+    else:
+        reference = dict(role.common.bindings)[binding.name].executable
+        recorded, checksum = binding.path, binding.source_sha256
+    path = protected_path(host, host.paths.p(recorded), "file")
+    require(path.exists() and path.stat().st_mode & 0o111 and digest(path) == checksum, "service_executable",
+            f"{recorded}, a program of {inventory.units[name]}, is not the one on record. " + (
+                "After an upgrade of its package, run a plain ACTION=restart." if isinstance(reference, PackageExecutable) else
                 "Restore this file, or deploy a release that contains another version of it."))
     return path
 

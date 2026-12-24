@@ -121,10 +121,11 @@ def execute(host, action, request):
         runtime_config.validate_configuration_inputs(host, entry, changes, archive=request.get("archive"),
                                                      checksum=request.get("archive_sha256"))
     import feature_lifecycle
+    unfollowed = None
     if is_feature(entry):
         if action not in ("down", "up", "activate", "rollback", "reconcile", "migrate-status"):
             import feature_maintenance
-            feature_maintenance.reconcile(host, project, profile,
+            unfollowed = feature_maintenance.reconcile(host, project, profile,
                 outer_operation_id=request.get("operation_id"),
                 allow_start=action in ("status", "restart", "config-set", "keys-rotate"))
             registry, entry = host.require_identity(project, profile)
@@ -246,6 +247,9 @@ def execute(host, action, request):
         result = {"instance": entry, "state": state, "maintenance": live,
                   "live_version": version, "services": services_document(observations)}
         findings = []
+        if unfollowed is not None:
+            report_problem(findings, "maintenance_not_followed", profile["instance_id"],
+                           detail=f"The services do not follow the maintenance mode of the application ({unfollowed.code}): {unfollowed.detail}")
         if "deployment_selection" in entry:
             from admission import use
             from feature_lifecycle import load, unfinished_releases

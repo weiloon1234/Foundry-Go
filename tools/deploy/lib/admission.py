@@ -617,7 +617,7 @@ class AdmissionStore:
         return selection.admission.operation_id, True
 
     def begun(self, operation):
-        """Whether admission moved to this operation. Before that, no operation has stopped or published anything."""
+        """Whether admission moved to this operation. Before that, an operation has stopped nothing and changed no route."""
         selected, readable = self._selected_operation()
         return selected == operation or not readable
 

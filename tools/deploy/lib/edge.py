@@ -343,10 +343,12 @@ def captured_references(host):
     path = _captured_path(host)
     if not path.exists():
         return ()
-    value = read_owned(host, path, lambda value: value)
-    require(isinstance(value, dict) and value.keys() == {"boot_id", "sockets"}, "nginx_references_missing",
-            "The upstream inventory of this server, /var/lib/foundry/network/nginx-references.json, is damaged.")
-    return tuple(SocketIdentity(**v) for v in value["sockets"]) if value["boot_id"] == boot_id(host) else ()
+    value, current = read_owned(host, path, lambda value: value), boot_id(host)
+    try:
+        return tuple(SocketIdentity(**v) for v in value["sockets"]) if value["boot_id"] == current else ()
+    except (DeployError, KeyError, TypeError, ValueError):
+        raise DeployError("nginx_references_missing", "The upstream inventory of this server, /var/lib/foundry/network/"
+                          "nginx-references.json, is damaged. Restart the server, delete this file and repeat the operation.") from None
 
 
 def retain_global_references(host):

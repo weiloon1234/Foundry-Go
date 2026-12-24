@@ -76,8 +76,12 @@ def candidate(host, entry, state, request):
     return *lifecycle.renew(host, entry, state, previous, launch, request["operation_id"], names=affected), affected
 
 
-def selection(host, entry, inventory, enabled, running, action, *, allow_start=True):
-    """Compute intent without changing shared pause, markers, or processes."""
+def selection(host, entry, inventory, enabled, running, action, *, allow_start=True, names=None):
+    """Compute intent without changing shared pause, markers, or processes.
+
+    An operation on some units, unless it is a pause or a resume, leaves the holds of the others as they are.
+    These can still differ from what the application wants, and the next operation has to see that.
+    """
     saved = record(host, entry)
     observed = live(host, entry)
     prior_holds = active_holds(host, entry, inventory)
@@ -86,6 +90,8 @@ def selection(host, entry, inventory, enabled, running, action, *, allow_start=T
     else:
         down = observed["down"] if observed is not None else bool(prior_holds)
     holds = set(inventory.select(roles=tuple(stopped_roles(inventory.topology) & inventory.roles.keys()))) if down else set()
+    if names is not None and action not in ("down", "up"):
+        holds = holds & names | prior_holds & (inventory.units.keys() - names)
     if not allow_start or observed is None and action not in ("down", "up"):
         # Preserve even removed copies in the private journal until shared state
         # is observed. The selected graph carries only its declared holds.
@@ -166,8 +172,12 @@ def shared_change(host, entry, request):
 
 
 def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=None):
-    """Observe first; the owned executor rechecks before any marker or stop."""
+    """Observe first; the owned executor rechecks before any marker or stop.
+
+    Return the refusal when the instance cannot follow its application and nothing has changed.
+    """
     import feature_lifecycle as lifecycle
+    import operations
     with host.lock("host"), host.lock(profile["instance_id"]):
         _, entry = host.require_identity(project, profile)
         if "deployment_selection" not in entry:
@@ -181,21 +191,25 @@ def reconcile(host, project, profile, *, allow_start=True, outer_operation_id=No
         if not allow_start and not observed["down"]:
             return  # A drill/inspection/stop cannot restore workloads as a side effect.
         saved = record(host, entry)
-        _, _, inventory, _ = lifecycle.load(host, entry)
+        _, selected, inventory, _ = lifecycle.load(host, entry)
         if lifecycle.unstarted_units(host, entry, store, inventory):
             return  # Nothing runs that a pause could hold; the next operation on the whole instance follows the application.
         expected = set(inventory.select(roles=tuple(stopped_roles(inventory.topology) & inventory.roles.keys()))) if observed["down"] else set()
-        actual = set(unit_selection_identities(inventory.profile.instance_id, saved["holds"])) & inventory.units.keys() if saved else set()
+        recorded, applied = (set(unit_selection_identities(inventory.profile.instance_id, names)) & inventory.units.keys()
+                             for names in (saved["holds"] if saved else (), selected.maintenance_holds))
         if not allow_start:
-            expected |= actual
-        if actual == expected:
+            expected |= recorded
+        # A pause records its holds before it stops anything. Only the selection shows that it went on.
+        if recorded == expected == applied:
             return
     operation = str(uuid.uuid4())
     try:
         lifecycle.request_operation(host, "down" if observed["down"] else "up", project, profile, operation_id=operation,
             outer_operation_id=outer_operation_id, maintenance_reconcile=True, **({"maintenance_no_start": True} if not allow_start else {}))
     except DeployError as error:
-        # ACTION=reconcile comes first, and a refusal before anything stopped needs a repair or a deploy first.
-        # A change refuses by itself then, and an observation still has to answer.
-        if error.code != "operation_cleanup_pending" and store.begun(operation):
+        # ACTION=reconcile comes first. A change refuses by itself then, and an observation still has to answer.
+        if error.code == "operation_cleanup_pending":
+            return
+        if (operations.directory(host, operation) / "maintenance-intent.json").exists():
             raise
+        return error  # A repair or a deploy comes first, and these have to work.

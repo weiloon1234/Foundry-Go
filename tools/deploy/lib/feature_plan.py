@@ -169,9 +169,11 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
             if previous.profile.placement != candidate_profile.placement:
                 affected = lifecycle.changed_release_units(host, entry, previous, prior_launch, declaration,
                     target_path, roots, candidate_profile, paths)
-                # A copy that is not healthy now is restarted, so it needs this resolution's own inputs.
+                # A copy that is not healthy now is restarted, and one that a pause holds can start again.
+                # Both need this resolution's own inputs.
+                held = feature_maintenance.active_holds(host, entry, previous)
                 affected.update(name for name, unit in previous.units.items()
-                                if release.service(host, unit)["ActiveState"] not in ("active", "inactive"))
+                                if name in held or release.service(host, unit)["ActiveState"] not in ("active", "inactive"))
             else:
                 affected = set(previous.units)
             from contracts import AdmissionDisposition

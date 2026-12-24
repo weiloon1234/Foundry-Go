@@ -305,9 +305,9 @@ def release_path(host, entry, version):
 def verified_release(host, entry, manifest, *, reviewed=False):
     validate_manifest(manifest, entry, reviewed=reviewed)
     path = release_path(host, entry, manifest["version"])
-    require(read_json(path / "manifest.json") == manifest
-            and all(digest(check_path(path / name, "file")) == checksum for name, checksum in manifest["files"].items()),
-            "release_conflict", "Immutable release contents differ from their recorded checksums.")
+    changed = "manifest.json" if read_json(path / "manifest.json") != manifest else next(
+        (name for name, checksum in manifest["files"].items() if digest(check_path(path / name, "file")) != checksum), None)
+    require(changed is None, "release_conflict", f"{changed} of release {manifest['version']} differs from its recorded checksum.")
     return path
 
 

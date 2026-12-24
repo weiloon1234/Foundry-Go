@@ -913,7 +913,7 @@ class ManagerTests(unittest.TestCase):
         self.host.write_registry(feat_reg)
         with patch.object(report, "service", side_effect=pg_down), \
                 patch.object(release, "services", return_value={}), \
-                patch.object(feature_maintenance, "reconcile") as reconcile:
+                patch.object(feature_maintenance, "reconcile", return_value=None) as reconcile:
             feat_status = manager.execute(self.host, "status", self.request)
         reconcile.assert_called_once()
         self.assertEqual(feat_status["problems"][0]["code"], "shared_service_inactive")

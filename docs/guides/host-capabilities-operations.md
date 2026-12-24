@@ -255,16 +255,24 @@ reply does not establish whether the operation completed.
 An operation that starts roles again first checks what their start needs. It is refused
 while everything still runs when one of these does not hold:
 
-- A program or mounted file that came with the release is unchanged since the deploy
-  (`service_executable`, `service_bundle`). The refusal names the file. Restore it, or
-  deploy a release that contains another version of it.
+- What a starting role uses from the release is unchanged since the deploy: its program and
+  the programs that it binds (`service_executable`), its mounted files (`service_bundle`)
+  and its configuration files (`service_config_source`). `ACTION=config` checks every file
+  of the release (`release_conflict`). Restore the file that the refusal names, or deploy
+  a release that contains another version of it.
+- The program of a role that keeps running is still the one on record (`service_executable`).
+  After an upgrade of the package that contains it, run a plain `ACTION=restart`: it records
+  and starts the installed version. Until then an operation that would keep this role
+  running, such as a restart of another role, is refused, and after a reboot the instance
+  stays closed.
 - No service of the instance has a systemd override, such as one from `systemctl edit`
   (`provision_conflict`).
-- A program of an installed package is still the one on record (`service_executable`).
-  After an upgrade of that package, run a plain `ACTION=restart`: it records and starts
-  the installed version. Until then the role does not start again. The instance stays
-  closed after a reboot, and an operation that would keep this role running, such as a
-  restart of another role, is refused.
+- Each shared directory still has its owner and mode (`shared_directory_owner`). Only a
+  deploy or rollback to another release discards such a directory instead.
+
+An override, a changed mounted file and such a shared directory also refuse `down` and the
+stop of one role, which write the service files again. A plain `ACTION=stop` checks none
+of this.
 
 ## Maintenance holds and shared application state
 
@@ -278,10 +286,11 @@ record or a different HTTP failure does not establish maintenance readiness.
 Use deploy `down` for immediate fencing of supervised service listeners. Direct
 `artisan down` and maintenance changes from another host only update the shared
 application record. The next privileged instance action reconciles that record
-through the owned lifecycle operation. If that is refused before anything stops, for
+through the owned lifecycle operation. If that is refused before anything changes, for
 example because a program changed on disk, the requested action still runs and the next
-one tries again; `down` or `up` shows the cause. A host report identifies stopped-policy
-services that are still admitting while the shared record is down.
+one tries again. `ACTION=status` names the cause as `maintenance_not_followed`. A host
+report identifies stopped-policy services that are still admitting while the shared record
+is down.
 
 Restore drills, backups, logs, configuration-key inspection, release planning and
 stop may reconcile toward down or do nothing; they never restore held workloads

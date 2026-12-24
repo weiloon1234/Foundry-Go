@@ -541,7 +541,7 @@ class FeatureWiringFixture(unittest.TestCase):
             raw["artifacts"]["relay"]["format"] = "tar.gz"
             raw["artifacts"]["relay"]["platforms"]["linux-arm64"]["sha256"] = hashlib.sha256(payload_bytes).hexdigest()
             self.topology = parse_topology(raw)
-        if artifact_kind in ("bundle", "none"):
+        if artifact_kind in ("bundle", "none", "bound"):
             raw = self.topology.projection()
             relay = raw["roles"][1]
             relay["executable"] = {"package": "jq", "path": "/usr/bin/jq"}
@@ -555,6 +555,8 @@ class FeatureWiringFixture(unittest.TestCase):
                     "bundles": dict(bundle.bundles), "provenance": {**asdict(bundle.provenance), "service_abi": "1"}}
                 relay["artifact_mounts"] = {"extension": {"artifact": "relay", "bundle": "plugin",
                                                          "area": "config", "path": "plugins/extension"}}
+            elif artifact_kind == "bound":
+                raw["roles"][0]["bindings"]["relay-cli"] = {"executable": {"artifact": "relay", "entry": "server"}}
             else:
                 raw["artifacts"] = {}
             self.topology = parse_topology(raw)
