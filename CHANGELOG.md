@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Corrections:
+
+- CI: each job measures the package mirrors inside GitHub's data centres and takes the fastest. One job got 0.09 MB/s from the mirror that was named for its machine, and the server set-up under test ran into its time limit.
+- CI: the test servers of the deploy acceptance share the terminal of their Docker engine. A login prompt that started on one server ended those of the others, and a package installation that ran there in that moment failed with `package_service_changed`. These servers run no login prompt any more.
+
 ## v1.6.0 — 2026-12-24
 
 Database reads, JSON and several other paths are several times faster, and an environment profile can declare public listeners of services that Foundry does not manage. There is no migration and no new required setting.

@@ -8,6 +8,9 @@ RUN apt-get update -qq && apt-get -y upgrade && apt-get install -y --no-install-
 # Privileged hosts share the Docker engine's kernel. systemd-binfmt unregisters
 # every binary format on stop, removing the engine's Rosetta/QEMU emulators.
 RUN systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount
+# They share its terminal too: a login prompt that starts on one host ends those of
+# the others, whose restart then looks like a change by a package installation.
+RUN systemctl mask getty@tty1.service
 ENV container=docker
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

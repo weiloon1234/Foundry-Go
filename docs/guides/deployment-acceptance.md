@@ -25,7 +25,8 @@ maintainer-run check.
 
 Images and hosts under test keep the package sources of Ubuntu. In CI,
 `.github/actions/near-ubuntu-packages` sends those downloads through nginx on the runner, which
-takes them from the mirror inside GitHub's data centre and falls back to Ubuntu's own servers.
+takes them from the fastest mirror inside GitHub's data centres and falls back to the next one and
+to Ubuntu's own servers.
 
 CI invokes the Makefile entry point with a log directory that does not exist:
 

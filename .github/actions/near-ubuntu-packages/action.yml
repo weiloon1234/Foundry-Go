@@ -1,20 +1,43 @@
 name: Near Ubuntu packages
-description: Let the containers and virtual machines of a job load Ubuntu packages from the mirror inside GitHub's data centre.
+description: Let the containers and virtual machines of a job load Ubuntu packages from the fastest mirror inside GitHub's data centres.
 runs:
   using: composite
   steps:
     # The images and hosts under test keep the names of Ubuntu's own servers. Those give a GitHub machine 0.6 to
-    # 3 MB/s and at times 0.05, which made single jobs up to 15 minutes longer; the near mirror gives about 85
-    # (eight machines, 832 downloads, 2026-12-24). It holds the same signed files under both names, but it
-    # refuses or stalls now and then, so nginx takes what it does not deliver from Ubuntu's own servers.
+    # 3 MB/s and at times 0.05, which made single jobs up to 15 minutes longer; a near mirror gives about 85
+    # (eight machines, 832 downloads, 2026-12-24). The mirrors hold the same signed files under both names, but
+    # each of them refuses, stalls or crawls now and then (0.09 MB/s in one of 56 jobs). So a job measures them
+    # all and takes the fastest, and nginx gets what that one does not deliver from the next one or from Ubuntu.
     # This step only saves time: whatever goes wrong here, the packages come from those servers as before.
-    - name: Send package downloads to the near mirror
+    - name: Send package downloads to the fastest near mirror
       shell: bash
       run: |
         set +e -uo pipefail  # GitHub starts bash with -e.
         log=/var/log/nginx/near-ubuntu-packages.log
         config=$RUNNER_TEMP/near-ubuntu-packages.conf
-        cat > "$config" <<'EOF'
+        # On 15 of 15 machines the mirror that was fastest for this index was it for 115 MB of packages too; one
+        # package of 21 MB as the sample was wrong on most of them.
+        sample=http://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz
+        # Prints the speed and the address of each near mirror that delivers, the fastest first.
+        rank() {
+          local address name speed
+          for name in azure.archive.ubuntu.com \
+            cloud-mirror-lb.{eastus,eastus2,centralus,northcentralus,southcentralus,westus,westus2,westus3}.cloudapp.azure.com; do
+            getent ahostsv4 "$name" | awk '{ print $1 }'
+          done | sort -u | {
+            while read -r address; do
+              speed=$(curl --silent --fail --max-time 5 --output /dev/null --write-out '%{speed_download}' \
+                --connect-to "archive.ubuntu.com:80:$address:80" "$sample") && echo "$speed $address" &
+            done
+            wait
+          } | sort --numeric-sort --reverse
+        }
+        mirrors=$(rank)
+        echo "Bytes per second of the near mirrors:"
+        echo "$mirrors"
+        # Without a second mirror the first one appears twice.
+        { read -r _ first; read -r _ second; } <<< "$mirrors"
+        cat > "$config" <<EOF
         user www-data;
         pid /run/near-ubuntu-packages.pid;
         error_log /var/log/nginx/near-ubuntu-packages.log;
@@ -22,7 +45,9 @@ runs:
         http {
           access_log off;
           upstream packages {
-            server azure.archive.ubuntu.com max_fails=3;
+            server $first max_fails=3 fail_timeout=60s;
+            # Each of Ubuntu's many addresses counts as one server of weight 1.
+            server ${second:-$first} backup weight=1000 max_fails=3 fail_timeout=60s;
             server archive.ubuntu.com backup;
           }
           server {
@@ -30,7 +55,7 @@ runs:
             add_header X-Near-Packages yes always;
             location / {
               proxy_pass http://packages;
-              proxy_set_header Host $host;
+              proxy_set_header Host \$host;
               proxy_connect_timeout 3s;
               proxy_read_timeout 10s;
               proxy_next_upstream error timeout http_403 http_404 http_500 http_502 http_503 http_504;
@@ -43,7 +68,7 @@ runs:
         measure() {
           curl --silent --show-error --fail --max-time 30 --output /dev/null \
             --write-out '%header{x-near-packages} %{speed_download}' "$@" \
-            http://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz | sed -n 's/^yes //p' | grep .
+            "$sample" | sed -n 's/^yes //p' | grep .
         }
         rules=()
         redirect() {
@@ -60,7 +85,7 @@ runs:
           done
         }
         near() {
-          command -v nginx >/dev/null || return
+          [[ -n ${first:-} ]] && command -v nginx >/dev/null || return
           sudo nginx -c "$config" || return
           measure --connect-to archive.ubuntu.com:80:127.0.0.1:3142 >/dev/null || return
           mapfile -t addresses < <( (getent ahostsv4 archive.ubuntu.com; getent ahostsv4 security.ubuntu.com) | awk '{ print $1 }' | sort -u)
@@ -68,13 +93,13 @@ runs:
           redirect && speed=$(measure)
         }
         if near; then
-          echo "Ubuntu packages come through port 3142: $speed bytes per second."
+          echo "Ubuntu packages come from $first through port 3142: $speed bytes per second."
           exit 0
         fi
         for rule in "${rules[@]}"; do
           # shellcheck disable=SC2086
           sudo iptables --table nat --delete $rule
         done
-        echo '::warning::The near mirror is not in use; packages come from the servers that apt names.'
+        echo '::warning::No near mirror is in use; packages come from the servers that apt names.'
         sudo tail -n 20 "$log"
         exit 0
