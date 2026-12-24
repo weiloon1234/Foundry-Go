@@ -75,12 +75,14 @@ type ownedReader struct {
 	watchMu      sync.Mutex
 	length, read int64
 	readMu       sync.Mutex
-	once         sync.Once
-	closing      atomic.Bool
-	closed       chan struct{}
-	closeErr     error
-	digest       hash.Hash
-	checksum     SHA256
+	// lane runs the reads of raw, one after another under readMu.
+	lane     callback.Lane
+	once     sync.Once
+	closing  atomic.Bool
+	closed   chan struct{}
+	closeErr error
+	digest   hash.Hash
+	checksum SHA256
 }
 
 // Read serializes reads, checks declared length and full-object checksum, and refreshes
@@ -99,7 +101,7 @@ func (r *ownedReader) Read(p []byte) (n int, err error) {
 	}
 	allowed := int(min(int64(len(p)), r.length-r.read+1))
 	var returned error
-	err = callback.Isolated("storage reader read", func() error { n, returned = r.raw.Read(p[:allowed]); return nil })
+	err = r.lane.Isolated("storage reader read", func() error { n, returned = r.raw.Read(p[:allowed]); return nil })
 	if err == nil {
 		err = returned
 	}
@@ -149,6 +151,7 @@ func (r *ownedReader) Close() error {
 			r.closeErr = newFailure(Unavailable, CloseOperation, NotApplicable, err)
 		}
 		r.readMu.Lock()
+		r.lane.Close()
 		r.readMu.Unlock()
 		r.disk.mu.Lock()
 		delete(r.disk.readers, r)

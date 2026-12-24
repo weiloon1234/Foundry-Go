@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/ownedstream"
 )
 
@@ -33,7 +34,7 @@ func (c *Client) Download(ctx context.Context, request Request, destination io.W
 	var result DownloadResult
 	var statusErr error
 	request.successOnly = true
-	err := c.execute(ctx, request, maximum, func(op context.Context, info responseInfo, body *ownedstream.Body) error {
+	err := c.execute(ctx, request, maximum, responseConsumer{callback.Isolated, func(op context.Context, info responseInfo, body *ownedstream.Body) error {
 		if statusErr = info.ensureSuccess(); statusErr != nil {
 			return statusErr
 		}
@@ -46,7 +47,7 @@ func (c *Client) Download(ctx context.Context, request Request, destination io.W
 		}
 		result = DownloadResult{Status: info.status, Headers: info.headers.Clone(), Bytes: written, Attempts: info.attempt}
 		return nil
-	})
+	}})
 	if statusErr != nil {
 		// An unsuccessful status is reported as StatusFailed, not a body failure.
 		return DownloadResult{}, statusErr

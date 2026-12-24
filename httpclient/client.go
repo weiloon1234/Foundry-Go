@@ -78,6 +78,8 @@ func newClient(config Config, transport http.RoundTripper, capture *httpcapture.
 	}
 	c := &Client{config: config, base: base, transport: transport, operations: operations, capture: capture}
 	if transport == nil {
+		// Reading a response of this transport must run no code of an application:
+		// attempt lets it read in the goroutine of its caller.
 		c.owned = sharedtransport.New(sharedtransport.Config{ConnectTimeout: config.ConnectTimeout, RequestTimeout: config.AttemptTimeout, MaxIdleConnections: config.Concurrency, MaxIdlePerHost: config.Concurrency, MaxResponseHeaderBytes: int64(config.HeaderBytes)})
 		if tlsConfig != nil {
 			c.owned.TLSClientConfig = tlsConfig
@@ -149,7 +151,7 @@ func (c *Client) Snapshot() Snapshot {
 // require a separate EnsureSuccess check.
 func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 	var result Response
-	err := c.execute(ctx, request, c.responseLimit(), func(op context.Context, info responseInfo, body *ownedstream.Body) error {
+	err := c.execute(ctx, request, c.responseLimit(), responseConsumer{callback.Invoke, func(op context.Context, info responseInfo, body *ownedstream.Body) error {
 		data, err := io.ReadAll(body)
 		if err != nil {
 			return err
@@ -159,7 +161,7 @@ func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 		}
 		result = Response{info: info, data: data}
 		return nil
-	})
+	}})
 	if err != nil {
 		return Response{}, err
 	}
@@ -184,9 +186,9 @@ func (c *Client) Stream(ctx context.Context, request Request, consume func(conte
 	if consume == nil {
 		return invalid()
 	}
-	return c.execute(ctx, request, c.responseLimit(), func(op context.Context, info responseInfo, body *ownedstream.Body) error {
+	return c.execute(ctx, request, c.responseLimit(), responseConsumer{callback.Isolated, func(op context.Context, info responseInfo, body *ownedstream.Body) error {
 		return consume(op, &StreamResponse{info: info, body: body})
-	})
+	}})
 }
 func (c *Client) responseLimit() int64 {
 	if c == nil {
@@ -195,11 +197,17 @@ func (c *Client) responseLimit() int64 {
 	return c.config.ResponseBytes
 }
 
-type responseConsumer func(context.Context, responseInfo, *ownedstream.Body) error
+// responseConsumer reads one response. contain is callback.Isolated, or
+// callback.Invoke for a consumer that only reads the body, which contains a
+// foreign source itself.
+type responseConsumer struct {
+	contain func(string, func() error) error
+	consume func(context.Context, responseInfo, *ownedstream.Body) error
+}
 
 // execute runs one logical operation. limit bounds each response body; Do and
 // Stream use Config.ResponseBytes, Download its own explicit limit.
-func (c *Client) execute(ctx context.Context, request Request, limit int64, consume responseConsumer) error {
+func (c *Client) execute(ctx context.Context, request Request, limit int64, consumer responseConsumer) error {
 	if c == nil || ctx == nil || c.operations == nil {
 		return invalid()
 	}
@@ -227,7 +235,7 @@ func (c *Client) execute(ctx context.Context, request Request, limit int64, cons
 	c.requests.Add(1)
 	var operationErr error
 	invokeErr := callback.Isolated("outbound HTTP operation", func() error {
-		operationErr = observability.Observe(lease.Context(), observability.Operation{Kind: observability.OutboundHTTP, Name: observability.Name(c.Name())}, func(ctx context.Context) error { return c.runOperation(ctx, request, limit, consume, operation) })
+		operationErr = observability.Observe(lease.Context(), observability.Operation{Kind: observability.OutboundHTTP, Name: observability.Name(c.Name())}, func(ctx context.Context) error { return c.runOperation(ctx, request, limit, consumer, operation) })
 		return nil
 	})
 	if invokeErr != nil {
@@ -240,13 +248,13 @@ func (c *Client) execute(ctx context.Context, request Request, limit int64, cons
 	return operationErr
 }
 
-func (c *Client) runOperation(op context.Context, request Request, limit int64, consume responseConsumer, operation *httpcapture.Operation) error {
+func (c *Client) runOperation(op context.Context, request Request, limit int64, consumer responseConsumer, operation *httpcapture.Operation) error {
 	attempts := request.retry.attempts(request.method, request.body)
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := op.Err(); err != nil {
 			return err
 		}
-		retry, wait, err := c.attempt(op, request, limit, attempt, attempt < attempts, consume, operation.Attempt(attempt))
+		retry, wait, err := c.attempt(op, request, limit, attempt, attempt < attempts, consumer, operation.Attempt(attempt))
 		if !retry {
 			return canceled(op, err)
 		}
@@ -280,7 +288,7 @@ func waitRetry(ctx context.Context, delay time.Duration) error {
 // attempt performs one transport attempt. A retry returns wait < 0 for the
 // policy backoff, or the server's Retry-After delay. A non-nil exchange
 // records the attempt; capture never changes what is sent, read or retried.
-func (c *Client) attempt(parent context.Context, request Request, limit int64, number int, canRetry bool, consume responseConsumer, exchange *httpcapture.Attempt) (retry bool, wait time.Duration, err error) {
+func (c *Client) attempt(parent context.Context, request Request, limit int64, number int, canRetry bool, consumer responseConsumer, exchange *httpcapture.Attempt) (retry bool, wait time.Duration, err error) {
 	deadline, cancel := context.WithTimeout(parent, c.config.AttemptTimeout)
 	op, unlink := contextlink.Link(deadline, parent)
 	defer cancel()
@@ -318,9 +326,14 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 	if !request.body.empty() || replayGuarded(request) {
 		var source io.ReadCloser
 		var openErr error
-		invokeErr := callback.Isolated("HTTP request body open", func() error { source, openErr = request.body.reader(op); return nil })
+		// Only an application's opener returns a foreign reader.
+		contain, own := callback.Isolated, ownedstream.New
+		if request.body.open == nil {
+			contain, own = callback.Invoke, ownedstream.NewNative
+		}
+		invokeErr := contain("HTTP request body open", func() error { source, openErr = request.body.reader(op); return nil })
 		if !ownedstream.Nil(source) {
-			requestBody, err = ownedstream.New(op, source, c.config.RequestBytes, request.body.length, exchange.RequestTap())
+			requestBody, err = own(op, source, c.config.RequestBytes, request.body.length, exchange.RequestTap())
 			if err != nil {
 				return false, 0, err
 			}
@@ -375,7 +388,12 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 			expected = -1
 		}
 		exchange.Received(response, expected)
-		responseBody, err = ownedstream.New(op, response.Body, limit, expected, exchange.ResponseTap())
+		// A borrowed transport can return a body with code of the application.
+		own := ownedstream.New
+		if c.owned != nil {
+			own = ownedstream.NewNative
+		}
+		responseBody, err = own(op, response.Body, limit, expected, exchange.ResponseTap())
 		if err != nil {
 			return false, 0, err
 		}
@@ -429,7 +447,7 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 	info = responseInfo{name: c.Name(), method: request.method, status: response.StatusCode, attempt: number, headers: headers, maximum: limit}
 	stage = stageConsume
 	var consumeErr error
-	if err := callback.Isolated("HTTP response consumer", func() error { consumeErr = consume(op, info, responseBody); return nil }); err != nil {
+	if err := consumer.contain("HTTP response consumer", func() error { consumeErr = consumer.consume(op, info, responseBody); return nil }); err != nil {
 		return false, 0, failure(CallbackFailed, c.Name(), request.method, number, response.StatusCode, err)
 	}
 	if consumeErr != nil {

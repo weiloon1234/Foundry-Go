@@ -21,10 +21,12 @@ var errFileTransfer = safeerror.New("file response could not be transferred")
 // once, even on cancellation. It deliberately exposes no WriterTo fast path;
 // only fileResponseWriter may transfer a local file natively.
 type fileReader struct {
-	ctx        context.Context
-	body       io.ReadCloser
-	seeker     io.Seeker
-	mu         sync.Mutex
+	ctx    context.Context
+	body   io.ReadCloser
+	seeker io.Seeker
+	mu     sync.Mutex
+	// lane runs every operation of body, one after another under mu.
+	lane       callback.Lane
 	failed     error
 	closed     bool
 	closeErr   error
@@ -72,10 +74,10 @@ func (r *fileReader) Read(data []byte) (int, error) {
 	}
 	var n int
 	var returned error
-	// Reads stay Isolated: ServeContent's multipart-range producer calls this
+	// Reads stay isolated: ServeContent's multipart-range producer calls this
 	// from its own goroutine, and a Goexit there would leave its pipe open and
 	// hang the response forever. Local files bypass per-chunk reads (sendTo).
-	if err := callback.Isolated("HTTP file source read", func() error { n, returned = r.body.Read(data); return nil }); err != nil {
+	if err := r.lane.Isolated("HTTP file source read", func() error { n, returned = r.body.Read(data); return nil }); err != nil {
 		return 0, r.fail(err)
 	}
 	if n < 0 || n > len(data) {
@@ -111,7 +113,7 @@ func (r *fileReader) Seek(offset int64, whence int) (int64, error) {
 	}
 	var position int64
 	var returned error
-	if err := callback.Isolated("HTTP file source seek", func() error { position, returned = r.seeker.Seek(offset, whence); return nil }); err != nil {
+	if err := r.lane.Isolated("HTTP file source seek", func() error { position, returned = r.seeker.Seek(offset, whence); return nil }); err != nil {
 		return 0, r.fail(err)
 	}
 	if returned != nil {
@@ -142,11 +144,12 @@ func (r *fileReader) Close() error {
 	}
 	r.closed = true
 	var returned error
-	if err := callback.Isolated("HTTP file source close", func() error { returned = r.body.Close(); return nil }); err != nil {
+	if err := r.lane.Isolated("HTTP file source close", func() error { returned = r.body.Close(); return nil }); err != nil {
 		r.closeErr = err
 	} else {
 		r.closeErr = returned
 	}
+	r.lane.Close()
 	return r.closeErr
 }
 

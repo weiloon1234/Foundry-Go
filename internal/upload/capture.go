@@ -1,13 +1,13 @@
 package upload
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"hash"
 	"io"
 	"io/fs"
 	"mime"
-	"os"
 	"strings"
 	"sync"
 
@@ -81,7 +81,9 @@ func (b *Batch) CaptureFrom(ctx context.Context, name string, produce func(io.Wr
 			}
 		}
 	}()
-	writer := &captureWriter{batch: b, file: file, ctx: ctx, digest: sha256.New()}
+	// A multipart part returns at most 4 KiB for each read. The file receives them
+	// in larger pieces, and every other check still sees each one as it arrives.
+	writer := &captureWriter{batch: b, file: bufio.NewWriterSize(file, bufferBytes), ctx: ctx, digest: sha256.New()}
 	var declared string
 	var produced error
 	// Preserve native capture error shapes: HTTP classifies these directly after
@@ -111,6 +113,9 @@ func (b *Batch) CaptureFrom(ctx context.Context, name string, produce func(io.Wr
 	if err := b.ctx.Err(); err != nil {
 		return File{}, err
 	}
+	if err := writer.file.Flush(); err != nil {
+		return File{}, err
+	}
 	declared, _, parseErr := mime.ParseMediaType(declared)
 	if parseErr != nil {
 		declared = ""
@@ -123,7 +128,7 @@ func (b *Batch) CaptureFrom(ctx context.Context, name string, produce func(io.Wr
 type captureWriter struct {
 	mu     sync.Mutex
 	batch  *Batch
-	file   *os.File
+	file   *bufio.Writer
 	ctx    context.Context
 	digest hash.Hash
 	prefix []byte

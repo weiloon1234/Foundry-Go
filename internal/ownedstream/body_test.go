@@ -5,13 +5,17 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
+	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
 	"github.com/weiloon1234/Foundry-Go/internal/ownedstream"
 )
 
@@ -149,11 +153,18 @@ func TestReadBoundsAndFailuresRemainSticky(t *testing.T) {
 	}
 }
 
-func TestForeignReadAndCloseFailuresAreContained(t *testing.T) {
-	for _, mode := range []string{"panic", "goexit", "negative-count", "excess-count"} {
+func TestReadAndCloseFailuresAreContained(t *testing.T) {
+	t.Run("foreign", func(t *testing.T) { testFailuresAreContained(t, ownedstream.New, "panic", "goexit") })
+	t.Run("native", func(t *testing.T) { testFailuresAreContained(t, ownedstream.NewNative, "panic") })
+}
+
+type constructor func(context.Context, io.ReadCloser, int64, int64, *httpcapture.Tap) (*ownedstream.Body, error)
+
+func testFailuresAreContained(t *testing.T, own constructor, abnormal ...string) {
+	for _, mode := range append(abnormal, "negative-count", "excess-count") {
 		t.Run(mode, func(t *testing.T) {
 			var closes atomic.Int32
-			stream, err := ownedstream.New(t.Context(), body{read: func(p []byte) (int, error) {
+			stream, err := own(t.Context(), body{read: func(p []byte) (int, error) {
 				switch mode {
 				case "panic":
 					panic("private read payload")
@@ -175,9 +186,9 @@ func TestForeignReadAndCloseFailuresAreContained(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"error", "panic", "goexit"} {
+	for _, mode := range append(abnormal, "error") {
 		t.Run("close-"+mode, func(t *testing.T) {
-			stream, err := ownedstream.New(t.Context(), body{read: func([]byte) (int, error) { return 0, io.EOF }, close: func() error {
+			stream, err := own(t.Context(), body{read: func([]byte) (int, error) { return 0, io.EOF }, close: func() error {
 				switch mode {
 				case "panic":
 					panic("private close payload")
@@ -194,6 +205,34 @@ func TestForeignReadAndCloseFailuresAreContained(t *testing.T) {
 			}
 			if err := stream.Close(); err == nil {
 				t.Fatal("close failure disappeared")
+			}
+		})
+	}
+}
+
+func TestReadsShareAGoroutineUnlessTheSourceIsNative(t *testing.T) {
+	for name, own := range map[string]constructor{"foreign": ownedstream.New, "native": ownedstream.NewNative} {
+		t.Run(name, func(t *testing.T) {
+			var used []string
+			source := iotest.OneByteReader(strings.NewReader("abc"))
+			stream, err := own(t.Context(), body{read: func(p []byte) (int, error) {
+				used = append(used, goroutinetest.Number())
+				return source.Read(p)
+			}, close: func() error { return nil }}, 3, 3, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data, err := io.ReadAll(stream); err != nil || string(data) != "abc" {
+				t.Fatal(string(data), err)
+			}
+			if len(used) < 3 || len(slices.Compact(slices.Clone(used))) != 1 || (used[0] == goroutinetest.Number()) != (name == "native") {
+				t.Fatal("goroutines of the reads", used, "of the caller", goroutinetest.Number())
+			}
+			if err := stream.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if name == "foreign" {
+				goroutinetest.RequireEnded(t, used[0])
 			}
 		})
 	}

@@ -1,18 +1,22 @@
 package storage_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
 	"github.com/weiloon1234/Foundry-Go/storage"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
@@ -263,5 +267,81 @@ func TestRegistryRejectsDuplicatesAndOwnsItsIndex(t *testing.T) {
 	found, err := storage.DefineDisk("test").Resolve(registry)
 	if err != nil || found != disk || registry.Disks()[0] != "test" {
 		t.Fatal("registry ownership changed", err)
+	}
+}
+
+type numberedReader struct {
+	io.Reader
+	goroutines []string
+}
+
+func (r *numberedReader) Read(p []byte) (int, error) {
+	r.goroutines = append(r.goroutines, goroutinetest.Number())
+	return r.Reader.Read(p)
+}
+
+// The body of a backend never reads in its caller's goroutine, which it could
+// end. A goroutine for every read made most of the work of a large download.
+func TestReadsOfAStreamShareAGoroutineOfTheirOwn(t *testing.T) {
+	source := &numberedReader{Reader: iotest.OneByteReader(strings.NewReader("abc"))}
+	disk := diskFor(t, &backend{open: func(_ context.Context, k storage.ObjectKey, _ storage.ReadOptions) (io.ReadCloser, storage.ReadInfo, error) {
+		return &body{Reader: source}, storage.ReadInfo{Object: metadata(k, 3), Length: 3}, nil
+	}}, 1)
+	reader, _, err := disk.Open(t.Context(), testKey(t), storage.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(reader); err != nil || string(data) != "abc" {
+		t.Fatal(string(data), err)
+	}
+	if used := source.goroutines; len(used) < 3 || len(slices.Compact(slices.Clone(used))) != 1 || used[0] == goroutinetest.Number() {
+		t.Fatal("goroutines of the reads", used, "of the caller", goroutinetest.Number())
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	goroutinetest.RequireEnded(t, source.goroutines[0])
+}
+
+type measuredReader struct {
+	io.Reader
+	largest int
+}
+
+func (r *measuredReader) Read(p []byte) (int, error) {
+	r.largest = max(r.largest, len(p))
+	return r.Reader.Read(p)
+}
+
+// StreamIdleTimeout sees progress only when a read returns. A provider that fills
+// all the room that it gets would look idle if one read asked for a large object.
+func TestReadBytesAsksForPieces(t *testing.T) {
+	for _, size := range []int64{3 << 20, 65 << 20} {
+		source := &measuredReader{Reader: io.LimitReader(zeros{}, size)}
+		disk := diskFor(t, &backend{open: func(_ context.Context, k storage.ObjectKey, _ storage.ReadOptions) (io.ReadCloser, storage.ReadInfo, error) {
+			return &body{Reader: source}, storage.ReadInfo{Object: metadata(k, size), Length: size}, nil
+		}}, 1)
+		data, _, err := disk.ReadBytes(t.Context(), testKey(t), size, storage.ReadOptions{})
+		if err != nil || int64(len(data)) != size || source.largest > 256<<10 {
+			t.Fatal(size, len(data), source.largest, err)
+		}
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+func TestReadBytesReturnsTheCompleteObjectOfAnySize(t *testing.T) {
+	for _, size := range []int{0, 1, 511, 512, 513, 100_000} {
+		content := bytes.Repeat([]byte("x"), size)
+		raw := &body{Reader: iotest.HalfReader(bytes.NewReader(content))}
+		disk := diskFor(t, &backend{open: func(_ context.Context, k storage.ObjectKey, _ storage.ReadOptions) (io.ReadCloser, storage.ReadInfo, error) {
+			return raw, storage.ReadInfo{Object: metadata(k, int64(size)), Length: int64(size)}, nil
+		}}, 1)
+		data, _, err := disk.ReadBytes(t.Context(), testKey(t), int64(size), storage.ReadOptions{})
+		if err != nil || data == nil || !bytes.Equal(data, content) || cap(data) > size+1024 || raw.closes.Load() != 1 {
+			t.Fatal(size, len(data), cap(data), err)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"reflect"
@@ -9,6 +10,14 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/regularfile"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
+)
+
+const (
+	// readBytesReserve bounds what ReadBytes allocates before any byte arrives.
+	readBytesReserve = 64 << 20
+	// readBytesPiece bounds one read of ReadBytes. StreamIdleTimeout sees progress
+	// only when a read returns, and a provider may fill all the room that it gets.
+	readBytesPiece = 256 << 10
 )
 
 // ReadBytes is an explicitly bounded in-memory convenience. For large objects,
@@ -28,7 +37,7 @@ func (d *Disk) ReadBytes(ctx context.Context, key ObjectKey, maximum int64, opti
 	if info.Length > maximum {
 		return nil, ReadInfo{}, newFailure(LimitExceeded, OpenOperation, NotApplicable, closeBody(body))
 	}
-	data, readErr := io.ReadAll(io.LimitReader(body, maximum+1))
+	data, readErr := readBytes(piecewise{io.LimitReader(body, maximum+1)}, info.Length)
 	err = safeerror.Join("operation failed", readErr, closeBody(body))
 	if err != nil {
 		return nil, ReadInfo{}, finish(OpenOperation, ctx, err, NotApplicable)
@@ -37,6 +46,25 @@ func (d *Disk) ReadBytes(ctx context.Context, key ObjectKey, maximum int64, opti
 		return nil, ReadInfo{}, newFailure(IntegrityFailed, OpenOperation, NotApplicable, nil)
 	}
 	return data, info, nil
+}
+
+// readBytes reads body to its end. The disk has validated length, so that one
+// allocation can hold the bytes; growing would copy them several times.
+func readBytes(body io.Reader, length int64) ([]byte, error) {
+	if length > readBytesReserve {
+		return io.ReadAll(body)
+	}
+	// ReadFrom needs MinRead free bytes to see the end without growing.
+	data := bytes.NewBuffer(make([]byte, 0, length+bytes.MinRead))
+	_, err := data.ReadFrom(body)
+	return data.Bytes(), err
+}
+
+type piecewise struct{ io.Reader }
+
+// Read implements io.Reader. It asks for at most readBytesPiece bytes at once.
+func (r piecewise) Read(p []byte) (int, error) {
+	return r.Reader.Read(p[:min(len(p), readBytesPiece)])
 }
 
 // PutFile opens a trusted application-selected regular file and delegates to Put.

@@ -1,9 +1,12 @@
 package upload
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"io"
 	"io/fs"
@@ -88,5 +91,81 @@ func TestCapturePreservesNativeHTTPErrorShapes(t *testing.T) {
 	_, err = batch.Capture(t.Context(), readFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }), "input", "")
 	if _, ok := safeerror.UnwrapOwned(err).(*ReadError); !ok {
 		t.Fatal("read failure no longer directly classifiable")
+	}
+}
+
+// The file receives small parts in larger pieces. Neither the failure that a
+// caller sees nor the charge depends on the bytes that wait for the next piece.
+func TestCaptureFailuresDoNotDependOnWaitingBytes(t *testing.T) {
+	const part = 4096
+	for _, mode := range []string{"read error", "canceled read", "panic"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			batch, reads := testBatch(t, t.Context(), nil), 0
+			_, err := batch.Capture(ctx, readFunc(func(p []byte) (int, error) {
+				if reads++; reads <= 3 {
+					return part, nil
+				}
+				switch mode {
+				case "canceled read":
+					cancel()
+				case "panic":
+					panic("private reader detail")
+				}
+				return 0, io.ErrUnexpectedEOF
+			}), "input", "")
+			_, failedRead := safeerror.UnwrapOwned(err).(*ReadError)
+			if failedRead != (mode != "panic") || errors.Is(err, fault.Panicked) == failedRead {
+				t.Fatalf("%T %v", err, err)
+			}
+			if batch.bytes != 3*part {
+				t.Fatal("charged", batch.bytes)
+			}
+		})
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestCaptureReportsAFailedWriteOfWaitingBytes(t *testing.T) {
+	full := errors.New("no space left")
+	for _, size := range []int{1, bufferBytes, bufferBytes + 1} {
+		batch := testBatch(t, t.Context(), nil)
+		file, err := batch.CaptureFrom(t.Context(), "input", func(w io.Writer) (string, error) {
+			w.(*captureWriter).file = bufio.NewWriterSize(failingWriter{full}, bufferBytes)
+			_, _ = w.Write(make([]byte, size))
+			return "", nil
+		})
+		if !errors.Is(err, full) || !file.IsZero() || len(batch.names) != 0 {
+			t.Fatal(size, err)
+		}
+	}
+}
+
+func TestCaptureStoresSmallPartsCompletely(t *testing.T) {
+	for _, size := range []int{0, 1, bufferBytes - 1, bufferBytes, bufferBytes + 1, 50_000} {
+		content := make([]byte, size)
+		for i := range content {
+			content[i] = byte(i % 251)
+		}
+		source := bytes.NewReader(content)
+		file, err := testBatch(t, t.Context(), nil).Capture(t.Context(), readFunc(func(p []byte) (int, error) { return source.Read(p[:min(len(p), 1000)]) }), "input", "")
+		if err != nil {
+			t.Fatal(size, err)
+		}
+		reader, err := file.Open(t.Context())
+		if err != nil {
+			t.Fatal(size, err)
+		}
+		stored, err := io.ReadAll(reader)
+		if err := errors.Join(err, reader.Close()); err != nil {
+			t.Fatal(size, err)
+		}
+		if !bytes.Equal(stored, content) || file.Size() != int64(size) || file.SHA256() != sha256.Sum256(content) {
+			t.Fatal("stored bytes differ", size, len(stored), file.Size())
+		}
 	}
 }

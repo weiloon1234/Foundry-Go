@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
 )
 
 func await(t *testing.T, ch <-chan struct{}) {
@@ -281,5 +284,128 @@ func TestBodyCloseFailurePreventsRetryAndSuccessfulPublication(t *testing.T) {
 		if !errors.As(err, &classified) || classified.Kind() != httpclient.BodyFailed || attempts.Load() != 1 || response.Status() != 0 || strings.Contains(err.Error(), "private") {
 			t.Fatal("failed close retried or published a response", err, attempts.Load())
 		}
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+type callbackBody struct{ read, close func() }
+
+func (b callbackBody) Read([]byte) (int, error) { b.read(); return 0, io.EOF }
+func (b callbackBody) Close() error             { b.close(); return nil }
+
+// The client reads the responses of its own transport and sends its own request
+// bodies without a goroutine for each step. Code of the application keeps one,
+// because it could end the goroutine of the caller or of net/http.
+func TestApplicationCodeNeverEndsAnotherGoroutine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	nothing := func() {}
+	opened := func(body io.ReadCloser) httpclient.Body {
+		return httpclient.StreamBody(-1, func(context.Context) (io.ReadCloser, error) { return body, nil })
+	}
+	responding := func(body io.ReadCloser) http.RoundTripper {
+		return roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: body, ContentLength: -1}, nil
+		})
+	}
+	for _, mode := range []string{"panic", "exit"} {
+		fail := func() {
+			if mode == "exit" {
+				runtime.Goexit()
+			}
+			panic("private callback data")
+		}
+		for _, test := range []struct {
+			name      string
+			kind      httpclient.ErrorKind
+			transport http.RoundTripper
+			call      func(*httpclient.Client) error
+		}{
+			{"consumer", httpclient.CallbackFailed, nil, func(c *httpclient.Client) error {
+				return c.Stream(t.Context(), c.Get("x"), func(context.Context, *httpclient.StreamResponse) error { fail(); return nil })
+			}},
+			{"download destination", httpclient.CallbackFailed, nil, func(c *httpclient.Client) error {
+				_, err := c.Download(t.Context(), c.Get("x"), writerFunc(func([]byte) (int, error) { fail(); return 0, nil }), 1024)
+				return err
+			}},
+			{"body opener", httpclient.BodyFailed, nil, func(c *httpclient.Client) error {
+				_, err := c.Do(t.Context(), c.Post("x").WithBody(httpclient.StreamBody(-1, func(context.Context) (io.ReadCloser, error) { fail(); return nil, nil })))
+				return err
+			}},
+			{"request body read", httpclient.BodyFailed, nil, func(c *httpclient.Client) error {
+				_, err := c.Do(t.Context(), c.Post("x").WithBody(opened(callbackBody{fail, nothing})))
+				return err
+			}},
+			{"request body close", httpclient.BodyFailed, nil, func(c *httpclient.Client) error {
+				_, err := c.Do(t.Context(), c.Post("x").WithBody(opened(callbackBody{nothing, fail})))
+				return err
+			}},
+			{"borrowed transport", httpclient.CallbackFailed, roundTripFunc(func(*http.Request) (*http.Response, error) { fail(); return nil, nil }), func(c *httpclient.Client) error {
+				_, err := c.Do(t.Context(), c.Get("x"))
+				return err
+			}},
+			{"borrowed response read", httpclient.BodyFailed, responding(callbackBody{fail, nothing}), func(c *httpclient.Client) error {
+				_, err := c.Do(t.Context(), c.Get("x"))
+				return err
+			}},
+			{"borrowed response close", httpclient.BodyFailed, responding(callbackBody{nothing, fail}), func(c *httpclient.Client) error {
+				_, err := c.Do(t.Context(), c.Get("x"))
+				return err
+			}},
+		} {
+			t.Run(test.name+"/"+mode, func(t *testing.T) {
+				config := testConfig()
+				config.BaseURL = server.URL
+				c := newClient(t, config, test.transport)
+				result := make(chan error, 1)
+				go func() { result <- test.call(c) }()
+				err := awaitResult(t, result)
+				var failure *httpclient.Error
+				if !errors.As(err, &failure) || failure.Kind() != test.kind || failure.Attempt() != 1 || !errors.Is(err, fault.Panicked) || strings.Contains(err.Error(), "private") {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
+// Every read of a response once had a goroutine of its own, thirty for each
+// megabyte. The runtime may start a few goroutines meanwhile.
+func TestResponseSizeAddsNoGoroutines(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+		_, _ = w.Write(make([]byte, size))
+	}))
+	defer server.Close()
+	for name, transport := range map[string]http.RoundTripper{"own": nil, "borrowed": server.Client().Transport} {
+		t.Run(name, func(t *testing.T) {
+			config := testConfig()
+			config.BaseURL = server.URL
+			c := newClient(t, config, transport)
+			read := func(size int) int {
+				return goroutinetest.Started(func() {
+					err := c.Stream(t.Context(), c.Get("x").QueryPair("size", strconv.Itoa(size)), func(_ context.Context, response *httpclient.StreamResponse) error {
+						count, err := io.Copy(io.Discard, response)
+						if err == nil && count != int64(size) {
+							err = io.ErrUnexpectedEOF
+						}
+						return err
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+			read(1) // Connects.
+			if small, large := read(1), read(1<<20); large-small > 12 {
+				t.Fatalf("%d goroutines for one MiB, %d for one byte", large, small)
+			}
+		})
 	}
 }

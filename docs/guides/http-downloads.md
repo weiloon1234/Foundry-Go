@@ -96,9 +96,10 @@ representation; native multipart framing adds bounded transport overhead.
 Every native size seek is checked, including a file that grows after preparation.
 
 Successful transfers use fixed copy buffers and explicit media with `nosniff`.
-No complete file buffer is required. Callback isolation adds allocation per
-chunk for custom sources; benchmark results must distinguish total allocation
-from peak live memory. A `LocalDownload`, a directory asset and a source whose
+No complete file buffer is required. The operations of a custom source share one
+goroutine of their own, so that each chunk costs a switch to it and a small
+allocation; benchmark results must distinguish total allocation from peak live
+memory. A `LocalDownload`, a directory asset and a source whose
 body is itself an `*os.File` are local files: a single-range or full transfer is
 handed to the native writer's `io.ReaderFrom`, which reaches the kernel's
 `sendfile` path on a plain TCP connection, while holding the source so cleanup

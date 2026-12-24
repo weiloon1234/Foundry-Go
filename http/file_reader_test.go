@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/goroutinetest"
 )
 
 type fileReaderCallbacks struct {
@@ -248,4 +250,34 @@ func TestFileReaderCloseWaitsForActiveCallbackAndPreventsLateAccess(t *testing.T
 	if calls.Load() != 1 || closes.Load() != 1 {
 		t.Fatal("source accessed after cleanup", calls.Load(), closes.Load())
 	}
+}
+
+// The callbacks of a file response share a goroutine, which is never that of the
+// native multipart producer and ends with the reader.
+func TestFileReaderOperationsShareAGoroutine(t *testing.T) {
+	t.Parallel()
+	source, used := strings.NewReader("abcdef"), []string{}
+	note := func() { used = append(used, goroutinetest.Number()) }
+	reader, err := newFileReader(t.Context(), fileReaderCallbacks{
+		read:  func(p []byte) (int, error) { note(); return source.Read(p) },
+		seek:  func(offset int64, whence int) (int64, error) { note(); return source.Seek(offset, whence) },
+		close: func() error { note(); return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size, err := reader.Seek(0, io.SeekEnd)
+	if _, rewound := reader.Seek(0, io.SeekStart); err != nil || rewound != nil || size != 6 {
+		t.Fatal(size, err, rewound)
+	}
+	if data, err := io.ReadAll(reader); err != nil || string(data) != "abcdef" {
+		t.Fatal(string(data), err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(used) < 5 || len(slices.Compact(slices.Clone(used))) != 1 || used[0] == goroutinetest.Number() {
+		t.Fatal("goroutines of the callbacks", used, "of the caller", goroutinetest.Number())
+	}
+	goroutinetest.RequireEnded(t, used[0])
 }

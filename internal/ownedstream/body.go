@@ -26,6 +26,10 @@ type Body struct {
 	read     int64
 	failure  error
 	exceeded bool
+	// native marks a source that runs no code of an application. The lane runs the
+	// reads of every other source, one after another under readMu.
+	native bool
+	lane   callback.Lane
 	// tap observes returned bytes under readMu; nil when not captured.
 	tap      *httpcapture.Tap
 	closing  atomic.Bool
@@ -39,13 +43,24 @@ type Body struct {
 // New owns source until Close. tap, when not nil, observes every returned
 // byte and how the stream ended; it never changes what a reader receives.
 func New(ctx context.Context, source io.ReadCloser, maximum, expected int64, tap *httpcapture.Tap) (*Body, error) {
+	return own(ctx, source, maximum, expected, tap, false)
+}
+
+// NewNative is New for a source that runs no code of an application, such as the
+// response body of the framework's own transport. Nothing in it can call
+// runtime.Goexit, so that a read needs no goroutine of its own.
+func NewNative(ctx context.Context, source io.ReadCloser, maximum, expected int64, tap *httpcapture.Tap) (*Body, error) {
+	return own(ctx, source, maximum, expected, tap, true)
+}
+
+func own(ctx context.Context, source io.ReadCloser, maximum, expected int64, tap *httpcapture.Tap, native bool) (*Body, error) {
 	if ctx == nil || Nil(source) || maximum < 0 || expected < -1 {
 		return nil, safeerror.NewFault(fault.Invalid, "invalid owned stream")
 	}
 	if expected >= 0 {
 		maximum = min(maximum, expected)
 	}
-	b := &Body{source: source, reader: workscope.Reader(ctx, source), ctx: ctx, maximum: maximum, expected: expected, closed: make(chan struct{}), tap: tap}
+	b := &Body{source: source, reader: workscope.Reader(ctx, source), ctx: ctx, maximum: maximum, expected: expected, closed: make(chan struct{}), tap: tap, native: native}
 	b.watchMu.Lock()
 	b.watch = context.AfterFunc(ctx, func() { _ = b.Close() })
 	b.watchMu.Unlock()
@@ -83,9 +98,7 @@ func (b *Body) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	allowed := int(min(int64(len(p)), b.maximum-b.read+1))
-	var n int
-	var readErr error
-	err := callback.Isolated("stream read", func() error { n, readErr = b.reader.Read(p[:allowed]); return nil })
+	n, readErr, err := b.readSource(p[:allowed])
 	if err != nil {
 		b.failure = safeerror.WrapFailure(fault.Internal, "stream read failed", err)
 		b.tap.End(httpcapture.TapFailed)
@@ -124,6 +137,20 @@ func (b *Body) Read(p []byte) (int, error) {
 	return n, readErr
 }
 
+func (b *Body) readSource(p []byte) (n int, readErr, err error) {
+	if b.native {
+		return b.readNative(p)
+	}
+	err = b.lane.Isolated("stream read", func() error { n, readErr = b.reader.Read(p); return nil })
+	return n, readErr, err
+}
+
+// readNative is a function of its own, so that its variables stay on the stack.
+func (b *Body) readNative(p []byte) (n int, readErr, err error) {
+	err = callback.Invoke("stream read", func() error { n, readErr = b.reader.Read(p); return nil })
+	return n, readErr, err
+}
+
 // Close interrupts a read using the underlying io.ReadCloser contract, then
 // waits for that read's actual exit. It never holds readMu while closing source.
 func (b *Body) Close() error {
@@ -137,10 +164,15 @@ func (b *Body) Close() error {
 			b.watch()
 		}
 		b.watchMu.Unlock()
-		if err := callback.Isolated("stream close", b.source.Close); err != nil {
+		contain := callback.Isolated
+		if b.native {
+			contain = callback.Invoke
+		}
+		if err := contain("stream close", b.source.Close); err != nil {
 			b.closeErr = safeerror.WrapFailure(fault.Internal, "stream close failed", err)
 		}
 		b.readMu.Lock()
+		b.lane.Close()
 		b.readMu.Unlock()
 		close(b.closed)
 	})
