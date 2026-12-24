@@ -133,15 +133,23 @@ func (r *Reader) Overview(ctx context.Context, q OverviewQuery) (Overview, error
 		if err != nil {
 			return err
 		}
-		oldest, err := rows.Read(rows.SelectValue(metrics.Query().Where(orm.Or(
-			orm.And(orm.Eq(metrics.IntervalSeconds, 60), orm.Gte(metrics.BucketAt, minute)),
-			orm.And(orm.Eq(metrics.IntervalSeconds, 3600), orm.Gte(metrics.BucketAt, hour)),
-		)).OrderBy(orm.Asc(metrics.BucketAt), orm.Asc(metrics.Key())).Limit(1), metrics.BucketAt)).All(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if len(oldest) > 0 {
-			out.OldestBucket = value.Set(oldest[0])
+		// A statement for each interval reads one entry of the window index. One
+		// statement for both would read every retained bucket.
+		for _, retained := range []struct {
+			seconds int
+			since   temporal.DateTime
+		}{{60, minute}, {3600, hour}} {
+			found, err := rows.Read(rows.SelectValue(metrics.Query().
+				Where(orm.Eq(metrics.IntervalSeconds, retained.seconds), orm.Gte(metrics.BucketAt, retained.since)).
+				OrderBy(orm.Asc(metrics.BucketAt), orm.Asc(metrics.Key())).Limit(1), metrics.BucketAt)).All(ctx, tx)
+			if err != nil {
+				return err
+			}
+			for _, at := range found {
+				if oldest, known := out.OldestBucket.Get(); !known || at.UTC().Before(oldest.UTC()) {
+					out.OldestBucket = value.Set(at)
+				}
+			}
 		}
 		return nil
 	})

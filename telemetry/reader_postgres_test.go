@@ -221,6 +221,40 @@ func TestPostgresReaderOverviewUsesServerRetentionAndSignalsCaps(t *testing.T) {
 	}
 }
 
+func TestPostgresReaderOverviewFindsTheOldestRetainedBucket(t *testing.T) {
+	r, db, schema, now := postgresReader(t, retentionConfig(), RoutePolicy{})
+	var run model.ID[runRow]
+	storageTransaction(t, db, schema, func(tx *database.Tx) (err error) {
+		run, err = seedRetentionRun(t.Context(), tx, now, retentionAt(t, now, 24*time.Hour))
+		return err
+	})
+	for _, step := range []struct {
+		name     string
+		age      time.Duration
+		interval int
+		oldest   time.Duration
+	}{
+		{"expired minute", 2 * time.Hour, 60, 0},
+		{"minute", 30 * time.Minute, 60, 30 * time.Minute},
+		{"newer hour", 10 * time.Minute, 3600, 30 * time.Minute},
+		{"older hour", 3 * time.Hour, 3600, 3 * time.Hour},
+		{"expired hour", 5 * time.Hour, 3600, 3 * time.Hour},
+		{"older minute", 45 * time.Minute, 60, 3 * time.Hour},
+	} {
+		storageTransaction(t, db, schema, func(tx *database.Tx) error {
+			return seedRetentionMetrics(t.Context(), tx, run, step.name, retentionAt(t, now, -step.age), step.interval, 1)
+		})
+		overview, err := r.Overview(t.Context(), OverviewQuery{Window: Window{Minutes: 1}})
+		if err != nil {
+			t.Fatal(step.name, err)
+		}
+		oldest, found := overview.OldestBucket.Get()
+		if found != (step.oldest != 0) || found && !oldest.UTC().Equal(retentionAt(t, now, -step.oldest).UTC()) {
+			t.Fatal(step.name, found, oldest)
+		}
+	}
+}
+
 func TestPostgresReaderTrafficAggregatesBeforeQuantilesAndHonorsWindows(t *testing.T) {
 	config := retentionConfig()
 	routes := RoutePolicy{ExcludedRoutes: []http.RouteID{"excluded"}}

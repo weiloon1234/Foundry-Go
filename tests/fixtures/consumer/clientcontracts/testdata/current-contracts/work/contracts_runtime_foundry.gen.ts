@@ -58,68 +58,72 @@ export class UnknownEnumValue {
   constructor(readonly type: string, readonly value: string) { Object.freeze(this); }
 }
 function textBytes(text: string): number { return encoder.encode(text).byteLength; }
-function validUnicode(text: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff) { const next = text.charCodeAt(++i); if (!(next >= 0xdc00 && next <= 0xdfff)) return false; }
-    else if (code >= 0xdc00 && code <= 0xdfff) return false;
-  }
-  return true;
-}
+// With the u flag a surrogate pair is one character, so only a lone half matches.
+const loneSurrogate = /[\ud800-\udfff]/u;
+function validUnicode(text: string): boolean { return !loneSurrogate.test(text); }
 function limitsValid(limits: JSONLimits): void {
   for (const value of [limits.Bytes, limits.Nodes, limits.Steps, limits.Issues]) if (!Number.isSafeInteger(value) || value < 1) reject("", "limit");
   if (!Number.isSafeInteger(limits.Depth) || limits.Depth < 0 || limits.Depth > runtimePolicy.maxDepth) reject("", "limit");
 }
 function rawText(input: string | Uint8Array, max: number): string {
   if (input instanceof Uint8Array) { if (input.byteLength > max) reject("", "limit"); try { return decoder.decode(input); } catch { reject(); } }
-  if (typeof input !== "string" || input.length > max || !validUnicode(input) || textBytes(input) > max) reject("", "limit");
+  // A UTF-16 unit needs at most three bytes, so most texts need no count.
+  if (typeof input !== "string" || input.length > max || !validUnicode(input) || input.length * 3 > max && textBytes(input) > max) reject("", "limit");
   return input;
 }
+const jsonLiterals = [["null", null], ["true", true], ["false", false]] as const;
+// JSON.parse decodes or refuses a string that holds one of these.
+const escapedText = /[\\\u0000-\u001f]/, numberText = /[-+0-9.eE]*/y;
 function parseWire(input: string | Uint8Array, limits: JSONLimits): JSONValue {
   limitsValid(limits);
   const source = rawText(input, limits.Bytes); let at = 0, nodes = 0;
-  const whitespace = (): void => { while (at < source.length && /[\x20\t\r\n]/.test(source[at]!)) at++; };
+  // The code of the next character after whitespace, NaN at the end.
+  const next = (): number => {
+    for (;;) { const code = source.charCodeAt(at); if (code !== 0x20 && code !== 0x0a && code !== 0x0d && code !== 0x09) return code; at++; }
+  };
+  const take = (): number => { const code = next(); at++; return code; };
   const string = (): string => {
     const start = at++;
-    while (at < source.length) {
-      const c = source[at++];
-      if (c === '"') {
-        let value: unknown; try { value = JSON.parse(source.slice(start, at)); } catch { reject(); }
-        if (typeof value !== "string" || !validUnicode(value)) reject(); return value;
-      }
-      if (c === "\\") at++;
+    for (;;) {
+      const end = source.indexOf('"', at);
+      if (end < 0) reject();
+      // A quote after an odd number of backslashes belongs to the string.
+      let slashes = end; while (source.charCodeAt(slashes - 1) === 0x5c) slashes--;
+      at = end + 1; if ((end - slashes) % 2 === 0) break;
     }
-    reject();
+    const text = source.slice(start + 1, at - 1);
+    if (!escapedText.test(text)) return text;
+    let value: unknown; try { value = JSON.parse(source.slice(start, at)); } catch { reject(); }
+    if (typeof value !== "string" || !validUnicode(value)) reject(); return value;
   };
   const read = (depth: number): JSONValue => {
     if (++nodes > limits.Nodes || depth > limits.Depth) reject("", "limit");
-    whitespace(); const first = source[at];
-    if (first === '"') return string();
-    if (first === "[") {
-      at++; whitespace(); const value: JSONValue[] = [];
-      if (source[at] === "]") { at++; return value; }
-      for (;;) { value.push(read(depth + 1)); whitespace(); const end = source[at++]; if (end === "]") return value; if (end !== ",") reject(); }
+    const first = next();
+    if (first === 0x22) return string();
+    if (first === 0x5b) {
+      at++; const value: JSONValue[] = [];
+      if (next() === 0x5d) { at++; return value; }
+      for (;;) { value.push(read(depth + 1)); const end = take(); if (end === 0x5d) return value; if (end !== 0x2c) reject(); }
     }
-    if (first === "{") {
-      at++; whitespace(); const value: Record<string, JSONValue> = Object.create(null);
-      if (source[at] === "}") { at++; return value; }
+    if (first === 0x7b) {
+      at++; const value: Record<string, JSONValue> = Object.create(null);
+      if (next() === 0x7d) { at++; return value; }
       for (;;) {
-        whitespace(); if (source[at] !== '"') reject();
+        if (next() !== 0x22) reject();
         if (++nodes > limits.Nodes) reject("", "limit");
         const key = string();
         if (Object.hasOwn(value, key)) reject("", "duplicate");
-        whitespace(); if (source[at++] !== ":") reject(); value[key] = read(depth + 1);
-        whitespace(); const end = source[at++]; if (end === "}") return value; if (end !== ",") reject();
+        if (take() !== 0x3a) reject(); value[key] = read(depth + 1);
+        const end = take(); if (end === 0x7d) return value; if (end !== 0x2c) reject();
       }
     }
-    for (const [token, value] of [["null", null], ["true", true], ["false", false]] as const) {
+    for (const [token, value] of jsonLiterals) {
       if (source.startsWith(token, at)) { at += token.length; return value; }
     }
-    const start = at;
-    while (at < source.length && /[-+0-9.eE]/.test(source[at]!)) at++;
-    if (at === start) reject(); return new JSONNumber(source.slice(start, at));
+    numberText.lastIndex = at; const text = numberText.exec(source)![0];
+    if (text === "") reject(); at += text.length; return new JSONNumber(text);
   };
-  const value = read(0); whitespace(); if (at !== source.length) reject(); return value;
+  const value = read(0); next(); if (at !== source.length) reject(); return value;
 }
 function object(value: unknown, path = ""): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value) || value instanceof JSONNumber) reject(path, "type");
