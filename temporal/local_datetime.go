@@ -77,44 +77,77 @@ func (v LocalDateTime) In(zone *time.Location) (DateTime, error) {
 		return DateTime{}, safeerror.NewFault(fault.Invalid, "local date-time and timezone are required")
 	}
 	wall := v.wall()
-	start, end := wall.Add(-24*time.Hour), wall.Add(24*time.Hour)
 	var match time.Time
-	matched := false
-	seen := make(map[int]bool)
-	for cursor, steps := start, 0; !cursor.After(end); steps++ {
-		if steps >= 256 {
-			return DateTime{}, safeerror.NewFault(fault.Invalid, "timezone has excessive transitions")
+	matched, ambiguous := false, false
+	err := eachOffset(wall, zone, func(_, _ time.Time, offset time.Duration) bool {
+		candidate := wall.Add(-offset)
+		if _, actual := candidate.In(zone).Zone(); time.Duration(actual)*time.Second != offset {
+			return true
 		}
-		local := cursor.In(zone)
-		_, offset := local.Zone()
-		if offset < -24*3600 || offset > 24*3600 {
-			return DateTime{}, safeerror.NewFault(fault.Invalid, "timezone offset exceeds supported bounds")
-		}
-		if !seen[offset] {
-			seen[offset] = true
-			candidate := wall.Add(-time.Duration(offset) * time.Second)
-			actual := candidate.In(zone)
-			if actual.Year() == wall.Year() && actual.Month() == wall.Month() && actual.Day() == wall.Day() && actual.Hour() == wall.Hour() && actual.Minute() == wall.Minute() && actual.Second() == wall.Second() && actual.Nanosecond() == wall.Nanosecond() {
-				if matched && !match.Equal(candidate) {
-					return DateTime{}, safeerror.NewFault(fault.Conflict, "local date-time is ambiguous in this timezone")
-				}
-				match = candidate
-				matched = true
-			}
-		}
-		next, ok := zoneoffset.End(local)
-		if !ok {
-			return DateTime{}, safeerror.NewFault(fault.Invalid, "invalid timezone transition")
-		}
-		if next.IsZero() || next.After(end) {
-			break
-		}
-		cursor = next
+		ambiguous = matched && !match.Equal(candidate)
+		match, matched = candidate, true
+		return !ambiguous
+	})
+	if err != nil {
+		return DateTime{}, err
+	}
+	if ambiguous {
+		return DateTime{}, safeerror.NewFault(fault.Conflict, "local date-time is ambiguous in this timezone")
 	}
 	if !matched {
 		return DateTime{}, safeerror.NewFault(fault.Invalid, "local date-time does not exist in this timezone")
 	}
 	return NewDateTime(match)
+}
+
+// startIn returns the first instant of the date in zone: local midnight, the
+// earlier one where the clock repeats it, or the first instant after the change
+// where the clock skips it.
+func (d Date) startIn(zone *time.Location) (DateTime, error) {
+	midnight := d.wall()
+	var first time.Time
+	found := false
+	err := eachOffset(midnight, zone, func(from, until time.Time, offset time.Duration) bool {
+		first = midnight.Add(-offset)
+		if first.Before(from) {
+			first = from
+		}
+		found = (until.IsZero() || first.Before(until)) && first.Add(offset).Before(midnight.Add(24*time.Hour))
+		return !found
+	})
+	if err != nil {
+		return DateTime{}, err
+	}
+	if !found {
+		return DateTime{}, safeerror.NewFault(fault.Invalid, "local date does not exist in this timezone")
+	}
+	return NewDateTime(first)
+}
+
+// eachOffset visits in time order every UTC offset that zone uses within a day of
+// the wall time, with the instants between which it applies, until visit returns
+// false. Until is zero for an offset that never ends.
+func eachOffset(wall time.Time, zone *time.Location, visit func(from, until time.Time, offset time.Duration) bool) error {
+	end := wall.Add(24 * time.Hour)
+	for from, steps := wall.Add(-24*time.Hour), 0; !from.After(end); steps++ {
+		if steps >= 256 {
+			return safeerror.NewFault(fault.Invalid, "timezone has excessive transitions")
+		}
+		local := from.In(zone)
+		_, offset := local.Zone()
+		if offset < -24*3600 || offset > 24*3600 {
+			return safeerror.NewFault(fault.Invalid, "timezone offset exceeds supported bounds")
+		}
+		until, ok := zoneoffset.End(local)
+		if !ok {
+			return safeerror.NewFault(fault.Invalid, "invalid timezone transition")
+		}
+		if !visit(from, until, time.Duration(offset)*time.Second) || until.IsZero() {
+			return nil
+		}
+		from = until
+	}
+	return nil
 }
 
 // MarshalText encodes the local date-time as text, rejecting an absent value.

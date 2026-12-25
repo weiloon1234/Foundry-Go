@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/cli"
+	"github.com/weiloon1234/Foundry-Go/fault"
 )
 
 func TestProcessGroupCleanup(t *testing.T) {
@@ -195,6 +197,77 @@ func TestChildDoesNotReceiveTheTerminal(t *testing.T) {
 	cancel()
 	if err := wait(); err == nil {
 		t.Fatal("canceled child reported success")
+	}
+}
+
+// A reader such as head can exit first. SIGPIPE then must not end this process
+// before its children, which run in their own process groups.
+func TestRunStopsItsChildrenWhenTheOutputPipeCloses(t *testing.T) {
+	const child = "FOUNDRY_TEST_DEVSERVER_ROOT"
+	if root := os.Getenv(child); root != "" {
+		// The helper is silent after its first line, like a ready Vite server, so
+		// it does not notice the closed pipe itself.
+		err := Run(context.Background(), Options{Root: root, PollInterval: 10 * time.Millisecond, Helpers: []Helper{{
+			Name: "web", Executable: "sh", Args: []string{"-c", "echo pid $$; exec sleep 60"},
+		}}}, cli.Streams{In: strings.NewReader(""), Out: os.Stdout, Err: os.Stderr})
+		if !errors.Is(err, fault.Closed) {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), child+"="+root)
+	output, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := 0
+	for lines := bufio.NewScanner(output); pid == 0 && lines.Scan(); {
+		if text, ok := strings.CutPrefix(lines.Text(), "[web] pid "); ok {
+			pid, _ = strconv.Atoi(text)
+		}
+	}
+	if pid <= 0 {
+		t.Fatal("the helper did not report its process ID")
+	}
+	// Always clean up the test-owned helper group, also when the assertion fails.
+	defer syscall.Kill(-pid, syscall.SIGKILL)
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Whether this file comes before or after the first look at the sources, the
+	// loop reports a failed build after the pipe has closed.
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("Run did not end by itself with a closed fault: %v", err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("the helper outlived Run: %v", err)
+	}
+}
+
+func TestRunStopsWhenTheStatusPipeCloses(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	err = Run(ctx, Options{Root: t.TempDir(), StatusWriter: writer}, cli.Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard})
+	if !errors.Is(err, fault.Closed) {
+		t.Fatalf("Run = %v, want a closed fault", err)
 	}
 }
 

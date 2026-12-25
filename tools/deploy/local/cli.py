@@ -198,7 +198,11 @@ def operation_id(profile, action, arguments):
     return operation
 
 
-def check_ssh_exit(returncode, stderr=None, *, mutation=True):
+# OpenSSH ends with one of these lines when no connection was made. A connection that dropped later ends with another.
+SSH_UNREACHED = re.compile(rb"(?m)^ssh: (?:Could not resolve hostname |connect to host \S+ port \d+: )[^\r\n]*\s*\Z")
+
+
+def check_ssh_exit(returncode, stderr=None, *, mutation=True, profile=None):
     if returncode == 255:
         # Matches only OpenSSH's own refusal lines; other stderr is never echoed.
         if stderr and re.search(rb"(?m)^\S+: Permission denied \(", stderr):
@@ -208,8 +212,15 @@ def check_ssh_exit(returncode, stderr=None, *, mutation=True):
             raise LocalError("The server's SSH host key is unknown or differs from the one recorded on this "
                              "computer, so this connection was refused. If you rebuilt this server, remove the "
                              "old key with ssh-keygen -R and its address. Otherwise, treat it as a possible attack.")
+        if stderr and SSH_UNREACHED.search(stderr):
+            raise LocalError("Could not reach the server; this request was not sent. Check host.address and host.port in "
+                             f"deploy/environments/{profile['environment'] if profile else '<environment>'}.json "
+                             "(RECOVER_HOST in a recovery), and that the server is running and lets this computer in.")
         detail = " The outcome of the mutation is unknown." if mutation else ""
-        raise LocalError("SSH connection failed or dropped." + detail + " Run ACTION=status before retrying.")
+        # ACTION=status refuses an environment that is not bound to a host yet.
+        bound = profile is None or profile["host"]["host_id"]
+        raise LocalError("SSH connection failed or dropped." + detail
+                         + (" Run ACTION=status before retrying." if bound else " Run the same command again."))
 
 
 def control_directory():
@@ -225,7 +236,7 @@ def control_directory():
     return directory
 
 
-def execute(args, *, input=None, capture=True, timeout=None):
+def execute(args, *, input=None, capture=True, timeout=None, profile=None):
     try:
         result = subprocess.run(args, input=input, stdout=subprocess.PIPE if capture else sys.stderr,
                                 stderr=subprocess.PIPE if capture else sys.stderr, timeout=timeout)
@@ -234,7 +245,7 @@ def execute(args, *, input=None, capture=True, timeout=None):
     except subprocess.TimeoutExpired as error:
         raise LocalError(f"Command timed out: {args[0]}; inspect state before retrying") from error
     if args[0] == "ssh":
-        check_ssh_exit(result.returncode, result.stderr)
+        check_ssh_exit(result.returncode, result.stderr, profile=profile)
     if result.returncode:
         # Never echo command arguments, stdin, or arbitrary stderr: config values
         # travel only through stdin and remote failures may contain private data.
@@ -345,6 +356,7 @@ def privileged_command(invocation):
 
 class SSH:
     def __init__(self, profile, settings, *, first_contact=False, interactive=False):
+        self.profile = profile
         host = profile["host"]
         host_key = f"{host['address']}:{host['port']}"
         personal = settings["hosts"].get(host_key)
@@ -387,7 +399,7 @@ class SSH:
             pass
 
     def command(self, command, *, input=None, timeout=240):
-        return execute(self.base + [command], input=input, timeout=timeout)
+        return execute(self.base + [command], input=input, timeout=timeout, profile=self.profile)
 
     def shell(self, name):
         current = instance_paths(name)["application"] + "/current"
@@ -397,7 +409,7 @@ class SSH:
     def interactive_command(self, command, *, terminal=True):
         options = ["-t"] if terminal and sys.stdout.isatty() else []
         result = subprocess.run(self.base[:-1] + options + [self.base[-1], command], check=False)
-        check_ssh_exit(result.returncode, mutation=False)
+        check_ssh_exit(result.returncode, mutation=False, profile=self.profile)
 
     def follow_logs(self, entry, role, lines, ordinal=None):
         command = shlex.join(journal.arguments(entry, role, lines, follow=True, ordinal=ordinal))
@@ -438,7 +450,7 @@ class SSH:
             raise LocalError("remote operation timed out; use status and reconcile before retrying") from error
         if RENEWAL_WARNING.encode() in (result.stderr or b"").splitlines():
             say(RENEWAL_WARNING)
-        check_ssh_exit(result.returncode, result.stderr, mutation=action not in READ_ACTIONS)
+        check_ssh_exit(result.returncode, result.stderr, mutation=action not in READ_ACTIONS, profile=self.profile)
         try:
             value = json.loads(result.stdout)
         except (ValueError, UnicodeDecodeError) as error:
@@ -462,7 +474,7 @@ class SSH:
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
         except subprocess.TimeoutExpired as error:
             raise LocalError("host report exceeded its deadline") from error
-        check_ssh_exit(result.returncode, result.stderr, mutation=False)
+        check_ssh_exit(result.returncode, result.stderr, mutation=False, profile=self.profile)
         try:
             value = json.loads(result.stdout)
         except (ValueError, UnicodeDecodeError) as error:
@@ -505,7 +517,7 @@ class SSH:
                                         stderr=subprocess.PIPE, timeout=3600)
             except subprocess.TimeoutExpired as error:
                 raise LocalError("release upload timed out before activation") from error
-        check_ssh_exit(result.returncode, result.stderr)
+        check_ssh_exit(result.returncode, result.stderr, profile=self.profile)
         if result.returncode:
             raise LocalError("release upload failed before activation")
 
@@ -875,7 +887,7 @@ def recover_build_containers(project):
     """Client death is not container exit. Refuse any surviving writer."""
     # Check both architectures before admitting a writer.
     names = [f"{PREFIX}-{kind}-{project['id']}{suffix}"
-             for suffix in ("-amd64", "-arm64") for kind in ("build", "cache-clean")]
+             for suffix in ("-amd64", "-arm64") for kind in ("frontends", "build", "cache-clean")]
     for name in names:
         found = execute(["docker", "ps", "--all", "--filter", "name=^/" + name + "$", "--format", "{{.ID}}"], timeout=30).splitlines()
         if not found:
@@ -1018,6 +1030,7 @@ def build(project, profile):
         snapshot = source_snapshot(project, profile, request, workspace)
         architecture, server = builder_architecture(profile)
         platform = "linux/" + architecture
+        frontends_name = f"{PREFIX}-frontends-{project['id']}-{architecture}"
         build_name = f"{PREFIX}-build-{project['id']}-{architecture}"
         cleanup_name = f"{PREFIX}-cache-clean-{project['id']}-{architecture}"
         versions, inputs, fingerprint = builder_inputs(snapshot, architecture)
@@ -1030,7 +1043,7 @@ def build(project, profile):
         operation_label = f"{PREFIX}.operation={operation}"
         builder = f"{PREFIX}-{project['id']}-{architecture}"
         record.update(phase="builder", builder=builder, image=image, builder_architecture=architecture,
-                      containers=[build_name, cleanup_name])
+                      containers=[frontends_name, build_name, cleanup_name])
         atomic_json(record_path, record, mode=0o600)
         preflight_builder(architecture, server, inputs)
         images = execute(["docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}", image_name]).splitlines()
@@ -1052,14 +1065,24 @@ def build(project, profile):
         atomic_json(request_file, request, mode=0o600)
         record["phase"] = "building"
         atomic_json(record_path, record, mode=0o600)
-        cache = f"{PREFIX}-cache-{project['id']}-{architecture}"
+        cache = f"{PREFIX}-go-cache-{project['id']}-{architecture}"
+        npm_cache = f"{PREFIX}-npm-cache-{project['id']}-{architecture}"
+        frontends = workspace / "frontends"
+        frontends.mkdir(mode=0o700)
+        sources = ["--mount", f"type=bind,src={snapshot},dst=/src,readonly",
+                   "--mount", f"type=bind,src={TOOLS_ROOT},dst=/foundry-deploy,readonly",
+                   "--mount", f"type=bind,src={request_file},dst=/request.json,readonly", "-e", f"VERSION={version}"]
+        # The build of a frontend runs the code of its packages. Its container has no way to the Go caches, the release
+        # directory or the tree that the Go build compiles.
+        execute(["docker", "run", "--rm", "--platform", platform, "--name", frontends_name, "--label", label, "--label", operation_label,
+                 *sources, "--mount", f"type=bind,src={frontends},dst=/frontends",
+                 "--mount", f"type=volume,src={npm_cache},dst=/cache/npm",
+                 image, "bash", "/foundry-deploy/local/build_frontends.sh"], capture=False)
         execute(["docker", "run", "--rm", "--platform", platform, "--name", build_name, "--label", label, "--label", operation_label,
-                 "--mount", f"type=bind,src={snapshot},dst=/src,readonly",
-                 "--mount", f"type=bind,src={TOOLS_ROOT},dst=/foundry-deploy,readonly",
-                 "--mount", f"type=bind,src={request_file},dst=/request.json,readonly",
+                 *sources, "--mount", f"type=bind,src={frontends},dst=/frontends,readonly",
                  "--mount", f"type=bind,src={release},dst=/out",
                  "--mount", f"type=volume,src={cache},dst=/cache",
-                 "-e", f"VERSION={version}", "-e", f"ARCHITECTURE={profile['architecture']}",
+                 "-e", f"ARCHITECTURE={profile['architecture']}",
                  image, "bash", "/foundry-deploy/local/build.sh"], capture=False)
         # Even a successful client return must prove the named writer has exited.
         recover_build_containers(project)
@@ -1070,6 +1093,7 @@ def build(project, profile):
         atomic_json(record_path, record, mode=0o600)
         execute(["docker", "run", "--rm", "--platform", platform, "--name", cleanup_name, "--label", label, "--label", operation_label,
                  "--mount", f"type=volume,src={cache},dst=/cache",
+                 "--mount", f"type=volume,src={npm_cache},dst=/cache/npm",
                  "-e", f"CACHE_LIMIT_MB={limit}", image, "bash", "-c",
                  'if [ "$(du -sm /cache | cut -f1)" -gt "$CACHE_LIMIT_MB" ]; then go clean -cache -modcache; npm cache clean --force --loglevel=error; fi'], capture=False)
         recover_build_containers(project)
@@ -1079,6 +1103,11 @@ def build(project, profile):
             # Tags before v0.38.4 carried no architecture; every such image is superseded.
             if old != image and (tag.startswith(architecture + "-") or re.fullmatch(r"[0-9a-f]{12}", tag)):
                 execute(["docker", "image", "rm", old])
+        try:
+            # The Go cache of earlier tools, to which the packages of the frontends could write.
+            execute(["docker", "volume", "rm", "--force", f"{PREFIX}-cache-{project['id']}-{architecture}"])
+        except LocalError:
+            pass  # Another container uses it. The next build tries again.
         record["phase"] = "completed"
         atomic_json(record_path, record, mode=0o600)
         # Only completed writers release their input mounts and retention scope.

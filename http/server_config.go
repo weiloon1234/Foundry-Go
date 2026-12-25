@@ -43,6 +43,7 @@ type ServerConfig struct {
 	// MaxBodyBytes is a positive default ceiling for known and streamed bodies.
 	// Increasing it does not preallocate a buffer; raw handlers own their reads.
 	// A matched route declared with BodyLimit replaces it for that route only.
+	// A typed endpoint also applies its own payload limit; see BodyLimit.
 	MaxBodyBytes int64
 	// MaxConcurrentRequests bounds handlers that have actually entered the
 	// server, excluding routes with their own MultipartAdmission pool. Those
@@ -68,6 +69,12 @@ type ServerConfig struct {
 	MaintenanceReadPaths []string `config:",json"`
 	// AccessLog emits one metadata-only completion event to the server logger.
 	AccessLog bool
+	// AccessLogActor adds the account that a request acted as to that event: the guard, the model's table and the
+	// key. It covers every route whose guard authenticated the request, also a route with optional authentication.
+	// During an impersonation it is the impersonated account. The setting needs AccessLog and is off by default,
+	// because the log then holds personal data. Metrics and observers never receive the account. A WebSocket
+	// upgrade names none, so the setting has no effect on a dedicated realtime listener.
+	AccessLogActor bool
 }
 
 // DefaultServerConfig returns a fresh configuration for a loopback HTTP server.
@@ -108,6 +115,9 @@ func (c ServerConfig) Validate() error {
 	}
 	if c.MaxConnections < 0 || c.MaxConnections > 1<<20 {
 		return safeerror.NewFault(fault.Invalid, "HTTP connection limit is out of range")
+	}
+	if c.AccessLogActor && !c.AccessLog {
+		return safeerror.NewFault(fault.Invalid, "access_log_actor names the actor in the access log: turn access_log on too, or access_log_actor off")
 	}
 	return c.validateMaintenancePaths()
 }

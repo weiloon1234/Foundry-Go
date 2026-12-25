@@ -123,6 +123,12 @@ type SettingsServicesDatabaseConfigKeySet struct {
 	// 128); assembly refuses to exceed it.
 	//
 	MaxConnections config.Key[Settings, int]
+	// SlowQueryThreshold selects services.database.slow_query_threshold. Set accepts time.Duration.
+	//
+	// SlowQueryThreshold is the ConnectionSettings.SlowQueryThreshold of every connection that sets none; zero,
+	// the default, logs no slow statement of those connections.
+	//
+	SlowQueryThreshold config.Key[Settings, time.Duration]
 	// Connections selects services.database.connections. Set accepts infrastructure.DatabaseConnections.
 	//
 	// Connections holds the named PostgreSQL connections; an empty map disables the database and leaves
@@ -401,8 +407,9 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 				Environment: config.Scalar[Settings, string]("services.namespace.environment", func(settings *Settings) *string { return &settings.Services.Namespace.Environment }),
 			},
 			Database: SettingsServicesDatabaseConfigKeySet{
-				Default:        config.Scalar[Settings, database.ConnectionName]("services.database.default", func(settings *Settings) *database.ConnectionName { return &settings.Services.Database.Default }),
-				MaxConnections: config.Scalar[Settings, int]("services.database.max_connections", func(settings *Settings) *int { return &settings.Services.Database.MaxConnections }),
+				Default:            config.Scalar[Settings, database.ConnectionName]("services.database.default", func(settings *Settings) *database.ConnectionName { return &settings.Services.Database.Default }),
+				MaxConnections:     config.Scalar[Settings, int]("services.database.max_connections", func(settings *Settings) *int { return &settings.Services.Database.MaxConnections }),
+				SlowQueryThreshold: config.Duration[Settings]("services.database.slow_query_threshold", func(settings *Settings) *time.Duration { return &settings.Services.Database.SlowQueryThreshold }),
 				Connections: config.Text[Settings, infrastructure.DatabaseConnections, *infrastructure.DatabaseConnections]("services.database.connections", func(settings *Settings) *infrastructure.DatabaseConnections {
 					return &settings.Services.Database.Connections
 				}).Sensitive(),
@@ -491,6 +498,7 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.Services.Namespace.Environment,
 		keys.Services.Database.Default,
 		keys.Services.Database.MaxConnections,
+		keys.Services.Database.SlowQueryThreshold,
 		keys.Services.Database.Connections,
 		keys.Services.Redis.Default,
 		keys.Services.Redis.MaxConnections,

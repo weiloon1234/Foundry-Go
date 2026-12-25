@@ -32,8 +32,8 @@ export function surfaceConsumer(): void {
   // Runtime classes come from the shared modules, so every entry has one class.
   const apiError: typeof full.APIError = members.APIError;
   void apiError;
-  // @ts-expect-error This portal declares no detailed operation errors.
-  void live.isOperationError;
+  // Every entry narrows the errors of its own operations.
+  void live.isOperationError("accountShow", undefined);
   void live.createRealtime;
   // @ts-expect-error A surface without channels has no realtime client.
   void members.createRealtime;

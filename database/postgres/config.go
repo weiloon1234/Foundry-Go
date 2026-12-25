@@ -99,8 +99,20 @@ func (c Config) Validate() error {
 	if c.Schema != "" && (!sqlname.Valid(c.Schema) || strings.HasPrefix(strings.ToLower(c.Schema), "pg_") || strings.EqualFold(c.Schema, "information_schema")) {
 		return safeerror.NewFault(fault.Invalid, "PostgreSQL scope requires a non-system schema identifier")
 	}
-	if c.Host == "" || strings.TrimSpace(c.Host) != c.Host || strings.ContainsAny(c.Host, ",/\\ \t\r\n") || !validText(c.Host) || c.Port == 0 || c.Database == "" || c.User == "" || !validText(c.Database) || !validText(c.User) || !validText(c.Password.Reveal()) || !validText(c.ApplicationName) {
-		return safeerror.NewFault(fault.Invalid, "PostgreSQL needs an explicit TCP host, port, database and user with valid text values")
+	var empty []string
+	for _, field := range [...]struct {
+		name  string
+		empty bool
+	}{{"host", c.Host == ""}, {"port", c.Port == 0}, {"database", c.Database == ""}, {"user", c.User == ""}} {
+		if field.empty {
+			empty = append(empty, field.name)
+		}
+	}
+	if len(empty) > 0 {
+		return safeerror.NewFault(fault.Invalid, "PostgreSQL needs a value for "+strings.Join(empty, ", "))
+	}
+	if strings.TrimSpace(c.Host) != c.Host || strings.ContainsAny(c.Host, ",/\\ \t\r\n") || !validText(c.Host) || !validText(c.Database) || !validText(c.User) || !validText(c.Password.Reveal()) || !validText(c.ApplicationName) {
+		return safeerror.NewFault(fault.Invalid, "PostgreSQL host must be one name or address, and host, database, user, password and application name must be valid text")
 	}
 	if c.StatementCacheCapacity < 0 || c.StatementCacheCapacity > 65536 || c.MaxProtocolMessageBytes < 1024 || c.MaxProtocolMessageBytes > 1<<30 {
 		return safeerror.NewFault(fault.Invalid, "invalid PostgreSQL statement cache or protocol message bound")
@@ -129,7 +141,7 @@ func (c Config) Validate() error {
 			return safeerror.NewFault(fault.Invalid, "disabled PostgreSQL TLS cannot also configure TLS")
 		}
 	default:
-		return safeerror.NewFault(fault.Invalid, "unsupported PostgreSQL TLS mode")
+		return safeerror.NewFault(fault.Invalid, "PostgreSQL tls must be verify-full, require or disable")
 	}
 	return c.Pool.Validate()
 }

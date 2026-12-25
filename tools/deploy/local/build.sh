@@ -14,14 +14,8 @@ mkdir -p "$work" "$stage"
 # without following their targets while copying into the writable build tree.
 cp -RP /src/. "$work/"
 chmod -R u+w "$work"
+python3 /foundry-deploy/local/build_metadata.py take-frontends /request.json /frontends/frontends.tar /src "$work"
 python3 /foundry-deploy/local/build_metadata.py public-env /request.json "$work/.env"
-for frontend in client web; do
-	if [ -f "$work/$frontend/package.json" ]; then
-		printf 'Building %s\n' "$frontend" >&2
-		npm ci --prefix "$work/$frontend" --ignore-scripts --no-audit --no-fund --loglevel=error
-		FOUNDRY_BUILD_RELEASE="$VERSION" npm --prefix "$work/$frontend" run build --silent
-	fi
-done
 printf 'Building artisan for linux/%s\n' "$ARCHITECTURE" >&2
 module=$(awk '$1 == "module" {print $2; exit}' "$work/go.mod")
 [ -n "$module" ] || { printf 'go.mod has no module declaration\n' >&2; exit 1; }

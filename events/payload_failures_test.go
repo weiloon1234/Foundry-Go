@@ -11,9 +11,84 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/auth/password"
 	"github.com/weiloon1234/Foundry-Go/events"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/secret"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
+
+// openToken has an encoder of its own that keeps the content.
+type openToken struct{ token secret.String }
+
+func (t openToken) MarshalText() ([]byte, error) { return []byte(t.token.Reveal()), nil }
+func (t *openToken) UnmarshalText(text []byte) error {
+	t.token = secret.New(string(text))
+	return nil
+}
+
+func TestTopicRefusesPayloadTypesThatLoseACredential(t *testing.T) {
+	type inner struct{ Token secret.String }
+	refused := map[string]error{
+		"root":     events.Define[secret.String]("test.credential", 1).Validate(),
+		"field":    events.Define[inner]("test.credential", 1).Validate(),
+		"nested":   events.Define[struct{ Inner inner }]("test.credential", 1).Validate(),
+		"embedded": events.Define[struct{ inner }]("test.credential", 1).Validate(),
+		"pointer":  events.Define[struct{ Token *secret.String }]("test.credential", 1).Validate(),
+		"list":     events.Define[struct{ Tokens []inner }]("test.credential", 1).Validate(),
+		"map":      events.Define[map[string][1]secret.String]("test.credential", 1).Validate(),
+		"key":      events.Define[map[secret.String]int]("test.credential", 1).Validate(),
+		"password": events.Define[struct{ Password password.Plaintext }]("test.credential", 1).Validate(),
+		"optional": events.Define[struct {
+			Token value.Optional[value.Nullable[secret.String]] `json:",omitzero"`
+		}]("test.credential", 1).Validate(),
+		"shared list": events.Define[struct{ Tokens value.List[secret.String] }]("test.credential", 1).Validate(),
+	}
+	_, refused["declaration"] = events.Define[inner]("test.credential", 1).Declare()
+	for name, err := range refused {
+		if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "load the credential in the listener") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	// An outer field hides the embedded credential, so JSON does not write it.
+	type account struct {
+		Name     string
+		Password secret.String
+	}
+	for name, err := range map[string]error{
+		"hidden by an omitted field": events.Define[struct {
+			account
+			Password *struct{} `json:",omitempty"`
+		}]("test.credential", 1).Validate(),
+		"hidden by text": events.Define[struct {
+			account
+			Password string
+		}]("test.credential", 1).Validate(),
+	} {
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	type accepted struct {
+		Token   openToken
+		Parent  *accepted
+		Any     any
+		Ignored secret.String `json:"-"`
+		private secret.String
+	}
+	token := openToken{secret.New("kept")}
+	topic := events.Define[accepted]("test.credential", 1)
+	var received string
+	bus := startedBus(t, events.DefaultConfig(), declaration(t, topic, events.Listen("read", func(_ context.Context, input accepted) error {
+		received = input.Token.token.Reveal()
+		return nil
+	})))
+	if err := topic.Dispatch(t.Context(), bus, accepted{Token: token, private: token.token}); err != nil || received != "kept" {
+		t.Fatal("a payload that keeps its content was refused or changed", received, err)
+	}
+}
 
 type encodingFailure string
 

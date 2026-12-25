@@ -71,10 +71,13 @@ func TestAcceptedIsBeforeCompletionAndNeverBeforeAuthorization(t *testing.T) {
 }
 
 func TestTypedRelayAndLocalReplayRoomBoundsAndExpiry(t *testing.T) {
-	channel := publicChannel().WithReplay(ws.ReplayConfig{Messages: 3, Bytes: 4096, TTL: 150 * time.Millisecond})
+	channel := publicChannel().WithReplay(ws.ReplayConfig{Messages: 3, Bytes: 4096, TTL: time.Minute})
 	out := ws.DefineOutgoing(channel, "updated", echoContract())
+	// Only this channel's history has to expire, so no other step races a clock.
+	brief := ws.Public[Chat]("brief", ws.DefineRooms(foundryhttp.IntegerPath[int64]())).WithReplay(ws.ReplayConfig{Messages: 3, Bytes: 4096, TTL: 20 * time.Millisecond})
+	briefOut := ws.DefineOutgoing(brief, "updated", echoContract())
 	in := ws.DefineIncoming(channel, "relay", echoContract()).AcknowledgeAccepted()
-	f := serve(t, registry(t, ws.Register(channel, out.Registration(), in.Relay(out))), nil, ws.DefaultConfig())
+	f := serve(t, registry(t, ws.Register(channel, out.Registration(), in.Relay(out)), ws.Register(brief, briefOut.Registration())), nil, ws.DefaultConfig())
 	for _, r := range []int64{1, 2, 1, 2} {
 		if _, err := ws.Publish(t.Context(), f.hub, channel, r, out, Echo{"history"}); err != nil {
 			t.Fatal(err)
@@ -108,10 +111,13 @@ func TestTypedRelayAndLocalReplayRoomBoundsAndExpiry(t *testing.T) {
 	}
 	send(t, peer, ws.Request{Action: ws.Unsubscribe, ID: "barrier", Channel: channel.ID()})
 	receive(t, peer, ws.Unsubscribed)
-	time.Sleep(180 * time.Millisecond)
+	if _, err := ws.Publish(t.Context(), f.hub, brief, 1, briefOut, Echo{"history"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
 	other := f.dial(t, nil)
-	subscribe(t, other, "expired", channel.ID(), room("1"))
-	send(t, other, ws.Request{Action: ws.Unsubscribe, ID: "empty", Channel: channel.ID(), Room: room("1")})
+	subscribe(t, other, "expired", brief.ID(), room("1"))
+	send(t, other, ws.Request{Action: ws.Unsubscribe, ID: "empty", Channel: brief.ID(), Room: room("1")})
 	receive(t, other, ws.Unsubscribed)
 }
 
@@ -157,6 +163,9 @@ func TestRefreshRevokesIdleSubjectAndLocalSubjectLimitCountsConnections(t *testi
 	send(t, second, ws.Request{Action: ws.Subscribe, ID: "second", Channel: channel.ID(), Room: room("7")})
 	if receive(t, second, ws.ErrorResponse).Code != ws.CapacityExceeded {
 		t.Fatal("subject limit not enforced")
+	}
+	if refused := f.hub.Snapshot().RefusedBySubjectLimit; refused != 1 {
+		t.Fatal("refusals by the subject limit", refused)
 	}
 	second.Close()
 	a.disabled.Store(true)

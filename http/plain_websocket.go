@@ -60,47 +60,50 @@ func bindPlainSockets(handler stdhttp.Handler, grace time.Duration) (*plainBindi
 // HandlePlainWebSocket binds a static public GET to a typed, admitted
 // connection on the serving HTTP listener. invalidMessage is encoded once.
 func HandlePlainWebSocket[H, Identity, In, Out any](route Route[NoPath], admission PlainAdmission[H, Identity], limits plain.Limits, in contract.JSON[In], out contract.JSON[Out], invalidMessage Out, handle func(context.Context, Identity, plain.Conn[In, Out]) error, options ...EndpointOption) RouteRegistration {
+	refused := func(err error) RouteRegistration {
+		return RouteRegistration{err: refusedRoute(route.spec, route.path.pattern, err)}
+	}
 	segments, err := routeValidate(route)
 	if err != nil {
-		return RouteRegistration{err: err}
+		return refused(err)
 	}
 	if handle == nil || route.spec.Method != GET || route.spec.Access != Public || route.authentication != nil {
-		return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "plain WebSocket requires a public static GET route and handler")}
+		return refused(safeerror.NewFault(fault.Invalid, "plain WebSocket requires a public static GET route and handler"))
 	}
 	for _, segment := range segments {
 		if segment.Name != "" {
-			return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "plain WebSocket path must be static")}
+			return refused(safeerror.NewFault(fault.Invalid, "plain WebSocket path must be static"))
 		}
 	}
 	path, err := RouteURL(route, NoPath{})
 	if err != nil {
-		return RouteRegistration{err: err}
+		return refused(err)
 	}
 	if err := limits.Validate(); err != nil {
-		return RouteRegistration{err: err}
+		return refused(err)
 	}
 	if err := plainsocket.ValidateDescriptor(in); err != nil {
-		return RouteRegistration{err: err}
+		return refused(err)
 	}
 	if err := plainsocket.ValidateDescriptor(out); err != nil {
-		return RouteRegistration{err: err}
+		return refused(err)
 	}
 	budgets := DefaultEndpointLimits()
 	verify, err := admission.compile(budgets)
 	if err != nil {
-		return RouteRegistration{err: err}
+		return refused(err)
 	}
 	var declarations []errorDeclaration
 	for _, option := range options {
 		v, ok := option.(endpointOptionValue)
 		if !ok || v.kind != optionErrors {
-			return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "HandlePlainWebSocket accepts only Errors options")}
+			return refused(safeerror.NewFault(fault.Invalid, "HandlePlainWebSocket accepts only Errors options"))
 		}
 		declarations = append(declarations, v.errors...)
 	}
 	invalid, err := plainsocket.Encode(context.Background(), out, invalidMessage, plainsocket.JSONLimits(limits.MaxMessageBytes))
 	if err != nil {
-		return RouteRegistration{err: safeerror.WrapFault(fault.Invalid, "invalid plain WebSocket rejection frame", err)}
+		return refused(safeerror.WrapFault(fault.Invalid, "invalid plain WebSocket rejection frame", err))
 	}
 	d := &plainDeclaration{path, limits}
 	admit := func(request *stdhttp.Request) (func(*plainsocket.Peer), plainsocket.Refusal, error) {

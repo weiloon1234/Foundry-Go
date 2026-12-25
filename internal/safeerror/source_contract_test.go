@@ -187,7 +187,7 @@ func excludedDiagnosticSourceDirectory(relative, name string) bool {
 		return true
 	}
 	switch relative {
-	case "tests", "tools", "testkit", "internal/generate", "internal/cmd", "internal/testinputs", "internal/errorgraphtest", "internal/scheduletest", "internal/websockettest":
+	case "tests", "tools", "testkit", "internal/generate", "internal/publication", "internal/cmd", "internal/testinputs", "internal/errorgraphtest", "internal/scheduletest", "internal/websockettest":
 		return true
 	}
 	return false

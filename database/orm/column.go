@@ -366,7 +366,7 @@ func Or[M any](ps ...Predicate[M]) Predicate[M] { return junction(true, ps) }
 
 // Not negates a condition. Example: orm.Not(orm.Like(Users.Email, "%@example.com")).
 func Not[M any](p Predicate[M]) Predicate[M] {
-	if p.owner == nil && p.rawScope != reflect.TypeFor[M]() {
+	if p.err == nil && p.owner == nil && p.rawScope != reflect.TypeFor[M]() {
 		p.err = safeerror.Join("operation failed", p.err, invalid("predicate has no table declaration"))
 	}
 	p.expression = querycore.RetainPredicate(querycore.Negation{Child: querycore.PredicateNode(p.expression)})
@@ -382,7 +382,7 @@ func junction[M any](or bool, ps []Predicate[M]) Predicate[M] {
 				p.err = safeerror.Join("operation failed", p.err, invalid("predicates must belong to the same table declaration"))
 			}
 			p.owner = x.owner
-		} else if x.rawScope != reflect.TypeFor[M]() {
+		} else if x.err == nil && x.rawScope != reflect.TypeFor[M]() {
 			p.err = safeerror.Join("operation failed", p.err, invalid("predicate has no table declaration"))
 		}
 		if x.rawScope != nil {
@@ -394,7 +394,7 @@ func junction[M any](or bool, ps []Predicate[M]) Predicate[M] {
 		children[i] = querycore.PredicateNode(x.expression)
 	}
 	if len(ps) == 0 {
-		p.err = invalid("predicate has no table declaration")
+		p.err = invalid("And and Or need at least one predicate; pass a dynamic list to Where(filters...), or use expr.Or for a condition that is false when empty")
 	}
 	p.expression = querycore.RetainPredicate(querycore.Junction{Any: or, Children: children})
 	return p

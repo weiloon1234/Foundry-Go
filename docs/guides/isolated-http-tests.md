@@ -14,6 +14,8 @@ PostgreSQL transaction per write. Handlers contain no test schema argument.
 - [Act as a user without logging in](#recipe-acting-as)
 - [Hash passwords at the lowest cost](password-hashing.md#recipe-test-hash-cost)
 - [Record mail and assert dispatched jobs](#recipe-side-effects)
+- [Wait for background work](#recipe-wait)
+- [Test a schedule at a chosen time](scheduler.md#recipe-test-schedule)
 - [Fail every HTTP test on repeated statements](database-runtime.md#recipe-fail-on-repeated-statements)
 - [Retain failed test schemas](#recipe-schema-cleanup)
 - [Configure Redis tests](#recipe-redis-test-config)
@@ -190,16 +192,19 @@ acquire a concurrency slot through `Environment.Start`.
 
 Give the application a logger that writes to the test. `testkit.LogHandler(t)`
 writes redacted JSON lines, info level and above, which Go shows for a failing
-test or under `go test -v`, and writes nothing after the test's cleanup. Inputs:
-`t testing.TB`; wrap it in the statement detector when you use that too.
+test or under `go test -v`, and writes nothing after the test's cleanup. Input:
+`t testing.TB`. A test that uses `dbassert.RepeatedStatements(t, nil)` as its log
+handler already has this log.
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_diagnosis_test.go#log-to-test -->
 ```go
-logger := application.WithLogger(slog.New(dbassert.RepeatedStatements(t, testkit.LogHandler(t))))
+logger := application.WithLogger(slog.New(testkit.LogHandler(t)))
 ```
 
-By default the server failure record holds types, framework fault notes and panic
-frames, never error text. For tests and local development, enable
+By default the server failure record holds types, fault notes, classifications and
+panic frames, never error text. For a failed statement it names what PostgreSQL
+reported, such as `database_sqlstate` `42703` and `database_condition`
+`undefined_column`. For tests and local development, enable
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_diagnosis_test.go#local-failure-text -->
 ```go
@@ -207,11 +212,14 @@ settings.HTTP.FailureText.Enabled = true // http.failure_text.enabled
 ```
 
 to add `error_text`, the distinct messages of the error chain bounded to 4 KiB, to
-that log record only. Responses, request observations, telemetry and error
+that log record and to the failure records of [jobs](jobs-operations.md#failure-logging-and-hooks)
+and [scheduled runs](scheduler.md), and nowhere else. Responses, request observations, telemetry and error
 reporters stay redacted. `Build` refuses the setting unless
 `Services.Namespace.Environment` is exactly `development` or `testing`; there is
 no override. An isolated application that needs a unique namespace can set
 `Namespace.Application = scope.Schema()` and `Namespace.Environment = "testing"`.
+To see which statement failed, turn on the
+[statement log](database-runtime.md#development-statement-log) in the same way.
 
 `testkit/http.AssertStatus` adds the public error envelope to its message: error
 code, request ID, and up to eight issue paths, codes and messages. For any other
@@ -340,8 +348,49 @@ An application runs once, so `appstest.RunKernel` cannot add a worker to the
 application that `fakedApplication` runs. To run the queued jobs, set
 `settings.Worker.Enabled = true` and, in place of `appstest.RunHTTP`, run
 `app.RunKernels(ctx, foundation.HTTP, foundation.Worker)` in a goroutine. Wait for
-`app.HTTPReady(ctx)` before dispatching, then wait for the jobs' effect. Cancel
+`app.HTTPReady(ctx)` before dispatching, then [wait for the job](#recipe-wait). Cancel
 `ctx` and receive the run result during test cleanup.
+
+<a id="recipe-wait"></a>
+## Wait for background work
+
+Never sleep for a fixed time. One helper exists for each thing a test waits for:
+
+| Wait for | Helper |
+| --- | --- |
+| a job | `testkit/jobs.AwaitState` |
+| a scheduled run | `testkit/schedule`, see [Test a schedule](scheduler.md#recipe-test-schedule) |
+| a row, a mail or any other state | `testkit.Eventually` |
+
+`AwaitState` returns the job's record once it reaches the wanted state. It fails at
+once when the job ended in another state, and after ten seconds otherwise. The
+failure names the state, the attempts and the reasons, never the payload. Inputs:
+the running application's `dispatcher` and the `receipt` of the dispatch:
+
+<!-- compiled-source: tests/fixtures/consumer/background/module_test.go#await-job -->
+```go
+jobstest.AwaitState(t, background.WelcomeJob, dispatcher, receipt.ID, "", jobs.Succeeded)
+```
+
+An empty queue selects the queue of the job's policy. A job dispatched through
+`Definition.On(connection)` is in `connection.DefaultQueue()`: pass that, and
+`connection.Dispatcher()`.
+
+`Eventually` calls a check until it returns nil. Let the error name the state that was
+found, because the failure shows the last one. `scalar` reads one number here:
+
+<!-- compiled-source: tests/fixtures/consumer/teamworkflow/fixture_test.go#wait-for-state -->
+```go
+func awaitCount(t testing.TB, db *database.DB, want int64, statement string) {
+	t.Helper()
+	testkit.Eventually(t, 5*time.Second, func() error {
+		if got := scalar(t, db, statement); got != want {
+			return fmt.Errorf("%s is %d, want %d", statement, got, want)
+		}
+		return nil
+	})
+}
+```
 
 <a id="recipe-schema-cleanup"></a>
 ## Pool scope and retained data

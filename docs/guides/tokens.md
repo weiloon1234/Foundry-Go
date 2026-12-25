@@ -98,6 +98,12 @@ toward that cap: they have their own `MaxPendingPerSubject` (default 8), and a n
 challenge at that cap replaces the oldest one whatever `Limit` says. Expired
 families never count.
 
+Set `auth.EvictOldest` for a portal with password sign-in. With `RejectNew` an account
+cannot sign in while 32 sign-ins are live, although the password is right.
+`EvictOldest` ends the sign-in that was created first, also when it is still in use.
+Keep `RejectNew` when the same guard issues personal tokens, because it would end
+those too.
+
 The shared credential gate reports confirmed database lock-timeout, deadlock and
 serialization rollbacks as `fault.Conflict`. Pool admission exhaustion retains
 `fault.Overloaded`; deadline failures retain `fault.Timeout`. Database codes,
@@ -387,9 +393,11 @@ a disabled/deleted subject cannot use a refreshed credential to authenticate.
 
 Clients must serialize refresh. Concurrent requests have at most one success, and
 reuse detection then invalidates that successor. The access grace does not apply
-to refresh tokens, and no automatic retry is provided. A failed or uncertain commit
-never returns partial credentials; a client may need to authenticate again. A
-refresh whose commit completed is returned even when the operation deadline passes
+to refresh tokens, and the framework retries nothing by itself. A failed or uncertain
+commit never returns partial credentials. The client may present the same refresh token
+again: an unused one refreshes, and a consumed one is refused, so the client must
+authenticate again. The generated browser client asks again at the next call that needs
+a token. A refresh whose commit completed is returned even when the operation deadline passes
 immediately afterwards, because the old refresh token is already consumed.
 Database commit and network delivery are separate, so a lost response can leave a
 credential that was never delivered.

@@ -84,8 +84,9 @@ func (Attachment) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("email att
 // LogValue returns a fixed log label without exposing attachment metadata.
 func (Attachment) LogValue() slog.Value { return slog.StringValue("email attachment reference") }
 
-// Message is immutable. Builders copy changed collections; no caller map or
-// slice is retained. Validate runs again at the submission boundary.
+// Message is immutable. Create one with NewMessage or Mailer.Message. Builders
+// copy changed collections; no caller map or slice is retained. Validate runs
+// again at the submission boundary.
 type Message struct {
 	from                 Address
 	to, cc, bcc, replyTo []Address

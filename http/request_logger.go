@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/failuretext"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -89,7 +90,7 @@ func admissionRejection(err error) bool {
 
 // reportServerFailure records a redacted diagnostic for a 5xx shared error
 // response: in the request log and on the request's observation for error
-// reporters. The diagnostic holds type names, framework fault notes/attributes
+// reporters. The diagnostic holds type names, fault notes, framework attributes
 // (for example a database error code) and panic frames; it never formats the
 // error or request payloads. The one exception is the log record of a server
 // built WithFailureText, which only a development or testing application can
@@ -114,7 +115,7 @@ func reportServerFailure(r *stdhttp.Request, payload ErrorResponse, err error, d
 	// Local diagnosis only (see WithFailureText): the text joins this log record
 	// and nothing retained by the observation above.
 	if failureTextEnabled(ctx) {
-		attributes = append(attributes, slog.String("error_text", failureText(err)))
+		attributes = append(attributes, slog.String("error_text", failuretext.Text(err)))
 	}
 	logger.LogAttrs(ctx, slog.LevelError, "HTTP request failed", attributes...)
 }

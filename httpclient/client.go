@@ -17,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
 	sharedtransport "github.com/weiloon1234/Foundry-Go/internal/httptransport"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/ownedstream"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/workscope"
@@ -51,7 +52,7 @@ func newClient(config Config, transport http.RoundTripper, capture *httpcapture.
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	if transport != nil && (ownedstream.Nil(transport) || config.Destination.Mode == RestrictedDestinations || !config.TLS.IsZero()) {
+	if transport != nil && (nilvalue.Is(transport) || config.Destination.Mode == RestrictedDestinations || !config.TLS.IsZero()) {
 		return nil, invalid()
 	}
 	tlsConfig, err := config.TLS.build()
@@ -332,7 +333,7 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 			contain, own = callback.Invoke, ownedstream.NewNative
 		}
 		invokeErr := contain("HTTP request body open", func() error { source, openErr = request.body.reader(op); return nil })
-		if !ownedstream.Nil(source) {
+		if !nilvalue.Is(source) {
 			requestBody, err = own(op, source, c.config.RequestBytes, request.body.length, exchange.RequestTap())
 			if err != nil {
 				return false, 0, err
@@ -377,7 +378,7 @@ func (c *Client) attempt(parent context.Context, request Request, limit int64, n
 	var response *http.Response
 	var transportErr error
 	invokeErr := callback.Isolated("HTTP transport", func() error { response, transportErr = c.transport.RoundTrip(native); return nil })
-	if response != nil && !ownedstream.Nil(response.Body) {
+	if response != nil && !nilvalue.Is(response.Body) {
 		expected := response.ContentLength
 		if request.method == http.MethodHead || response.StatusCode == http.StatusNoContent || response.StatusCode == http.StatusNotModified {
 			expected = -1

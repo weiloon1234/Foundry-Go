@@ -35,7 +35,7 @@ These functions live in `expr`; `field` below is a row operand such as
 | --- | --- | --- |
 | `TruncateDate(field, expr.DateMonth)` | `temporal.Date` | `temporal.Date` |
 | `TruncateLocal(field, expr.TimestampHour)` | `temporal.LocalDateTime` | `temporal.LocalDateTime` |
-| `TruncateInstant(field, expr.TimestampDay, zone)` | `time.Time` or `temporal.DateTime` | Same instant type |
+| `TruncateInstant(field, expr.TimestampDay, zone)` | `time.Time` or `temporal.DateTime` | Same instant type; for a calendar day see [rows per calendar day](query-recipes.md#recipe-rows-per-day) |
 | `LocalAt(field, zone)` | Either instant type | `temporal.LocalDateTime` |
 | `ResolveLocal(field, zone, expr.PostgresStandardTime)` | `temporal.LocalDateTime` | `temporal.DateTime` |
 | `DateOf(field)` / `TimeOf(field)` | `temporal.LocalDateTime` | `temporal.Date` / `temporal.Time` |

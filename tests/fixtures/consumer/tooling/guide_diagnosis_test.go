@@ -16,13 +16,12 @@ import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/testkit"
 	appstest "github.com/weiloon1234/Foundry-Go/testkit/application"
-	"github.com/weiloon1234/Foundry-Go/testkit/dbassert"
 	httptest "github.com/weiloon1234/Foundry-Go/testkit/http"
 )
 
 func logToTest(t testing.TB) application.Option {
 	// doc-example:begin log-to-test
-	logger := application.WithLogger(slog.New(dbassert.RepeatedStatements(t, testkit.LogHandler(t))))
+	logger := application.WithLogger(slog.New(testkit.LogHandler(t)))
 	// doc-example:end log-to-test
 	return logger
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"io"
-	"log/slog"
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/application"
@@ -59,7 +58,7 @@ func (s *session[S]) runMaintenance(ctx context.Context, args configArgs, invoca
 	if err != nil {
 		return err
 	}
-	builder, err := s.console.app.Compose(s.console.headless(settings), application.WithLogger(slog.New(slog.NewJSONHandler(streams.Err, nil))))
+	builder, err := s.console.app.Compose(s.console.headless(settings), s.console.logged(settings, streams))
 	if err != nil {
 		return err
 	}

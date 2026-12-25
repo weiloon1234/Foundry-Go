@@ -39,7 +39,7 @@ func FoundryRelationPredicate[M, N any](r ExistenceRelation[M, N], ps []ormcore.
 	if !seal.Valid() {
 		return Predicate[M]{err: invalid("invalid SQL owner capability")}
 	}
-	if nilInterface(r) {
+	if ormcore.NilDescriptor(r) {
 		return Predicate[M]{err: invalid("nil relation descriptor")}
 	}
 	plan, err := relationPredicatePlan(r.relationPlan(nil), reflect.TypeFor[M](), reflect.TypeFor[N]())
@@ -59,7 +59,7 @@ func FoundryRelationFilter[M, N any](r ExistenceRelation[M, N], p ormcore.Predic
 	if !seal.Valid() {
 		return Predicate[N]{err: invalid("invalid SQL owner capability")}
 	}
-	if nilInterface(r) {
+	if ormcore.NilDescriptor(r) {
 		return Predicate[N]{err: invalid("nil relation descriptor")}
 	}
 	plan, err := relationPredicatePlan(r.relationPlan(nil), reflect.TypeFor[M](), reflect.TypeFor[N]())

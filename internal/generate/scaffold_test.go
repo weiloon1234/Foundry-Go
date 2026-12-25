@@ -2,8 +2,9 @@ package generate
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,7 +34,7 @@ func TestScaffoldsCompileAndRemainConsumerOwned(t *testing.T) {
 	if strings.Contains(string(first), generatedHeader) {
 		t.Fatal("handwritten scaffold marked generator-owned")
 	}
-	if !strings.Contains(string(first), "Down: []string{}") {
+	if !strings.Contains(string(first), "Down:     []string{}") {
 		t.Fatal("migration scaffold omits its optional Down SQL")
 	}
 	secondDir := fixture(t, "package sample\n")
@@ -66,7 +67,7 @@ func TestUnfinishedDefinitionsFail(t *testing.T) {
 	if output, _, err := runFixtureGo(t, dir, "test", "-mod=readonly", "./..."); err != nil {
 		t.Fatalf("independent scaffold consumer: %s %v", output, err)
 	}
-	edited := strings.Replace(string(first), "SQL: []string{}", `SQL: []string{"CREATE TABLE records (id bigint PRIMARY KEY)"}`, 1)
+	edited := strings.Replace(string(first), "SQL:      []string{}", `SQL:      []string{"CREATE TABLE records (id bigint PRIMARY KEY)"}`, 1)
 	if edited == string(first) {
 		t.Fatal("test did not implement the scaffold")
 	}
@@ -143,98 +144,61 @@ func TestScaffoldValidatesNamesPackageAndGenerationBeforePublication(t *testing.
 	}
 }
 
-func TestScaffoldCreationNeverReplacesRacingFile(t *testing.T) {
+// A project can refuse prose comments in its handwritten Go, and it owns a
+// scaffolded file from the first moment. So a scaffold carries only directives
+// and the slot field comments that generation copies to the model's handles.
+func TestScaffoldsCarryNoProseComments(t *testing.T) {
 	t.Parallel()
-	dir := fixture(t, "package sample\n")
-	input := &packageInput{dir: dir}
-	const name = "add_records_migration.go"
-	plan := writePlan{changes: map[string][]byte{name: []byte("package sample\n")}, before: map[string]oldFile{name: {}}, scaffold: true}
-	create, close, err := confinedCreate(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer close()
-	err = publishBatch(t.Context(), dir, []packageWrite{{input, plan}}, nil, func(from, to string) error {
-		if err := os.WriteFile(to, []byte("concurrent editor"), 0600); err != nil {
-			return err
+	covered := make(map[ScaffoldKind]bool)
+	for _, options := range []ScaffoldOptions{
+		{Kind: ModelScaffold, Name: "Widget", Table: "widgets"},
+		{Kind: ModelScaffold, Name: "Article", Table: "articles", Translated: []string{"Title"}, Attachment: []string{"Logo"}, Attachments: []string{"Gallery"}, Metadata: []string{"SEO"}, Disk: "public"},
+		{Kind: DTOScaffold, Name: "Note"},
+		{Kind: DTOScaffold, Name: "NoteError", HTTP: "error"},
+		{Kind: EndpointScaffold, Name: "CreateNote", ID: "notes.create", Method: "POST", Path: "/notes"},
+		{Kind: EndpointScaffold, Name: "ListNotes", ID: "notes.list", Method: "GET", Path: "/notes", Access: "guarded", Actor: "Member"},
+		{Kind: EnumScaffold, Name: "NoteState", Cases: []string{"draft"}},
+		{Kind: JobScaffold, Name: "DeliverNote", ID: "notes.deliver", Queue: "default"},
+		{Kind: CommandScaffold, Name: "InspectNotes", ID: "notes.inspect"},
+		{Kind: EventScaffold, Name: "NotePublished", ID: "notes.published"},
+		{Kind: ListenerScaffold, Name: "IndexNote", ID: "notes.index", Event: "NotePublished"},
+		{Kind: PolicyScaffold, Name: "UpdateNote", ID: "notes.update", Subject: "Member", Resource: "Note"},
+		{Kind: MiddlewareScaffold, Name: "Audit", ID: "notes.audit"},
+		{Kind: RuleScaffold, Name: "Slug", ID: "notes.slug"},
+		{Kind: NotificationScaffold, Name: "NoteShared", ID: "notes.shared"},
+		{Kind: MigrationScaffold, Name: "CreateNotes", ID: "notes.create_table", Origin: "app", Version: "v1.0.0", Create: "notes"},
+		{Kind: SeederScaffold, Name: "DemoNotes", ID: "notes.demo"},
+	} {
+		covered[options.Kind] = true
+		if err := ValidateScaffold(options); err != nil {
+			t.Fatal(options.Kind, err)
 		}
-		return create(from, to)
-	})
-	if err == nil {
-		t.Fatal("racing target accepted")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil || string(data) != "concurrent editor" {
-		t.Fatal("scaffolding replaced the racing target")
-	}
-}
-
-func TestScaffoldJournalRecoveryAndCreationOnlyBoundary(t *testing.T) {
-	t.Parallel()
-	if !automaticRecovery {
-		t.Skip("automatic recovery not implemented on this OS")
-	}
-	for _, scenario := range []string{"unpublished", "published", "edited"} {
-		t.Run(scenario, func(t *testing.T) {
-			dir := t.TempDir()
-			const name = "records_migration.go"
-			data := []byte("package sample\n")
-			plan := writePlan{changes: map[string][]byte{name: data}, before: map[string]oldFile{name: {}}, guards: []string{"."}, scaffold: true}
-			if err := prepareStaging(dir, plan); err != nil {
-				t.Fatal(err)
-			}
-			if scenario != "unpublished" {
-				create, close, err := confinedCreate(dir)
-				if err != nil {
-					t.Fatal(err)
-				}
-				err = create(filepath.Join(dir, lockName, stageName("new", name)), filepath.Join(dir, name))
-				close()
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			if scenario == "edited" {
-				write(t, dir, name, "package edited\n")
-			}
-			report, err := Recover(t.Context(), dir)
-			if scenario == "edited" {
-				if err == nil {
-					t.Fatal("recovery overwrote edited scaffold")
-				}
-				return
-			}
-			if err != nil || !report.Found || (scenario == "published" && !report.Kept) || (scenario == "unpublished" && !report.RolledBack) {
-				t.Fatalf("recover %s: %+v %v", scenario, report, err)
-			}
-			if _, err := os.Stat(filepath.Join(dir, lockName)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("recovery leaked staging")
-			}
-		})
-	}
-	for _, kind := range []string{"replace", "delete", "arbitrary-name", "multiple"} {
-		log := journal{Version: 7, Guards: []string{"."}, Files: map[string]journalEntry{"records_migration.go": {After: state(oldFile{true, []byte("package sample"), 0644})}}}
-		entry := log.Files["records_migration.go"]
-		switch kind {
-		case "replace":
-			entry.Before = entry.After
-			log.Files["records_migration.go"] = entry
-		case "delete":
-			entry.Before = entry.After
-			entry.After = fileState{}
-			log.Files["records_migration.go"] = entry
-		case "arbitrary-name":
-			delete(log.Files, "records_migration.go")
-			log.Files["main.go"] = entry
-		case "multiple":
-			log.Files["another_migration.go"] = entry
-		}
-		encoded, err := json.Marshal(log)
+		data, err := renderScaffold("sample", options)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(options.Kind, err)
 		}
-		if _, err := decodeJournal(encoded); err == nil {
-			t.Fatalf("unsafe scaffold journal accepted: %s", kind)
+		set := token.NewFileSet()
+		file, err := parser.ParseFile(set, string(options.Kind)+".go", data, parser.ParseComments)
+		if err != nil {
+			t.Fatal(options.Kind, err)
+		}
+		copied := make(map[*ast.CommentGroup]bool)
+		for _, spec := range modelTypeSpecs([]source{{syntax: file}}) {
+			for _, field := range spec.Type.(*ast.StructType).Fields.List {
+				copied[field.Doc] = true
+			}
+		}
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
+				if _, directive := directiveComment(comment.Text); !directive && !copied[group] {
+					t.Errorf("%s: %s", set.Position(comment.Pos()), comment.Text)
+				}
+			}
+		}
+	}
+	for _, kind := range ScaffoldKinds() {
+		if !covered[kind] {
+			t.Errorf("no example of the %s scaffold is checked", kind)
 		}
 	}
 }

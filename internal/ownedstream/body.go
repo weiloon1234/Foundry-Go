@@ -5,13 +5,13 @@ package ownedstream
 import (
 	"context"
 	"io"
-	"reflect"
 	"sync"
 	"sync/atomic"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/httpcapture"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/workscope"
 )
@@ -54,7 +54,7 @@ func NewNative(ctx context.Context, source io.ReadCloser, maximum, expected int6
 }
 
 func own(ctx context.Context, source io.ReadCloser, maximum, expected int64, tap *httpcapture.Tap, native bool) (*Body, error) {
-	if ctx == nil || Nil(source) || maximum < 0 || expected < -1 {
+	if ctx == nil || nilvalue.Is(source) || maximum < 0 || expected < -1 {
 		return nil, safeerror.NewFault(fault.Invalid, "invalid owned stream")
 	}
 	if expected >= 0 {
@@ -65,18 +65,6 @@ func own(ctx context.Context, source io.ReadCloser, maximum, expected int64, tap
 	b.watch = context.AfterFunc(ctx, func() { _ = b.Close() })
 	b.watchMu.Unlock()
 	return b, nil
-}
-
-func Nil(v any) bool {
-	if v == nil {
-		return true
-	}
-	r := reflect.ValueOf(v)
-	switch r.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
-		return r.IsNil()
-	}
-	return false
 }
 
 func (b *Body) Read(p []byte) (int, error) {

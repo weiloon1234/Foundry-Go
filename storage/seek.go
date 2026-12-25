@@ -16,6 +16,10 @@ import (
 // A backend must support ranges and either version reads or conditional reads.
 // Stat runs immediately; payloads open only on Read. Close the returned handle.
 // Seeking concurrently with Read is serialized; Close cancels and drains Read.
+// A read of the whole object, from the first byte to the last, is verified against the
+// SHA-256 stored with it, if there is one: a damaged object fails before its last bytes, so
+// an HTTP download of it breaks off. A read that starts elsewhere, such as a resumed
+// download, is only pinned to the version.
 func (d *Disk) OpenSeek(ctx context.Context, key ObjectKey, options ReadOptions) (io.ReadSeekCloser, ObjectInfo, error) {
 	if err := d.Validate(); err != nil {
 		return nil, ObjectInfo{}, err

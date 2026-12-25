@@ -44,7 +44,20 @@ export function idempotencyKey(value: string): IdempotencyKey {
   return value as IdempotencyKey;
 }
 export type IdempotencyErrorCode = "idempotency_bad_key" | "idempotency_mismatch" | "idempotency_in_progress" | "idempotency_capacity" | "idempotency_unavailable";
-export interface CallOptions { readonly signal?: AbortSignal; readonly headers?: Readonly<Record<string, string>> }
+export interface CallOptions {
+  readonly signal?: AbortSignal; readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * Called while fetchTransport sends a multipart request, a Blob or raw bytes.
+   * total is the size of the whole body in bytes, multipart framing included.
+   * sent goes from 0 to total, and starts at 0 again when the request is sent a
+   * second time after the access token was renewed. At total the server still has
+   * to answer. An error the callback throws is reported to the page, and the
+   * upload goes on. Show a bar without a value until the first call: none comes
+   * for another body, for an answer that is a file, an event stream or a
+   * redirect, with credentials "omit", or without XMLHttpRequest (Node.js).
+   */
+  readonly onUploadProgress?: (progress: { readonly sent: number; readonly total: number }) => void;
+}
 export interface Upload { readonly data: Blob; readonly filename: string }
 /** Raw request body data; a stream is bounded while it is sent. */
 export type RawData = Blob | ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array>;
@@ -61,6 +74,12 @@ export interface HTTPRequest {
   readonly maxBodyBytes: number;
   /** Maximum wait for response headers for absent/string bodies; 0 disables (default 30 seconds). */
   readonly requestTimeoutMs?: number;
+  /** The route declares no authentication, so the request needs no credential of a signed-in person. */
+  readonly anonymous?: boolean;
+  /** CallOptions.onUploadProgress, present only when the client reads the whole response into memory. */
+  readonly onUploadProgress?: NonNullable<CallOptions["onUploadProgress"]>;
+  /** Present with onUploadProgress: the most response bytes the client reads. */
+  readonly maxResponseBytes?: number;
 }
 export type ResponseBody = string | Uint8Array | AsyncIterable<Uint8Array>;
 // #strict-errors
@@ -87,6 +106,11 @@ export interface ServerEvent<T> { readonly id?: string; readonly name: string; r
  * to resume after reconnecting.
  */
 export interface EventStreamResult<T> extends AsyncIterable<ServerEvent<T>> { readonly status: number; readonly headers: Readonly<Record<string, string>>; close(): Promise<void> }
+/**
+ * An error answer of the server. `instanceof APIError` leaves response as any;
+ * isOperationError types it by operation. retryAfterSeconds is the wait the
+ * server asks for: 1 to 86,400 seconds, undefined without one.
+ */
 export class APIError<T = unknown> extends Error {
   constructor(readonly status: number, readonly code: string, readonly response: T | undefined, readonly retryAfterSeconds?: number) { super("API request failed"); this.name = "APIError"; }
 }
@@ -105,25 +129,20 @@ function decodeErrorResponse(document: RuntimeDocument, codec: WireCodec, operat
   if (!errorStatus(record.status, status, received) || !definition) reject("", "error_envelope");
   return decoded;
 }
-function operationErrorResponse(document: RuntimeDocument, codec: WireCodec, name: string, error: unknown): Record<string, unknown> | undefined {
-  if (!(error instanceof APIError)) return undefined;
+function matchesOperationError(document: RuntimeDocument, codec: WireCodec, name: string, error: unknown): error is APIError<Record<string, unknown>> {
+  if (!(error instanceof APIError)) return false;
   const operation = document.http.find(operation => operation.name === name);
-  if (!operation || operation.route.method === "HEAD") return undefined;
+  if (!operation || operation.route.method === "HEAD") return false;
   try {
 // #strict-errors
     const shape = operationStrictShape(document, operation);
     if (shape) {
       const response = object(codec.transform(shape.shape, object(error.response), operation.limits.Response, false, false, false, [], true));
-      const code = strictWireCode(shape, error.status, response);
-      return code === error.code ? response : undefined;
+      return strictWireCode(shape, error.status, response) === error.code;
     }
 // #end-strict-errors
-    const response = decodeErrorResponse(document, codec, operation, error.status, object(error.response), true);
-    return response.error_code === error.code ? response : undefined;
-  } catch { return undefined; }
-}
-function matchesOperationError(document: RuntimeDocument, codec: WireCodec, name: string, error: unknown): error is APIError<Record<string, unknown>> {
-  return operationErrorResponse(document, codec, name, error) !== undefined;
+    return decodeErrorResponse(document, codec, operation, error.status, object(error.response), true).error_code === error.code;
+  } catch { return false; }
 }
 /**
  * The server answered, but its response broke this operation's contract: its
@@ -153,6 +172,12 @@ function mergeHeaders(...sources: readonly (Readonly<Record<string, string>> | u
     result[name.toLowerCase()] = value;
   }
   return result;
+}
+// The framework never asks for a longer wait than a day: the limit of rate
+// limits, sign-in locks and maintenance.
+function retryAfter(headers: Readonly<Record<string, string>>): number | undefined {
+  const text = headers["retry-after"], seconds = text && /^[0-9]{1,5}$/.test(text) ? Number(text) : 0;
+  return seconds >= 1 && seconds <= 86_400 ? seconds : undefined;
 }
 function mediaType(value: string | undefined): string { return (value ?? "").split(";", 1)[0]!.trim().toLowerCase(); }
 function requireJSON(headers: Readonly<Record<string, string>>): void { if (mediaType(headers["content-type"]) !== "application/json") reject("", "content_type"); }
@@ -255,8 +280,10 @@ function escapedPath(value: string): string {
 function urlValue(codec: WireCodec, parameter: URLParameter, value: unknown, limits: JSONLimits, options: CodecOptions): string {
   const wire = codec.encode(parameter.type, value, limits);
   if (parameter.syntax === "custom") {
-    const supplied = options.urlCodecs?.[parameter.type]; if (!supplied) reject("", "missing_url_codec");
-    const text = supplied.format(value); if (typeof text !== "string" || !validUnicode(text)) reject(); return text;
+    const supplied = options.urlCodecs?.[parameter.type];
+    // The server wrote a cursor as URL text, so it goes back as it is.
+    if (!supplied && !parameter.type.startsWith(cursorTypes)) reject("", "missing_url_codec");
+    const text = supplied ? supplied.format(value) : value; if (typeof text !== "string" || !validUnicode(text)) reject(); return text;
   }
   const decoded = parseWire(wire, limits); let text: string;
   if (typeof decoded === "string") text = decoded;
@@ -489,7 +516,9 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
     let target = base + url + (search ? "?" + search : "");
     if (operation.route.signed_url) target = signedTarget(input.signedURL, target, operation.route.signed_url, base);
     const maxBodyBytes = operation.body?.media_type === "application/x-www-form-urlencoded" ? operation.limits.Form.Bytes : operation.body?.parts ? operation.limits.Multipart.Bytes : operation.body?.raw ? operation.limits.Raw?.Bytes ?? 0 : operation.limits.Body.Bytes;
-    return { operation, validation, request: { method: operation.route.method, url: target, headers, ...(body === undefined ? {} : { body }), ...(streamed ? { duplex: "half" as const } : {}), ...(call.signal ? { signal: call.signal } : {}), credentials: options.credentials ?? "same-origin", redirect: operation.redirect ? "manual" as const : "follow" as const, maxBodyBytes, requestTimeoutMs } satisfies HTTPRequest };
+    const whole = !operation.redirect && !operation.response?.file && operation.response?.media_type !== "text/event-stream";
+    const progress = call.onUploadProgress && whole ? { onUploadProgress: call.onUploadProgress, maxResponseBytes: operation.limits.Response.Bytes } : {};
+    return { operation, validation, request: { method: operation.route.method, url: target, headers, ...(body === undefined ? {} : { body }), ...(streamed ? { duplex: "half" as const } : {}), ...(call.signal ? { signal: call.signal } : {}), credentials: options.credentials ?? "same-origin", redirect: operation.redirect ? "manual" as const : "follow" as const, maxBodyBytes, requestTimeoutMs, ...(operation.route.authentication ? {} : { anonymous: true }), ...progress } satisfies HTTPRequest };
   };
   return {
     validate(name: string, request: unknown): ValidationReport { return prepare(name, request, {}).validation; },
@@ -522,10 +551,7 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
           checkAbort(call.signal);
           if (head) throw new APIError(response.status, "http_error", undefined);
           const decoded = object(codec.decode(shape.shape, bytes, operation.limits.Response));
-          const code = strictWireCode(shape, response.status, decoded);
-          const hint = headers["retry-after"];
-          const seconds = hint && /^[0-9]{1,3}$/.test(hint) ? Number(hint) : undefined;
-          throw new APIError(response.status, code, decoded, seconds !== undefined && seconds >= 1 && seconds <= 300 ? seconds : undefined);
+          throw new APIError(response.status, strictWireCode(shape, response.status, decoded), decoded, retryAfter(headers));
         }
 // #end-strict-errors
         const allowed = document.errors.filter(error => operation.errors.includes(error.error_code) && error.status === response.status);
@@ -533,8 +559,7 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
         if (operation.route.method === "HEAD") { await collectBody(response.body, 0, call.signal); throw new APIError(response.status, "http_error", undefined); }
         requireJSON(headers); const bytes = await collectBody(response.body, operation.limits.Response.Bytes, call.signal);
         const decoded = decodeErrorResponse(document, codec, operation, response.status, bytes, tolerant);
-        const retryText = headers["retry-after"], retry = retryText && /^[0-9]{1,3}$/.test(retryText) ? Number(retryText) : undefined;
-        throw new APIError(response.status, String(decoded.error_code), decoded, retry !== undefined && retry >= 1 && retry <= 300 ? retry : undefined);
+        throw new APIError(response.status, String(decoded.error_code), decoded, retryAfter(headers));
       }
       const file = operation.response?.file;
       if (file) {

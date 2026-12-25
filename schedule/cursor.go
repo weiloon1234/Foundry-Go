@@ -9,14 +9,21 @@ import (
 )
 
 // progress is process-local per-schedule state that is not part of Snapshot.
-// completed is the latest handled catch-up occurrence; deferred records when a
-// due occurrence first waited for execution capacity; admitted is the
-// leadership epoch of the latest admitted execution.
+// completed is the latest handled catch-up occurrence; reached is the latest one
+// that this leadership epoch admitted or skipped, or the persisted cursor at its
+// start; stored reports that there was one, so what earlier processes ran is known;
+// deferred records when a due occurrence first waited for execution capacity;
+// admitted is the leadership epoch of the latest admitted execution.
 type progress struct {
 	completed time.Time
+	reached   time.Time
+	stored    bool
 	deferred  time.Time
 	admitted  uint64
 }
+
+// cursor is the time after which catch-up continues.
+func (p progress) cursor() time.Time { return later(p.completed, p.reached) }
 
 // CursorBackend is optional on the scheduler's lease backend. It persists, per
 // schedule, the latest occurrence that completed or was deliberately skipped,

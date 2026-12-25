@@ -3,13 +3,14 @@ package http
 import (
 	"context"
 	"log/slog"
+	stdhttp "net/http"
 	"slices"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/observability"
 )
@@ -67,7 +68,7 @@ type ServerOption func(*serverOptions) error
 // WithRequestObserver adds a non-nil observer, rejecting more than 16 observers.
 func WithRequestObserver(observer RequestObserver) ServerOption {
 	return func(o *serverOptions) error {
-		if credential.IsNil(observer) {
+		if nilvalue.Is(observer) {
 			return safeerror.NewFault(fault.Invalid, "request observer is nil")
 		}
 		if len(o.observers) >= 16 {
@@ -92,14 +93,11 @@ func configureServer(options []ServerOption) (serverOptions, error) {
 
 // recordRequestDiagnostic keeps the first server-failure diagnostic of a request.
 func recordRequestDiagnostic(ctx context.Context, diagnostic fault.Diagnostic) {
-	if scope := requestScopeFrom(ctx); scope != nil && scope.observation != nil {
-		observation := scope.observation
-		observation.diagnosticMu.Lock()
-		if observation.diagnostic.IsZero() {
-			observation.diagnostic = diagnostic.Clone()
+	recordRequest(ctx, func(o *requestObservation) {
+		if o.diagnostic.IsZero() {
+			o.diagnostic = diagnostic.Clone()
 		}
-		observation.diagnosticMu.Unlock()
-	}
+	})
 }
 
 func (o *requestObservation) complete(ctx context.Context, method Method, response *observedResponse, scope *requestScope, access bool, observers []RequestObserver) {
@@ -108,9 +106,9 @@ func (o *requestObservation) complete(ctx context.Context, method Method, respon
 	if matched := o.route.Load(); matched != nil {
 		route = matched.info.ID
 	}
-	o.diagnosticMu.Lock()
-	diagnostic := o.diagnostic
-	o.diagnosticMu.Unlock()
+	o.mu.Lock()
+	diagnostic, errorCode, refusal, actor := o.diagnostic, o.errorCode, o.refusal, o.actor
+	o.mu.Unlock()
 	if o.span != nil {
 		var declared attribution.Route
 		if matched := o.route.Load(); matched != nil {
@@ -125,7 +123,19 @@ func (o *requestObservation) complete(ctx context.Context, method Method, respon
 	}
 	event := RequestEvent{RequestID: RequestID(ctx), Method: method, Route: route, Result: result, Duration: time.Since(o.started), Bytes: response.bytes, Hijacked: response.hijacked}
 	if access {
-		scope.log().InfoContext(ctx, "HTTP request completed", slog.String("method", string(event.Method)), slog.String("route", string(event.Route)), slog.Int("status", result.Status), slog.String("outcome", string(result.Outcome)), slog.Duration("duration", event.Duration), slog.Int64("bytes", event.Bytes), slog.Bool("hijacked", event.Hijacked))
+		attributes := make([]slog.Attr, 0, 12)
+		attributes = append(attributes, slog.String("method", string(event.Method)), slog.String("route", string(event.Route)), slog.Int("status", result.Status), slog.String("outcome", string(result.Outcome)), slog.Duration("duration", event.Duration), slog.Int64("bytes", event.Bytes), slog.Bool("hijacked", event.Hijacked))
+		// An error that followed a committed success is not this response's code.
+		if result.Status >= stdhttp.StatusBadRequest && errorCode != "" {
+			attributes = append(attributes, slog.String("error_code", string(errorCode)))
+			if refusal != "" {
+				attributes = append(attributes, slog.String("reason", string(refusal)))
+			}
+		}
+		if actor != nil {
+			attributes = append(attributes, actorAttributes(*actor)...)
+		}
+		scope.log().LogAttrs(ctx, slog.LevelInfo, "HTTP request completed", attributes...)
 	}
 	for _, observer := range observers {
 		if security, ok := observer.(SecurityRequestObserver); ok && o.security != nil {

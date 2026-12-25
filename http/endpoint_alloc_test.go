@@ -174,7 +174,8 @@ func TestOrdinaryMiddlewareStartupAllocations(t *testing.T) {
 		{"declaration", 0, 0, func() {
 			declaredMiddleware = h.DefineMiddleware("p", func(next stdhttp.Handler) (stdhttp.Handler, error) { return next, nil })
 		}},
-		{"security_headers", 22, 1320, func() {
+		// The assembled handler also keeps the upload directories of its routes.
+		{"security_headers", 22, 1352, func() {
 			if _, err := h.ApplyMiddleware(router, h.SecurityHeaders(h.DefaultSecurityHeadersConfig())); err != nil {
 				t.Fatal(err)
 			}

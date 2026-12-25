@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"foundry.test/consumer/models"
+	teams "foundry.test/consumer/nestedbindings"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
@@ -26,6 +27,13 @@ func buyersAndOthers(ctx context.Context, db database.Executor) error {
 	_ = buyers
 	_ = others
 	return err
+}
+
+func deleteEmptyTeams(ctx context.Context, tx *database.Tx) (int64, error) {
+	// doc-example:begin recipe-delete-without-related
+	projects := teams.TeamLinks.Projects.WithTrashed()
+	return orm.DeleteAll(ctx, tx, teams.TeamRecords.Query().Where(orm.Not(orm.Has(projects))))
+	// doc-example:end recipe-delete-without-related
 }
 
 func buyersOrActive(ctx context.Context, db database.Executor, orders orm.HasMany[models.User, models.Order]) ([]models.User, error) {

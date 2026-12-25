@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
@@ -33,6 +34,10 @@ type Field[T any] interface {
 	entries(*T) int
 }
 
+// described is a Field that says in an error what its decoder reads. It is no method
+// of Field, because the stable line keeps the signature of that exported type.
+type described interface{ accepts() string }
+
 func (k Key[T, V]) snapshot() Field[T] { return k }
 
 // Key couples a configuration identifier to its concrete Go field and decoder.
@@ -45,7 +50,9 @@ type Key[T, V any] struct {
 	private         bool
 	rejectTableNull bool
 	check           func(V) error
-	declarationErr  error
+	// accepted says in an error what a built-in decoder reads; empty for the application's own.
+	accepted       string
+	declarationErr error
 }
 
 // NewKey declares a field accessor and text decoder without resolving the field
@@ -68,6 +75,7 @@ func (k Key[T, V]) valid() bool {
 }
 func (k Key[T, V]) sensitive() bool        { return k.private }
 func (k Key[T, V]) rejectsTableNull() bool { return k.rejectTableNull }
+func (k Key[T, V]) accepts() string        { return k.accepted }
 
 // table reports a named collection (a map keyed by a string kind) decoded
 // from a JSON object, such as the generated connection tables.
@@ -129,7 +137,9 @@ func Bool[T any](name string, field func(*T) *bool) Key[T, bool] {
 
 // Duration declares a duration configuration key parsed with time.ParseDuration.
 func Duration[T any](name string, field func(*T) *time.Duration) Key[T, time.Duration] {
-	return NewKey(name, field, time.ParseDuration)
+	key := NewKey(name, field, time.ParseDuration)
+	key.accepted = acceptedText[time.Duration]()
+	return key
 }
 
 // Secret declares a sensitive configuration key containing a secret string.
@@ -225,7 +235,7 @@ func New[T any](fields ...Field[T]) (*Schema[T], error) {
 	schema := &Schema[T]{fields: append([]Field[T](nil), fields...), byName: make(map[string]Field[T])}
 	envNames := make(map[string]string)
 	for i, field := range schema.fields {
-		if field == nil || (reflect.ValueOf(field).Kind() == reflect.Pointer && reflect.ValueOf(field).IsNil()) || !field.valid() {
+		if nilvalue.Is(field) || !field.valid() {
 			return nil, safeerror.NewFault(fault.Invalid, "invalid configuration field declaration")
 		}
 		field = field.snapshot()
@@ -302,7 +312,11 @@ func (s *Schema[T]) Load(defaults T, inputs Inputs[T]) (result T, report Report,
 			return safeerror.NewFault(fault.Invalid, "unknown configuration field "+name+" in "+source)
 		}
 		if err := field.decode(&value, raw); err != nil {
-			return safeerror.WrapFault(fault.Invalid, "cannot decode configuration field "+name+" from "+source, err)
+			var accepts string
+			if field, ok := field.(described); ok {
+				accepts = field.accepts()
+			}
+			return decodeFailure(name, accepts, err).report(source)
 		}
 		sources[name] = source
 		if field.table() {
@@ -375,7 +389,8 @@ func (s *Schema[T]) Load(defaults T, inputs Inputs[T]) (result T, report Report,
 	}
 	for _, field := range s.fields {
 		if err := field.validate(&value); err != nil {
-			return result, Report{}, safeerror.WrapFault(fault.Invalid, "invalid configuration field "+field.name(), err)
+			failure := refused(invalidValue, field.name(), ownedReason(err), err)
+			return result, Report{}, failure.report(sources[field.name()])
 		}
 	}
 	if inputs.Validate != nil {

@@ -4,10 +4,10 @@ import (
 	"io/fs"
 	"maps"
 	"path"
-	"reflect"
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -45,12 +45,8 @@ func (s AssetSource) validate() error {
 	if s.filesystem == nil {
 		return safeerror.NewFault(fault.Invalid, "assets require a source")
 	}
-	v := reflect.ValueOf(s.filesystem)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
-		if v.IsNil() {
-			return safeerror.NewFault(fault.Invalid, "assets require a non-nil filesystem")
-		}
+	if nilvalue.Is(s.filesystem) {
+		return safeerror.NewFault(fault.Invalid, "assets require a non-nil filesystem")
 	}
 	return nil
 }

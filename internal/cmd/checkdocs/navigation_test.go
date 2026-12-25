@@ -63,8 +63,8 @@ func TestAgentEntryLinkTargets(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := testRepository(t)
-			writeTestFile(t, root, "docs/guides/example.md", "<a id=\"agent-entry\"></a>\n## Agent entry\n\n- Read: [Read]("+test.link+")\n\n<a id=\"recipe-read\"></a>\n## Read\n\n[Background](other.md#background)\n")
-			writeTestFile(t, root, "docs/guides/other.md", "<a id=\"agent-entry\"></a>\n## Agent entry\n\n<a id=\"recipe-read\"></a>\n## Read\n\n<a id=\"background\"></a>\n## Background\n")
+			writeTestFile(t, root, "docs/guides/example.md", "<a id=\"agent-entry\"></a>\n## Agent entry\n\n- Read: [Read]("+test.link+"), [Here](#recipe-read)\n\n<a id=\"recipe-read\"></a>\n## Read\n\n[Background](other.md#background)\n")
+			writeTestFile(t, root, "docs/guides/other.md", "<a id=\"agent-entry\"></a>\n## Agent entry\n\n- [Read](#recipe-read)\n\n<a id=\"recipe-read\"></a>\n## Read\n\n<a id=\"background\"></a>\n## Background\n")
 			writeTestFile(t, root, "README.md", "<a id=\"recipe-read\"></a>\n# Read\n")
 			err := checkRepository(root)
 			if test.wantError == "" && err != nil || test.wantError != "" && (err == nil || !strings.Contains(err.Error(), test.wantError)) {

@@ -12,17 +12,22 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/cli"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
 // Run starts the development loop:
 //  1. Validates options and streams, snapshotting configuration.
 //  2. Traps SIGHUP to stop child process groups when the controlling terminal disconnects.
+//     On Unix the first line that finds no reader on the pipe behind streams.Err or
+//     Options.StatusWriter stops them too, for example after `| head` has exited. Run then
+//     returns a fault.Closed error. Any other failed write of a status message is ignored.
 //  3. Starts all configured Helpers concurrently in their own process groups.
 //  4. Performs initial compilation of Target via `go build -ldflags=-w -o <Binary> <Target>`,
 //     inheriting GOFLAGS and adding `-gcflags=all=-dwarf=false` only when GOFLAGS has no compiler flags.
@@ -54,19 +59,32 @@ func Run(parent context.Context, opts Options, streams cli.Streams) error {
 	parent, stopHangup := notifyHangup(parent)
 	defer stopHangup()
 
+	releasePipe := catchBrokenPipe()
+	defer releasePipe()
+
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
 
 	var mu sync.Mutex
+	output := func(out io.Writer, name string) *prefixWriter {
+		w := newPrefixWriter(&mu, out, "["+name+"] ")
+		w.failed = func(err error) {
+			if !errorgraph.Is(err, syscall.EPIPE) {
+				return
+			}
+			stop(safeerror.WrapFault(fault.Closed, "the reader of the development output has exited; the server and its helpers were stopped", err))
+		}
+		return w
+	}
 	statusWriter := opts.StatusWriter
 	if statusWriter == nil {
 		statusWriter = streams.Err
 	}
-	status := newPrefixWriter(&mu, statusWriter, "[dev] ")
+	status := output(statusWriter, "dev")
 
 	var helpersWG sync.WaitGroup
 	for _, helper := range opts.Helpers {
-		out := newPrefixWriter(&mu, streams.Err, "["+helper.Name+"] ")
+		out := output(streams.Err, helper.Name)
 		dir := helper.Dir
 		if dir == "" {
 			dir = opts.Root
@@ -93,12 +111,12 @@ func Run(parent context.Context, opts Options, streams cli.Streams) error {
 		args:    opts.Args,
 		env:     opts.Env,
 		status:  status,
-		output:  newPrefixWriter(&mu, streams.Err, "[server] "),
+		output:  output(streams.Err, "server"),
 		watcher: newWatcher(opts.Root, opts.Watched),
 		opts:    opts,
 	}
 	for _, command := range opts.Commands {
-		server.commands = append(server.commands, newPrefixWriter(&mu, streams.Err, "["+command.Name+"] "))
+		server.commands = append(server.commands, output(streams.Err, command.Name))
 	}
 
 	if ctx.Err() == nil {
@@ -382,6 +400,8 @@ type prefixWriter struct {
 	out     io.Writer
 	prefix  string
 	pending []byte
+	// failed, when set, receives the error of a write that fails.
+	failed func(error)
 }
 
 func newPrefixWriter(mu *sync.Mutex, out io.Writer, prefix string) *prefixWriter {
@@ -407,6 +427,9 @@ func (w *prefixWriter) Write(p []byte) (int, error) {
 			line = append(line, '\n')
 		}
 		if _, err := w.out.Write(line); err != nil {
+			if w.failed != nil {
+				w.failed(err)
+			}
 			return 0, err
 		}
 		w.pending = w.pending[end:]

@@ -1,6 +1,8 @@
 package profiles
 
 import (
+	"context"
+
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/imaging"
 	"github.com/weiloon1234/Foundry-Go/validation"
@@ -17,6 +19,16 @@ func DocumentRule() validation.Rule[foundryhttp.UploadedFile] {
 }
 
 // doc-example:end document-kinds
+
+// doc-example:begin collection-upload-rule
+// AvatarRule refuses a file that the policy of the Avatar collection refuses.
+func (s Services) AvatarRule() validation.Rule[foundryhttp.UploadedFile] {
+	return validation.Custom(validation.Spec{ID: "profiles.avatar", Message: "The file is not an accepted image."}, func(ctx context.Context, file foundryhttp.UploadedFile) (bool, error) {
+		return Avatar.Accepts(ctx, s.Attachments, file)
+	})
+}
+
+// doc-example:end collection-upload-rule
 
 // doc-example:begin image-kinds
 func ImageRule(engine *imaging.Engine) validation.Rule[foundryhttp.UploadedFile] {

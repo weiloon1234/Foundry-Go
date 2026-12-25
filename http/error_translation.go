@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/contractmeta"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/validation"
 )
@@ -55,19 +56,18 @@ type ErrorTranslation struct {
 // Example: AnswerWith(NotFound, database.NotFound).
 func AnswerWith(answer ErrorAnswer, causes ...error) ErrorTranslation {
 	translation := ErrorTranslation{causes: slices.Clone(causes)}
-	if answer == nil {
-		return translation
-	}
-	if value := reflect.ValueOf(answer); value.Kind() == reflect.Pointer && value.IsNil() {
+	if nilvalue.Is(answer) {
 		return translation
 	}
 	translation.answer, translation.answered = answer.errorAnswer(), true
 	return translation
 }
 
-// TranslateErrors maps domain failures returned by the handler or preparation
-// callback to public errors, and publishes the answering ErrorDeclarations with
-// the endpoint. Errors that already classify (declared HTTP errors, validation,
+// TranslateErrors maps domain failures returned by the handler, the preparation
+// callback or the opening of a Download, Inline or StreamFrom source to public
+// errors, and publishes the answering ErrorDeclarations with the endpoint. The
+// producer of an event stream runs after the response has started and is not
+// translated. Errors that already classify (declared HTTP errors, validation,
 // authentication, authorization, cancellation and overload) are never replaced,
 // and request authorization callbacks are never translated. Causes are tested in
 // declaration order with bounded inspection; the answer retains the original

@@ -121,6 +121,8 @@ type objectSweepTarget struct {
 	disk   *storage.Disk
 	prefix storage.Prefix
 	cursor storage.Cursor
+	// failed marks a page whose deletions failed once already.
+	failed bool
 }
 
 func (m *Manager) initObjectSweep() error {
@@ -209,9 +211,10 @@ func (m *Manager) sweepObjects(ctx context.Context, cutoff temporal.DateTime, li
 		}
 		failures = joinFailures(failures, err)
 	}
-
-	// Retry this page after failures, rather than stranding failed deletions.
-	if failures == nil {
+	// Retry this page once, rather than stranding failed deletions. A page that
+	// fails again must not hide the pages after it; the next pass returns to it.
+	target.failed = failures != nil && !target.failed
+	if !target.failed {
 		target.cursor = page.Next
 	}
 	return failures

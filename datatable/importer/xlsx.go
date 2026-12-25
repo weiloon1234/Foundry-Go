@@ -187,8 +187,9 @@ type xmlBudget struct {
 // markup, so the run counter restarts only at a token boundary: a text node,
 // a tag (whose quoted attribute values may contain '>'), a comment, a CDATA
 // section or a processing instruction (which may contain '<' and '>') never
-// grows beyond maxRun, whatever delimiters it contains. Document type
-// declarations are rejected; OPC packages must not contain them.
+// grows beyond maxRun, whatever delimiters it contains. It also bounds how deep
+// elements nest. Document type declarations are rejected; OPC packages must not
+// contain them.
 type budgetReader struct {
 	ctx    context.Context
 	body   io.ReadCloser
@@ -243,7 +244,14 @@ type markupScanner struct {
 	closer     byte
 	need, seen int
 	run        int64
+	// depth counts the open elements. closing and empty describe the tag being read: </a> or <a/>.
+	depth          int
+	closing, empty bool
 }
+
+// maxXMLDepth bounds the open elements, because encoding/xml keeps a record of each and of its
+// namespace declarations. Spreadsheets nest about ten.
+const maxXMLDepth = 64
 
 const (
 	commentOpen = "--"
@@ -266,7 +274,7 @@ func (s *markupScanner) step(c byte, maxRun int64) error {
 		case '?':
 			s.section('?', 1)
 		default:
-			s.state = scanTag
+			s.state, s.closing = scanTag, c == '/'
 			boundary = s.tag(c)
 		}
 	case scanTag:
@@ -296,6 +304,9 @@ func (s *markupScanner) step(c byte, maxRun int64) error {
 			s.seen = 0
 		}
 	}
+	if s.depth > maxXMLDepth {
+		return invalid("import XLSX nests its elements too deeply")
+	}
 	if boundary {
 		s.run = 0
 	} else if s.run++; s.run > maxRun {
@@ -311,8 +322,14 @@ func (s *markupScanner) tag(c byte) bool {
 		s.state, s.quote = scanQuote, c
 	case '>':
 		s.state = scanText
+		if s.closing {
+			s.depth--
+		} else if !s.empty {
+			s.depth++
+		}
 		return true
 	}
+	s.empty = c == '/'
 	return false
 }
 func (s *markupScanner) section(closer byte, need int) {

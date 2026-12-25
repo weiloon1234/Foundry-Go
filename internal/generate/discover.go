@@ -11,6 +11,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
 	"github.com/weiloon1234/Foundry-Go/internal/modelmeta"
+	"github.com/weiloon1234/Foundry-Go/internal/modelmeta/enumfield"
 )
 
 type enum struct {
@@ -200,16 +201,12 @@ func discover(p *packageInput) (metadata, error) {
 		if err := resolveQueryCodecs(p, declaration); err != nil {
 			return result, err
 		}
-		suffixes := []string{"Descriptor"}
-		if declaration.source == "form" {
-			var err error
-			declaration.fieldHelp, err = p.validationHelp(declaration.typ, declaration.validationProperties())
-			if err != nil {
-				return result, err
-			}
-			suffixes = append(suffixes, "ValidationFields", "ValidationFieldSet")
+		var err error
+		declaration.fieldHelp, err = p.validationHelp(declaration.typ, declaration.validationProperties())
+		if err != nil {
+			return result, err
 		}
-		for _, suffix := range suffixes {
+		for _, suffix := range []string{"Descriptor", "ValidationFields", "ValidationFieldSet"} {
 			symbol := declaration.name + suffix
 			if names[symbol] {
 				return result, fmt.Errorf("%s: duplicate generated symbol %s", declaration.position, symbol)
@@ -302,7 +299,7 @@ func discover(p *packageInput) (metadata, error) {
 }
 
 func hasEnumDescriptor(named *types.Named) bool {
-	return modelmeta.HasEnumDescriptor(named)
+	return enumfield.HasEnumDescriptor(named)
 }
 
 func directive(group *ast.CommentGroup) (string, map[string]string, error) {

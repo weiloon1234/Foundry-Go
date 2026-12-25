@@ -3,6 +3,7 @@ package storing_test
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -43,6 +44,13 @@ func TestIndependentConsumerUsesFrameworkStorageLifecycle(t *testing.T) {
 	data, info, err := disk.ReadBytes(t.Context(), key, 1024, storage.ReadOptions{})
 	if err != nil || string(data) != "document" || info.Object.ETag != object.Object.ETag {
 		t.Fatal("consumer received different representation", err)
+	}
+	path, err := storing.LocalVideo(t.Context(), disk, key, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := os.ReadFile(path); err != nil || string(saved) != "document" {
+		t.Fatal("saved file differs from the stored object", err)
 	}
 	if err := storing.DownloadDocument(disk, key).Validate(); err != nil {
 		t.Fatal(err)

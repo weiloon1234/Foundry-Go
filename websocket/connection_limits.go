@@ -2,6 +2,8 @@ package websocket
 
 import (
 	"context"
+	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/auth"
@@ -32,6 +34,25 @@ func (b *tokenBucket) allow(now time.Time) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// limitRefusals counts the refusals at one connection limit and keeps the time of the last
+// record about it.
+type limitRefusals struct {
+	count  atomic.Uint64
+	logged atomic.Pointer[time.Time]
+}
+
+// limitReached counts one refusal and logs the first one of each minute. A client sees only that it
+// was refused, so the record names the setting and its value, and never the client. The caller must
+// not hold h.mu.
+func (h *Hub) limitReached(limit *limitRefusals, setting string, value int) {
+	refused := limit.count.Add(1)
+	last, now := limit.logged.Load(), time.Now()
+	if last != nil && now.Sub(*last) < time.Minute || !limit.logged.CompareAndSwap(last, &now) {
+		return
+	}
+	h.log(slog.LevelWarn, "WebSocket connection limit reached", slog.String("limit", setting), slog.Int("value", value), slog.Uint64("refused", refused))
 }
 
 // Caller holds hub.mu. Count a connection only once for this verified subject,

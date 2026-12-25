@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/weiloon1234/Foundry-Go/internal/blanktext"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/temporal"
@@ -29,9 +30,12 @@ func textRule[S ~string](id RuleID, serverOnly bool, check func(string) bool) Ru
 }
 
 // Email accepts a single bare mailbox using Go's net/mail parser. Display
-// names, comments, angle wrappers and surrounding whitespace are rejected.
-// It performs no DNS/delivery checks or normalization. Parser semantics remain
-// server-only in metadata rather than claiming browser equivalence.
+// names, comments, angle wrappers, surrounding whitespace and invisible characters,
+// with which two addresses look the same, are rejected.
+// It performs no DNS/delivery checks or normalization. The mailers of the framework
+// accept less, only ASCII for example: when they send to the address, check it with a
+// Custom rule that calls email.NewAddress. Parser semantics remain server-only in
+// metadata rather than claiming browser equivalence.
 func Email[S ~string]() Rule[S] {
 	return textRule[S](EmailRuleID, true, bareMailbox)
 }
@@ -39,7 +43,7 @@ func Email[S ~string]() Rule[S] {
 func bareMailbox(text string) bool {
 	quoted, escaped := false, false
 	for _, r := range text {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || r != ' ' && blanktext.Invisible(r) {
 			return false
 		}
 		if escaped {

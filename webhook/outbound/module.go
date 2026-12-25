@@ -31,7 +31,7 @@ func Module(name foundation.ProviderID, key foundation.Key[*Service], requires [
 		if err != nil {
 			return err
 		}
-		if err := r.OnShutdown("outbound webhooks", func(ctx context.Context) error {
+		if err := r.OnShutdown("outbound-webhooks", func(ctx context.Context) error {
 			err := service.Close(ctx)
 			<-service.Done()
 			return safeerror.Join("operation failed", err, service.Close(context.Background()))

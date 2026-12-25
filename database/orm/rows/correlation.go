@@ -32,6 +32,8 @@ func (c CorrelatedSource[O, I]) correlationScope(*Correlation[O, I]) ormcore.Vis
 }
 
 // Correlate makes only the supplied enclosing scopes visible inside inner. Example: rows.Correlate(parent,child).
+// When one key equals another, a declared relation needs less: orm.Has filters by its rows, and expr.RelatedValue
+// selects a count or a sum of them.
 func Correlate[O, I any](outer ScopeSource[O], inner SelectionSource[I]) CorrelatedSource[O, I] {
 	var visible ormcore.VisibleScope
 	if ormcore.NilDescriptor(outer) {

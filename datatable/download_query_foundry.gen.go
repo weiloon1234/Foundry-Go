@@ -6,6 +6,8 @@ package datatable
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	i18n "github.com/weiloon1234/Foundry-Go/i18n"
+	temporal "github.com/weiloon1234/Foundry-Go/temporal"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -24,5 +26,51 @@ var foundryDownloadQueryDescriptor = sync.OnceValue(func() foundryhttp.Query[Dow
 		foundryhttp.QueryParam[DownloadQuery, ExportFormat]("format", foundryhttp.URLType("github.com/weiloon1234/Foundry-Go/datatable.ExportFormat", foundryhttp.EnumQuery[ExportFormat, *ExportFormat](ExportFormat("").EnumDescriptor())), func(query *DownloadQuery) *ExportFormat { return &query.Format }),
 		foundryhttp.OptionalQueryParam[DownloadQuery, i18n.LocaleID]("locale", foundryhttp.URLType("github.com/weiloon1234/Foundry-Go/i18n.LocaleID", foundryhttp.StringQuery[i18n.LocaleID]()), func(query *DownloadQuery) *foundryvalue.Optional[i18n.LocaleID] { return &query.Locale }),
 		foundryhttp.QueryParam[DownloadQuery, string]("request", foundryhttp.URLType("string", foundryhttp.StringQuery[string]()), func(query *DownloadQuery) *string { return &query.Request }),
+		foundryhttp.OptionalQueryParam[DownloadQuery, temporal.ZoneName]("time_zone", foundryhttp.URLType("github.com/weiloon1234/Foundry-Go/temporal.ZoneName", foundryhttp.StringQuery[temporal.ZoneName]()), func(query *DownloadQuery) *foundryvalue.Optional[temporal.ZoneName] { return &query.TimeZone }),
 	)
+})
+
+// DownloadQueryValidationFieldSet retains concrete DTO and value types for validation.
+// Example: DownloadQueryValidationFields()
+type DownloadQueryValidationFieldSet struct {
+	// Format validates the declared query parameter "format".
+	Format foundryvalidation.Field[DownloadQuery, ExportFormat]
+	// Locale validates the declared query parameter "locale".
+	//
+	// Locale preserves the issuing request's language. Omitted values use the
+	// download request's negotiated locale.
+	//
+	Locale foundryvalidation.Field[DownloadQuery, foundryvalue.Optional[i18n.LocaleID]]
+	// Request validates the declared query parameter "request".
+	Request foundryvalidation.Field[DownloadQuery, string]
+	// TimeZone validates the declared query parameter "time_zone".
+	//
+	// TimeZone preserves the time zone of the export request. Omitted means the
+	// manager's Config.TimeZone.
+	//
+	TimeZone foundryvalidation.Field[DownloadQuery, foundryvalue.Optional[temporal.ZoneName]]
+}
+
+// DownloadQueryValidationFields returns typed field descriptors.
+// Example: DownloadQueryValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func DownloadQueryValidationFields() DownloadQueryValidationFieldSet {
+	return *foundryDownloadQueryValidationFields()
+}
+
+var foundryDownloadQueryValidationFields = sync.OnceValue(func() *DownloadQueryValidationFieldSet {
+	return &DownloadQueryValidationFieldSet{
+		Format: foundryvalidation.DefineField("format", func(input DownloadQuery) ExportFormat {
+			return input.Format
+		}),
+		Locale: foundryvalidation.DefineField("locale", func(input DownloadQuery) foundryvalue.Optional[i18n.LocaleID] {
+			return input.Locale
+		}),
+		Request: foundryvalidation.DefineField("request", func(input DownloadQuery) string {
+			return input.Request
+		}),
+		TimeZone: foundryvalidation.DefineField("time_zone", func(input DownloadQuery) foundryvalue.Optional[temporal.ZoneName] {
+			return input.TimeZone
+		}),
+	}
 })

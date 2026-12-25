@@ -31,8 +31,8 @@ func ValidateAuthenticatedRoute[P, M any](r AuthenticatedRoute[P, M]) error {
 	return authenticatedRouteValidate(r, false)
 }
 func authenticatedRouteValidate[P, M any](r AuthenticatedRoute[P, M], optional bool) error {
-	if err := authenticationValidate(r.binding, r.route.spec.Access, optional, RouteMethod(r.route), RoutePattern(r.route), RouteIDOf(r.route)); err != nil {
-		return err
+	if err := authenticationValidate(r.binding, r.route.spec.Access, optional, r.route.spec.Method); err != nil {
+		return refusedRoute(r.route.spec, r.route.path.pattern, err)
 	}
 	return ValidateRoute(r.route)
 }
@@ -75,7 +75,7 @@ func HandleAuthenticatedRaw[P, M any](r AuthenticatedRoute[P, M], handler func(s
 		return InvalidRouteRegistration(err)
 	}
 	if handler == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "authenticated raw route requires a handler"))
+		return InvalidRouteRegistration(refusedRoute(r.route.spec, r.route.path.pattern, safeerror.NewFault(fault.Invalid, "authenticated raw route requires a handler")))
 	}
 	return HandleRaw(authenticatedRouteBound(r, false), func(w stdhttp.ResponseWriter, request *stdhttp.Request, path P) {
 		subject, err := r.binding.guard.Require(request.Context())
@@ -125,7 +125,7 @@ func HandleOptionalRaw[P, M any](r OptionalAuthenticationRoute[P, M], handler fu
 		return InvalidRouteRegistration(err)
 	}
 	if handler == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "optional raw route requires a handler"))
+		return InvalidRouteRegistration(refusedRoute(r.required.route.spec, r.required.route.path.pattern, safeerror.NewFault(fault.Invalid, "optional raw route requires a handler")))
 	}
 	return HandleRaw(authenticatedRouteBound(r.required, true), func(w stdhttp.ResponseWriter, request *stdhttp.Request, path P) {
 		subject, err := r.required.binding.guard.Optional(request.Context())

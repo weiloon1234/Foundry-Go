@@ -430,7 +430,7 @@ async function socket(path = "/ws") {
   } };
 }
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
-async function withDeadline(promise) { let timer; try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("fixture deadline")), 5000); })]); } finally { clearTimeout(timer); } }
+async function withDeadline(promise, ms = 5000) { let timer; try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("fixture deadline")), ms); })]); } finally { clearTimeout(timer); } }
 const errors = [], realtime = sdk.createRealtime(await socket(), { onError: error => errors.push(error) });
 const room = realtime.channels.updates("7"), event = deferred();
 room.on.updated(async (value, info) => event.resolve({ value, info }));
@@ -475,7 +475,7 @@ function fakeSocket() {
 
 // Exercise the rendered recipe through the generated SDK's actual room states.
 // Transport responses and assertion bookkeeping stay outside the recipe region.
-const { withUpdatesRoom, keepUpdatesSynced, syncUpdatesOnce } = await import(new URL("./realtime-lifecycle.js", pathToFileURL(process.argv[2])));
+const { withUpdatesRoom, keepUpdatesSynced, syncUpdatesOnce, connectPage, followNotices } = await import(new URL("./realtime-lifecycle.js", pathToFileURL(process.argv[2])));
 for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscribe-error", "work-error"]) {
   const wire = fakeSocket(), workError = new Error("room work failed");
   let staleDeliveries = 0;
@@ -562,6 +562,8 @@ for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscrib
   d.close(); publisher.connection.close();
 }
 
+// openRealtimeSocket belongs to a page: these blocks run as one served by the fixture's origin.
+globalThis.location = new URL(baseURL);
 // followRealtime keeps a room current across a dropped connection: one load, then a resume replays what was missed.
 {
   const publisher = await publisherOf("22"), seen = [], errors = []; let loads = 0, opens = 0, gate = Promise.resolve();
@@ -570,7 +572,7 @@ for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscrib
   globalThis.WebSocket = class extends NativeWebSocket { constructor(url) { super(url, sdk.realtimeSubprotocol); sockets.push(this); } };
   const abort = new AbortController();
   try {
-    const following = keepUpdatesSynced(baseURL.replace(/^http/, "ws") + "/ws", "22", async () => { opens++; await gate; return "fixtureticket"; },
+    const following = keepUpdatesSynced("/ws", "22", async () => { opens++; await gate; return "fixtureticket"; },
       async () => { loads++; }, async (_, info) => { seen.push([info.messageID, info.replayed]); }, error => errors.push(error), abort.signal);
     await until(() => loads === 1 && sockets.length === 1 && sockets[0].readyState === WebSocket.OPEN);
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -587,6 +589,34 @@ for (const outcome of ["success", "unsubscribe-error", "disconnected", "subscrib
     await until(() => sockets.every(native => native.readyState === WebSocket.CLOSED));
   } finally { globalThis.WebSocket = NativeWebSocket; abort.abort(); publisher.connection.close(); }
 }
+
+// shareRealtime serves two parts of a page over one connection, and both read again after it dropped.
+{
+  const sockets = [], errors = [], reads = [0, 0], NativeWebSocket = globalThis.WebSocket, random = Math.random; let tickets = 0, listeners = 0;
+  globalThis.WebSocket = class extends NativeWebSocket { constructor(url) { super(url, sdk.realtimeSubprotocol); sockets.push(this); } };
+  Math.random = () => 0; // Reconnect at once instead of at a random moment of the next seconds.
+  const session = { status: () => "signed-in", version: () => 1, subscribe: () => { listeners++; return () => { listeners--; }; } };
+  try {
+    const live = connectPage(baseURL + "/ws", session, async () => { tickets++; return "fixtureticket"; }, error => errors.push(error.code));
+    const refused = () => { throw new Error("nobody is refused"); };
+    const stops = [followNotices(live, "7", () => { reads[0]++; }, refused), followNotices(live, "7", () => { reads[1]++; }, refused)];
+    await until(() => reads.join() === "1,1");
+    assert.equal((await fetch(baseURL + "/notice")).status, 200);
+    await until(() => reads.join() === "2,2");
+    assert.equal(sockets.length, 1); assert.equal(tickets, 1); assert.equal(listeners, 1);
+    sockets[0].close();
+    await until(() => reads.join() === "3,3");
+    stops[0]();
+    assert.equal((await fetch(baseURL + "/notice")).status, 200);
+    await until(() => reads[1] === 4);
+    assert.equal(reads[0], 3, "a stopped follower hears nothing more"); assert.equal(sockets.length, 2); assert.equal(tickets, 2);
+    assert.deepEqual(errors, ["closed"]);
+    stops[1]();
+    await withDeadline(new Promise(resolve => sockets[1].addEventListener("close", resolve)), 10_000);
+    assert.equal(listeners, 0);
+  } finally { globalThis.WebSocket = NativeWebSocket; Math.random = random; }
+}
+delete globalThis.location;
 
 const fake = fakeSocket(), client = sdk.createRealtime(fake.transport), selected = client.channels.updates("7");
 const joining = selected.subscribe(); const join = fake.sent.at(-1);

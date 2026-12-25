@@ -63,9 +63,9 @@ func (s *Service) ReplaceLogo(ctx context.Context, visible orm.Query[Article], a
 		result, err = s.handles.Logo.ReplaceIn(ctx, tx, locked, prepared)
 		return err
 	})
-	// Publication inside the callback remains subject to the outer commit.
-	// Preserve both the result and transaction error for reconciliation.
-	return result, err
+	// A write that rolled back leaves no file. An unknown commit keeps it, so
+	// return both the result and the error.
+	return result, s.handles.Logo.DiscardOnRollback(ctx, prepared, err)
 }
 
 // doc-example:end publish-slot-file

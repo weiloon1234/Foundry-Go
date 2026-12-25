@@ -61,6 +61,10 @@ at either path). If PostgreSQL is already stopped on a host that also has backup
 configured, start `postgresql@<major>-foundry.service` first so backup rebind can
 verify WAL archiving during `tools-apply`.
 
+A `port_reservation` entry in `migration_steps` installs `foundry-ports.service`, which
+[reserves the ports](deployment-host-services.md#postgresql-redis-and-foreign-services) of PostgreSQL and
+Redis in the kernel. It restarts neither service.
+
 Tool plans bind the candidate inventory digest to the current host state.
 Application uses the reviewed plan token and durable operation UUID. Upgrades
 move forward only. Interrupted application resumes the recorded operation rather
@@ -103,9 +107,19 @@ planning, application or resume.
 
 Activation validates the release identity, [asks every role whether it can
 start](#start-check) and checks the configuration before it stops anything or switches
-the `current` pointer. It then stops background roles. When migrations are pending, it
-obtains an off-host recovery point and then migrates. It runs `db:seed` even when
-no migration is pending, so seeders must be safe to repeat. A feature instance
+the `current` pointer. A standard instance then stops its background roles. When
+migrations are pending, it obtains an off-host recovery point and then migrates. A
+[feature instance](host-capabilities.md) obtains the recovery point first, while every
+role still runs, and only then closes its site and stops its roles. When the backup
+storage does not answer, its deploy ends with `failed`: nothing was stopped, and nothing
+needs a reconciliation. No role of a feature instance can start by itself while its deploy
+runs. So a role that ends during the recovery point, or waits for its automatic restart when
+it begins, stays away until the deploy starts the new release. A deploy that would leave
+this role unchanged fails before it stops anything. When a deploy fails before the stop, its
+error names the role, the instance is no longer `healthy`, and `ACTION=restart` starts the
+role again. When the role is not `http` and no other role requires it,
+`ACTION=restart ROLE=<role>` does it while the site stays open. Every deploy runs `db:seed`,
+also when no migration is pending, so seeders must be safe to repeat. A feature instance
 takes no recovery point on its first release. Activation then switches the
 pointer, starts HTTP, waits for readiness, and starts the declared background
 roles. On a standard instance, deploying the healthy current release again does
@@ -123,12 +137,22 @@ reachable while paused through `http.server.maintenance_read_paths`. The
 application declares both routes: the framework's `http.probes` routes answer with
 other bodies. Listener PID, executable identity and stability checks still apply.
 
-A release that adds, removes or changes a realtime channel under the same realtime
-namespace waits for the stored channel policy of the previous release to expire, up
-to 60 seconds at the default connection TTL. With `Realtime.Shared` HTTP starts
-after the wait; otherwise only the realtime listener starts later. When a channel
-of the previous release keeps history longer than that, the start fails; deploy
-such a change under a new namespace. See
+A release that adds, removes or changes a realtime channel starts without a wait when no
+channel keeps history and the previous release closed its connections as it stopped. A
+killed release holds its connections until their leases end, up to the connection TTL (30
+seconds by default). With history, the release waits for the stored channel policy to
+expire, up to twice that time. With `Realtime.Shared` HTTP starts after the wait, so the
+whole site is away for that time and nginx answers 503 (see
+[what visitors see during a command](#what-visitors-see-during-a-command)); otherwise
+only the realtime listener starts later. The start fails when a channel of the previous release keeps
+history longer than the wait, or when a process of that release still has connections.
+
+To avoid such a wait, deploy the change under a new namespace. The default namespace
+contains the name of the realtime connection, so a new name is enough: rename the
+connection under `services.realtime.connections`, and set that name in
+`services.realtime.default` and, when the application sets it, in
+`Realtime.Connection`. The deploy grants the new keys before the switch, and the old
+ones expire. Browsers reconnect as after every deploy. See
 [rolling deploys and cutover](websocket-distributed.md#rolling-deploys-and-cutover).
 
 When a new release does not become ready, a standard instance switches back to
@@ -218,6 +242,44 @@ operation's known outcome does not leave an unresolved lock. Public state record
 configuration key names and redaction markers; private recovery metadata holds
 secret-derived hashes. Generic editing cannot change allocated service identity
 or encryption keys independently.
+
+## What visitors see during a command
+
+A standard instance keeps its site open and restarts HTTP once. A feature instance closes
+its site while its roles are stopped, and nginx answers 503.
+
+| Command | Standard instance | Feature instance |
+| --- | --- | --- |
+| Deploy | One restart of HTTP | Closed from the stop of the roles until every role is ready |
+| Deploy with a migration | The same. The recovery point and the migrations run while the site serves. Whole command: 18 to 21 seconds. | The site serves during the recovery point. It is closed for the migrations, the seeders and the start. Whole command: 52 to 57 seconds. |
+| Deploy of a release that [cannot start](#start-check) | Nothing changes. Refused after 3 to 4 seconds. | Nothing changes. Refused after 10 seconds. |
+| Deploy of a release that does not become ready | The application does not answer until the tool gives up after 90 seconds. Then the release before starts again by itself. Whole command: 105 to 107 seconds. | Closed until you run `ACTION=reconcile` and then a rollback or a corrected deploy. The first command itself ends after 118 seconds. |
+| Failed migration | The site serves with the release before. Its background roles wait for `ACTION=reconcile`. | Closed until `ACTION=reconcile` and the corrected deploy, or a rollback when no migration was applied |
+| Rollback | One restart of HTTP. Whole command: 15 to 16 seconds. | Closed from the stop of the roles until every role is ready |
+| `ACTION=config` | HTTP stops, the setting is stored, and HTTP starts | Closed from the stop of the roles until every role is ready |
+| Reboot of the server | No answer until the roles are ready again | The same. From the reboot until the instance was healthy: 45 seconds. |
+| [Move to another server](deployment-recovery.md#plan-a-move) | From the stop of the old server until DNS names the new one and its release is ready. The takeover command alone: 106 to 108 seconds. | The same. The takeover command alone: 135 to 154 seconds. |
+
+The times are those of the test servers for v1.6.0: small virtual machines with Ubuntu 24.04
+and 26.04, an almost empty database and a backup storage beside them. Each is the time of the
+whole command with the upload of the release, and visitors wait for a part of it only. What
+makes a command longer is a large database, a slow migration or seeder, a slow line to the
+backup storage, the start of the application, and a changed realtime channel, whose wait is
+described above.
+
+One restart of HTTP takes longer when requests are open. The server first refuses new
+connections, and then gives the open requests up to 10 seconds
+(`http.ServerConfig.ShutdownTimeout`). On a Mac, the server of the Starter was away for 0.06
+seconds without an open request, and for 10 seconds with one that did not end. So a slow
+download, an event stream or an upload makes everybody wait.
+
+When nginx gets no usable answer from the application of a standard instance, for example
+during a restart, it answers with status 503, `Retry-After: 5` and a small page that loads
+itself again every 5 seconds. An answer of the application passes unchanged, also its own
+502. The locations of
+[protected uploads](deployment-uploads.md) keep the plain answer of nginx. A server that an
+earlier tool version prepared gets this page with the next `ACTION=prepare make bootstrap`
+after `ACTION=tools-apply`. That command reloads nginx and restarts nothing.
 
 ## Start check
 

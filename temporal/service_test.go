@@ -56,6 +56,49 @@ func TestServiceCalendarDefaultsAndIsolation(t *testing.T) {
 	}
 }
 
+func TestServiceStartOfDayIsTheFirstInstantOfTheDate(t *testing.T) {
+	// Past dates only: a country can still change the clock of a future one.
+	for _, test := range []struct {
+		name             string
+		zone             temporal.ZoneName
+		instant, day     string
+		start, wallStart string
+	}{
+		{"skipped midnight", "Africa/Cairo", "2024-04-26T12:00:00Z", "2024-04-26", "2024-04-25T22:00:00Z", "2024-04-26T01:00:00+03:00"},
+		{"skipped midnight in the west", "America/Santiago", "2024-09-08T12:00:00Z", "2024-09-08", "2024-09-08T04:00:00Z", "2024-09-08T01:00:00-03:00"},
+		{"repeated midnight", "America/Havana", "2024-11-03T18:00:00Z", "2024-11-03", "2024-11-03T04:00:00Z", "2024-11-03T00:00:00-04:00"},
+		{"change after midnight", "America/New_York", "2024-03-10T18:00:00Z", "2024-03-10", "2024-03-10T05:00:00Z", "2024-03-10T00:00:00-05:00"},
+		{"day after a skipped day", "Pacific/Apia", "2011-12-30T12:00:00Z", "2011-12-31", "2011-12-30T10:00:00Z", "2011-12-31T00:00:00+14:00"},
+	} {
+		dates, err := temporal.NewService(fixedHelperClock{}, test.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		instant, err := temporal.ParseDateTime(test.instant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, err := dates.StartOfDay(instant)
+		if err != nil {
+			t.Fatal(test.name, err)
+		}
+		wall, err := dates.Format(start)
+		if err != nil || start.String() != test.start || wall != test.wallStart {
+			t.Errorf("%s: %s, local %s (%v)", test.name, start, wall, err)
+		}
+		if day, err := dates.Date(start); err != nil || day.String() != test.day {
+			t.Errorf("%s: starts on %s (%v)", test.name, day, err)
+		}
+		before, err := start.Add(-time.Microsecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if day, err := dates.Date(before); err != nil || day.String() == test.day {
+			t.Errorf("%s: the date started earlier (%s, %v)", test.name, day, err)
+		}
+	}
+}
+
 func TestServiceDaysRespectDSTAndRejectAmbiguousWallTimes(t *testing.T) {
 	dates, err := temporal.NewService(fixedHelperClock{}, "America/New_York")
 	if err != nil {

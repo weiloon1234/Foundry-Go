@@ -7,41 +7,85 @@ import (
 	"image/color"
 )
 
-func jpegOrientation(data []byte) (uint8, error) {
-	for p := 2; p < len(data); {
-		// The decoder ignores stray bytes before a marker, "\xff\x00" included.
-		if data[p] != 0xff {
-			p++
-			continue
+// maxJPEGScans bounds the passes over one JPEG. Encoders write about ten scans for a progressive
+// photo, and each scan of a few bytes makes the decoder visit every block of the canvas again.
+const maxJPEGScans = 100
+
+const (
+	jpegScan  = 0xda
+	jpegEnd   = 0xd9
+	jpegApp1  = 0xe1
+	jpegReset = 0xd0 // The first of eight restart markers.
+)
+
+// nextJPEGMarker returns the first marker with a segment at or after p, or the end marker, and the
+// position behind it. Like the decoder it ignores stray bytes, "\xff\x00" and restart markers, which
+// also steps over the coded data of a scan. The marker is zero when the data ends before one.
+func nextJPEGMarker(data []byte, p int) (marker byte, next int) {
+	for p < len(data) {
+		at := bytes.IndexByte(data[p:], 0xff)
+		if at < 0 {
+			break
 		}
-		for p < len(data) && data[p] == 0xff {
+		for p += at; p < len(data) && data[p] == 0xff; {
 			p++
 		}
 		if p == len(data) {
-			return 0, unsupported()
+			break
 		}
-		marker := data[p]
+		marker = data[p]
 		p++
-		if marker == 0xda || marker == 0xd9 {
+		if marker > 0x01 && (marker < jpegReset || marker > jpegReset+7) {
+			return marker, p
+		}
+	}
+	return 0, len(data)
+}
+
+// jpegSegment returns the body of the segment at p and the position behind it.
+func jpegSegment(data []byte, p int) (body []byte, next int, ok bool) {
+	if len(data)-p < 2 {
+		return nil, 0, false
+	}
+	n := int(binary.BigEndian.Uint16(data[p:]))
+	if n < 2 || n > len(data)-p {
+		return nil, 0, false
+	}
+	return data[p+2 : p+n], p + n, true
+}
+
+// jpegScans counts the scans that the decoder would run.
+func jpegScans(data []byte) (scans int) {
+	for p := 2; ; {
+		marker, next := nextJPEGMarker(data, p)
+		if marker == 0 || marker == jpegEnd {
+			return scans
+		}
+		if marker == jpegScan {
+			scans++
+		}
+		var ok bool
+		if _, p, ok = jpegSegment(data, next); !ok {
+			return scans
+		}
+	}
+}
+
+func jpegOrientation(data []byte) (uint8, error) {
+	for p := 2; ; {
+		marker, next := nextJPEGMarker(data, p)
+		if marker == jpegScan || marker == jpegEnd {
 			return 1, nil
 		}
-		if marker == 0 || marker == 0x01 || marker >= 0xd0 && marker <= 0xd7 {
-			continue
-		}
-		if len(data)-p < 2 {
+		body, after, ok := jpegSegment(data, next)
+		if marker == 0 || !ok {
 			return 0, unsupported()
 		}
-		n := int(binary.BigEndian.Uint16(data[p:]))
-		if n < 2 || n > len(data)-p {
-			return 0, unsupported()
-		}
-		body := data[p+2 : p+n]
-		if marker == 0xe1 && bytes.HasPrefix(body, []byte("Exif\x00\x00")) {
+		if marker == jpegApp1 && bytes.HasPrefix(body, []byte("Exif\x00\x00")) {
 			return exifOrientation(body)
 		}
-		p += n
+		p = after
 	}
-	return 0, unsupported()
 }
 
 func tiffOrder(data []byte) (binary.ByteOrder, uint32, error) {

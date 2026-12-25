@@ -107,8 +107,8 @@ func TestPresentationKeepsCredentialsOutOfURLsAndOutputs(t *testing.T) {
 	}})
 	type none = foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]
 	echo := foundryhttp.DefineEndpoint(route("secrets.show", foundryhttp.GET, "/secret"), foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.JSONResponse(200, secret))
-	if _, err := foundryhttp.NewRouter(echo.Handle(func(context.Context, none) (Secret, error) { return Secret{}, nil })); err == nil {
-		t.Fatal("password response registered")
+	if _, err := foundryhttp.NewRouter(echo.Handle(func(context.Context, none) (Secret, error) { return Secret{}, nil })); err == nil || !strings.HasPrefix(err.Error(), "GET /secret (secrets.show): ") {
+		t.Fatal("password response registered, or its refusal does not name the route", err)
 	}
 	events := foundryhttp.DefineEndpoint(route("secrets.events", foundryhttp.GET, "/secrets"), foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.EventStreamResponse(secret))
 	if _, err := foundryhttp.NewRouter(events.Handle(func(context.Context, none) (foundryhttp.Events[Secret], error) {

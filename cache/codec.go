@@ -36,6 +36,8 @@ func (c Codec[V]) Validate() error {
 // JSON uses Go's JSON encoding rules without declaring a public HTTP DTO schema.
 // It preserves dynamic JSON numbers as json.Number and rejects trailing documents.
 // Change the declaration name/version when changing an incompatible stored format.
+// A credential type such as secret.String is stored as "[REDACTED]", not as its
+// content, so a cached value must not contain one that a reader needs.
 func JSON[V any]() Codec[V] {
 	return NewCodec(func(value V) ([]byte, error) { return jsoncodec.Marshal(value) }, func(data []byte) (V, error) {
 		var value V

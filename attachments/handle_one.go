@@ -208,6 +208,13 @@ func (s OneHandle[M, K]) Discard(ctx context.Context, prepared Prepared[M, K]) e
 	return s.core.discard(ctx, unsafe.Pointer(&prepared))
 }
 
+// DiscardOnRollback discards a prepared upload when err, the result of the transaction
+// that published it, shows that nothing was committed; see Collection.DiscardOnRollback.
+// Example: return slot.DiscardOnRollback(ctx,prepared,err).
+func (s OneHandle[M, K]) DiscardOnRollback(ctx context.Context, prepared Prepared[M, K], err error) error {
+	return discardOnRollback(ctx, prepared, err, func(ctx context.Context) error { return s.Discard(ctx, prepared) })
+}
+
 // Detach retires one file and schedules storage cleanup.
 // Example: slot.Detach(ctx,article,id).
 func (s OneHandle[M, K]) Detach(ctx context.Context, owner M, id ID[M]) (ChangeResult, error) {

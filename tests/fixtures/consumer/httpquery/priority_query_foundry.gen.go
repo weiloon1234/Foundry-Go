@@ -5,6 +5,7 @@ package httpquery
 
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	sync "sync"
 )
 
@@ -21,4 +22,26 @@ var foundryPriorityQueryDescriptor = sync.OnceValue(func() foundryhttp.Query[Pri
 	return foundryhttp.DefineQuery[PriorityQuery](
 		foundryhttp.QueryParam[PriorityQuery, Priority]("priority", foundryhttp.URLType("foundry.test/consumer/httpquery.Priority", foundryhttp.IntegerQuery[Priority]()), func(query *PriorityQuery) *Priority { return &query.Priority }),
 	)
+})
+
+// PriorityQueryValidationFieldSet retains concrete DTO and value types for validation.
+// Example: PriorityQueryValidationFields()
+type PriorityQueryValidationFieldSet struct {
+	// Priority validates the declared query parameter "priority".
+	Priority foundryvalidation.Field[PriorityQuery, Priority]
+}
+
+// PriorityQueryValidationFields returns typed field descriptors.
+// Example: PriorityQueryValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func PriorityQueryValidationFields() PriorityQueryValidationFieldSet {
+	return *foundryPriorityQueryValidationFields()
+}
+
+var foundryPriorityQueryValidationFields = sync.OnceValue(func() *PriorityQueryValidationFieldSet {
+	return &PriorityQueryValidationFieldSet{
+		Priority: foundryvalidation.DefineField("priority", func(input PriorityQuery) Priority {
+			return input.Priority
+		}),
+	}
 })

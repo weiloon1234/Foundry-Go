@@ -5,6 +5,7 @@
 
 - [Declare and register settings](#recipe-declare-settings)
 - [Seed, read and write settings](#recipe-write-settings)
+- [Change a part of a setting](#recipe-change-settings)
 - [Upgrade stored versions](#recipe-upgrade-settings)
 
 <a id="recipe-declare-settings"></a>
@@ -14,7 +15,8 @@ These settings are application data, with explicit typed declarations
 and migrations. They are separate from deployment configuration and secrets.
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `contract`, `database`, `extensions`, `settings`.
-`MailPortRegistration` is declared under [versions and upgrades](#recipe-upgrade-settings).
+`Signup` is declared under [change a part of a setting](#recipe-change-settings) and
+`MailPortRegistration` under [versions and upgrades](#recipe-upgrade-settings).
 
 <!-- compiled-source: tests/fixtures/consumer/configured/runtime_settings.go#declare-runtime-setting -->
 ```go
@@ -24,7 +26,7 @@ var SiteName = settings.Define("site.name", 1, contract.StringJSON[string](),
 func SettingsApplication(ctx context.Context, deployment application.Settings) (*application.App, error) {
 	deployment.Features.Extensions.Enabled = true
 	return application.New(deployment).Features(func(application.Services) (application.FeatureDeclarations, error) {
-		return application.FeatureDeclarations{Settings: []settings.Registration{SiteName.Registration(), MailPortRegistration()}}, nil
+		return application.FeatureDeclarations{Settings: []settings.Registration{SiteName.Registration(), Signup.Registration(), MailPortRegistration()}}, nil
 	}).Build(ctx)
 }
 ```
@@ -83,6 +85,56 @@ No operation automatically retries an uncertain commit.
 `Get` returns an omitted optional only for a missing row. `GetOr` uses its default
 only in that case and validates/snapshots that default with the same codec.
 Corrupt stored data, incompatible versions and invalid presentation return errors.
+
+<a id="recipe-change-settings"></a>
+## Change a part of a setting
+
+`Get` followed by `Set` loses a change: two requests read the same value, and the second
+write replaces the first one. Make three calls in one transaction instead. `EnsureIn`
+creates a missing row and locks the row until the transaction ends, also when it changes
+nothing, so a second caller waits there. `GetOr` then reads the current value, and
+`SetIn` writes the changed one. The same order serves a value whose previous state goes
+into an audit record:
+
+<!-- compiled-source: tests/fixtures/consumer/configured/runtime_settings.go#change-runtime-setting -->
+```go
+//foundry:dto
+type SignupRules struct {
+	Open       bool `json:"open"`
+	InviteOnly bool `json:"invite_only"`
+}
+
+var Signup = settings.Define("site.signup", 1, SignupRulesJSON(),
+	settings.Presentation{Kind: settings.JSON, Label: "Sign-up", Group: "site"})
+
+// SwitchSignup changes one part of the stored rules and keeps the others. It reports whether
+// this call changed it, so that the caller records only real changes.
+func SwitchSignup(ctx context.Context, tx *database.Tx, manager *settings.Manager, open bool) (bool, error) {
+	defaults := SignupRules{InviteOnly: true}
+	if err := Signup.EnsureIn(ctx, tx, manager, defaults); err != nil {
+		return false, err
+	}
+	rules, err := Signup.GetOr(ctx, manager, defaults)
+	if err != nil || rules.Open == open {
+		return false, err
+	}
+	rules.Open = open
+	return true, Signup.SetIn(ctx, tx, manager, rules)
+}
+```
+
+`GetOr` reads outside the transaction, on a second connection of the pool:
+
+- Call it after `EnsureIn`. A value that was read earlier can be out of date.
+- Give it the default of `EnsureIn`, because it does not see a row that this transaction
+  has just created. After `SetIn` it still returns the old value until the commit.
+- Keep the recipe for rare changes, such as those of an administrator. When as many callers
+  as the pool has connections change the setting at once, none is left for `GetOr`. It fails
+  after the pool's acquire timeout and its transaction rolls back, and until then every
+  other request waits for a connection too.
+
+Change several settings always in the same order, because two transactions that lock them
+in opposite orders deadlock.
 
 ## Cached reads
 

@@ -31,6 +31,10 @@ networks without header declarations reject assembly. Configuration is copied
 when the middleware is declared, and `TrustedProxyConfig.Validate` performs a
 separate configuration check without I/O.
 
+127.0.0.1 is the address of every process of the server. When you trust it, for example for
+nginx on the same server, each program there counts as the proxy, also one of
+[another project](deployment-host-services.md#several-projects-on-one-server).
+
 `ForwardedHeader()` reads RFC 7239 `for` parameters. `XForwardedForHeader()` reads
 a comma-separated chain of IP addresses; entries may carry a port, as some load
 balancers append (`203.0.113.9:51234`, `[2001:db8::9]:443`), and bare IPv6 is
@@ -102,7 +106,11 @@ Bounds are 256 configured networks, eight ordered header sources, 64 consumed
 forwarding hops and 256 bytes per consumed hop address. Parameter names reuse the
 existing typed HTTP token validator. Parsing never exposes submitted values in
 public responses. Origin headers (`OriginHeaders`) remain strict: malformed
-scheme/authority data at the trusted boundary returns the shared 400 response.
+scheme/authority data at the trusted boundary returns the shared 400 response, and
+the request log names the `reason` `proxy_headers_invalid`. A credential route
+that is still plain HTTP after this middleware returns 400 with the `reason`
+`https_required`; the usual cause is a missing `Proxies` network or
+`OriginHeaders` entry. See [access logging](application-bootstrap.md#access-logging-and-completion-hooks).
 
 Protocol references are [RFC 7239](https://www.rfc-editor.org/rfc/rfc7239.html)
 and Go's [proxy forwarding documentation](https://pkg.go.dev/net/http/httputil#ProxyRequest.SetXForwarded).

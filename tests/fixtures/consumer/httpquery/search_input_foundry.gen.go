@@ -7,6 +7,7 @@ import (
 	models "foundry.test/consumer/models"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	model "github.com/weiloon1234/Foundry-Go/model"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -24,4 +25,36 @@ var foundrySearchInputDescriptor = sync.OnceValue(func() foundryhttp.Query[Searc
 		foundryhttp.RepeatedQueryParam[SearchInput, models.Status, []models.Status]("status", foundryhttp.URLType("foundry.test/consumer/models.Status", foundryhttp.EnumQuery[models.Status, *models.Status](models.Status("").EnumDescriptor())), func(query *SearchInput) *[]models.Status { return &query.Statuses }),
 		foundryhttp.QueryParam[SearchInput, model.ID[models.User]]("user", foundryhttp.URLType("github.com/weiloon1234/Foundry-Go/model.ID[foundry.test/consumer/models.User]", foundryhttp.ModelIDQuery[models.User]()), func(query *SearchInput) *model.ID[models.User] { return &query.User }),
 	)
+})
+
+// SearchInputValidationFieldSet retains concrete DTO and value types for validation.
+// Example: SearchInputValidationFields()
+type SearchInputValidationFieldSet struct {
+	// Search validates the declared query parameter "q".
+	Search foundryvalidation.Field[SearchInput, foundryvalue.Optional[string]]
+	// Statuses validates the declared query parameter "status".
+	Statuses foundryvalidation.Field[SearchInput, []models.Status]
+	// User validates the declared query parameter "user".
+	User foundryvalidation.Field[SearchInput, model.ID[models.User]]
+}
+
+// SearchInputValidationFields returns typed field descriptors.
+// Example: SearchInputValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func SearchInputValidationFields() SearchInputValidationFieldSet {
+	return *foundrySearchInputValidationFields()
+}
+
+var foundrySearchInputValidationFields = sync.OnceValue(func() *SearchInputValidationFieldSet {
+	return &SearchInputValidationFieldSet{
+		Search: foundryvalidation.DefineField("q", func(input SearchInput) foundryvalue.Optional[string] {
+			return input.Search
+		}),
+		Statuses: foundryvalidation.DefineField("status", func(input SearchInput) []models.Status {
+			return input.Statuses
+		}),
+		User: foundryvalidation.DefineField("user", func(input SearchInput) model.ID[models.User] {
+			return input.User
+		}),
+	}
 })

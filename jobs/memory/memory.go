@@ -340,7 +340,7 @@ func (b *Backend) JobEnqueue(ctx context.Context, key jobs.Key, envelope jobs.En
 	at := address{key, envelope.ID()}
 	if previous, ok := b.entries[at]; ok {
 		if previous.encoded != string(data) {
-			return false, safeerror.NewFault(fault.Conflict, "job identity already belongs to a different envelope")
+			return false, safeerror.NewFault(fault.Conflict, "job identity already belongs to a different envelope; use a new ID, or Options.Unique to dispatch once")
 		}
 		return false, nil
 	}

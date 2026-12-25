@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/weiloon1234/Foundry-Go/internal/emaildiag"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"io"
 	"log/slog"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,15 +129,8 @@ type sendKey struct{}
 
 // New borrows the transport and storage registry. It performs no I/O.
 func New(driver Driver, disks *storage.Registry, config Config, observer Observer) (*Mailer, error) {
-	if config.Validate() != nil || driver == nil {
+	if config.Validate() != nil || nilvalue.Is(driver) {
 		return nil, emaildiag.Failure(Construction)
-	}
-	v := reflect.ValueOf(driver)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Func, reflect.Interface, reflect.Map, reflect.Slice, reflect.Chan:
-		if v.IsNil() {
-			return nil, emaildiag.Failure(Construction)
-		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Mailer{driver: driver, storage: disks, config: config, observer: observer, ctx: ctx, cancel: cancel, slots: admission.New(config.MaxActive), done: make(chan struct{})}, nil

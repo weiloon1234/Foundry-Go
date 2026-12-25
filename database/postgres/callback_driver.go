@@ -3,11 +3,16 @@ package postgres
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	pgx "github.com/jackc/pgx/v5"
 	"reflect"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/connectfailure"
+	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlcallback"
 )
 
@@ -25,6 +30,9 @@ func (c protectedConnector) Driver() driver.Driver { return c.source.Driver() }
 func (c protectedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	source, err := c.source.Connect(ctx)
 	if err != nil {
+		if refusedTLS(err) {
+			err = &connectfailure.NoTLS{Cause: err}
+		}
 		return nil, err
 	}
 	native := source.(*stdlib.Conn)
@@ -33,6 +41,26 @@ func (c protectedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		return nil, err
 	}
 	return &protectedConnection{Conn: native, codecs: codecRegistryFor(native.Conn().TypeMap()), customTLSRand: c.customTLSRand}, nil
+}
+
+// refusedTLS recognizes the answer of a server without TLS. The driver has no type
+// for it, only this text, which no message repeats. TestStartNamesAServerWithoutTLS
+// fails when a newer driver words it otherwise.
+func refusedTLS(err error) bool {
+	var failure *pgconn.ConnectError
+	if !errors.As(err, &failure) {
+		return false
+	}
+	refused := false
+	// The cause can be an error of the application's own TLS configuration.
+	inspect := callback.Isolated("inspect connection failure", func() error {
+		errorgraph.Walk(failure, func(current error) bool {
+			refused = current.Error() == "server refused TLS connection"
+			return !refused
+		})
+		return nil
+	})
+	return refused && inspect == nil
 }
 
 type protectedConnection struct {

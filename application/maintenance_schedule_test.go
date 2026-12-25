@@ -362,6 +362,59 @@ func TestPruneServiceRejectsInvalidArgumentsAtBuild(t *testing.T) {
 	}
 }
 
+// The old rows of these stores stay for good while the schedules are off, so the process
+// that would remove them says so once.
+func TestSchedulerNamesFeaturesWhoseRowsStay(t *testing.T) {
+	schema := pgtest.Namespace(t, pgtest.Open(t))
+	run := func(t *testing.T, kind foundation.KernelKind, change func(*application.Settings)) string {
+		t.Helper()
+		s := housekeepingSettings()
+		s.Features.Maintenance.Enabled = false
+		connection := infrastructure.DefaultConnectionSettings()
+		connection.Primary = infrastructure.PostgreSQLSettingsFromConfig(pgtest.Config(t))
+		s.Services.Database.Connections = infrastructure.DatabaseConnections{"default": connection}
+		s.Services.Jobs.Connections = infrastructure.JobConnections{"default": infrastructure.DefaultJobConnectionSettings()}
+		s.Worker.Archive = application.JobArchiveSettings{Enabled: true, Schema: schema}
+		s.Features.Notifications.Enabled, s.Features.Notifications.Schema = true, schema
+		s.Features.Audit.Enabled, s.Features.Audit.Schema = true, schema
+		s.Features.Auth.Tokens.Enabled, s.Features.Auth.Tokens.Schema = true, schema
+		change(&s)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var output lockedLog
+		// The last provider ends the run, so the kernel starts and drains without a wait.
+		last := foundation.Module{Name: "app.started", Requires: []foundation.ProviderID{application.SchedulerProvider}, OnBoot: func(context.Context, *foundation.Runtime) error { cancel(); return nil }}
+		app, err := application.New(s, application.WithLogger(slog.New(slog.NewJSONHandler(&output, nil)))).Schedules(func(application.Services) ([]schedule.Declaration, error) {
+			d, err := schedule.Every("app.report", time.Hour, func(context.Context, schedule.Invocation) error { return nil })
+			return []schedule.Declaration{d}, err
+		}).Register(last).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = app.Run(ctx, kind)
+		return output.String()
+	}
+	const warning = `"level":"WARN","msg":"old rows of these features stay unless the application removes them; set features.maintenance.enabled ` +
+		`(sessions and tokens also need application.PruneSessions or application.PruneTokens for each guard)"`
+	text := run(t, foundation.Scheduler, func(*application.Settings) {})
+	if strings.Count(text, warning) != 1 || !strings.Contains(text, `"features":"jobs.archive, notifications.inbox, tokens"`) {
+		t.Fatal("the scheduler did not name the features once", text)
+	}
+	for name, quietRun := range map[string]string{
+		"another process": run(t, foundation.HTTP, func(s *application.Settings) { s.HTTP.Enabled = true }),
+		"maintenance is on, one task is off on purpose": run(t, foundation.Scheduler, func(s *application.Settings) {
+			s.Features.Maintenance.Enabled, s.Features.Maintenance.JobArchive.Disabled = true, true
+		}),
+		"nothing grows": run(t, foundation.Scheduler, func(s *application.Settings) {
+			s.Worker.Archive.Enabled, s.Features.Notifications.Enabled, s.Features.Auth.Tokens.Enabled = false, false, false
+		}),
+	} {
+		if strings.Contains(quietRun, "old rows of these features stay") {
+			t.Fatal(name, "logged the warning", quietRun)
+		}
+	}
+}
+
 func enableOutbox(s *application.Settings) {
 	s.Services.Database.Connections = infrastructure.DatabaseConnections{"default": infrastructure.DefaultConnectionSettings()}
 	s.Features.Outbox.Enabled = true

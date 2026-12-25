@@ -15,6 +15,7 @@ Typed providers, guards, permissions and policies resolve concrete models once p
 - [Require any complete alternative](#recipe-any-of-guards)
 - [Declare resource policies](#recipe-resource-policy)
 - [Bind a guard to HTTP](#recipe-bind-guard)
+- [State who may call a guarded route](#recipe-access-rule)
 - [Construct password login](#recipe-password-login)
 - [Share credential protection](redis.md#recipe-credential-stores)
 - [Protect password login](login-lockout.md#recipe-password-lockout)
@@ -127,7 +128,10 @@ its bound credentials; `Credentials.WithBound(source, bound)` attaches one, and
 a source holds either a secret or a bound credential, never both. Transport
 capture never creates bound credentials, a bound credential from another binder
 is unauthenticated, and every new scope re-verifies it, so revocation and current
-eligibility still apply. `token.Tokens` binds redeemed tickets this way.
+eligibility still apply. `token.Tokens` binds redeemed tickets this way. For a guard
+that accepts only bound credentials, such as single-use tickets, pass a strategy
+whose verifier returns `auth.Unauthenticated`: it refuses every presented secret, so
+only the `Binder` can create a credential.
 
 ## Request scopes and ownership
 
@@ -585,6 +589,11 @@ stored type. Replace one field for a special case, such as a `Lock` that also
 checks a tenant. The model's `FoundryIdentity` must name the same table and key.
 A nil database is refused where the provider or the password model is validated,
 and so by `auth.NewPasswordLogin`, never with a panic.
+
+A route that returns a token refuses a request without HTTPS by itself. Add
+`foundryhttp.Use(foundryhttp.CredentialRequests())` with `foundryhttp.ConfigureRoute` to
+every other `POST` route that accepts a password, such as one that changes or resets it.
+Without it, such a route can accept a password over plain HTTP.
 
 ### Write the callbacks yourself
 

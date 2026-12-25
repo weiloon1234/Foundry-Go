@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/validation"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -246,24 +248,28 @@ func TestMultipartBodyAndFieldResourceLimits(t *testing.T) {
 		parts   []multipartTestPart
 		change  func(*EndpointLimits)
 		chunked bool
+		path    string
 	}{
-		{"file-bytes", []multipartTestPart{primaryUpload("1234")}, func(l *EndpointLimits) { l.Multipart.FileBytes = 3 }, false},
-		{"field-bytes", []multipartTestPart{primaryUpload(""), {name: "name", contents: "1234"}}, func(l *EndpointLimits) { l.Multipart.FieldBytes = 3 }, false},
-		{"total-fields", []multipartTestPart{primaryUpload(""), {name: "name", contents: "123"}, {name: "tags[]", contents: "456"}}, func(l *EndpointLimits) { l.Multipart.FieldBytes = 4; l.Multipart.FieldsBytes = 5 }, false},
-		{"files", []multipartTestPart{primaryUpload(""), {name: "avatar", filename: "a.txt", file: true}}, func(l *EndpointLimits) { l.Multipart.Files = 1 }, false},
-		{"parts", []multipartTestPart{primaryUpload(""), {name: "name", contents: "one"}}, func(l *EndpointLimits) { l.Multipart.Parts = 1; l.Multipart.Files = 1 }, false},
+		{"file-bytes", []multipartTestPart{primaryUpload("1234")}, func(l *EndpointLimits) { l.Multipart.FileBytes = 3 }, false, "/body/primary"},
+		{"repeated-file-bytes", []multipartTestPart{primaryUpload(""), {name: "photos", filename: "a.png", file: true, contents: "123"}, {name: "photos", filename: "b.png", file: true, contents: "1234"}}, func(l *EndpointLimits) { l.Multipart.FileBytes = 3 }, false, "/body/photos/1"},
+		{"field-bytes", []multipartTestPart{primaryUpload(""), {name: "name", contents: "1234"}}, func(l *EndpointLimits) { l.Multipart.FieldBytes = 3 }, false, "/body/name"},
+		{"total-fields", []multipartTestPart{primaryUpload(""), {name: "name", contents: "123"}, {name: "tags[]", contents: "456"}}, func(l *EndpointLimits) { l.Multipart.FieldBytes = 4; l.Multipart.FieldsBytes = 5 }, false, ""},
+		{"field-bytes-inside-total", []multipartTestPart{primaryUpload(""), {name: "name", contents: "12"}, {name: "tags[]", contents: "34567"}}, func(l *EndpointLimits) { l.Multipart.FieldBytes = 4; l.Multipart.FieldsBytes = 6 }, false, "/body/tags[]/0"},
+		{"total-fields-before-field-bytes", []multipartTestPart{primaryUpload(""), {name: "name", contents: "123"}, {name: "tags[]", contents: "34567"}}, func(l *EndpointLimits) { l.Multipart.FieldBytes = 4; l.Multipart.FieldsBytes = 6 }, false, ""},
+		{"files", []multipartTestPart{primaryUpload(""), {name: "avatar", filename: "a.txt", file: true}}, func(l *EndpointLimits) { l.Multipart.Files = 1 }, false, ""},
+		{"parts", []multipartTestPart{primaryUpload(""), {name: "name", contents: "one"}}, func(l *EndpointLimits) { l.Multipart.Parts = 1; l.Multipart.Files = 1 }, false, ""},
 		{"encoded-known", []multipartTestPart{primaryUpload(strings.Repeat("x", 1500))}, func(l *EndpointLimits) {
 			l.Multipart.Bytes = 1024
 			l.Multipart.FileBytes = 1024
 			l.Multipart.FieldBytes = 256
 			l.Multipart.FieldsBytes = 256
-		}, false},
+		}, false, ""},
 		{"encoded-chunked", []multipartTestPart{primaryUpload(strings.Repeat("x", 1500))}, func(l *EndpointLimits) {
 			l.Multipart.Bytes = 1024
 			l.Multipart.FileBytes = 1024
 			l.Multipart.FieldBytes = 256
 			l.Multipart.FieldsBytes = 256
-		}, true},
+		}, true, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			directory := t.TempDir()
@@ -287,6 +293,16 @@ func TestMultipartBodyAndFieldResourceLimits(t *testing.T) {
 			router.ServeHTTP(response, request)
 			if response.Code != 413 || called {
 				t.Fatalf("response %d, handler=%v: %s", response.Code, called, response.Body)
+			}
+			var failure ErrorResponse
+			if err := json.Unmarshal(response.Body.Bytes(), &failure); err != nil {
+				t.Fatal(err)
+			}
+			if test.path == "" && len(failure.Issues) != 0 {
+				t.Fatal("a limit of the whole request blamed one part", failure.Issues)
+			}
+			if test.path != "" && (len(failure.Issues) != 1 || failure.Issues[0].Path != test.path || failure.Issues[0].Code != contract.LengthIssue) {
+				t.Fatal("the oversized part is not named", failure.Issues)
 			}
 			assertMultipartCleanup(t, directory)
 		})

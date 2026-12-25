@@ -295,7 +295,7 @@ class LocalDeploymentTests(unittest.TestCase):
     def test_older_host_unknown_action_instructs_tools_plan_and_tools_apply(self):
         _, profile = fixture()
         ssh = object.__new__(cli.SSH)
-        ssh.base = ["ssh", "fixture-host"]
+        ssh.base, ssh.profile = ["ssh", "fixture-host"], profile
         hello_gen19 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 19}}).encode(), b"")
         hello_gen20 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 20}}).encode(), b"")
         argparse_reject = subprocess.CompletedProcess(
@@ -744,6 +744,26 @@ class LocalDeploymentTests(unittest.TestCase):
                 cli.check_ssh_exit(255, stderr)
         cli.check_ssh_exit(0, b"root@example.com: Permission denied (publickey).\n")
 
+    def test_unreached_server_is_named_and_never_sends_to_status(self):
+        _, profile = fixture()
+        path = "deploy/environments/" + profile["environment"] + ".json"
+        for line in (b"ssh: Could not resolve hostname server.invalid: nodename nor servname provided, or not known",
+                     b"ssh: connect to host 192.0.2.1 port 22: Connection refused",
+                     b"ssh: connect to host 192.0.2.1 port 22: Operation timed out",
+                     b"ssh: connect to host 2001:db8::1 port 22: No route to host"):
+            with self.subTest(line=line), self.assertRaises(cli.LocalError) as caught:
+                cli.check_ssh_exit(255, b"secret-canary\r\n" + line + b"\r\n", profile=profile)
+            self.assertEqual("Could not reach the server; this request was not sent. Check host.address and host.port in " + path
+                             + " (RECOVER_HOST in a recovery), and that the server is running and lets this computer in.",
+                             str(caught.exception))
+        # A program on the server can print the same line before the connection drops.
+        dropped = b"ssh: connect to host backup port 22: Connection refused\r\nclient_loop: send disconnect: Broken pipe\r\n"
+        for host_id, advice in ((profile["host"]["host_id"], "Run ACTION=status before retrying."), (None, "Run the same command again.")):
+            bound = {**profile, "host": {**profile["host"], "host_id": host_id}}
+            with self.subTest(host_id=host_id), self.assertRaises(cli.LocalError) as caught:
+                cli.check_ssh_exit(255, dropped, profile=bound)
+            self.assertEqual("SSH connection failed or dropped. The outcome of the mutation is unknown. " + advice, str(caught.exception))
+
     def test_refused_host_key_is_named_without_echoing_stderr(self):
         with self.assertRaisesRegex(cli.LocalError, "host key is unknown or differs") as caught:
             cli.check_ssh_exit(255, b"secret-canary\nHost key verification failed.\n")
@@ -786,8 +806,9 @@ class LocalDeploymentTests(unittest.TestCase):
                 cli.control_directory()
 
     def test_dropped_ssh_precedes_json_and_never_retries_mutations(self):
+        _, profile = fixture()
         ssh = object.__new__(cli.SSH)
-        ssh.base = ["ssh", "fixture"]
+        ssh.base, ssh.profile = ["ssh", "fixture"], profile
         archive = self.root / "release.tar"
         archive.write_bytes(b"fixture")
         result = type("Result", (), {"stdout": b'{"ok":true}', "stderr": b"secret-canary", "returncode": 255})()
@@ -1757,7 +1778,7 @@ class LocalDeploymentTests(unittest.TestCase):
                     self.assertIn(["docker", "rm", "container-id"], calls)
                     filters = [args[4] for args in calls if args[1] == "ps"]
                     self.assertEqual(set(filters), {"name=^/foundry-" + kind + "-" + project["id"] + "-" + arch + "$"
-                                     for kind in ("build", "cache-clean") for arch in ("amd64", "arm64")})
+                                     for kind in ("frontends", "build", "cache-clean") for arch in ("amd64", "arm64")})
 
     def test_rollback_resume_keeps_original_target_and_expectation(self):
         project, profile = fixture()

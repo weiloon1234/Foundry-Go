@@ -46,7 +46,14 @@ func emitQuery(p *packageInput, declaration queryDeclaration) ([]byte, error) {
 	}
 	e.line(")})")
 	if declaration.source == "form" {
-		e.emitTransportValidation(declaration.name, declaration.typ, declaration.position, declaration.validationProperties(), declaration.fieldHelp, "form", "field")
+		e.emitTransportValidation(declaration.name, declaration.typ, declaration.position, declaration.validationProperties(), declaration.fieldHelp, "form", func(int) string { return "form field" })
+	} else if !p.handwritten(validationDescriptorNames(declaration.name)) {
+		e.emitTransportValidation(declaration.name, declaration.typ, declaration.position, declaration.validationProperties(), declaration.fieldHelp, "parameter", func(i int) string {
+			if declaration.fields[i].source == "header" {
+				return "request header"
+			}
+			return "query parameter"
+		})
 	}
 	return e.finish(declaration.position.Filename)
 }

@@ -141,8 +141,8 @@ func (c SinkConfig) Validate() error {
 			return safeerror.NewFault(fault.Invalid, "stream logging cannot select file options")
 		}
 	case File:
-		if !filepath.IsAbs(c.Path) || strings.ContainsRune(c.Path, 0) {
-			return safeerror.NewFault(fault.Invalid, "log file requires an absolute path")
+		if err := validateFilePath(c.Path); err != nil {
+			return err
 		}
 		return c.Rotation.Validate()
 	case Syslog:
@@ -155,6 +155,13 @@ func (c SinkConfig) Validate() error {
 		return c.Syslog.Validate()
 	default:
 		return safeerror.NewFault(fault.Invalid, "unsupported logging sink")
+	}
+	return nil
+}
+
+func validateFilePath(path string) error {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		return safeerror.NewFault(fault.Invalid, "log file requires an absolute path")
 	}
 	return nil
 }

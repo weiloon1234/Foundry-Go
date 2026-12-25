@@ -20,6 +20,7 @@ the value delivered to a domain handler.
 | Omitted | Reject | Reject | Accept | Accept |
 | Explicit null, on a nullable field | Accept | Reject | Accept | Reject |
 | Empty or whitespace-only text | Accept | Reject | Accept | Reject |
+| Text of invisible characters only, such as U+200B | Accept | Reject | Reject | Reject |
 | Empty collection | Accept | Reject | Accept | Reject |
 | Supplied numeric zero or false | Accept | Accept | Reject | Reject |
 | Supplied nonempty value | Accept | Accept | Reject | Reject |

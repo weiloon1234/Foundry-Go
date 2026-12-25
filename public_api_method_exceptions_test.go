@@ -10,6 +10,8 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"testkit.testOutput": "Write",
 	// Marks a binding failure that no error translation may answer.
 	"http.untranslatedError": "Unwrap",
+	// Carries the name of a refused setting to the collection that holds it.
+	"config.settingFailure": "Error Unwrap",
 	// Carries a development tool's exit code as an error.
 	"console.childFailure": "Error",
 	// Lifecycle logger implements slog.Handler.
@@ -166,7 +168,7 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	// Existing container/heap implementation.
 	"ratelimit/memory.expiries": "Len Less Pop Push Swap",
 	// Existing stream and TLS protocol adapters.
-	"redis.containedTLSConn": "Close Read Write",
+	"redis.containedTLSConn": "Close Read SyscallConn Write",
 	"redis.subscription":     "Close Done Err FoundryAdapter Next",
 	"redis.tlsReader":        "Read",
 	"redis.tlsSessionCache":  "Get Put",

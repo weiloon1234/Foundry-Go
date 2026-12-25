@@ -220,10 +220,6 @@ func newRelationCore(slot *slotCore, a, b *columnCore, source, target reflect.Ty
 	return p
 }
 
-func nilInterface(v any) bool {
-	return v == nil || reflect.ValueOf(v).Kind() == reflect.Pointer && reflect.ValueOf(v).IsNil()
-}
-
 // Declaration-time checks must not resolve enum descriptors during package init.
 func declarationCoreError(core *tableCore) error {
 	if core == nil {

@@ -3,7 +3,6 @@ package websocket
 import (
 	"context"
 	"encoding/json"
-	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,7 +59,6 @@ type connectionState struct {
 	pending             map[subscriptionKey]*pendingSubscription
 	hub                 *Hub
 	id                  ConnectionID
-	ip                  netip.Addr
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	operationCancel     context.CancelFunc

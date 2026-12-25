@@ -225,7 +225,7 @@ func (q QueryCore) WriteCompiler(kind MutationKind, requirePrimary, hasRelations
 func (q QueryCore) RequireInsertFields(present func(string) bool) error {
 	for _, column := range q.Model.Columns {
 		if !present(column.Name) && !column.Nullable && !column.DatabaseDefault {
-			return safeerror.NewFault(fault.Missing, "model creation requires field "+column.Name)
+			return safeerror.NewFault(fault.Missing, "model creation requires field "+q.Table+"."+column.Name)
 		}
 	}
 	return nil

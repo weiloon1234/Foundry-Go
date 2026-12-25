@@ -62,6 +62,24 @@ func TestRequestCompletionCoversRoutingAndEarlyFailures(t *testing.T) {
 		}
 	}
 }
+func TestAccessLogNamesTheSourceCodeOfAStrictResponse(t *testing.T) {
+	route := DefineRoute(RouteSpec{ID: "limited", Method: GET, Access: Public}, StaticPath("/limited"))
+	router, err := NewRouter(DefineEndpoint(route, EmptyQuery(), EmptyBody(), JSONResponse(200, serviceDescriptor[ServiceResult](t)), Within(admissionScope(t))).Handle(func(context.Context, downloadRequest) (ServiceResult, error) {
+		return ServiceResult{}, RateLimited
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	config := DefaultServerConfig()
+	config.AccessLog = true
+	response := httptest.NewRecorder()
+	newHandlerLifetime().wrap(router, logging.JSON(&logs, logging.Options{}), config).ServeHTTP(response, httptest.NewRequest("GET", "/strict/limited", nil))
+	if response.Code != 429 || !strings.Contains(logs.String(), `"error_code":"rate_limited"`) {
+		t.Fatal(response.Code, response.Body.String(), logs.String())
+	}
+}
+
 func TestCompletionObserverFailureDoesNotChangeResponse(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	config := DefaultServerConfig()

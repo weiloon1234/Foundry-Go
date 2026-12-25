@@ -16,6 +16,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/lease/memory"
 	"github.com/weiloon1234/Foundry-Go/schedule"
 	"github.com/weiloon1234/Foundry-Go/testkit"
+	scheduletest "github.com/weiloon1234/Foundry-Go/testkit/schedule"
 )
 
 type reportService struct{ calls chan time.Time }
@@ -51,13 +52,12 @@ func TestSchedulerKernelUsesConsumerServiceAndExplicitZone(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- app.Run(ctx, foundation.Scheduler) }()
-	deadline := time.Now().Add(3 * time.Second)
-	for !scheduler.Snapshot().Leader && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if !scheduler.Snapshot().Leader {
-		t.Fatal("scheduler failed to acquire leadership")
-	}
+	testkit.Eventually(t, 3*time.Second, func() error {
+		if !scheduler.Snapshot().Leader {
+			return errors.New("the scheduler does not lead")
+		}
+		return nil
+	})
 	clock.Advance(time.Minute)
 	wake <- struct{}{}
 	select {
@@ -78,3 +78,22 @@ func TestSchedulerKernelUsesConsumerServiceAndExplicitZone(t *testing.T) {
 		t.Fatal("scheduler kernel did not drain")
 	}
 }
+
+// doc-example:begin test-schedule
+
+func TestDailyReportIsBuiltAtThreeInKualaLumpur(t *testing.T) {
+	reports := reportService{calls: make(chan time.Time, 1)}
+	declaration, err := scheduling.ReportSchedule(reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2026, 9, 15, 19, 0, 0, 0, time.UTC) // 03:00 in Kuala Lumpur
+	run := scheduletest.Start(t, due.Add(-time.Hour), declaration)
+	run.AdvanceTo(due)
+	run.AwaitState(scheduling.DailyReport, due, schedule.Succeeded)
+	if at := <-reports.calls; !at.Equal(due) {
+		t.Fatal("the report was built for the wrong day", at)
+	}
+}
+
+// doc-example:end test-schedule

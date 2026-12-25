@@ -6,6 +6,7 @@ package capture
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	temporal "github.com/weiloon1234/Foundry-Go/temporal"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -28,4 +29,57 @@ var foundryCapturedRequestFiltersDescriptor = sync.OnceValue(func() foundryhttp.
 		foundryhttp.OptionalQueryParam[CapturedRequestFilters, int32]("status", foundryhttp.URLType("int32", foundryhttp.IntegerQuery[int32]()), func(query *CapturedRequestFilters) *foundryvalue.Optional[int32] { return &query.Status }),
 		foundryhttp.OptionalQueryParam[CapturedRequestFilters, temporal.DateTime]("until", foundryhttp.TextQuery[temporal.DateTime, *temporal.DateTime](), func(query *CapturedRequestFilters) *foundryvalue.Optional[temporal.DateTime] { return &query.Until }),
 	)
+})
+
+// CapturedRequestFiltersValidationFieldSet retains concrete DTO and value types for validation.
+// Example: CapturedRequestFiltersValidationFields()
+type CapturedRequestFiltersValidationFieldSet struct {
+	// From validates the declared query parameter "from".
+	From foundryvalidation.Field[CapturedRequestFilters, temporal.DateTime]
+	// Method validates the declared query parameter "method".
+	//
+	// Method matches the request method exactly.
+	//
+	Method foundryvalidation.Field[CapturedRequestFilters, foundryvalue.Optional[string]]
+	// Mode validates the declared query parameter "mode".
+	Mode foundryvalidation.Field[CapturedRequestFilters, foundryvalue.Optional[CaptureMode]]
+	// PathPrefix validates the declared query parameter "path_prefix".
+	//
+	// PathPrefix matches captures whose escaped path starts with this text.
+	//
+	PathPrefix foundryvalidation.Field[CapturedRequestFilters, foundryvalue.Optional[string]]
+	// Status validates the declared query parameter "status".
+	Status foundryvalidation.Field[CapturedRequestFilters, foundryvalue.Optional[int32]]
+	// Until validates the declared query parameter "until".
+	Until foundryvalidation.Field[CapturedRequestFilters, foundryvalue.Optional[temporal.DateTime]]
+}
+
+// CapturedRequestFiltersValidationFields returns typed field descriptors.
+// Example: CapturedRequestFiltersValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func CapturedRequestFiltersValidationFields() CapturedRequestFiltersValidationFieldSet {
+	return *foundryCapturedRequestFiltersValidationFields()
+}
+
+var foundryCapturedRequestFiltersValidationFields = sync.OnceValue(func() *CapturedRequestFiltersValidationFieldSet {
+	return &CapturedRequestFiltersValidationFieldSet{
+		From: foundryvalidation.DefineField("from", func(input CapturedRequestFilters) temporal.DateTime {
+			return input.From
+		}),
+		Method: foundryvalidation.DefineField("method", func(input CapturedRequestFilters) foundryvalue.Optional[string] {
+			return input.Method
+		}),
+		Mode: foundryvalidation.DefineField("mode", func(input CapturedRequestFilters) foundryvalue.Optional[CaptureMode] {
+			return input.Mode
+		}),
+		PathPrefix: foundryvalidation.DefineField("path_prefix", func(input CapturedRequestFilters) foundryvalue.Optional[string] {
+			return input.PathPrefix
+		}),
+		Status: foundryvalidation.DefineField("status", func(input CapturedRequestFilters) foundryvalue.Optional[int32] {
+			return input.Status
+		}),
+		Until: foundryvalidation.DefineField("until", func(input CapturedRequestFilters) foundryvalue.Optional[temporal.DateTime] {
+			return input.Until
+		}),
+	}
 })

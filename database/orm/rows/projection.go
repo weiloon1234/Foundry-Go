@@ -88,7 +88,8 @@ func SelectValue[M, V, P, I any, K orm.ColumnKind, R orm.ColumnRole](source orm.
 	}}
 }
 
-// Where appends scoped predicates. Example: report.Where(expr.Eq(memberTenant, tenant)).
+// Where returns the query with these scoped predicates added by AND; q itself does not change.
+// Example: report = report.Where(expr.Eq(memberTenant, tenant)).
 func (q Query[S, R]) Where(predicates ...expr.Predicate[S]) Query[S, R] {
 	q.source = whereSource(q.source, predicates)
 	return q

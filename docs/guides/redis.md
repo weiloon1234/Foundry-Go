@@ -161,8 +161,9 @@ An application's domain services receive their bound handles through ordinary
 constructors. They do not assemble Redis commands or physical cache keys.
 
 `Build`, `redis.Prepare` and cache binding perform no network I/O. The module starts
-a fresh client for each application. `Start` verifies connectivity once; a failed
-attempt is terminal for that instance. Concurrent callers can cancel their own wait.
+a fresh client for each application. `Start` checks the connection, and waits up to
+`StartupTimeout` for a server that is away; a failed start is terminal for that
+instance. Concurrent callers can cancel their own wait.
 `redis.Open` is the standalone convenience constructor and closes resources on
 startup failure. Direct owners call `Close`; applications use `app.Shutdown`.
 
@@ -170,6 +171,27 @@ Shutdown rejects new operations, retains ownership of in-flight commands, then
 closes connections. A canceled `Close` caller stops waiting while cleanup continues.
 `Done` closes only after cleanup finishes. `Stats` exposes connection counts,
 operation owners and readiness without exposing credentials or the vendor client.
+
+## When Redis is away or restarts
+
+`StartupTimeout` (default 15 seconds, `startup_timeout` of the configured
+connection) lets a process start before Redis does. `Start` repeats its check while
+Redis is not reachable, closes the connection or still loads its data. The delay
+starts at 100 ms and doubles up to 2 s, each check is bounded by `ConnectTimeout`,
+and the application logs `Redis startup retry` and `Redis startup ready`. Refused
+credentials, a refused certificate and a missing permission fail at once. Zero makes
+one attempt.
+
+After a restart of Redis the client replaces each idle connection before it sends a
+command on it. A command that was already sent when the connection broke fails, and is
+never sent a second time.
+
+The error and the log name the cause with a fixed text: Redis is not reachable, has no
+free memory, cannot save to disk, still loads its data, is read-only, requires
+credentials or refused them, refused a command or key for which the user lacks a
+permission, has no database with the selected number, has no free client slot, closed
+the connection, or has a certificate that was not accepted. The reply of the server is
+never part of it.
 
 ## Explicit connection settings
 

@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/attribution"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/clientnetwork"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -39,14 +40,7 @@ func (t Throttle[K]) clientTargets(ctx context.Context, key K) ([]clientTarget, 
 	sum := sha256.Sum256([]byte(logical))
 	account := hex.EncodeToString(sum[:])
 	client, known := unknownClient, false
-	if ip := attribution.FromContext(ctx).Request().IP.Unmap(); ip.IsValid() {
-		// One IPv6 subscriber usually controls a /64; per-address keys would let
-		// it rotate through unlimited windows. IPv4 stays per address.
-		if ip.Is6() {
-			if prefix, err := ip.Prefix(64); err == nil {
-				ip = prefix.Addr()
-			}
-		}
+	if ip := clientnetwork.Of(attribution.FromContext(ctx).Request().IP); ip.IsValid() {
 		client, known = ip.String(), true
 	}
 	limits := t.definition.limits

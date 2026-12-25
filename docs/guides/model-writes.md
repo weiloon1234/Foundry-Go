@@ -40,7 +40,7 @@ The examples use the [compiled member declaration](../../tests/fixtures/goway/mo
 
 Assignments leave the caller's inputs unchanged. Omission emits no assignment: on insert PostgreSQL supplies its default or NULL; on update the stored value stays unchanged. `orm.Set(column, 0)`, `orm.Set(column, false)` and `orm.Set(column, "")` supply values. Nullable family functions such as `orm.SetNull(column)` write SQL NULL. Inside a before-write hook, `orm.WriteUnset` removes an assignment and restores omission.
 
-When the source value is a `value.Nullable`, as in another model or a DTO, write it with `orm.SetNullable(column, v)` instead of branching: a value is assigned like `orm.Set` and null is written like `orm.SetNull`. It compiles only for nullable columns, encrypted ones included. For a partial update carrying `value.Optional[value.Nullable[T]]`, `sets = orm.SetNullableIfPresent(sets, column, v)` leaves an omitted field unchanged.
+When the source value is a `value.Nullable`, as in another model or a DTO, write it with `orm.SetNullable(column, v)` instead of branching: a value is assigned like `orm.Set` and null is written like `orm.SetNull`. It compiles only for nullable columns, encrypted ones included. A `value.Optional` is written with `orm.SetNullable(column, value.ToNullable(x))`, which writes null for an omitted value. For a partial update carrying `value.Optional[value.Nullable[T]]`, `sets = orm.SetNullableIfPresent(sets, column, v)` leaves an omitted field unchanged.
 
 A column may be assigned once per write. A repeated or undeclared assignment is refused before SQL, naming the `table.column` and never the value.
 

@@ -99,6 +99,45 @@ func TestPostgresSlotAcceptsAgreesWithWrites(t *testing.T) {
 	}
 }
 
+// A collection without a slot has the same check, so its endpoint can refuse a
+// file as a validation issue instead of failing the write with a server error.
+func TestPostgresCollectionAcceptsAgreesWithWrites(t *testing.T) {
+	notes := Define(extensiontest.Members, "accept-notes", Policy{Disk: testDisk, Cardinality: Multiple, MaxFiles: 8, MaxBytes: 8, Accepted: []storage.MediaType{"text/plain"}})
+	f := openAttachments(t, notes.Registration())
+	owner := extensions.ORMIdentity(extensiontest.Members).Reference(int64(3))
+	for name, test := range map[string]struct {
+		file   sourceFile
+		accept bool
+	}{
+		"exact ceiling": {sourceFile{"notes.txt", "text/plain", []byte("12345678")}, true},
+		"too large":     {sourceFile{"notes.txt", "text/plain", []byte("123456789")}, false},
+		"other content": {sourceFile{"notes.txt", "text/plain", []byte("%PDF-1.7")}, false},
+		"path in name":  {sourceFile{"../notes.txt", "text/plain", []byte("hello")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			accepted, err := notes.Accepts(t.Context(), f.manager, test.file)
+			if err != nil || accepted != test.accept {
+				t.Fatalf("Accepts=%t err=%v, want %t", accepted, err, test.accept)
+			}
+			_, err = notes.Add(t.Context(), f.manager, owner, Upload{Source: bytes.NewReader(test.file.data), OriginalName: test.file.name, ContentType: storage.MediaType(test.file.hint)})
+			if (err == nil) != test.accept {
+				t.Fatalf("write outcome %v disagrees with Accepts", err)
+			}
+		})
+	}
+	hello := sourceFile{"notes.txt", "", []byte("hello")}
+	if accepted, err := testLocalized.Accepts(t.Context(), f.manager, hello); err != nil || !accepted {
+		t.Fatal("a localized collection needed a locale to check a file", accepted, err)
+	}
+	other := Define(extensiontest.Members, "accept-unregistered", Policy{Disk: testDisk, Cardinality: Single, AnyMedia: true})
+	if accepted, err := other.Accepts(t.Context(), f.manager, hello); err == nil || accepted {
+		t.Fatal("an unregistered collection checked a file")
+	}
+	if accepted, err := notes.Accepts(t.Context(), f.manager, nil); err == nil || accepted {
+		t.Fatal("a missing file was checked")
+	}
+}
+
 // Links derived from loaded slots equal the collection's links for the same
 // files, in collection order, without further database or storage I/O.
 func TestPostgresSlotLinksMatchCollectionLinks(t *testing.T) {

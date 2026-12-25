@@ -92,7 +92,7 @@ func (s *Session) Transaction(ctx context.Context, fn func(*Tx) error, options .
 	}
 	release, err := s.scope.enter()
 	if err != nil {
-		return err
+		return notCommitted(err)
 	}
 	defer release()
 	if sqlOptions == nil || !sqlOptions.ReadOnly {

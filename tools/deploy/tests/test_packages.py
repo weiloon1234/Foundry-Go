@@ -5,6 +5,7 @@ import copy
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import sys
 import tempfile
@@ -295,19 +296,26 @@ class PackageTransactionTests(unittest.TestCase):
         self.assertIn("foreign", error.exception.detail)
         self.assertEqual("installing", packages._load(self.host)["state"])
 
-    def test_preexisting_service_runtime_may_change_only_across_a_reboot(self):
-        self.host.paths.p("/etc/postgresql/16/main").mkdir(parents=True)
-        self.host.main_running = True
-        self.host.interrupt = True
-        with self.assertRaises(DeployError):
-            packages.install_missing(self.host, ["new"])
-        self.host.main_running = False
-        with self.assertRaises(DeployError) as error:
-            packages.install_missing(self.host, [])
-        self.assertEqual("package_service_changed", error.exception.code)
-        self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
-        packages.install_missing(self.host, [])
-        self.assertEqual("complete", packages._load(self.host)["state"])
+    def test_changed_preexisting_service_is_reported_once_and_not_after_a_reboot(self):
+        for rebooted in (False, True):
+            with self.subTest(rebooted=rebooted):
+                self.setUp()
+                self.host.paths.p("/etc/postgresql/16/main").mkdir(parents=True)
+                self.host.main_running = True
+                self.host.interrupt = True
+                with self.assertRaises(DeployError):
+                    packages.install_missing(self.host, ["new"])
+                self.host.main_running = False
+                if rebooted:
+                    self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
+                else:
+                    with self.assertRaises(DeployError) as error:
+                        packages.install_missing(self.host, [])
+                    self.assertEqual("package_service_changed", error.exception.code)
+                    self.assertEqual("installing", packages._load(self.host)["state"])
+                    self.host.main_running = True
+                packages.install_missing(self.host, [])
+                self.assertEqual("complete", packages._load(self.host)["state"])
 
     def test_recovery_refuses_modified_policy_without_removing_it(self):
         self.host.interrupt = True
@@ -680,21 +688,21 @@ class PayloadPackageHost(PackageHost):
 
     def run(self, args, **kwargs):
         output = ""
-        if args[:3] == ["/usr/bin/python3", "-c", packages._APT_EVIDENCE]:
-            output = json.dumps({name: self.evidence[name] for name in json.loads(args[3])})
-        elif args[:3] == ["/usr/bin/python3", "-c", packages._DEB_UNITS]:
-            process = Mock(stdout=io.BytesIO(Path(args[3]).read_bytes()))
+        if args[:4] == ["/usr/bin/python3", "-I", "-c", packages._APT_EVIDENCE]:
+            output = json.dumps({name: self.evidence[name] for name in json.loads(args[4])})
+        elif args[:4] == ["/usr/bin/python3", "-I", "-c", packages._DEB_UNITS]:
+            process = Mock(stdout=io.BytesIO(Path(args[4]).read_bytes()))
             process.wait.return_value = process.poll.return_value = 0
             captured = io.StringIO()
             def control(command, **options):
-                assert command == ["dpkg-deb", "--ctrl-tarfile", args[3]]
+                assert command == ["dpkg-deb", "--ctrl-tarfile", args[4]]
                 with tarfile.open(fileobj=options["stdout"], mode="w") as archive:
                     data = ("\n".join(sorted(self.conffiles)) + "\n").encode()
                     item = tarfile.TarInfo("conffiles")
                     item.size = len(data)
                     archive.addfile(item, io.BytesIO(data))
                 return subprocess.CompletedProcess(command, 0)
-            with patch.object(subprocess, "Popen", return_value=process), patch.object(sys, "argv", ["inspector", *args[3:]]), \
+            with patch.object(subprocess, "Popen", return_value=process), patch.object(sys, "argv", ["inspector", *args[4:]]), \
                     patch.object(subprocess, "run", side_effect=control), contextlib.redirect_stdout(captured):
                 exec(packages._DEB_UNITS, {"__name__": "__main__"})
             output = captured.getvalue()
@@ -724,6 +732,221 @@ class PayloadPackageHost(PackageHost):
             return super().run(args, **kwargs)
         self.commands.append((list(args), kwargs))
         return subprocess.CompletedProcess(args, 0, output, "")
+
+
+DOWN = {"ActiveState": "inactive", "SubState": "dead", "MainPID": "0"}
+FAILED = {"ActiveState": "failed", "SubState": "failed", "MainPID": "0"}
+RESTARTING = {"ActiveState": "activating", "SubState": "auto-restart", "MainPID": "0"}
+
+
+class ServiceChangeTests(unittest.TestCase):
+    """What a second run accepts after a refusal named the services that changed during an installation."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.host = PayloadPackageHost(Path(temporary.name).resolve(), {"new": {}})
+
+    def record(self, name, **changes):
+        return {"LoadState": "loaded", "ActiveState": "active", "SubState": "running", "MainPID": "1171",
+                "UnitFileState": "enabled", "FragmentPath": "/usr/lib/systemd/system/" + name, **changes}
+
+    def refused(self, effect=None):
+        run = self.host.run
+
+        def command(args, **kwargs):
+            result = run(args, **kwargs)
+            if effect and args[:2] == ["apt-get", "-y"] and "--download-only" not in args:
+                effect()
+            return result
+
+        with patch.object(self.host, "run", side_effect=command), self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, ["new"])
+        self.assertEqual("package_service_changed", error.exception.code)
+        return error.exception.detail
+
+    def completes(self):
+        packages.install_missing(self.host, [])
+        self.assertEqual("complete", packages._load(self.host)["state"])
+
+    def test_a_stopped_or_failed_service_stays_refused_until_it_runs_again(self):
+        for name in ("cron.service", "foundry-http@shop.service"):
+            for state in (DOWN, FAILED):
+                with self.subTest(name=name, state=state["ActiveState"]):
+                    self.setUp()
+                    self.host.activation[name] = self.record(name)
+                    self.assertIn(name, self.refused(lambda: self.host.activation[name].update(state)))
+                    self.assertIn(name, self.refused())
+                    self.assertIn(name, self.refused())
+                    self.host.activation[name].update(ActiveState="active", SubState="running", MainPID="2000")
+                    self.completes()
+
+    def test_a_masked_service_stays_refused_until_it_runs_again(self):
+        name = "cron.service"
+        self.host.activation[name] = self.record(name)
+        self.refused(lambda: self.host.activation[name].update(LoadState="masked", UnitFileState="masked", **DOWN))
+        self.host.activation[name].update(LoadState="loaded", UnitFileState="enabled")
+        self.assertIn(name, self.refused())
+        self.host.activation[name].update(ActiveState="active", SubState="running", MainPID="2000")
+        self.completes()
+
+    def test_a_reboot_accepts_a_stopped_service(self):
+        name = "cron.service"
+        self.host.activation[name] = self.record(name)
+        self.refused(lambda: self.host.activation[name].update(DOWN))
+        self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
+        self.completes()
+
+    def test_one_refusal_names_the_default_services_and_every_other_service(self):
+        self.host.paths.p("/etc/postgresql/16/main").mkdir(parents=True)
+        self.host.main_running = True
+        names = [f"app{index:02}.service" for index in range(12)]
+        self.host.activation.update({name: self.record(name) for name in names})
+
+        def change():
+            self.host.main_running = False
+            for name in names:
+                self.host.activation[name]["MainPID"] = "3000"
+
+        detail = self.refused(change)
+        self.assertIn("16/main", detail)
+        for name in names:
+            self.assertIn(name + " (MainPID)", detail)
+
+    def test_an_instance_that_ended_is_refused_once(self):
+        name = "agent@7-10.0.0.1:6556.service"
+        self.host.activation["agent@.service"] = {"UnitFileState": "static"}
+        self.host.activation[name] = self.record(name, UnitFileState="static", FragmentPath="/usr/lib/systemd/system/agent@.service")
+        self.assertIn(name + " (removed)", self.refused(lambda: self.host.activation.pop(name)))
+        self.completes()
+
+    def test_a_transient_foundry_unit_that_ended_is_refused_once(self):
+        name = "foundry-operation-1.service"
+        self.host.activation[name] = self.record(name, UnitFileState="transient", FragmentPath="/run/systemd/transient/" + name)
+        self.assertIn(name + " (removed)", self.refused(lambda: self.host.activation.pop(name)))
+        self.completes()
+
+    def test_a_removed_service_stays_refused(self):
+        for name, state in (("cron.service", "enabled"), ("app@one.service", "enabled")):
+            with self.subTest(name=name):
+                self.setUp()
+                self.host.activation["app@.service"] = {"UnitFileState": "enabled"}
+                self.host.activation[name] = self.record(name, UnitFileState=state)
+                self.refused(lambda: self.host.activation.pop(name))
+                self.assertIn(name + " (removed)", self.refused())
+
+    def service(self, name="foreign.service", **changes):
+        self.host.activation[name] = self.record(name, **changes)
+        return self.host.activation[name]
+
+    def looking(self, look):
+        run = self.host.run
+
+        def command(args, **kwargs):
+            if args[:2] == ["systemctl", "show"]:
+                look()
+            return run(args, **kwargs)
+        return patch.object(self.host, "run", side_effect=command)
+
+    def test_a_crash_loop_is_refused_once_although_every_look_sees_another_process(self):
+        service, pids = self.service(), itertools.count(3000)
+        with self.looking(lambda: service.update(MainPID=str(next(pids)))):
+            with self.assertRaises(DeployError):
+                packages.install_missing(self.host, ["new"])
+            self.completes()
+
+    def test_a_service_that_systemd_is_starting_again_is_not_down(self):
+        service = self.service()
+        self.refused(lambda: service.update(RESTARTING))
+        self.completes()
+
+    def test_a_service_that_is_stopping_is_down(self):
+        service = self.service()
+        self.refused(lambda: service.update(ActiveState="deactivating", SubState="stop-sigterm"))
+        self.assertIn("foreign.service", self.refused())
+
+    def test_an_idle_service_that_failed_stays_refused(self):
+        service = self.service(**DOWN)
+        self.refused(lambda: service.update(FAILED))
+        self.assertIn("foreign.service", self.refused())
+        service.update(DOWN)
+        self.completes()
+
+    def test_a_oneshot_that_ended_normally_is_refused_once(self):
+        service = self.service(ActiveState="activating", SubState="start")
+        self.refused(lambda: service.update(DOWN))
+        self.completes()
+
+    def test_an_attempt_that_only_configures_packages_compares_every_process(self):
+        service = self.service()
+        self.refused(lambda: service.update(MainPID="3000"))
+        self.host.inventory["new"] = {"status": "install ok unpacked", "version": "1"}
+        run = self.host.run
+
+        def configuring(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[0] == "dpkg":
+                service.update(MainPID="3001")
+            return result
+        with patch.object(self.host, "run", side_effect=configuring), self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, [])
+        self.assertIn("foreign.service (MainPID)", error.exception.detail)
+
+    def test_an_enabled_instance_that_a_reboot_did_not_start_is_accepted(self):
+        self.host.activation["app@.service"] = {"UnitFileState": "enabled"}
+        self.service("app@one.service")
+        self.refused(lambda: self.host.activation.pop("app@one.service"))
+        self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
+        self.completes()
+
+    def test_a_default_service_in_a_crash_loop_is_refused_once(self):
+        pids, service = itertools.count(42), packages._service
+
+        def observed(host, unit):
+            return {"LoadState": "loaded", "ActiveState": "active", "MainPID": str(next(pids))} if unit == "redis-server.service" else service(host, unit)
+        with patch.object(packages, "_service", side_effect=observed):
+            self.assertIn("redis-server.service", self.refused())
+            self.completes()
+
+    def test_a_service_that_fails_after_the_report_is_refused(self):
+        name = "foreign.service"
+        self.host.activation[name] = self.record(name)
+        self.refused(lambda: self.host.activation[name].update(MainPID="3000"))
+        run = self.host.run
+
+        def failing(args, **kwargs):
+            if args == ["systemctl", "daemon-reload"]:
+                self.host.activation[name].update(FAILED)
+            return run(args, **kwargs)
+
+        with patch.object(self.host, "run", side_effect=failing), self.assertRaises(DeployError) as error:
+            packages.install_missing(self.host, [])
+        self.assertIn(name, error.exception.detail)
+
+    def test_the_default_redis_service_is_refused_once_when_it_restarted_and_until_it_runs_when_it_stopped(self):
+        redis = {"LoadState": "loaded", "ActiveState": "active", "MainPID": "42"}
+        service = packages._service
+
+        def observed(host, unit):
+            return dict(redis) if unit == "redis-server.service" else service(host, unit)
+
+        with patch.object(packages, "_service", side_effect=observed):
+            self.assertIn("redis-server.service", self.refused(lambda: redis.update(MainPID="43")))
+            self.completes()
+        self.setUp()
+        with patch.object(packages, "_service", side_effect=observed):
+            self.refused(lambda: redis.update(ActiveState="inactive", MainPID="0"))
+            self.assertIn("redis-server.service", self.refused())
+            redis.update(ActiveState="active", MainPID="44")
+            self.completes()
+
+    def test_a_refusal_is_no_reboot(self):
+        name, operation = "cron.service", "foundry-operation-1.service"
+        self.host.activation[name] = self.record(name)
+        self.host.activation[operation] = self.record(operation, UnitFileState="transient", FragmentPath="/run/systemd/transient/" + operation)
+        self.refused(lambda: self.host.activation[name].update(MainPID="3000"))
+        self.host.inventory.pop("new")
+        self.assertIn(operation + " (removed)", self.refused(lambda: self.host.activation.pop(operation)))
 
 
 class ActivationComparisonTests(unittest.TestCase):
@@ -770,7 +993,7 @@ class ActivationComparisonTests(unittest.TestCase):
     def test_v0384_installed_pending_journal_resumes_all_finish_checks(self):
         self.cloud_activation()
 
-        def old_finish(host, journal):
+        def old_finish(host, journal, **_):
             packages.require(journal["activation_before"] == packages._activation_snapshot(host),
                              "package_service_changed", "Old comparison refused activation churn.")
 
@@ -778,6 +1001,8 @@ class ActivationComparisonTests(unittest.TestCase):
             self.install_with_churn()
         self.assertEqual(error.exception.code, "package_service_changed")
         before = packages._load(self.host)
+        self.assertTrue(before.pop("reported"))  # v0.38.4 did not record its refusal.
+        packages._save(self.host, before)
         self.assertEqual(before["state"], "installing")
         self.assertTrue(packages._installed(self.host.inventory, "new"))
         for record in before["activation_before"].values():
@@ -848,7 +1073,57 @@ class ActivationComparisonTests(unittest.TestCase):
         with patch.object(self.host, "run", side_effect=restarting), self.assertRaises(DeployError) as error:
             packages.install_missing(self.host, [])
         self.assertIn("cron.service (MainPID)", error.exception.detail)
-        # The refusal stays within this boot.
+        # The operator knows about it now; the next run goes on without another reboot.
+        packages.install_missing(self.host, [])
+        self.assertEqual("complete", packages._load(self.host)["state"])
+
+    def test_after_a_reported_restart_a_changed_configuration_and_a_new_restart_still_refuse(self):
+        daemon = "cron.service"
+        self.host.activation[daemon] = self.record(daemon)
+        run = self.host.run
+
+        def restarting(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[:2] == ["apt-get", "-y"] and "--download-only" not in args:
+                self.host.activation[daemon]["MainPID"] = str(int(self.host.activation[daemon]["MainPID"]) + 1)
+            return result
+
+        def refused():
+            with patch.object(self.host, "run", side_effect=restarting), self.assertRaises(DeployError) as error:
+                packages.install_missing(self.host, ["new"])
+            self.assertEqual("package_service_changed", error.exception.code)
+            return error.exception.detail
+
+        self.assertIn("cron.service (MainPID)", refused())
+        self.host.activation[daemon]["UnitFileState"] = "disabled"
+        self.assertIn("cron.service (UnitFileState)", refused())
+        self.assertIn("cron.service (UnitFileState)", refused())
+        self.host.activation[daemon]["UnitFileState"] = "enabled"
+        # A package that has to be installed again is judged from the state right before its commands.
+        self.host.inventory.pop("new")
+        self.assertIn("cron.service (MainPID)", refused())
+        packages.install_missing(self.host, ["new"])
+        self.assertEqual("complete", packages._load(self.host)["state"])
+
+    def test_a_report_counts_for_one_attempt_also_across_a_reboot(self):
+        daemon = "cron.service"
+        self.host.activation[daemon] = self.record(daemon)
+        run = self.host.run
+
+        def restarting(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[:2] == ["apt-get", "-y"] and "--download-only" not in args:
+                self.host.activation[daemon]["MainPID"] = str(int(self.host.activation[daemon]["MainPID"]) + 1)
+            return result
+
+        with patch.object(self.host, "run", side_effect=restarting), self.assertRaises(DeployError):
+            packages.install_missing(self.host, ["new"])
+        self.host.paths.p(BOOT_ID).write_text(REBOOTED + "\n")
+        self.host.inventory.pop("new")
+        # This attempt restarts the service again and ends before it compares.
+        with patch.object(self.host, "run", side_effect=restarting), self.assertRaises(DeployError), \
+                patch.object(packages, "_finish_defaults", side_effect=DeployError("injected", "Interrupted.")):
+            packages.install_missing(self.host, [])
         with self.assertRaises(DeployError) as error:
             packages.install_missing(self.host, [])
         self.assertIn("cron.service (MainPID)", error.exception.detail)

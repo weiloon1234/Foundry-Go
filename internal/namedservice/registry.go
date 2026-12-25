@@ -23,6 +23,16 @@ func Validate(name string) error {
 	return nil
 }
 
+// Unknown reports that a setting selects a name that its collection does not
+// have, also when the setting is empty and its default name is meant. It prints
+// the name only when it has the form of a service name.
+func Unknown[N ~string](setting string, selected N, collection string) error {
+	if !identifier.Semantic(string(selected)) {
+		return safeerror.NewFault(fault.Missing, setting+" does not select an entry of "+collection)
+	}
+	return safeerror.NewFault(fault.Missing, setting+" selects \""+string(selected)+"\", which is not in "+collection)
+}
+
 type Entry[N Name, V any] struct {
 	Name  N
 	Value *V

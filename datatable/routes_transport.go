@@ -18,6 +18,9 @@ type ExportRequest struct {
 	// Request carries the filters, search and sort of the export. Its page and size are checked
 	// against the manager's bounds and then ignored.
 	Request Request `json:"request"`
+	// TimeZone is the viewer's time zone for the date-times of an XLSX file, as an IANA name such as
+	// Asia/Kuala_Lumpur or an offset such as +08:00. Omitted means the manager's Config.TimeZone.
+	TimeZone value.Optional[temporal.ZoneName] `json:"time_zone,omitzero"`
 }
 
 // DownloadQuery opens a ticket export with its bounded JSON request.
@@ -31,6 +34,9 @@ type DownloadQuery struct {
 	// Locale preserves the issuing request's language. Omitted values use the
 	// download request's negotiated locale.
 	Locale value.Optional[i18n.LocaleID] `query:"locale"`
+	// TimeZone preserves the time zone of the export request. Omitted means the
+	// manager's Config.TimeZone.
+	TimeZone value.Optional[temporal.ZoneName] `query:"time_zone"`
 }
 
 // ExportTicket is the download URL and expiry returned by ticket issuance.

@@ -13,6 +13,7 @@ full rule catalog, typed model lists and bounded concurrent database/API checks.
 - [Check values outside HTTP](#recipe-check-values)
 - [Write a custom rule](#recipe-custom-rule)
 - [Label generated fields](#recipe-field-labels)
+- [Refuse a field after validation](#recipe-reject-body-field)
 - [Validate exact decimals](#recipe-decimal-precision)
 - [Use advisory database checks](#recipe-database-rules)
 - [Handle omitted and null fields](http-presence.md#recipe-presence)
@@ -251,7 +252,8 @@ generation. Generated DTO fields are the normal application entry point.
   or null inner value. `Optional` skips omission and validates present values.
 - `Nullable` skips explicit null; `NotNull` rejects it. Compose wrappers for
   patches instead of inferring wire presence from ordinary Go zero values.
-- `NonBlank` checks trimmed text without changing it. `MinLength` and `MaxLength`
+- `NonBlank` rejects [blank text](#text-that-can-be-stored) and never changes a
+  value. `MinLength` and `MaxLength`
   count Unicode code points. `Matches` uses Go regular-expression semantics.
 - `Min` and `Max` compare native or named numbers in their original type; integer
   comparisons do not pass through floating point. Floating-point bounds and
@@ -421,9 +423,14 @@ None of these rules normalize input.
 
 String rules include `Email`, `URL`, `IP`, `IPv4`, `IPv6`, `UUID`, `Date`,
 `Time`, `DateTime`, `LocalDateTime` and `JSON`. Named string types retain their
-type. Email accepts a single bare mailbox without display names or comments;
-URL requires an absolute HTTP/HTTPS URL with a hostname. These rules perform no
-DNS or reachability checks. `DateFormat[S](layout)` accepts text written exactly
+type. `Email` accepts a single bare mailbox without display names, comments or
+invisible characters. The framework's own mailers accept less: ASCII only, no quoted
+part, at most 64 bytes before the `@` and 254 in all. Check an address that they send to
+with a `validation.Custom` rule that calls `email.NewAddress(address, "")`, so that nobody
+registers with an address that never receives mail. Use that rule where an address is set,
+not at a sign-in: an account that already has another address could not sign in any more.
+URL requires an absolute HTTP/HTTPS
+URL with a hostname. These rules perform no DNS or reachability checks. `DateFormat[S](layout)` accepts text written exactly
 in a Go reference-time layout such as `"02/01/2006"`; the value must format back
 to the same text, and the layout itself must round-trip. IP literals reject zones and CIDR suffixes. UUID
 and temporal checks reuse Foundry's parsers; UUID representation permits the nil
@@ -437,6 +444,25 @@ Collection metadata accounts for custom container codecs and base64 byte slices.
 Detection does not invoke codecs; enum declaration validation executes them at
 construction inside the owned callback boundary. Client generation must retain
 these distinctions and the exact numeric metadata.
+
+## Text that can be stored
+
+Blank text shows nothing to a reader: it is empty or holds only white space,
+invisible characters such as U+200B, U+FEFF and U+2800, and direction marks. One
+visible character is enough, so an emoji or a Persian or Hindi word, which hold
+invisible joiners, is not blank. `NonBlank`, `NonEmpty` and `Required` reject
+blank text. The generated client decides the same.
+
+Every built-in rule on text also rejects invalid UTF-8 and a NUL character, which
+PostgreSQL text cannot hold. A field without any rule reaches the database codec,
+which refuses such a value as an internal failure, so give each stored text field
+at least a `MaxLength`. `Locales` checks the keys of the map and which locales have
+text, not the texts themselves; give them their own rules with `EachValue`. The
+password rules are the exception: a password is hashed and may hold any character.
+
+Invisible characters inside visible text pass. Where a name is shown to other
+people, refuse the characters that reverse the direction of the text around them:
+`validation.NotMatches[string]("[\u202A-\u202E\u2066-\u2069]")`.
 
 ## Text formats and temporal comparisons
 
@@ -549,8 +575,8 @@ func PresenceRules() validation.Rule[PresenceInput] {
 `Required` accepts `Optional[T]`; `RequiredNullable` accepts
 `Optional[Nullable[T]]`. Both reject omission and empty content; the nullable
 variant also rejects explicit null. Supplied numeric zero and false pass. Empty
-means whitespace-only text or a collection with length zero. Ordinary structs
-remain supplied values; domain constraints such as a valid date or non-nil model
+means [blank text](#text-that-can-be-stored) or a collection with length zero.
+Ordinary structs remain supplied values; domain constraints such as a valid date or non-nil model
 identity are separate. Native values are inspected without invoking custom codecs.
 
 Optional additional T rules run only after the presence/nonempty check succeeds
@@ -558,7 +584,8 @@ and bail at their first rejection. To override just the required message, use
 `validation.WithMessage(validation.Required[T](), message)` or the nullable equivalent as a leaf and compose
 subsequent checks with `Bail`/`Optional`/`Nullable`.
 
-`Prohibited` accepts omission or empty content. `ProhibitedNullable` also accepts
+`Prohibited` accepts omission, empty or whitespace-only text and an empty
+collection. `ProhibitedNullable` also accepts
 null. Both reject supplied zero or false. `Absent` remains stricter: every supplied
 value rejects, including null and empty text. Validation does not unset, trim or
 otherwise alter values.
@@ -724,6 +751,60 @@ their own labels; an unlabeled nested field does not inherit its parent's name.
 Invalid or oversized labels fail declaration validation, and labels count toward
 the existing aggregate metadata limit. Wire decoding errors omit the label.
 
+<a id="recipe-reject-body-field"></a>
+## A refusal after validation
+
+Some refusals are known only when the domain does its work, such as an email
+address that a unique constraint finds taken. `http.RejectBody` answers such a
+refusal as a rule would: 422 with one issue at the path of the field, with the
+label of the field and a message, so a form shows it beside the input.
+`ErrEmailTaken` is the refusal of the application's service:
+
+<!-- compiled-source: tests/fixtures/consumer/httpvalidation/rejection.go#reject-body-field -->
+```go
+func handleUpdate(service httpendpoints.Service) func(context.Context, httpendpoints.UpdateRequest) (dto.UserResponse, error) {
+	return func(ctx context.Context, input httpendpoints.UpdateRequest) (dto.UserResponse, error) {
+		user, err := service.Update(ctx, input)
+		if errors.Is(err, ErrEmailTaken) {
+			return user, foundryhttp.RejectBody(ctx, dto.UpdateUserValidationFields().Email,
+				validation.Spec{ID: "users.email_taken", Message: "This email address is already used."}, validation.Reject(""))
+		}
+		return user, err
+	}
+}
+```
+
+The spec gives the stable code and the declared message, which is the same text in
+every language, like the text of `validation.Reject(text)`. In an application with
+several languages, pass `validation.RejectWith(generatedMessage, args)`: it is written
+in the language of the request. The zero `Rejection` accepts input, so passing it is an
+internal error. `RejectBody` takes a generated field of the body and names one field. For a
+value in a list or a nested object, or for several values at once, return the error of
+a `Hook` below a field named `body`:
+
+<!-- compiled-source: tests/fixtures/consumer/httpvalidation/rejection.go#reject-body-items -->
+```go
+func RejectLines(ctx context.Context, order Order, taken []int) error {
+	body := validation.DefineField("body", func(order Order) Order { return order })
+	refused := validation.Hook(validation.Spec{ID: "orders.sku_taken", Message: "This item is already ordered."},
+		func(_ context.Context, _ Order, report *validation.Report) error {
+			for _, line := range taken {
+				report.Add("lines", strconv.Itoa(line), "sku")
+			}
+			return nil
+		})
+	return validation.Check(validation.Rules(body, refused), ctx, order, validation.DefaultLimits())
+}
+```
+
+The same `Hook` given to `ValidateBody` runs before the handler, so it can refuse only
+what a lookup finds at that moment.
+
+The field named `body` matters: `validation.Check` in a handler is for a value, not for
+a request, and its paths start at the value you give it. `Check(rule, ctx, input.Body,
+limits)` reports `/email`, where the endpoint's own rules report `/body/email`, and a
+form does not find it.
+
 <a id="recipe-decimal-precision"></a>
 ## Numbers and decimals
 
@@ -825,7 +906,9 @@ func EmailLookup(executor database.Executor, scopedUsers orm.Query[models.User])
 ```
 
 Each result is an ordinary `validation.Rule` with the field's concrete value
-type. Bind it to generated DTO fields, or call `Check` directly. Wrong model
+type. Bind it to generated DTO fields, or call `Check` directly; to answer a
+refusal of the write itself beside its field, use
+[`http.RejectBody`](#recipe-reject-body-field). Wrong model
 owners, values and IDs fail compilation. Nullable database fields use their
 non-null value type; compose `Optional`/`Nullable` around the rule for patch input.
 Natural keys and exact decimals retain their existing model codecs.

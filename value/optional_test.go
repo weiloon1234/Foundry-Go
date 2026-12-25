@@ -45,6 +45,24 @@ func TestOmittedNullAndPresentZeroStayDistinct(t *testing.T) {
 	}
 }
 
+func TestOptionalAndNullableConvert(t *testing.T) {
+	for _, tc := range []struct {
+		optional value.Optional[string]
+		nullable value.Nullable[string]
+	}{
+		{value.Optional[string]{}, value.Null[string]()},
+		{value.Set(""), value.Of("")},
+		{value.Set("Ada"), value.Of("Ada")},
+	} {
+		if got := value.ToNullable(tc.optional); got != tc.nullable {
+			t.Fatalf("ToNullable(%v) = %v", tc.optional, got)
+		}
+		if got := value.ToOptional(tc.nullable); got != tc.optional {
+			t.Fatalf("ToOptional(%v) = %v", tc.nullable, got)
+		}
+	}
+}
+
 func TestInvalidDecodingLeavesValueUnchanged(t *testing.T) {
 	v := value.Set(3)
 	for _, input := range []string{`null`, `"three"`, `[]`} {

@@ -7,6 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/enum"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -114,17 +115,7 @@ func nativeURLCodec[V any](codec PathCodec[V], wire contract.Type, syntax URLSyn
 	return describeURL(codec, contract.DefineScalar[V](wire), syntax)
 }
 
-func validPathCodec[V any](codec PathCodec[V]) bool {
-	if codec == nil {
-		return false
-	}
-	value := reflect.ValueOf(codec)
-	switch value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return !value.IsNil()
-	}
-	return true
-}
+func validPathCodec[V any](codec PathCodec[V]) bool { return !nilvalue.Is(codec) }
 
 // EnumPath reuses the concrete enum descriptor for client metadata and its text
 // methods for execution. Generation supplies the same enum's own descriptor.

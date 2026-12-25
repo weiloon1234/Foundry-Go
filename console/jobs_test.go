@@ -1,12 +1,15 @@
 package console
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/cli"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 )
 
@@ -69,6 +72,43 @@ driver = "memory"
 	var stats jobs.QueueStats
 	if err := json.Unmarshal([]byte(out), &stats); err != nil || stats != (jobs.QueueStats{}) {
 		t.Fatalf("jobs stats = %q: %v", strings.TrimSpace(out), err)
+	}
+}
+
+func TestCommandLogsUseTheApplicationTimeZoneAndHideCredentials(t *testing.T) {
+	root := t.TempDir()
+	for zone, offset := range map[string]string{"": "Z", "time_zone = \"Asia/Kuala_Lumpur\"": "+08:00"} {
+		writeFiles(t, root, map[string]string{"profile.toml": zone + `
+
+[services.jobs.connections.default]
+driver = "memory"
+`})
+		app := testApplication()
+		app.Compose = func(s testSettings, options ...application.Option) (*application.Builder, error) {
+			return application.New(s.App, options...).Register(foundation.Module{Name: "fixture.logs", OnBoot: func(_ context.Context, r *foundation.Runtime) error {
+				r.Logger().Warn("fixture booted", "password", "hunter2")
+				return nil
+			}}), nil
+		}
+		_, diagnostics, err := execute(t, newTestConsole(t, root, app), "jobs", "--config", "profile.toml", "stats")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record struct{ Time, Msg string }
+		for line := range strings.Lines(diagnostics) {
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatal(err, diagnostics)
+			}
+			if record.Msg == "fixture booted" {
+				break
+			}
+		}
+		if record.Msg != "fixture booted" || !strings.HasSuffix(record.Time, offset) {
+			t.Errorf("%q: record %+v, want a time that ends in %s", zone, record, offset)
+		}
+		if strings.Contains(diagnostics, "hunter2") {
+			t.Errorf("%q: a command logged a credential: %s", zone, diagnostics)
+		}
 	}
 }
 

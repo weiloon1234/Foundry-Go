@@ -68,10 +68,13 @@ def affected_units(host, entry, inventory):
 
 def candidate(host, entry, state, request):
     import feature_lifecycle as lifecycle
-    _, _, previous, launch = lifecycle.load(host, entry)
+    import services
+    store, _, previous, launch = lifecycle.load(host, entry)
     affected = affected_units(host, entry, previous)
     if not affected:
         return previous, launch, affected
+    if not store.boot_closed() or set(services.enabled_units(host, previous.units)) <= affected:
+        affected = set(previous.units)  # No other unit can run, so there is none to keep.
     return *lifecycle.renew(host, entry, state, previous, launch, request["operation_id"], names=affected), affected
 
 

@@ -29,8 +29,11 @@ Read the closest discovery/emitter/tests and the corresponding runtime descripto
   ownership cleanup. Keep directive-free owned packages reachable until cleanup
   is published; remove only obsolete owned outputs from mixed packages.
 - Preserve ownership manifests, checksums, locking, guarded atomic publication and
-  recovery behavior. Never overwrite unknown/user-owned files or infer permission
-  from a filename alone. Keep declaration/source and generated output lifetimes distinct.
+  recovery behavior; [internal/publication](../publication) owns them. Applications
+  link that package. Only `plugin/assets` and `plugin/scaffold` may still bring this one
+  and `go/types`; `package_dependencies_test.go` at the root checks it.
+  Never overwrite unknown/user-owned files or infer permission from a filename alone.
+  Keep declaration/source and generated output lifetimes distinct.
 - Generation leaves handwritten model comments unchanged. Reject unsupported
   journals without changing their staging. Follow the
   [fixture evidence rules](../../tests/fixtures/AGENTS.md) for frozen legacy outputs.

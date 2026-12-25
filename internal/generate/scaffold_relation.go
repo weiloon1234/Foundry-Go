@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 const relationPackage = framework + "/database/relation"
@@ -99,7 +100,7 @@ func AddRelation(ctx context.Context, options RelationOptions) ([]string, error)
 	if len(writes) != 1 {
 		return nil, fmt.Errorf("relations require one existing Go package")
 	}
-	if len(writes[0].plan.changes) != 0 {
+	if len(writes[0].plan.Changes) != 0 {
 		return nil, fmt.Errorf("generated output is stale; run foundry generate for the consumer before adding a relation")
 	}
 	input := writes[0].input
@@ -304,7 +305,6 @@ func editRelation(p *packageInput, models []modelDeclaration, r relationRequest,
 	if linksType == nil {
 		block := []string{
 			"",
-			fmt.Sprintf("// %s holds the relations of %s. Load them with With.", links, r.owner),
 			fmt.Sprintf("var %s = struct {", links),
 			fmt.Sprintf("\t%s %s", r.field, fieldType),
 			"}{",
@@ -410,23 +410,23 @@ func applyInserts(data []byte, edits []sourceInsert) []byte {
 // without its field.
 func replaceSources(ctx context.Context, graph *packageGraph, write packageWrite, order []string, updated map[string][]byte) error {
 	input := write.input
-	release, err := acquireGuards(input.dir, nil)
+	release, err := publication.AcquireGuards(input.dir, nil)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := checkInput(input, write.plan); err != nil {
+	if err := publication.Check(input.output(), write.plan); err != nil {
 		return err
 	}
 	if err := graph.checkSourceTree(); err != nil {
 		return err
 	}
-	rename, closeTree, err := confinedRename(input.dir)
+	rename, closeTree, err := publication.ConfinedRename(input.dir)
 	if err != nil {
 		return err
 	}
 	defer closeTree()
-	before := make(map[string]oldFile, len(order))
+	before := make(map[string]publication.File, len(order))
 	staged := make(map[string]string, len(order))
 	defer func() {
 		for _, path := range staged {
@@ -455,16 +455,16 @@ func replaceSources(ctx context.Context, graph *packageGraph, write packageWrite
 		return file.Name(), nil
 	}
 	for _, name := range order {
-		// readWithin refuses symlinks and other non-regular targets.
-		old, err := readWithin(input.dir, name)
+		// ReadWithin refuses symlinks and other non-regular targets.
+		old, err := publication.ReadWithin(input.dir, name)
 		if err != nil {
 			return err
 		}
-		if !old.exists {
+		if !old.Exists {
 			return fmt.Errorf("source %s changed during generation; retry", input.displayName(name))
 		}
 		before[name] = old
-		if staged[name], err = stage(updated[name], old.mode); err != nil {
+		if staged[name], err = stage(updated[name], old.Mode); err != nil {
 			return err
 		}
 	}
@@ -474,7 +474,7 @@ func replaceSources(ctx context.Context, graph *packageGraph, write packageWrite
 	for i, name := range order {
 		if err := rename(staged[name], filepath.Join(input.dir, name)); err != nil {
 			for _, done := range order[:i] {
-				restored, restoreErr := stage(before[done].data, before[done].mode)
+				restored, restoreErr := stage(before[done].Data, before[done].Mode)
 				if restoreErr == nil {
 					restoreErr = rename(restored, filepath.Join(input.dir, done))
 				}
@@ -485,5 +485,5 @@ func replaceSources(ctx context.Context, graph *packageGraph, write packageWrite
 			return fmt.Errorf("publish %s: %w", name, err)
 		}
 	}
-	return syncGuards(input.dir, nil)
+	return publication.SyncGuards(input.dir, nil)
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/contract/manifest"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
-	"github.com/weiloon1234/Foundry-Go/internal/generate"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -167,7 +167,7 @@ const moduleNotice = "// Shared runtime of the generated client entries in this 
 // coreModule holds the preamble and the core runtime.
 func coreModule(strict bool) ([]byte, error) {
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "%s\n%s", generate.ArtifactHeader, moduleNotice)
+	fmt.Fprintf(&out, "%s\n%s", publication.Header, moduleNotice)
 	out.WriteString(preamble(true))
 	for _, name := range coreSources {
 		data, err := runtimeSource(name, strict)
@@ -187,7 +187,7 @@ func realtimeModule(prefix string) ([]byte, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "%s\n%s", generate.ArtifactHeader, moduleNotice)
+	fmt.Fprintf(&out, "%s\n%s", publication.Header, moduleNotice)
 	out.Write(bytes.ReplaceAll(data, []byte(coreSpecifier), []byte(specifier(moduleFile(prefix, "")))))
 	return out.Bytes(), nil
 }
@@ -199,7 +199,7 @@ func authModule(prefix string) ([]byte, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "%s\n%s", generate.ArtifactHeader, moduleNotice)
+	fmt.Fprintf(&out, "%s\n%s", publication.Header, moduleNotice)
 	out.Write(bytes.ReplaceAll(data, []byte(coreSpecifier), []byte(specifier(moduleFile(prefix, "")))))
 	return out.Bytes(), nil
 }
@@ -243,7 +243,7 @@ func entryModule(prefix string, source *manifest.Manifest, document manifest.Doc
 		}
 	}
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "%s\n// Requires ES2022 and DOM transport types; imports only its sibling generated runtime modules.\n\n", generate.ArtifactHeader)
+	fmt.Fprintf(&out, "%s\n// Requires ES2022 and DOM transport types; imports only its sibling generated runtime modules.\n\n", publication.Header)
 	for module, file := range []string{moduleFile(prefix, ""), moduleFile(prefix, realtimeSource)} {
 		for _, kind := range []struct {
 			keyword string

@@ -52,8 +52,9 @@ class DeclarationTests(unittest.TestCase):
 
     def test_a_refusal_names_the_listener_and_the_field(self):
         cases = (
-            (dict(service=None), "either port or port_range"), (dict(port=None), "either port or port_range"),
-            (dict(port_range={"first": 1, "last": 2}), "either port or port_range"), (dict(proxy="v1"), "either port or port_range"),
+            (dict(service=None), "Invalid declaration fields: missing service."), (dict(port=None), "either port or port_range"),
+            (dict(port_range={"first": 1, "last": 2}), "either port or port_range"), (dict(proxy="v1"), "Invalid declaration fields: unknown proxy."),
+            (dict(addresses=None, adresses=[ADDRESS]), "Invalid declaration fields: missing addresses; unknown adresses."),
             (dict(transport="sctp"), "transport is"), (dict(transport=["tcp"]), "transport is"),
             (dict(port=0), "port is a number"), (dict(port=65536), "port is a number"), (dict(port="5349"), "port is a number"),
             (dict(port=True), "port is a number"),

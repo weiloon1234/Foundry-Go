@@ -167,7 +167,9 @@ RealtimeEngineInfo
 RealtimeError
 RealtimeEvent
 RealtimeFollowOptions
+RealtimeFollower
 RealtimeHistoryState
+RealtimeLiveHandle
 RealtimeOptions
 RealtimeQueuedEvent
 RealtimeRequestSettings
@@ -178,6 +180,8 @@ RealtimeResumableSubscribeOptions
 RealtimeResumableSubscribeResult
 RealtimeResumePosition
 RealtimeSettleOptions
+RealtimeShare
+RealtimeShareOptions
 RealtimeSubscribeResult
 RealtimeSubscriptionStatus
 RealtimeSyncToken

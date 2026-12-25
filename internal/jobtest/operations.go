@@ -29,6 +29,26 @@ func operations(t *testing.T, makeFixture func(*testing.T) Fixture) {
 			t.Fatalf("interrupted attempt consumed budget: %s %d", record.State, record.Attempts)
 		}
 	})
+	t.Run("refund-of-an-unstarted-reservation", func(t *testing.T) {
+		f := makeFixture(t)
+		policy := jobs.DefaultPolicy(f.Key.Queue())
+		policy.Attempts = 3
+		envelope := enqueueOne(t, f, jobs.Define[Payload]("refund.unstarted", 1, policy))
+		started := reserveOne(t, f)
+		if attempt, err := f.Backend.JobStart(t.Context(), f.Key, started.Ownership); err != nil || attempt != 1 {
+			t.Fatal(attempt, err)
+		}
+		if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, started.Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.WorkerStopped}); err != nil || applied == "" {
+			t.Fatal(applied, err)
+		}
+		// The next worker stops between the reservation and the start.
+		if applied, _, err := f.Backend.JobFinish(t.Context(), f.Key, reserveOne(t, f).Ownership, jobs.Result{State: jobs.Waiting, Reason: jobs.WorkerStopped, Refund: true}); err != nil || applied == "" {
+			t.Fatal(applied, err)
+		}
+		if record := inspectOne(t, f, envelope.ID()); record.State != jobs.Waiting || record.Attempts != 1 {
+			t.Fatalf("a reservation without a start gave back the attempt of another one: %s %d", record.State, record.Attempts)
+		}
+	})
 	t.Run("delivery-limit", func(t *testing.T) {
 		f := makeFixture(t)
 		policy := jobs.DefaultPolicy(f.Key.Queue())

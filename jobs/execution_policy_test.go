@@ -334,3 +334,65 @@ func TestRetryUntilPassingDuringBeforeMiddlewareDoesNotInvokeTheHandler(t *testi
 		}
 	})
 }
+
+// refusingLeases answers no renewal between from and until after its creation.
+type refusingLeases struct {
+	lease.Backend
+	created     time.Time
+	from, until time.Duration
+}
+
+func (b refusingLeases) LeaseRenew(ctx context.Context, key lease.Key, owner lease.Owner, ttl time.Duration) (bool, error) {
+	if at := time.Since(b.created); at >= b.from && at < b.until {
+		return false, errors.New("connection refused")
+	}
+	return b.Backend.LeaseRenew(ctx, key, owner, ttl)
+}
+
+// The overlap lease is renewed every ten seconds and confirmed for 29.698 seconds.
+func TestOverlapLeaseSurvivesAShortOutageAndEndsWithItsWindow(t *testing.T) {
+	for name, tc := range map[string]struct{ from, until, cancelled time.Duration }{
+		"short outage": {9 * time.Second, 11 * time.Second, 0},
+		"long outage":  {9 * time.Second, time.Hour, 29698 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store, err := leasememory.New(8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				manager, err := lease.NewManager(refusingLeases{store, time.Now(), tc.from, tc.until}, lease.DefaultConfig(keyspace.Namespace{Application: "jobs", Environment: "test"}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer manager.Close(context.Background())
+				leases, err := lease.Define("jobs.overlap", keyspace.StringKeys[string]()).Bind(manager)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cancelled := make(chan time.Duration, 8)
+				f := newWorkerFixture(t, jobs.DefaultPolicy("default"), nil)
+				f = withOptions(t, f, func(ctx context.Context, _ payload) error {
+					start := time.Now()
+					select {
+					case <-ctx.Done():
+						cancelled <- time.Since(start)
+						return jobs.Permanent(ctx.Err())
+					case <-time.After(time.Minute):
+						cancelled <- 0
+						return nil
+					}
+				}, jobs.HandlerOptions[payload]{Overlap: jobs.WithoutOverlapping(leases, func(payload) string { return "key" }, jobs.OverlapOptions{TTL: 30 * time.Second, Delay: time.Second})}, 1)
+				if _, err := f.definition.Dispatch(t.Context(), f.dispatcher, payload{}, jobs.Options[payload]{}); err != nil {
+					t.Fatal(err)
+				}
+				runWorker(t, f)
+				// The worker finds the job within its poll interval.
+				if got := (<-cancelled).Round(10 * time.Millisecond); got != tc.cancelled.Round(10*time.Millisecond) {
+					t.Fatal("cancelled after", got, "want", tc.cancelled)
+				}
+			})
+		})
+	}
+}

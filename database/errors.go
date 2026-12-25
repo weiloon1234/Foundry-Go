@@ -118,9 +118,11 @@ func (c Code) Error() string { return string(c) }
 type Outcome string
 
 const (
-	// Unspecified is the outcome of an ordinary operation error; it makes no claim about what was persisted.
+	// Unspecified is the outcome of an ordinary operation error after the operation got a connection; it makes no
+	// claim about what was persisted.
 	Unspecified Outcome = "unspecified"
-	// NoCommit marks a failure known not to have committed anything, such as a statement that was never performed.
+	// NoCommit marks a failure known not to have committed anything, such as an operation that got no connection
+	// or a transaction that never began.
 	NoCommit Outcome = "no_commit"
 	// Committed marks a failure after the transaction committed, such as a failing after-commit callback; the data is persisted.
 	Committed Outcome = "committed"
@@ -378,6 +380,32 @@ func statementOutcome(err error) error {
 		classified.detail.Code = CommitUnknown
 	}
 	return presentFailure(classified)
+}
+
+// failedRollback classifies a rollback that nothing confirmed. COMMIT was never sent, so
+// nothing was committed.
+func (classify classifier) failedRollback(cause error) error {
+	rollback, _ := safeerror.UnwrapOwned(classify.wrap("rollback", cause)).(*Error)
+	if rollback == nil {
+		rollback = &Error{operation: "rollback", detail: Detail{Code: QueryFailed}}
+	}
+	rollback.outcome = NoCommit
+	return presentFailure(rollback)
+}
+
+// notCommitted labels a failure from before the first statement of the work, such as an
+// exhausted pool or a lost BEGIN. Nothing ran, so nothing can have been committed.
+func notCommitted(err error) error {
+	classified, ok := safeerror.UnwrapOwned(err).(*Error)
+	if !ok || classified == nil {
+		return err
+	}
+	classified.outcome, classified.notSent = NoCommit, true
+	classified.captureDiagnostic(true)
+	if _, owned := safeerror.OwnedMessage(err); !owned {
+		return err
+	}
+	return safeerror.WithAttributes(err, classified, classified.diagnostic)
 }
 
 func failure(operation string, code Code) error {

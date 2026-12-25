@@ -11,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/httpquery"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
@@ -102,7 +103,7 @@ func (s URLSigner) Validate() error {
 	if err := s.keys.Validate(); err != nil {
 		return err
 	}
-	if nilCookieValue(s.clock) {
+	if nilvalue.Is(s.clock) {
 		return safeerror.NewFault(fault.Invalid, "URL signer requires an application clock")
 	}
 	return nil

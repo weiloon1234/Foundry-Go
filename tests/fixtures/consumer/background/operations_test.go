@@ -20,6 +20,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/model"
+	jobstest "github.com/weiloon1234/Foundry-Go/testkit/jobs"
 )
 
 type retrySender struct{ calls atomic.Int32 }
@@ -87,19 +88,7 @@ func TestConfiguredWorkerLogsAndCommandsRetrySelectedConnection(t *testing.T) {
 	}
 	wait := func(state jobs.State) jobs.Record {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			found, err := job.Inspect(t.Context(), receipt.ID, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if r, ok := found.Get(); ok && r.State == state {
-				return r
-			}
-			time.Sleep(time.Millisecond)
-		}
-		t.Fatal("job did not reach state", state)
-		return jobs.Record{}
+		return jobstest.AwaitState(t, background.WelcomeJob, connection.Dispatcher(), receipt.ID, connection.DefaultQueue(), state)
 	}
 	wait(jobs.Failed)
 	command, err := background.JobCommands()

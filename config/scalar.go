@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/enum"
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -23,6 +24,7 @@ type ScalarValue interface {
 // No runtime field-name lookup is used. Floating values must be finite.
 func Scalar[T any, V ScalarValue](name string, field func(*T) *V) Key[T, V] {
 	key := NewKey(name, field, parseScalar[V])
+	key.accepted = acceptedText[V]()
 	kind := reflect.TypeFor[V]().Kind()
 	key.rejectTableNull = kind == reflect.String
 	if kind == reflect.Float32 || kind == reflect.Float64 {
@@ -89,12 +91,31 @@ func Text[T, V any, P interface {
 // typed overrides. A type-correct but undeclared Go enum value is still invalid.
 func Enum[T any, V enum.Scalar](name string, field func(*T) *V, descriptor enum.Descriptor[V]) Key[T, V] {
 	key := NewKey(name, field, parseScalar[V])
+	key.accepted = acceptedText[V]()
 	key.declarationErr = descriptor.Validate()
 	key.check = func(value V) error {
 		if !descriptor.Contains(value) {
-			return safeerror.NewFault(fault.Invalid, "configuration enum value is not declared")
+			return safeerror.NewFault(fault.Invalid, "expected one of "+declaredValues(descriptor))
 		}
 		return nil
 	}
 	return key
+}
+
+// declaredValues lists the wire values of an enum in declaration order. It reads
+// them without a String method, which is code of the application.
+func declaredValues[V enum.Scalar](descriptor enum.Descriptor[V]) string {
+	cases := descriptor.Cases()
+	values := make([]string, len(cases))
+	for i, item := range cases {
+		switch value := reflect.ValueOf(item.Value); {
+		case value.CanInt():
+			values[i] = strconv.FormatInt(value.Int(), 10)
+		case value.CanUint():
+			values[i] = strconv.FormatUint(value.Uint(), 10)
+		default:
+			values[i] = value.String()
+		}
+	}
+	return strings.Join(values, ", ")
 }

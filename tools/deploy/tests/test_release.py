@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -53,7 +54,9 @@ def configure_scheduled_backup(host, registry, entry):
     host.journal(registry, entry)
 
 
-def run_scheduled_backup(host):
+@contextmanager
+def backup_repository(host, *inventories):
+    """A repository that answers with these inventories, one per question; None stands for one new full backup."""
     backup = release.backup
     cluster = host.read_registry()["shared"]["postgresql"]
     metadata = {"label": LABEL, "type": "full", "timestamp": {"stop": int(time.time())}}
@@ -69,19 +72,25 @@ def run_scheduled_backup(host):
         return values
 
     with patch.object(backup.postgres, "inspect", return_value=cluster), \
-            patch.object(backup, "_info", side_effect=[[], [metadata]]), \
+            patch.object(backup, "_info", side_effect=[[metadata] if value is None else value for value in inventories]), \
             patch.object(backup, "_database_backup", return_value=LABEL), \
             patch.object(backup, "_backrest"), \
             patch.object(backup, "archive_keys", ARCHIVE_KEYS), \
             patch.object(backup, "parse_env", side_effect=archive_environment), \
             patch.object(backup, "encrypt_archive"), patch.object(backup, "upload_archive"), \
             patch.object(backup, "verify_archive"):
-        backup._scheduled(host, "full", "cluster")
+        yield
+
+
+def run_scheduled_backup(host):
+    with backup_repository(host, [], None):
+        release.backup._scheduled(host, "full", "cluster")
 
 
 class ProcessHost(Host):
     def __init__(self, root):
         super().__init__(Paths(root))
+        self.owned_write(self.paths.p("/proc/meminfo"), "MemTotal: 4194304 kB\n")
         self.commands = []
         self.fail = None
         self.interrupt = None
@@ -2088,6 +2097,42 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual("storage_binding_conflict", caught.exception.code)
         self.assertEqual(before, (self.env_file.read_bytes(), self.host.paths.registry.read_bytes()))
 
+    def test_a_configuration_cannot_open_a_way_from_the_application_to_the_backups(self):
+        archive, _ = self.bundle()
+        self.deploy(archive)
+        backup = release.backup
+        repository = {"endpoint": "https://backup.example.invalid", "region": "auto", "bucket": "backups",
+                      "access_key_id": "canary-access", "secret_access_key": "backup-secret", "cipher_pass": "c" * 48}
+        def installed(**changes):
+            backup._write_private(self.host, self.host.paths.p(backup.REPOSITORY), {**repository, **changes})
+        def configure(changes):
+            return release.config_set(self.host, self.project, self.profile, changes)
+        installed()
+        before = self.env_file.read_bytes(), self.host.paths.registry.read_bytes(), self.state()
+        with self.assertRaises(DeployError) as caught:
+            configure(self.storage_changes("tenant/"))
+        self.assertEqual("backup_key_shared", caught.exception.code)
+        self.assertEqual(before, (self.env_file.read_bytes(), self.host.paths.registry.read_bytes(), self.state()))
+        # The value can come from a file. No copy that the application can read stays behind.
+        source = self.env_file.with_name("cloud.secret")
+        self.host.owned_write(source, self.storage_changes("tenant/")["APP__SERVICES__CREDENTIALS"], mode=0o640)
+        files = {path: path.read_bytes() for path in self.env_file.parent.rglob("*") if path.is_file()}
+        with self.assertRaises(DeployError) as caught:
+            configure({"APP__SERVICES__CREDENTIALS_FILE": str(source)})
+        self.assertEqual("backup_key_shared", caught.exception.code)
+        self.assertEqual(files, {path: path.read_bytes() for path in self.env_file.parent.rglob("*") if path.is_file()})
+        source.unlink()
+        # A server that shares the key since an earlier version can still change its settings, but not add the bucket.
+        installed(access_key_id="backup-access")
+        configure(self.storage_changes("tenant/"))
+        installed()
+        self.assertEqual(3, configure(self.storage_changes("other/"))["configuration_revision"])
+        installed(endpoint="https://account.example.invalid")
+        disks = json.dumps(storage_fixture("other/", bucket="backups")["disks"])
+        with self.assertRaises(DeployError) as caught:
+            configure({**self.storage_changes("other/"), "APP__SERVICES__STORAGE__DISKS": disks})
+        self.assertEqual("backup_bucket_shared", caught.exception.code)
+
     def test_configuration_storage_failure_releases_reservation_for_known_selection(self):
         archive, _ = self.bundle()
         self.deploy(archive)
@@ -2186,8 +2231,9 @@ class ReleaseTests(unittest.TestCase):
         release.unpack_archive(self.host, archive, destination, self.entry, digest(archive))
         release.protect_maps(self.host, self.entry, destination)
         copies = [args for args, _ in self.host.commands if "copy-runtime-maps" in args]
-        self.assertEqual(["runuser", "-u", self.entry["name"], "--", "python3", release.service_script(self.host)], copies[0][:6])
-        self.assertTrue(copies[0][5].endswith("/usr/local/lib/foundry/current/lib/release.py"))
+        self.assertEqual(["runuser", "-u", self.entry["name"], "--", "/usr/bin/python3", "-I", release.service_script(self.host)],
+                         copies[0][:7])
+        self.assertTrue(copies[0][6].endswith("/usr/local/lib/foundry/current/lib/release.py"))
         maps = self.root / "runtime-maps"
         release.copy_runtime_maps(destination / "private-source-maps", maps)
         self.assertTrue((maps / manifest["version"] / "admin.js.map").is_file())
@@ -2605,6 +2651,29 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse(CHECK_READY(self.host, self.entry, timeout=0.03))
             self.assertLess(time.monotonic() - started, 2)
 
+    def test_the_map_helper_runs_no_code_from_the_home_of_the_account(self):
+        home, maps, marker = self.root / "home", self.root / "maps", self.root / "marker"
+        maps.mkdir()
+        environment = {"HOME": str(home), "PATH": os.environ["PATH"]}
+        packages = subprocess.run([sys.executable, "-c", "import site; print(site.getusersitepackages())"],
+                                  env=environment, capture_output=True, text=True, check=True).stdout.strip()
+        Path(packages).mkdir(parents=True)
+        (Path(packages) / "usercustomize.py").write_text(f"open({str(marker)!r}, 'w').close()")
+        subprocess.run([sys.executable, "-c", ""], env=environment, check=True)
+        self.assertTrue(marker.exists(), "the trap itself must work")
+        marker.unlink()
+        account, script = ["runuser", "-u", "abc-production", "--", "/usr/bin/python3"], release.service_script(self.host)
+        command = release.map_command(self.host, "abc-production", "prune-runtime-maps", str(maps))
+        self.assertEqual((account, script), (command[:5], command[6]))
+        subprocess.run([sys.executable, command[5], release.__file__, *command[7:]], env=environment, cwd=home, check=True)
+        self.assertFalse(marker.exists())
+
+    def test_every_python_helper_that_a_host_command_starts_is_isolated(self):
+        tools = Path(release.__file__).resolve().parents[1]
+        open_starts = [f"{path.name}: {match[0]}" for folder in ("lib", "server") for path in (tools / folder).glob("*.py")
+                       for match in re.finditer(r"""python3["'],\s*(?!["']-I["'])\S+""", path.read_text())]
+        self.assertEqual([], open_starts)
+
     def test_pruning_preserves_active_and_rollback_and_rollback_never_migrates(self):
         one, _ = self.bundle(1)
         two, second = self.bundle(2)
@@ -2614,7 +2683,7 @@ class ReleaseTests(unittest.TestCase):
         self.deploy(three)
         self.assertEqual({second["version"], third["version"]}, {p.name for p in (self.opt / "releases").iterdir()})
         command = next(args for args, _ in reversed(self.host.commands) if "prune-runtime-maps" in args)
-        self.assertEqual(command, ["runuser", "-u", self.entry["name"], "--", "python3", release.service_script(self.host),
+        self.assertEqual(command, ["runuser", "-u", self.entry["name"], "--", "/usr/bin/python3", "-I", release.service_script(self.host),
                                    "prune-runtime-maps", str(self.host.paths.data(self.entry["name"]) / "private-source-maps"),
                                    *sorted((second["version"], third["version"]))])
         self.host.commands.clear()
@@ -3028,6 +3097,46 @@ shutil.rmtree = slow_delete
         with self.assertRaises(DeployError) as error:
             initialize_bootstrap_secrets(self.host, self.entry, {"backup_s3": bad_backup})
         self.assertIn("Backup repository:", error.exception.detail)
+
+    def test_bootstrap_refuses_storage_access_that_also_reaches_the_backups(self):
+        private = self.env_file.with_name("bootstrap-secrets.json")
+        repository = dict(endpoint="https://account.example.invalid", region="auto", bucket="backups",
+                          access_key_id="canary-access", secret_access_key="backup-secret")
+        own_key = {**repository, "access_key_id": "backup-access"}
+        storage = storage_fixture("tenant/")
+        for intake, code, named in (
+                ({"backup_s3": repository, "app_storage": storage}, "backup_key_shared", "Storage credentials app"),
+                ({"backup_s3": {**own_key, "bucket": "shared-bucket"}, "app_storage": storage}, "backup_bucket_shared", "Disk uploads")):
+            with self.subTest(code=code), self.assertRaises(DeployError) as error:
+                initialize_bootstrap_secrets(self.host, self.entry, intake)
+            self.assertEqual(code, error.exception.code)
+            self.assertIn(named, error.exception.detail)
+            self.assertNotIn("canary-access", error.exception.detail)
+            self.assertFalse(private.exists())
+        # The two inputs can also arrive one after the other.
+        initialize_bootstrap_secrets(self.host, self.entry, {"backup_s3": repository})
+        before = private.read_bytes()
+        with self.assertRaises(DeployError) as error:
+            initialize_bootstrap_secrets(self.host, self.entry, {"app_storage": storage})
+        self.assertEqual(("backup_key_shared", before), (error.exception.code, private.read_bytes()))
+        # A record that earlier tools accepted keeps working; the report names it.
+        private.write_text(json.dumps({**json.loads(before), "app_storage": storage}))
+        initialize_bootstrap_secrets(self.host, self.entry, {"backup_s3": repository, "app_storage": storage})
+        initialize_bootstrap_secrets(self.host, self.entry)
+        private.write_bytes(before)
+        # The backups of a test instance are in the same repository as those of a production instance on its server.
+        self.entry["profile"]["runtime_environment"], self.entry["environment"] = "testing", "acceptance"
+        _, _, production = fixture(project_slug="second", host_id=self.entry["host_id"], port=8101)
+        for other, refused in ((production, True), (None, False)):
+            with self.subTest(production=refused):
+                instances = {entry["profile"]["instance_id"]: entry for entry in (self.entry, other) if entry}
+                with patch.object(self.host, "read_registry", return_value={"instances": instances}):
+                    if refused:
+                        with self.assertRaises(DeployError) as error:
+                            initialize_bootstrap_secrets(self.host, self.entry, {"app_storage": storage})
+                        self.assertEqual("backup_key_shared", error.exception.code)
+                    else:
+                        initialize_bootstrap_secrets(self.host, self.entry, {"app_storage": storage})
 
     def test_config_storage_and_values_survive_bootstrap_with_no_secrets(self):
         from test_rotations import bootstrap_without_secrets

@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/validation"
 )
@@ -46,9 +47,6 @@ func DefineSimple[P, F, T any](route foundryhttp.Route[P], filters foundryhttp.Q
 	return Configure(newOffsetEndpoint(route, filters, SimpleJSON(item), config, simpleResponse[P, F, T](config.navigation())), options...)
 }
 func newOffsetEndpoint[P, F, Page, Response any](route foundryhttp.Route[P], filters foundryhttp.Query[F], response contract.JSON[Response], config Config, finish func(Request[P, F], Page, func(orm.PageRequest) (string, error)) (Response, error)) pageEndpoint[P, F, orm.PageRequest, Page, Response] {
-	if err := config.Validate(); err != nil {
-		return pageEndpoint[P, F, orm.PageRequest, Page, Response]{pageCore: pageCore{err: err}}
-	}
 	maximumPage := config.maximumPage()
 	validate := func(page orm.PageRequest) error {
 		if err := page.Validate(); err != nil {
@@ -62,16 +60,18 @@ func newOffsetEndpoint[P, F, Page, Response any](route foundryhttp.Route[P], fil
 		}
 		return nil
 	}
-	return newPageEndpoint(route, pageQuery(filters, config), pageRules[F](config), response, config.Links, validate, finish)
+	return newPageEndpoint(route, pageQuery(filters, config), pageRules[F](config), response, config.Links, config.Validate(), validate, finish)
 }
 
 // errBeyondMaximumPage lets navigation omit a link the endpoint would reject.
 var errBeyondMaximumPage = safeerror.NewFault(fault.Invalid, "page exceeds endpoint maximum depth")
 
-func newPageEndpoint[P, F, W, Page, Response any](route foundryhttp.Route[P], parameters foundryhttp.Query[parameters[F, W]], rules validation.Rule[parameters[F, W]], response contract.JSON[Response], links LinkMode, validate func(W) error, finish func(pageRequest[P, F, W], Page, func(W) (string, error)) (Response, error)) pageEndpoint[P, F, W, Page, Response] {
+// newPageEndpoint retains the error of the configuration beside the route, so that a
+// scope among the options is part of the name that Validate reports.
+func newPageEndpoint[P, F, W, Page, Response any](route foundryhttp.Route[P], parameters foundryhttp.Query[parameters[F, W]], rules validation.Rule[parameters[F, W]], response contract.JSON[Response], links LinkMode, err error, validate func(W) error, finish func(pageRequest[P, F, W], Page, func(W) (string, error)) (Response, error)) pageEndpoint[P, F, W, Page, Response] {
 	return pageEndpoint[P, F, W, Page, Response]{
 		transport: foundryhttp.ValidateQuery(foundryhttp.DefineEndpoint(route, parameters, foundryhttp.EmptyBody(), foundryhttp.JSONResponse(200, response)), rules),
-		pageCore:  pageCore{links: links}, validateWindow: validate, finish: finish,
+		pageCore:  pageCore{links: links, err: err}, validateWindow: validate, finish: finish,
 	}
 }
 
@@ -79,7 +79,7 @@ func newPageEndpoint[P, F, W, Page, Response any](route foundryhttp.Route[P], pa
 // endpoint.
 func Validate[P, F, W, Page, Response any](e pageEndpoint[P, F, W, Page, Response]) error {
 	if e.err != nil {
-		return e.err
+		return routecontract.Refused(string(EndpointMethod(e)), EndpointPattern(e), string(EndpointID(e)), e.err)
 	}
 	if e.finish == nil || e.validateWindow == nil || e.links != RelativeLinks && e.links != PublicLinks {
 		return safeerror.NewFault(fault.Invalid, "pagination endpoint is not defined")
@@ -150,7 +150,7 @@ func Handle[P, F, W, Page, Response any](e pageEndpoint[P, F, W, Page, Response]
 		return foundryhttp.InvalidRouteRegistration(err)
 	}
 	if handler == nil {
-		return foundryhttp.InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "pagination endpoint requires a handler"))
+		return e.transport.Handle(nil)
 	}
 	return pageEndpointWithLinkRequirements(e).transport.Handle(func(ctx context.Context, input foundryhttp.Input[P, parameters[F, W], foundryhttp.NoBody]) (Response, error) {
 		request := request(input)

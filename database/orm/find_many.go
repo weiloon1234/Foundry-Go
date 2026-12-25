@@ -17,19 +17,33 @@ import (
 // of the map when the returned form was requested too. Keys are read in batches of
 // DefaultRelationLimits().BatchSize, one statement each, and an empty slice runs
 // none; use a transaction when the batches must see one snapshot. A failure
-// returns no map. Example: orm.FindMany(ctx, db, Orders.Table, ids).
+// returns no map. FindManyFrom takes a query, for example to include deleted models.
+// Example: orm.FindMany(ctx, db, Orders.Table, ids).
 func FindMany[M any, K comparable](ctx context.Context, ex database.Executor, t Table[M, K], keys []K) (map[K]M, error) {
+	return FindManyFrom(ctx, ex, t.Query(), t.Key(), keys)
+}
+
+// FindManyFrom is FindMany within the query's visibility, filters and eager loading: a
+// key whose row the query does not select is absent from the map. A map has no order, and
+// a limit would make an existing key look absent, so OrderBy, Limit and Offset are refused.
+// Example: orm.FindManyFrom(ctx, db, Orders.Query().WithTrashed(), Orders.Key(), ids).
+func FindManyFrom[M any, K comparable](ctx context.Context, ex database.Executor, q Query[M], key Key[M, K], keys []K) (map[K]M, error) {
 	if err := executionContext(ctx, ex); err != nil {
 		return nil, err
 	}
-	if err := tableError(t.core); err != nil {
+	if err := validateQuery(q.state); err != nil {
 		return nil, err
+	}
+	if columnCoreOf(key.stored) == nil || columnCoreOf(key.stored) != q.state.table.primary {
+		return nil, invalid("batch lookup requires this table's primary key")
+	}
+	if len(q.state.ast.Orders) != 0 || q.state.ast.Limit.IsSet() || q.state.ast.Offset != 0 {
+		return nil, invalid("batch lookup returns a map of all rows found; remove OrderBy, Limit and Offset")
 	}
 	found := make(map[K]M, len(keys))
 	if len(keys) == 0 {
 		return found, nil
 	}
-	key := t.Key()
 	batch := DefaultRelationLimits().BatchSize
 	// Rows are matched to requested keys by database equality, because a key
 	// codec may decode a stored value into a different Go value than the request.
@@ -63,7 +77,7 @@ func FindMany[M any, K comparable](ctx context.Context, ex database.Executor, t 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		items, err := all[M](ctx, ex, t.Query().Where(In(key, unique[start:min(start+batch, len(unique))]...)).state)
+		items, err := all[M](ctx, ex, q.Where(In(key, unique[start:min(start+batch, len(unique))]...)).state)
 		if err != nil {
 			return nil, err
 		}

@@ -37,6 +37,15 @@ func isTerminal(input *os.File) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
+// catchBrokenPipe makes a write to a closed output pipe return an error. By
+// default SIGPIPE ends this process at once and leaves the child process groups
+// running with their ports.
+func catchBrokenPipe() func() {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGPIPE)
+	return func() { signal.Stop(signals) }
+}
+
 func notifyHangup(ctx context.Context) (context.Context, context.CancelFunc) {
 	if !signal.Ignored(syscall.SIGHUP) {
 		return signal.NotifyContext(ctx, syscall.SIGHUP)

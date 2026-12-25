@@ -80,17 +80,22 @@ func (f File) Open(ctx context.Context) (io.ReadSeekCloser, error) {
 		}
 		return nil, safeerror.NewFault(fault.Internal, "captured upload changed")
 	}
-	reader := &Reader{owner: b, raw: raw, ctx: ctx}
+	reader := &Reader{owner: b, raw: raw, ctx: ctx, request: b.ctx}
 	b.readers[reader] = struct{}{}
 	return reader, nil
 }
 
 type Reader struct {
-	owner  *Batch
-	raw    *os.File
-	ctx    context.Context
-	closed bool
+	owner        *Batch
+	raw          *os.File
+	ctx, request context.Context
+	closed       bool
 }
+
+// Detach makes every later operation follow only the context given to Open. An
+// operation that outlives its request may then finish; Batch.Close still ends it.
+// Call it before the reader is shared.
+func (r *Reader) Detach() { r.request = r.ctx }
 
 func (*Reader) String() string { return "uploaded file reader" }
 
@@ -106,7 +111,13 @@ func (r *Reader) begin() error {
 	if r.closed {
 		return fs.ErrClosed
 	}
-	if err := b.ready(r.ctx); err != nil {
+	if b.closing || b.closed {
+		return fs.ErrClosed
+	}
+	if err := r.request.Err(); err != nil {
+		return err
+	}
+	if err := r.ctx.Err(); err != nil {
 		return err
 	}
 	b.active++
@@ -121,7 +132,7 @@ func (r *Reader) Read(p []byte) (int, error) {
 	if canceled := r.ctx.Err(); canceled != nil {
 		return n, canceled
 	}
-	if canceled := r.owner.ctx.Err(); canceled != nil {
+	if canceled := r.request.Err(); canceled != nil {
 		return n, canceled
 	}
 	return n, err
@@ -135,7 +146,7 @@ func (r *Reader) Seek(offset int64, whence int) (int64, error) {
 	if canceled := r.ctx.Err(); canceled != nil {
 		return at, canceled
 	}
-	if canceled := r.owner.ctx.Err(); canceled != nil {
+	if canceled := r.request.Err(); canceled != nil {
 		return at, canceled
 	}
 	return at, err

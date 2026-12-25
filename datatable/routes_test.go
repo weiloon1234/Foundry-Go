@@ -55,6 +55,9 @@ func (r routeTicketRedeemer) RedeemTicket(ctx context.Context, raw secret.String
 // routeReadPermission is the permission of the table routes' rules.
 var routeReadPermission = auth.DefinePermission("table.read", func(_ context.Context, actor routeActor) (bool, error) { return actor.Allowed, nil })
 
+// routeUnavailablePermission is registered beside it and granted to nobody.
+var routeUnavailablePermission = auth.DefinePermission("table.unavailable", func(context.Context, routeActor) (bool, error) { return false, nil })
+
 func routeConfig(t *testing.T, manager *Manager) (RoutesConfig[routeActor, reportActor], h.AccessRule[routeActor]) {
 	t.Helper()
 	required, err := auth.NewAccessScopes(auth.DefineAccessScope[routeActor]("tables.read"))
@@ -79,7 +82,7 @@ func routeConfig(t *testing.T, manager *Manager) (RoutesConfig[routeActor, repor
 	strategy, binder := auth.BindStrategy(auth.DefineStrategy("tables.bearer", verify), verify)
 	guard := auth.DefineGuard("table.guard", provider, strategy)
 	permission := routeReadPermission
-	unavailable := auth.DefinePermission("table.unavailable", func(context.Context, routeActor) (bool, error) { return false, nil })
+	unavailable := routeUnavailablePermission
 	registry, err := auth.NewRegistry(auth.DefaultConfig(), guard.Registration(), permission.Registration(), unavailable.Registration())
 	if err != nil {
 		t.Fatal(err)
@@ -393,14 +396,18 @@ func TestPostgresRoutesTicketLifecycle(t *testing.T) {
 	// Percent-encoding expands bounded individual filter values beyond the query limit.
 	large, _ := json.Marshal(ExportRequest{Format: CSV, Request: Request{Filters: []Filter{{Column: "name", Op: In, Values: []string{strings.Repeat("?", 3000), strings.Repeat("?", 3000)}}}}})
 	routeRequest(t, router, "POST", base+"/export", string(large), "valid", 400)
+	refused := routeRequest(t, router, "POST", base+"/export", `{"format":"xlsx","request":{},"time_zone":"Mars/Olympus"}`, "valid", 422)
+	if !strings.Contains(refused.Body.String(), `"path":"/body/time_zone"`) || !strings.Contains(refused.Body.String(), `"code":"foundry.timezone"`) {
+		t.Fatal("an unknown time zone is not refused at its field", refused.Body.String())
+	}
 	if issued.Load() != 0 {
-		t.Fatal("oversized URL issued ticket")
+		t.Fatal("oversized URL or unknown time zone issued ticket")
 	}
 	localeContext, err := i18n.WithLocale(t.Context(), manager.dependencies.Locales, "ms")
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest("POST", base+"/export", strings.NewReader(`{"format":"csv","request":{}}`)).WithContext(localeContext)
+	request := httptest.NewRequest("POST", base+"/export", strings.NewReader(`{"format":"csv","request":{},"time_zone":"Asia/Kuala_Lumpur"}`)).WithContext(localeContext)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer valid")
 	response := httptest.NewRecorder()
@@ -423,8 +430,8 @@ func TestPostgresRoutesTicketLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := parsed.Query()
-	if query.Get("locale") != "ms" {
-		t.Fatal("issuance lost negotiated locale")
+	if query.Get("locale") != "ms" || query.Get("time_zone") != "Asia/Kuala_Lumpur" {
+		t.Fatal("issuance lost negotiated locale or time zone", query.Get("locale"), query.Get("time_zone"))
 	}
 	before := quota.Load()
 	download := routeRequest(t, router, "GET", "https://example.test"+parsed.String(), "", "valid", 200)
@@ -471,6 +478,15 @@ func TestPostgresRoutesTicketLifecycle(t *testing.T) {
 	}
 	assertExportCapacity(t, manager)
 	noReportFiles(t, manager)
+}
+
+func TestRouteExportOptionsCarryTheViewersTimeZone(t *testing.T) {
+	if options := routeExportOptions(t.Context(), clock.System{}, "reports.members", XLSX, value.Set[temporal.ZoneName]("Asia/Kuala_Lumpur")); options.Presentation.TimeZone != "Asia/Kuala_Lumpur" {
+		t.Fatal("the export ignores the requested time zone", options.Presentation)
+	}
+	if options := routeExportOptions(t.Context(), clock.System{}, "reports.members", XLSX, value.Optional[temporal.ZoneName]{}); options.Presentation.TimeZone != "" {
+		t.Fatal("an omitted time zone hides the manager's own", options.Presentation)
+	}
 }
 
 func TestPostgresRoutesQueryOnlyAndEmptyPage(t *testing.T) {

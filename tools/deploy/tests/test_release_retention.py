@@ -105,15 +105,15 @@ class RemovalTests(unittest.TestCase):
             (path / "app.js.map").touch()
 
     def map_helper(self, args, *, pass_fds, env, timeout, check):
-        self.assertEqual(args[:9], ["runuser", "-u", self.entry["name"], "--", "python3", release.service_script(self.host),
-                                    "prune-runtime-maps", str(self.maps), "--only"])
+        self.assertEqual(args[:10], ["runuser", "-u", self.entry["name"], "--", "/usr/bin/python3", "-I", release.service_script(self.host),
+                                     "prune-runtime-maps", str(self.maps), "--only"])
         self.assertEqual(pass_fds, (self.host.host_lock_fd,))
         self.assertEqual(env["FOUNDRY_MAP_PRUNE_LOCK_FD"], str(pass_fds[0]))
         self.assertGreater(timeout, 0)
         self.assertLessEqual(timeout, retention.PASS_SECONDS)
         self.assertGreaterEqual(float(env["FOUNDRY_MAP_PRUNE_DEADLINE"]), time.monotonic() + timeout - .1)
         self.assertFalse(check)
-        removed = release.prune_runtime_maps(self.maps, (), only=args[9:])
+        removed = release.prune_runtime_maps(self.maps, (), only=args[10:])
         return subprocess.CompletedProcess(args, 0, f"{removed}\n", "")
 
     def map_pass(self, pins=(), *, run=None):
@@ -301,7 +301,7 @@ class RemovalTests(unittest.TestCase):
             stream.write(f"3 1 0:3 / {self.maps / version(2) / 'nested'} rw - tmpfs none rw\n")
 
         def run(args, **kwargs):
-            self.assertEqual(args[9:], [version(i) for i in range(3, 11)])
+            self.assertEqual(args[10:], [version(i) for i in range(3, 11)])
             self.copied(version(0))
             return self.map_helper(args, **kwargs)
 
@@ -804,15 +804,15 @@ class ReaderTests(FeatureWiringFixture):
         requests = []
 
         def map_command(args, **kwargs):
-            if args[6:7] != ["prune-runtime-maps"]:
+            if args[7:8] != ["prune-runtime-maps"]:
                 return run(args, **kwargs)
-            requests.append(args[9:])
+            requests.append(args[10:])
             self.assertEqual(kwargs["pass_fds"], (self.host.host_lock_fd,))
             observer = ProcessHost(self.host.paths.root)
             for lock in ("host", self.store.instance_id):
                 with self.assertRaisesRegex(c.DeployError, "Another operation holds"), observer.lock(lock, timeout=0):
                     self.fail("map helper started without both locks")
-            count = release.prune_runtime_maps(maps, (), only=args[9:])
+            count = release.prune_runtime_maps(maps, (), only=args[10:])
             return subprocess.CompletedProcess(args, 0, f"{count}\n", "")
 
         activation = self.archive_request(1)
@@ -845,10 +845,10 @@ class ReaderTests(FeatureWiringFixture):
         commands = []
 
         def map_command(args, **kwargs):
-            if args[6:7] != ["prune-runtime-maps"]:
+            if args[7:8] != ["prune-runtime-maps"]:
                 return run(args, **kwargs)
-            commands.append(args[9:])
-            removed = release.prune_runtime_maps(maps, (), only=args[9:])
+            commands.append(args[10:])
+            removed = release.prune_runtime_maps(maps, (), only=args[10:])
             return subprocess.CompletedProcess(args, 0, f"{removed}\n", "")
 
         def missing_listing(directory):

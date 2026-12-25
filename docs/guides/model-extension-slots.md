@@ -375,13 +375,14 @@ textRules := validation.All(
 
 `Rule` enforces complete input for `SyncIn`. `MergeRule` validates partial input
 for `SaveIn`, without requiring omitted locales. Both use one locale snapshot.
-Unsupported keys report `foundry.supported_locale`, required empty or missing
+Unsupported keys report `foundry.supported_locale`, required blank or missing
 locales report `foundry.required`, and oversized text reports `foundry.max_bytes`.
 NUL text reports `foundry.not_matches`. Unbound rules fail registration.
 
 `Accepts(ctx, file)` applies the write policy's name, size, detected media and
 image checks without database or storage work. It buffers under manager admission.
-The eventual write remains authoritative. `ArticleMediaValidationFields()` is generated from the multipart body `ArticleMedia`, whose `Galleries` field has the type `Gallery`, a slice of `foundryhttp.UploadedFile`.
+The eventual write remains authoritative. An attachment collection without a slot
+has the same check: `Collection.Accepts(ctx, manager, file)`. `ArticleMediaValidationFields()` is generated from the multipart body `ArticleMedia`, whose `Galleries` field has the type `Gallery`, a slice of `foundryhttp.UploadedFile`.
 
 Inputs: `s *Service`.
 

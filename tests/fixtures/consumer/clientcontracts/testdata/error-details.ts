@@ -15,6 +15,14 @@ export async function createMember(api: sdk.API, name: string) {
 }
 // doc-example:end http-application-errors-example-2
 
+// doc-example:begin shared-error-text
+export function failureText(error: unknown): string | undefined {
+  if (!(error instanceof sdk.APIError)) return undefined;
+  const response: sdk.ErrorResponse | undefined = error.response;
+  return response?.message;
+}
+// doc-example:end shared-error-text
+
 export function errorDetailsTypes(error: unknown): void {
   // @ts-expect-error A caught value needs narrowing.
   error.response.details;
@@ -45,6 +53,19 @@ export function errorDetailsTypes(error: unknown): void {
       // @ts-expect-error Plain variants have no details in portals either.
       error.response.details;
     }
+  }
+  // An operation without details narrows as well.
+  if (sdk.isOperationError("membersIndex", error)) {
+    const message: string = error.response.message;
+    if (error.code === sdk.ErrorCode.RateLimited) {
+      const status: 429 = error.status;
+      void status;
+    }
+    // @ts-expect-error The envelope has no such field.
+    error.response.mesage;
+    // @ts-expect-error This operation never answers with that code.
+    if (error.code === sdk.ErrorCode.MemberExists) return;
+    void message;
   }
   // @ts-expect-error The members portal cannot name another portal's operation.
   members.isOperationError("accountShow", error);

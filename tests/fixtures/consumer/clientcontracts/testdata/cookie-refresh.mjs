@@ -28,7 +28,7 @@ describe("cookieRefresh", () => {
     );
   });
 
-  it("rethrows anything else as an unknown outcome", async () => {
+  it("rethrows anything else: only a 401 ends the session", async () => {
     const offline = new TypeError("network");
     await assert.rejects(
       cookieRefresh(async () => {
@@ -36,12 +36,8 @@ describe("cookieRefresh", () => {
       }),
       error => error === offline,
     );
-    await assert.rejects(
-      cookieRefresh(async () => {
-        throw new APIError(503, "unavailable", undefined);
-      }),
-      APIError,
-    );
+    for (const refused of [new APIError(429, "rate_limited", undefined, 12), new APIError(503, "unavailable", undefined)])
+      await assert.rejects(cookieRefresh(async () => { throw refused; }), error => error === refused);
   });
 
   it("rejects a malformed lifetime", () => {

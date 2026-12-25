@@ -16,6 +16,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/internal/extensiontest"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/validation"
 )
 
 type countingCatalog struct {
@@ -360,6 +361,33 @@ func TestSlotSyncUsesOneLocaleSnapshotPerOperation(t *testing.T) {
 	for _, locale := range []i18n.LocaleID{"en", "ms"} {
 		if got, err := title.field.Get(t.Context(), reader, identity.Reference(member.ID), locale); err != nil || got.IsSet() {
 			t.Fatalf("locale %s was written by a rejected sync: %v", locale, err)
+		}
+	}
+}
+
+// A console import calls Sync without the rule, so both must decide the same.
+func TestSlotSyncAndRuleRequireTheSameText(t *testing.T) {
+	fixture := extensiontest.Open(t, Migrations())
+	identity := extensionidentity.ORMIdentity(extensiontest.Members)
+	title := defineText(extensiontest.Members, "headline", Options{MaxBytes: 100, Require: i18n.DefaultLocale}, extensionidentity.SlotBinding[extensiontest.Member, int64, Text]{
+		Field: "Title",
+		Reference: func(m extensiontest.Member) model.Reference[extensiontest.Member, int64] {
+			return identity.Reference(m.ID)
+		},
+		Get: func(extensiontest.Member) Text { return Text{} },
+		Set: func(m extensiontest.Member, _ Text) extensiontest.Member { return m },
+	})
+	m, err := New(fixture.Store, testLocales(t), title.registration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := title.from(m)
+	for text, accepted := range map[string]bool{"": false, " ": false, "\u200b": false, "\u200bHello": true} {
+		input := map[i18n.LocaleID]string{"en": text}
+		ruled := validation.Check(slot.rule(), t.Context(), input, validation.DefaultLimits())
+		written := slot.sync(t.Context(), extensiontest.Member{ID: 7}, input)
+		if (ruled == nil) != accepted || (written == nil) != accepted || written != nil && !errors.Is(written, fault.Invalid) {
+			t.Errorf("%q: rule %v, sync %v", text, ruled, written)
 		}
 	}
 }

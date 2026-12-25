@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	pluginmanifest "github.com/weiloon1234/Foundry-Go/plugin/manifest"
 )
@@ -42,7 +43,7 @@ type Resolver interface {
 // inferred from its key; application code does not perform type assertions.
 func Resolve[T any](r Resolver, key Key[T]) (T, error) {
 	var zero T
-	if nilValue(r) || !validName(key.name) {
+	if nilvalue.Is(r) || !validName(key.name) {
 		return zero, safeerror.NewFault(fault.Invalid, "invalid service resolver or key")
 	}
 	value, err := r.resolve(ref(key))
@@ -59,7 +60,7 @@ func Resolve[T any](r Resolver, key Key[T]) (T, error) {
 // Provide binds an existing value. Resources requiring cleanup should be
 // acquired during Boot and registered with Runtime.OnShutdown.
 func Provide[T any](r *Registrar, key Key[T], value T) error {
-	if nilValue(value) {
+	if nilvalue.Is(value) {
 		return safeerror.NewFault(fault.Invalid, "nil service value")
 	}
 	return Factory(r, key, func(Resolver) (T, error) { return value, nil })
@@ -80,7 +81,7 @@ func Factory[T any](r *Registrar, key Key[T], create func(Resolver) (T, error)) 
 			if err != nil {
 				return nil, err
 			}
-			if nilValue(value) {
+			if nilvalue.Is(value) {
 				return nil, safeerror.NewFault(fault.Invalid, "constructor returned a nil service")
 			}
 			return value, nil

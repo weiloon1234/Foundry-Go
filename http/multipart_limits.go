@@ -18,7 +18,10 @@ type MultipartLimits struct {
 	// Bytes is the largest encoded request body, MIME framing included; a larger one is 413. The
 	// route's body limit, 2 MiB by default, applies as well.
 	Bytes int64
-	// FileBytes is the largest single file, at most Bytes; a larger one is 413.
+	// FileBytes is the largest single file, at most Bytes; a larger one is 413. While the request fits
+	// into Bytes and the route's body limit, the answer has a "length" issue that names the part. Set
+	// FileBytes above the largest file a validation rule accepts, so that a slightly larger file gets
+	// the message of that rule.
 	FileBytes int64
 	// Parts is the most parts one request may send; more is 413. The default is 128.
 	Parts int
@@ -28,7 +31,9 @@ type MultipartLimits struct {
 	Readers int
 	// HeaderBytes is the most header bytes of one part; more is 413. The default is 32 KiB.
 	HeaderBytes int
-	// FieldBytes is the largest text or JSON part; a larger one is 413. The default is 64 KiB.
+	// FieldBytes is the largest text or JSON part; a larger one is 413. The answer names the part as
+	// for FileBytes, while the text and JSON parts before it leave at least FieldBytes of FieldsBytes.
+	// The default is 64 KiB.
 	FieldBytes int
 	// FieldsBytes is the most bytes of all text and JSON parts together; more is 413. It must be
 	// from FieldBytes to Bytes. The default is 256 KiB.

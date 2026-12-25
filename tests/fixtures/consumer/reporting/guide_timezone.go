@@ -39,7 +39,7 @@ func calendarDates(s application.Services) error {
 	if err != nil {
 		return err
 	}
-	start, err := dates.StartOfDay(when) // local midnight as a UTC instant
+	start, err := dates.StartOfDay(when) // first instant of the local day, in UTC
 	if err != nil {
 		return err
 	}

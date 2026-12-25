@@ -1,6 +1,6 @@
 // Package modelcheck checks that table-backed models are declared only through the generator,
-// that the migrations' CHECK constraints on enum columns accept the enum's cases, and that
-// migration functions are registered.
+// that the migrations' CHECK constraints on enum columns accept the enum's cases, that
+// migration functions are registered and that no statement drops the result of a query builder.
 package modelcheck
 
 import (
@@ -29,7 +29,8 @@ type Report struct {
 }
 
 // Check inspects packages below dir matching patterns for handwritten table declarations,
-// enum CHECK lists that disagree with their enum and unregistered migration functions.
+// enum CHECK lists that disagree with their enum, unregistered migration functions and
+// dropped results of query builders.
 func Check(ctx context.Context, dir string, patterns []string) (report Report, resultErr error) {
 	defer func() {
 		if ctx.Err() != nil {

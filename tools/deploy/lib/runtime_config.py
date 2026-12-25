@@ -18,8 +18,8 @@ import recovery_rehearsal
 import rehearsal_storage
 
 from contracts import (CLEANUP_GRACE_KEY, DEFAULT_CLEANUP_GRACE, DeployError, POSTGRES_PORT, REDIS_PORT, check_path,
-                       dump_env, instance_paths, normalize_backup_repository, normalize_storage_disks, parse_env,
-                       read_json, require, storage_bindings)
+                       dump_env, instance_paths, keeps_real_data, normalize_backup_repository, normalize_storage_disks,
+                       parse_env, read_json, require, shared_backup_access, storage_bindings)
 
 CREDENTIAL_KEYS = ("database_password", "redis_password")
 ENCRYPTION_KEYS = tuple("APP__ENCRYPTION__" + suffix for suffix in ("KEY_ID", "KEY", "PREVIOUS"))
@@ -602,6 +602,17 @@ def update_bootstrap_secrets(host, entries, changes):
         raise
 
 
+def _separate_backup_access(host, entry, prior, supplied):
+    """Refuse storage input that hands the application the backups. The report names an instance that already runs so."""
+    changed = [key for key in ("app_storage", "backup_s3") if key in supplied and supplied[key] != prior.get(key)]
+    current = {**prior, **supplied}
+    if (not changed or not current.get("app_storage") or not current.get("backup_s3")
+            or not keeps_real_data(host.read_registry(missing=True), entry)):
+        return
+    for code, detail in shared_backup_access(current["backup_s3"], current["app_storage"]):
+        raise DeployError(code, detail)
+
+
 def initialize_bootstrap_secrets(host, entry, private_secrets=None):
     """Correct unfinished bootstrap steps without replacing acknowledged secrets."""
     from provision import BOOTSTRAP_SECRET_STEPS
@@ -654,6 +665,7 @@ def initialize_bootstrap_secrets(host, entry, private_secrets=None):
                 and not any(key.removesuffix("_FILE") in BOOTSTRAP_OWNED_KEYS for key in configuration),
                 "owned_configuration", "Encryption and storage are supplied through their own bootstrap inputs.")
     prior = _read_bootstrap_secrets(host, entry)
+    _separate_backup_access(host, entry, prior or {}, supplied)
     if prior is not None:
         changes = {key: value for key, value in supplied.items() if prior.get(key) != value}
         for key in changes:
@@ -831,9 +843,8 @@ def _instance_group(host, entry, account=None):
     return int(fields[3])
 
 
-def validate_runtime_environment(host, entry):
-    uploads.inspect(host, entry, runtime=True)
-    credentials = read_credentials(host, entry)
+def read_runtime_environment(host, entry):
+    """The values of the selected environment file and their resolution, after the checks of the file itself."""
     path = check_path(host.paths.instance_config(entry["name"]) / "app.env", "file")
     resolution = None
     if "deployment_selection" in entry:
@@ -848,7 +859,13 @@ def validate_runtime_environment(host, entry):
     group = _instance_group(host, entry)
     if group is not None and info.st_gid != group:
         raise DeployError("configuration_ownership", "Instance environment group differs from the selected service account.")
-    values = parse_env(path.read_text(encoding="utf-8"))
+    return parse_env(path.read_text(encoding="utf-8")), resolution
+
+
+def validate_runtime_environment(host, entry):
+    uploads.inspect(host, entry, runtime=True)
+    credentials = read_credentials(host, entry)
+    values, resolution = read_runtime_environment(host, entry)
     registry = host.read_registry()
     postgres_port = registry["shared"].get("postgresql", {}).get("port", POSTGRES_PORT)
     require(host.paths.root != Path("/") or "postgresql" in registry["shared"],

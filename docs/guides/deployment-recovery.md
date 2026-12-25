@@ -114,3 +114,46 @@ before routing production traffic.
 
 Replacement-host recovery installs the current tool generation on an empty target. For existing
 hosts, follow the [tool upgrade procedure](deployment-releases.md#tool-protocol-and-upgrades).
+
+## Plan a move
+
+When the old server still works, do most of the move before anybody waits for it. The site is
+away from step 4 until step 8.
+
+1. **Days before:** rehearse the recovery on a new server, as above. It proves the backup,
+   the release and your age identity, and it shows how long your database takes to restore.
+   Then recreate that server, because a rehearsal cannot become a takeover, and
+   [prepare it](deployment.md#prepare-a-new-server) again.
+2. **A day before:** lower the lifetime (TTL) of each DNS record that names the old server
+   directly. A record that Cloudflare proxies needs no change: visitors keep the addresses of
+   Cloudflare.
+3. **While the site still serves:** take a full backup with
+   `ENVIRONMENT=production ACTION=backup-run BACKUP_KIND=full make deploy`. Download and decrypt
+   the `key_archive` that its receipt names. Do this before any `ACTION=down` or `ACTION=stop`:
+   the archive of a [feature instance](host-capabilities.md) records which roles are paused or
+   disabled, and the takeover leaves these roles off.
+4. **In a quiet hour:** end the arrival of new work, but let the worker run:
+
+   ```sh
+   ENVIRONMENT=production ACTION=stop ROLE=scheduler make deploy
+   ENVIRONMENT=production ACTION=stop ROLE=http make deploy
+   ```
+
+   A feature instance whose worker requires `http` refuses the second command with
+   `service_dependents`, and nothing stops. Then leave HTTP running until the next step.
+   `ACTION=down` does not help here, because a paused worker reserves no job.
+5. Redis does not move. A job that is still in a queue is lost, and so is everything else that
+   the application keeps only there. Look at each queue with the application's
+   [`jobs stats`](jobs-operations.md). When none has a waiting, delayed, blocked or leased job,
+   stop everything with `ENVIRONMENT=production ACTION=stop make deploy`. While HTTP runs, a
+   visitor can still add a job in the last moment.
+6. Wait two minutes. PostgreSQL sends its last changes to the backup storage up to one minute
+   after they were made. Then power the old server off.
+7. Run the takeover on the new server, without `TARGET_TIME`. It restores the newest backup and
+   then every change that was archived after it.
+8. Point DNS at the new server, and check the site. The certificate does not depend on this
+   step, so you can do it as soon as the old server is off. Visitors then reach the new server
+   when its release is ready, before the full backup at the end of the takeover is complete.
+
+The [table of the commands](deployment-releases.md#what-visitors-see-during-a-command) has the
+time of a takeover with an almost empty database.

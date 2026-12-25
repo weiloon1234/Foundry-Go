@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
-	"reflect"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -139,12 +139,8 @@ func (o Origin) WithModel(subject model.Identifiable) (Origin, error) {
 	if subject == nil {
 		return Origin{}, safeerror.NewFault(fault.Invalid, "attribution requires a model")
 	}
-	rv := reflect.ValueOf(subject)
-	switch rv.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
-		if rv.IsNil() {
-			return Origin{}, safeerror.NewFault(fault.Invalid, "attribution requires a non-nil model")
-		}
+	if nilvalue.Is(subject) {
+		return Origin{}, safeerror.NewFault(fault.Invalid, "attribution requires a non-nil model")
 	}
 	var identity model.Identity
 	err := callback.Isolated("capture model attribution", func() error { var err error; identity, err = subject.FoundryIdentity(); return err })

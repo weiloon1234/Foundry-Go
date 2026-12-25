@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -116,47 +117,49 @@ func TestTokenBucketUsesMonotonicTime(t *testing.T) {
 }
 
 func TestManagementOperationsQueueThenReportOverload(t *testing.T) {
-	type owner struct{}
-	channel := Public[owner]("operations", DefineRooms(foundryhttp.IntegerPath[int64]()))
-	r, err := NewRegistry(Register(channel))
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := DefaultConfig()
-	config.MaxOperations = 1
-	config.OperationTimeout = 30 * time.Millisecond
-	h, err := New(r, nil, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer h.Stop(context.Background())
-	_, finish, err := h.operation(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	started := time.Now()
-	if _, _, err := h.operation(t.Context()); !errors.Is(err, fault.Overloaded) || time.Since(started) < 20*time.Millisecond {
-		t.Fatal("exhausted capacity must wait briefly, then report overload", err)
-	}
-	waiter := make(chan error, 1)
-	go func() {
-		_, done, err := h.operation(context.Background())
-		if err == nil {
-			done()
+	synctest.Test(t, func(t *testing.T) {
+		type owner struct{}
+		channel := Public[owner]("operations", DefineRooms(foundryhttp.IntegerPath[int64]()))
+		r, err := NewRegistry(Register(channel))
+		if err != nil {
+			t.Fatal(err)
 		}
-		waiter <- err
-	}()
-	time.Sleep(5 * time.Millisecond)
-	finish()
-	if err := <-waiter; err != nil {
-		t.Fatal("queued operation was not admitted after release", err)
-	}
-	if h.Snapshot().OperationOverloads != 1 || h.Snapshot().ActiveOperations != 0 {
-		t.Fatal("operation accounting drifted", h.Snapshot())
-	}
-	if operationCode(errors.Join(fault.New(fault.Overloaded, "busy"), context.DeadlineExceeded)) != Unavailable {
-		t.Fatal("overload must map to the retryable wire code")
-	}
+		config := DefaultConfig()
+		config.MaxOperations = 1
+		config.OperationTimeout = 30 * time.Millisecond
+		h, err := New(r, nil, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer h.Stop(context.Background())
+		_, finish, err := h.operation(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		if _, _, err := h.operation(t.Context()); !errors.Is(err, fault.Overloaded) || time.Since(started) < 20*time.Millisecond {
+			t.Fatal("exhausted capacity must wait briefly, then report overload", err)
+		}
+		waiter := make(chan error, 1)
+		go func() {
+			_, done, err := h.operation(context.Background())
+			if err == nil {
+				done()
+			}
+			waiter <- err
+		}()
+		synctest.Wait()
+		finish()
+		if err := <-waiter; err != nil {
+			t.Fatal("queued operation was not admitted after release", err)
+		}
+		if h.Snapshot().OperationOverloads != 1 || h.Snapshot().ActiveOperations != 0 {
+			t.Fatal("operation accounting drifted", h.Snapshot())
+		}
+		if operationCode(errors.Join(fault.New(fault.Overloaded, "busy"), context.DeadlineExceeded)) != Unavailable {
+			t.Fatal("overload must map to the retryable wire code")
+		}
+	})
 }
 
 // An exhausted hub budget disconnects the connections holding it, not a

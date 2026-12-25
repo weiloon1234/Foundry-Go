@@ -64,7 +64,8 @@ can be updated. After a failure, `ACTION=status` shows a `last_attempt` with
 it can still show that attempt as `running`, or only the attempt before it.
 
 A failure that the command reports before anything stopped, for example in the
-configuration check, changes nothing and needs no reconciliation. These release the
+configuration check or in the recovery point before a migration, changes nothing and needs
+no reconciliation. These release the
 instance by themselves when their closure is proven:
 
 - a configuration change that failed after it stored the setting (`failed_applied`):
@@ -91,14 +92,15 @@ reverses no migration.
 | The status from before, for example `healthy` | The operation had stopped nothing | Any operation |
 | `stopped` | It had stopped the whole instance, or the host was restarted | `ACTION=restart` with no role or copy, a deploy or a rollback |
 | `degraded` | It had stopped some of the units: a named restart or stop, `down` or `up`, or a release that only changes copies | The same as above |
+| `degraded` | A role ended by itself during the operation, which had stopped nothing | First `ACTION=restart` with no role or copy. A deploy or a rollback leaves this role stopped. |
 | `release_unfinished: true`, with either status | A deploy ended before its migrations and seeding were complete | The same release again, a corrected release, or a rollback |
 
 Go by `release_unfinished`, not by the phase. It marks a release that never completed
 its migrations and seeding on this instance, and `ACTION=status` shows it too.
 `restart`, `stop`, `down` and `up` refuse such a release with that code, because its
 database can lack what the release needs. What follows starts every role that should
-run, also the ones that the cleanup stopped. It honours the systemd enablement and
-maintenance holds.
+run, also the ones that the cleanup stopped. Only a role that ended by itself needs the
+restart first. What follows honours the systemd enablement and maintenance holds.
 
 ### After a failed migration
 

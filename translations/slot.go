@@ -8,12 +8,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/extensions"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/i18n"
+	"github.com/weiloon1234/Foundry-Go/internal/blanktext"
 	"github.com/weiloon1234/Foundry-Go/internal/extensionslot"
 	store "github.com/weiloon1234/Foundry-Go/internal/extensionstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -342,11 +342,12 @@ func (s textSlot[M, K]) ruleFor(require i18n.LocaleRequirement) validation.Rule[
 	if s.manager != nil {
 		catalog = s.manager.catalog
 	}
-	// The value rules mirror the write's text validation: byte bound and no
-	// NUL characters (JSON decoding already guarantees valid UTF-8).
+	// The value rules mirror the write's text validation: no NUL characters and
+	// the byte bound (JSON decoding already guarantees valid UTF-8). MaxBytes
+	// refuses NUL too, so the first rule alone names it.
 	return validation.All(
 		validation.Locales[map[i18n.LocaleID]string](catalog, require),
-		validation.EachValue[map[i18n.LocaleID]string](validation.MaxBytes[string](s.options().MaxBytes), validation.NotMatches[string]("\\x00")),
+		validation.EachValue[map[i18n.LocaleID]string](validation.Bail(validation.NotMatches[string]("\\x00"), validation.MaxBytes[string](s.options().MaxBytes))),
 	)
 }
 
@@ -393,7 +394,7 @@ func (s textSlot[M, K]) syncWithTx(ctx context.Context, outer *database.Tx, owne
 			return err
 		}
 		for _, locale := range s.options().Require.Required(locales) {
-			if strings.TrimSpace(input[locale]) == "" {
+			if blanktext.Is(input[locale]) {
 				return safeerror.NewFault(fault.Invalid, "translated slot "+s.binding.Field+" requires text for locale "+string(locale))
 			}
 		}

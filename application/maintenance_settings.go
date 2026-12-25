@@ -13,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
 	"github.com/weiloon1234/Foundry-Go/maintenance/cachestore"
@@ -77,7 +78,7 @@ func prepareMaintenance(s Settings, o options, keys *encryption.Keyring) (*maint
 	if m.Store != "" {
 		store, ok := s.Services.Cache.Stores[m.Store]
 		if !ok {
-			return nil, safeerror.NewFault(fault.Missing, "maintenance store is not a configured cache store")
+			return nil, namedservice.Unknown("maintenance.store", m.Store, "services.cache.stores")
 		}
 		// A null cache retains nothing, so a shared pause would silently vanish.
 		if store.Driver == infrastructure.NullCache {

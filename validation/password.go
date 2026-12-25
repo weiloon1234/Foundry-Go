@@ -53,7 +53,8 @@ func passwordRule[T any](options PasswordOptions, text func(T) string) Rule[T] {
 	}}
 	return valueRule(spec, true, func(s *execution, input T) (bool, error) {
 		v := text(input)
-		if !textValue(s, v) {
+		// A password is hashed, never stored as text, so NUL does not matter.
+		if !boundedText(s, v) {
 			return false, nil
 		}
 		count := utf8.RuneCountInString(v)

@@ -8,10 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 func graphFixture(t *testing.T) string {
@@ -42,7 +45,7 @@ func(u User)Validate()error{return UserJSON().Validate()}
 
 func TestGraphCrashRecoveryIsOneDecisionAcrossPackages(t *testing.T) {
 	t.Parallel()
-	if !automaticRecovery {
+	if runtime.GOOS == "windows" {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
 	for _, after := range []int{3, 4} {
@@ -65,7 +68,7 @@ func TestGraphCrashRecoveryIsOneDecisionAcrossPackages(t *testing.T) {
 			if err != nil || line != "ready\n" {
 				t.Fatalf("helper = %q, %v", line, err)
 			}
-			if _, err := Recover(t.Context(), dir); err == nil {
+			if _, err := publication.Recover(t.Context(), dir); err == nil {
 				t.Fatal("recovered an active graph publisher")
 			}
 			if err := cmd.Process.Kill(); err != nil {
@@ -79,14 +82,14 @@ func TestGraphCrashRecoveryIsOneDecisionAcrossPackages(t *testing.T) {
 				if _, err := Generate(t.Context(), Options{Dir: filepath.Join(dir, child)}); err == nil || !strings.Contains(err.Error(), "pending graph publication") {
 					t.Fatalf("child bypassed pending graph: %v", err)
 				}
-				if _, err := Recover(t.Context(), filepath.Join(dir, child)); err == nil {
+				if _, err := publication.Recover(t.Context(), filepath.Join(dir, child)); err == nil {
 					t.Fatal("child recovery bypassed graph decision")
 				}
 			}
 			if err := os.Remove(filepath.Join(dir, "domain", "go.mod")); err != nil {
 				t.Fatal(err)
 			}
-			result, err := Recover(t.Context(), dir)
+			result, err := publication.Recover(t.Context(), dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,50 +110,6 @@ func TestGraphCrashRecoveryIsOneDecisionAcrossPackages(t *testing.T) {
 	}
 }
 
-func TestGraphRecoveryRejectsSymlinkDirectoriesAndEscapingJournal(t *testing.T) {
-	t.Parallel()
-	if !automaticRecovery {
-		t.Skip("advisory recovery adapter not implemented on this OS")
-	}
-	dir := graphFixture(t)
-	g, err := listGraph(t.Context(), dir, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writes, err := g.prepare(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := combineWrites(dir, writes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := prepareStaging(dir, plan); err != nil {
-		t.Fatal(err)
-	}
-	outside := t.TempDir()
-	if err := os.Rename(filepath.Join(dir, "state"), filepath.Join(dir, "original-state")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(dir, "state")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Recover(t.Context(), dir); err == nil {
-		t.Fatal("recovery followed a package symlink")
-	}
-	entries, err := os.ReadDir(outside)
-	if err != nil || len(entries) != 0 {
-		t.Fatal("recovery wrote outside its root")
-	}
-	for _, data := range []string{
-		`{"version":2,"guards":[".","../outside"],"files":{"a_foundry.gen.go":{"before":{},"after":{}}}}`,
-		`{"version":2,"guards":["."],"files":{"child/a_foundry.gen.go":{"before":{},"after":{}}}}`,
-	} {
-		if _, err := decodeJournal([]byte(data)); err == nil {
-			t.Fatal("invalid graph journal scope accepted")
-		}
-	}
-}
 func graphSnapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	result := make(map[string]string)
@@ -164,7 +123,7 @@ func graphSnapshot(t *testing.T, dir string) map[string]string {
 			}
 			return nil
 		}
-		if outputName.MatchString(entry.Name()) || entry.Name() == manifestName {
+		if generatedOutput(entry.Name()) {
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
@@ -256,7 +215,7 @@ func TestGraphSkipsNestedModulesAndDetectsNewPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, added, "added.go", "package added\n")
-	if err := publishBatch(t.Context(), dir, writes, g.checkSourceTree, nil); err == nil || !strings.Contains(err.Error(), "package/file set changed") {
+	if err := publication.Publish(t.Context(), dir, publicationWrites(writes), g.checkSourceTree, nil); err == nil || !strings.Contains(err.Error(), "package/file set changed") {
 		t.Fatalf("concurrent package creation = %v", err)
 	}
 	if len(graphSnapshot(t, dir)) != 0 {
@@ -277,7 +236,7 @@ func TestGraphFailureRollsBackAllPackages(t *testing.T) {
 	}
 	failure := errors.New("injected graph failure")
 	calls := 0
-	err = publishBatch(context.Background(), dir, writes, g.checkSourceTree, func(from, to string) error {
+	err = publication.Publish(context.Background(), dir, publicationWrites(writes), g.checkSourceTree, func(from, to string) error {
 		calls++
 		if calls == 2 {
 			return failure
@@ -313,7 +272,7 @@ func TestGraphRefusesChangedModuleFiles(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishBatch(t.Context(), dir, writes, g.checkSourceTree, nil); err == nil || !strings.Contains(err.Error(), "module/workspace file") {
+	if err := publication.Publish(t.Context(), dir, publicationWrites(writes), g.checkSourceTree, nil); err == nil || !strings.Contains(err.Error(), "module/workspace file") {
 		t.Fatalf("module change = %v", err)
 	}
 	if len(graphSnapshot(t, dir)) != 0 {

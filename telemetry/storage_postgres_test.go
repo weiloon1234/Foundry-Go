@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,10 +20,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
-func postgresStorage(t *testing.T, collectorConfig CollectorConfig, config Config) (*storage, *database.DB, string, *testClock) {
+func postgresStorage(t *testing.T, collectorConfig CollectorConfig, config Config, options ...database.Option) (*storage, *database.DB, string, *testClock) {
 	t.Helper()
 	scope := pgtest.Isolate(t)
-	db := scope.Open(t)
+	db := scope.Open(t, options...)
 	schema := scope.Schema()
 	if _, err := telemetryMigrationRunner(t, db, schema).Up(t.Context()); err != nil {
 		t.Fatal(err)
@@ -94,6 +96,44 @@ func storedReceipt(t *testing.T, db *database.DB, schema string, b batch) receip
 		return err
 	})
 	return result
+}
+
+// A count reads its whole table under the storage lock. A flush needs the one of metrics or
+// issues only for a new key; every report adds an event, so that one is always counted.
+func TestPostgresTelemetryFlushCountsOnlyForNewKeys(t *testing.T) {
+	var counted []string
+	s, _, _, _ := postgresStorage(t, collectorConfig(), engineConfig(), database.WithQueryObserver(func(_ context.Context, event database.QueryEvent) {
+		for _, table := range []string{"metric_buckets", "issues", "events"} {
+			if strings.Contains(event.Statement, `COUNT(*) FROM (SELECT 1 FROM "foundry_telemetry_`+table) {
+				counted = append(counted, table)
+			}
+		}
+	}))
+	for _, step := range []struct {
+		name  string
+		route http.RouteID
+		want  []string
+	}{
+		{"first flush", "first.read", []string{"events", "issues", "metric_buckets"}},
+		{"known keys", "first.read", []string{"events"}},
+		{"new keys", "second.read", []string{"events", "issues", "metric_buckets"}},
+	} {
+		e, r := request(), backendReport()
+		e.Route, r.Entry.Route.Name = step.route, string(step.route)
+		s.collector.ObserveRequest(t.Context(), e)
+		if err := s.collector.Report(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		capture(t, s.collector)
+		counted = nil
+		if err := s.flush(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(counted)
+		if !slices.Equal(counted, step.want) {
+			t.Fatalf("%s counted %v, want %v", step.name, counted, step.want)
+		}
+	}
 }
 
 func TestPostgresTelemetryFIFOReceiptsReplaceCumulativeBuckets(t *testing.T) {

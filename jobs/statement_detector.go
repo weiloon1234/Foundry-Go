@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -30,12 +29,6 @@ func WithStatementDetector(detector *database.StatementDetector) WorkerOption {
 	}
 }
 
-type statementDetectorContribution struct{ detector *database.StatementDetector }
-
-func statementDetectors(key foundation.Key[*Dispatcher]) foundation.Collection[statementDetectorContribution] {
-	return foundation.NewCollection[statementDetectorContribution](fmt.Sprintf("jobs.statement-detectors.%q", key.Name()))
-}
-
 // RegisterStatementDetector contributes one detector to every worker kernel and
 // inline execution of the dispatcher named by key, which then logs through the
 // application logger. A dispatcher accepts one detector.
@@ -44,21 +37,7 @@ func RegisterStatementDetector(r *foundation.Registrar, key foundation.Key[*Disp
 	if r == nil || key.Name() == "" || detector == nil {
 		return safeerror.NewFault(fault.Invalid, "job statement detector requires a dispatcher and detector")
 	}
-	return foundation.Contribute(r, statementDetectors(key), "statement-detector", func(foundation.Resolver) (statementDetectorContribution, error) {
-		return statementDetectorContribution{detector}, nil
-	})
-}
-
-func statementOptions(resolver foundation.Resolver, key foundation.Key[*Dispatcher]) ([]WorkerOption, error) {
-	contributions, err := foundation.Contributions(resolver, statementDetectors(key))
-	if err != nil {
-		return nil, err
-	}
-	options := make([]WorkerOption, 0, len(contributions))
-	for _, contribution := range contributions {
-		options = append(options, WithStatementDetector(contribution.detector))
-	}
-	return options, nil
+	return contributeOption(r, key, "statement-detector", WithStatementDetector(detector))
 }
 
 // reportStatements logs one attempt's scope with the identity of its job.

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"golang.org/x/image/tiff"
 )
 
@@ -41,6 +44,81 @@ func jpegWithDimensions(t *testing.T, width, height int) []byte {
 	binary.BigEndian.PutUint16(data[at+5:], uint16(height))
 	binary.BigEndian.PutUint16(data[at+7:], uint16(width))
 	return data
+}
+
+// progressiveJPEG builds a gray square whose scans each hold a few bytes that say "every block is
+// unchanged", the cheapest scan a file can contain. comment is stored before the scans.
+func progressiveJPEG(side, scans int, comment []byte) []byte {
+	var b bytes.Buffer
+	segment := func(marker byte, body []byte) {
+		b.Write([]byte{0xff, marker})
+		_ = binary.Write(&b, binary.BigEndian, uint16(len(body)+2))
+		b.Write(body)
+	}
+	b.Write([]byte{0xff, 0xd8})
+	if comment != nil {
+		segment(0xfe, comment)
+	}
+	segment(0xdb, append([]byte{0}, bytes.Repeat([]byte{1}, 64)...))
+	segment(0xc2, []byte{8, byte(side >> 8), byte(side), byte(side >> 8), byte(side), 1, 1, 0x11, 0})
+	// One code of one bit: 0xe0 ends the band in this block and in the 2^14 + n blocks after it.
+	segment(0xc4, append(append([]byte{0x10, 1}, make([]byte, 15)...), 0xe0))
+	blocks := ((side + 7) / 8) * ((side + 7) / 8)
+	var bits strings.Builder
+	for range (blocks + 32766) / 32767 {
+		bits.WriteString("0" + strings.Repeat("1", 14))
+	}
+	for bits.Len()%8 != 0 {
+		bits.WriteByte('1')
+	}
+	var coded []byte
+	for at := 0; at < bits.Len(); at += 8 {
+		n, err := strconv.ParseUint(bits.String()[at:at+8], 2, 8)
+		if err != nil {
+			panic(err)
+		}
+		coded = append(coded, byte(n))
+		if n == 0xff {
+			coded = append(coded, 0)
+		}
+	}
+	for range scans {
+		segment(jpegScan, []byte{1, 1, 0, 1, 1, 0})
+		b.Write(coded)
+	}
+	b.Write([]byte{0xff, jpegEnd})
+	return b.Bytes()
+}
+
+// A scan of 44 bytes makes the decoder visit every block of a canvas of 25 million pixels, so a
+// file of a few kilobytes could keep the engine busy for seconds.
+func TestJPEGScansAreBounded(t *testing.T) {
+	limits := DefaultLimits()
+	markers := bytes.Repeat([]byte{0xff, jpegScan}, 200)
+	for name, test := range map[string]struct {
+		data []byte
+		ok   bool
+	}{
+		"most scans":                  {progressiveJPEG(200, maxJPEGScans, nil), true},
+		"one more":                    {progressiveJPEG(200, maxJPEGScans+1, nil), false},
+		"marker bytes in a comment":   {progressiveJPEG(200, 10, markers), true},
+		"too many after stray bytes":  {append(append([]byte{0xff, 0xd8, 0xff, 0xff}, 0xfe, 0, 2, 7, 0xff, 0, 0xff, jpegReset), progressiveJPEG(200, maxJPEGScans+1, nil)[2:]...), false},
+		"large canvas, too many":      {progressiveJPEG(5000, 1000, nil), false},
+		"large canvas, ordinary file": {progressiveJPEG(5000, 10, nil), true},
+	} {
+		info, err := Inspect(test.data, limits)
+		if test.ok && (err != nil || info.Format != JPEG) {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+		if !test.ok && (!errors.Is(err, fault.Invalid) || !strings.HasSuffix(err.Error(), limited().Error())) {
+			t.Errorf("%s: accepted: %v", name, err)
+		}
+		if !strings.HasPrefix(name, "large") {
+			if _, err := jpeg.Decode(bytes.NewReader(test.data)); err != nil {
+				t.Errorf("%s: the decoder reads the file differently: %v", name, err)
+			}
+		}
+	}
 }
 
 func TestDefaultLimitsAdmitAdvertisedPixelBudget(t *testing.T) {

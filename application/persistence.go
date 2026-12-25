@@ -21,6 +21,8 @@ import (
 )
 
 type persistenceTarget struct {
+	// name is the settings section.
+	name        string
 	enabled     bool
 	connection  *database.ConnectionName
 	schema      *string
@@ -29,28 +31,28 @@ type persistenceTarget struct {
 
 func featurePersistenceTargets(s *FeatureSettings) []persistenceTarget {
 	var targets []persistenceTarget
-	add := func(enabled bool, connection *database.ConnectionName, schema *string, definitions func() []migrate.Definition) {
-		targets = append(targets, persistenceTarget{enabled, connection, schema, definitions})
+	add := func(name string, enabled bool, connection *database.ConnectionName, schema *string, definitions func() []migrate.Definition) {
+		targets = append(targets, persistenceTarget{"features." + name, enabled, connection, schema, definitions})
 	}
-	add(s.Auth.Sessions.Enabled, &s.Auth.Sessions.Database, &s.Auth.Sessions.Schema, sessionpg.Migrations)
-	add(s.Auth.Tokens.Enabled, &s.Auth.Tokens.Database, &s.Auth.Tokens.Schema, tokenpg.Migrations)
-	add(s.Auth.MFA.Enabled, &s.Auth.MFA.Database, &s.Auth.MFA.Schema, mfapg.Migrations)
-	add(s.Idempotency.Enabled, &s.Idempotency.Database, &s.Idempotency.Config.Schema, idempotency.Migrations)
-	add(s.Outbox.Enabled, &s.Outbox.Database, &s.Outbox.Schema, outbox.Migrations)
-	add(s.Audit.Enabled, &s.Audit.Database, &s.Audit.Schema, audit.Migrations)
-	add(s.Telemetry.Enabled, &s.Telemetry.Database, &s.Telemetry.Schema, telemetry.Migrations)
-	add(s.Notifications.Enabled, &s.Notifications.Database, &s.Notifications.Schema, notifications.Migrations)
-	add(s.WebhookCapture.declared, &s.WebhookCapture.Database, &s.WebhookCapture.Schema, capture.Migrations)
-	add(s.OutboundCapture.present, &s.OutboundCapture.Database, &s.OutboundCapture.Schema, outboundcapture.Migrations)
-	add(s.Extensions.Enabled, &s.Extensions.Database, &s.Extensions.Schema, settings.Migrations)
-	add(s.Extensions.Enabled, &s.Extensions.Database, &s.Extensions.Schema, metadata.Migrations)
-	add(s.Extensions.Enabled && s.Locales.Enabled, &s.Extensions.Database, &s.Extensions.Schema, translations.Migrations)
-	add(s.Extensions.Enabled && s.Attachments.Enabled, &s.Extensions.Database, &s.Extensions.Schema, attachments.Migrations)
-	add(s.Reports.Enabled, &s.Reports.Database, &s.Reports.Config.Schema, nil)
+	add("auth.sessions", s.Auth.Sessions.Enabled, &s.Auth.Sessions.Database, &s.Auth.Sessions.Schema, sessionpg.Migrations)
+	add("auth.tokens", s.Auth.Tokens.Enabled, &s.Auth.Tokens.Database, &s.Auth.Tokens.Schema, tokenpg.Migrations)
+	add("auth.mfa", s.Auth.MFA.Enabled, &s.Auth.MFA.Database, &s.Auth.MFA.Schema, mfapg.Migrations)
+	add("idempotency", s.Idempotency.Enabled, &s.Idempotency.Database, &s.Idempotency.Config.Schema, idempotency.Migrations)
+	add("outbox", s.Outbox.Enabled, &s.Outbox.Database, &s.Outbox.Schema, outbox.Migrations)
+	add("audit", s.Audit.Enabled, &s.Audit.Database, &s.Audit.Schema, audit.Migrations)
+	add("telemetry", s.Telemetry.Enabled, &s.Telemetry.Database, &s.Telemetry.Schema, telemetry.Migrations)
+	add("notifications", s.Notifications.Enabled, &s.Notifications.Database, &s.Notifications.Schema, notifications.Migrations)
+	add("webhook_capture", s.WebhookCapture.declared, &s.WebhookCapture.Database, &s.WebhookCapture.Schema, capture.Migrations)
+	add("outbound_capture", s.OutboundCapture.present, &s.OutboundCapture.Database, &s.OutboundCapture.Schema, outboundcapture.Migrations)
+	add("extensions", s.Extensions.Enabled, &s.Extensions.Database, &s.Extensions.Schema, settings.Migrations)
+	add("extensions", s.Extensions.Enabled, &s.Extensions.Database, &s.Extensions.Schema, metadata.Migrations)
+	add("extensions", s.Extensions.Enabled && s.Locales.Enabled, &s.Extensions.Database, &s.Extensions.Schema, translations.Migrations)
+	add("extensions", s.Extensions.Enabled && s.Attachments.Enabled, &s.Extensions.Database, &s.Extensions.Schema, attachments.Migrations)
+	add("reports", s.Reports.Enabled, &s.Reports.Database, &s.Reports.Config.Schema, nil)
 	return targets
 }
 
 func persistenceTargets(s *Settings) []persistenceTarget {
 	targets := featurePersistenceTargets(&s.Features)
-	return append(targets, persistenceTarget{s.Worker.Archive.Enabled, &s.Worker.Archive.Database, &s.Worker.Archive.Schema, archive.Migrations})
+	return append(targets, persistenceTarget{"worker.archive", s.Worker.Archive.Enabled, &s.Worker.Archive.Database, &s.Worker.Archive.Schema, archive.Migrations})
 }

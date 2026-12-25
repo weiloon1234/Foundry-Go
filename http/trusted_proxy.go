@@ -55,6 +55,7 @@ func (policy *proxyPolicy) build(next stdhttp.Handler, _ bool) (stdhttp.Handler,
 		ip := policy.clientIP(r)
 		forwarded, err := policy.forwardedOrigin(r)
 		if err != nil {
+			recordRefusal(r.Context(), proxyHeadersInvalid)
 			writeRoutingError(w, r, err)
 			return
 		}

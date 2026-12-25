@@ -13,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
+	"github.com/weiloon1234/Foundry-Go/internal/sqlcallback"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -125,15 +126,15 @@ func validateQuery(q queryState) error {
 	return safeerror.Join("operation failed", tableError(q.table), q.err, q.ast.Validate(), validateRelations(q))
 }
 
-// Where appends AND predicates. Example: Orders.Query().Where(orm.Gt(Orders.TotalCents, 0)).
+// Where returns the query with these predicates added by AND; q itself does not change.
+// Example: q = q.Where(orm.Gt(Orders.TotalCents, 0)).
 func (q Query[M]) Where(ps ...Predicate[M]) Query[M] { q.state = where(q.state, ps); return q }
 func where[M any](q queryState, ps []Predicate[M]) queryState {
 	q.ast.Predicates = slices.Clone(q.ast.Predicates)
 	for _, p := range ps {
 		if p.err != nil {
 			q.err = safeerror.Join("operation failed", q.err, p.err)
-		}
-		if !predicateOwnerMatches(p.owner, p.rawScope, q.table) {
+		} else if !predicateOwnerMatches(p.owner, p.rawScope, q.table) {
 			q.err = safeerror.Join("operation failed", q.err, invalid("predicate belongs to a different table declaration"))
 		}
 		q.ast.Predicates = append(q.ast.Predicates, querycore.PredicateNode(p.expression))
@@ -141,7 +142,8 @@ func where[M any](q queryState, ps []Predicate[M]) queryState {
 	return q
 }
 
-// OrderBy appends sort directions. Example: Orders.Query().OrderBy(orm.Asc(Orders.ID)).
+// OrderBy returns the query with these sort directions added at the end; q itself does not change.
+// Example: q = q.OrderBy(orm.Asc(Orders.ID)).
 func (q Query[M]) OrderBy(os ...Order[M]) Query[M] {
 	q.state = orderBy(q.state, os)
 	return q
@@ -158,19 +160,21 @@ func orderBy[M any](q queryState, os []Order[M]) queryState {
 	return q
 }
 
-// Limit bounds returned rows. Example: Orders.Query().Limit(10).
+// Limit returns the query bounded to n rows; q itself does not change. Example: q = q.Limit(10).
 func (q Query[M]) Limit(n int) Query[M] { q.state.ast.Limit = value.Set(n); return q }
 
-// Offset skips rows. Example: Orders.Query().Offset(10).
+// Offset returns the query without its first n rows; q itself does not change. Example: q = q.Offset(10).
 func (q Query[M]) Offset(n int) Query[M] { q.state.ast.Offset = n; return q }
 
-// WithTrashed includes deleted records. Example: orm.All(ctx, db, records.Query().WithTrashed()).
+// WithTrashed returns the query with deleted records included; q itself does not change.
+// Example: orm.All(ctx, db, records.Query().WithTrashed()).
 func (q Query[M]) WithTrashed() Query[M] {
 	q.state.ast.SoftDeleteScope = querycore.AllRecords
 	return q
 }
 
-// OnlyTrashed selects deleted records. Example: orm.All(ctx, db, records.Query().OnlyTrashed()).
+// OnlyTrashed returns the query for deleted records only; q itself does not change.
+// Example: orm.All(ctx, db, records.Query().OnlyTrashed()).
 func (q Query[M]) OnlyTrashed() Query[M] {
 	q.state.ast.SoftDeleteScope = querycore.TrashedRecords
 	return q
@@ -203,7 +207,8 @@ func Require[M any](ctx context.Context, ex database.Executor, q Query[M]) (M, e
 	return require[M](ctx, ex, q.state)
 }
 
-// Count counts the selected window. Example: orm.Count(ctx, db, Orders.Query()).
+// Count counts the selected window. For several counts over one table use rows.CountEach.
+// Example: orm.Count(ctx, db, Orders.Query()).
 func Count[M any](ctx context.Context, ex database.Executor, q Query[M]) (int64, error) {
 	return count(ctx, ex, q.state)
 }
@@ -323,6 +328,9 @@ func modelDestinations(t *tableCore, base unsafe.Pointer) []any {
 
 func hydrateInto(t *tableCore, row database.Row, base unsafe.Pointer, destinations []any) error {
 	if err := row.Scan(destinations...); err != nil {
+		if column, found := sqlcallback.Refused(destinations); found {
+			return safeerror.Prefix("column "+t.model.Table+"."+t.columns[column].metadata.Name, err)
+		}
 		return err
 	}
 	var key func() (driver.Value, error)
@@ -470,7 +478,7 @@ func lockContext(ctx context.Context, tx *database.Tx) error {
 	return executionContext(ctx, tx)
 }
 
-// WithoutTrashed restores the default active-record scope.
+// WithoutTrashed returns the query with deleted records left out, which is the default; q itself does not change.
 func (q Query[M]) WithoutTrashed() Query[M] {
 	q.state.ast.SoftDeleteScope = querycore.ActiveRecords
 	return q
@@ -488,37 +496,38 @@ func ForKeyShare[M any](q Query[M]) LockedQuery[M] {
 	return LockedQuery[M]{state: q.state}
 }
 
-// Where adds conditions to a locked query.
+// Where returns the locked query with these conditions added by AND; q itself does not change.
 func (q LockedQuery[M]) Where(ps ...Predicate[M]) LockedQuery[M] {
 	q.state = where(q.state, ps)
 	return q
 }
 
-// OrderBy appends locked-row ordering.
+// OrderBy returns the locked query with these sort directions added at the end; q itself does not change.
 func (q LockedQuery[M]) OrderBy(os ...Order[M]) LockedQuery[M] {
 	q.state = Query[M]{state: q.state}.OrderBy(os...).state
 	return q
 }
 
-// Limit bounds locked rows.
+// Limit returns the locked query bounded to n rows; q itself does not change.
 func (q LockedQuery[M]) Limit(n int) LockedQuery[M] { q.state.ast.Limit = value.Set(n); return q }
 
-// Offset skips matching rows before locking.
+// Offset returns the locked query without its first n matching rows; q itself does not change.
+// PostgreSQL can lock the skipped rows too.
 func (q LockedQuery[M]) Offset(n int) LockedQuery[M] { q.state.ast.Offset = n; return q }
 
-// WithTrashed includes deleted rows.
+// WithTrashed returns the locked query with deleted rows included; q itself does not change.
 func (q LockedQuery[M]) WithTrashed() LockedQuery[M] {
 	q.state.ast.SoftDeleteScope = querycore.AllRecords
 	return q
 }
 
-// OnlyTrashed selects deleted rows.
+// OnlyTrashed returns the locked query for deleted rows only; q itself does not change.
 func (q LockedQuery[M]) OnlyTrashed() LockedQuery[M] {
 	q.state.ast.SoftDeleteScope = querycore.TrashedRecords
 	return q
 }
 
-// WithoutTrashed selects active rows.
+// WithoutTrashed returns the locked query with deleted rows left out; q itself does not change.
 func (q LockedQuery[M]) WithoutTrashed() LockedQuery[M] {
 	q.state.ast.SoftDeleteScope = querycore.ActiveRecords
 	return q

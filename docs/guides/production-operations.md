@@ -145,7 +145,13 @@ while listeners keep serving and load balancers deregister the instance), kernel
 drain and every cleanup share it. Keep it below the orchestrator's termination
 grace (for example Kubernetes' 30-second default) and above `StopDelay` plus the
 HTTP shutdown grace; configured assembly rejects budgets without room for cleanup.
-A signal-initiated graceful stop returns nil from `Run`, so the process exits 0.
+A signal-initiated graceful stop returns nil from `Run`. A console built with
+`console.Main` still reports the signal: after a clean stop `serve`, `queue:work` and
+`schedule:work` exit 130 (`cli.Interrupted`), and 124 (`cli.TimedOut`) when work
+outlasted its grace and was cut. Standard error names what was cut. In a systemd unit
+of your own, set `SuccessExitStatus=130`. Do not add 124: a start that waited in vain for
+a database or Redis can end with it too, and `Restart=on-failure` would then leave the
+service down. In a container, 130 after a stop is not a crash.
 
 Application shutdown drains admission before canceling managed work. HTTP grants
 its configured grace, then cancels remaining handler contexts and closes ordinary
@@ -179,7 +185,13 @@ panics or calls Goexit.
 Bounded stores grow until something prunes them. `features.maintenance.enabled`
 (off by default) registers leader-only housekeeping schedules in each process with
 `scheduler.enabled`, and the scheduler kernel runs them when due; other processes
-only validate the settings. Every task
+only validate the settings. While it is off, the scheduler process logs one warning at
+start that begins with `old rows of these features stay unless the application removes
+them`, and its `features` attribute lists the enabled stores that need it. Sessions and
+tokens also need `application.PruneSessions(guard)` or `application.PruneTokens(guard)`
+for each guard: without this declaration their rows stay when maintenance is on, and
+nothing warns. An application that removes such rows itself enables maintenance and sets
+`disabled` on those tasks. Every task
 is one `foundry.maintenance.<task>` schedule with `WithoutOverlap` and a stable
 name-derived offset within its interval (so tasks do not all start at the top of
 the hour), runs on the scheduler leader (so on one server), pauses with the
@@ -196,6 +208,7 @@ observed by the scheduler like any schedule.
 | `audit` | Audit enabled with `config.retention_days > 0` | Entries of the configured area older than that retention |
 | `jobs.archive` | `worker.archive.enabled` | Archived failed jobs older than `retention` (30 days) |
 | `notifications.inbox` | `features.notifications.enabled` | Read inbox records older than `retention` (90 days); unread too with `notifications_unread` |
+| `attachments` | `features.attachments.enabled` and its own `interval` set | Files of uploads that were never published, and of replaced or deleted ones whose `cleanup_grace` has passed or whose cleanup after the commit failed, through [`ReconcilePending`](attachments.md#recipe-publish-files) |
 | `sessions.<guard>`, `tokens.<guard>` | Declared with `application.PruneSessions` / `PruneTokens` | Expired sessions / token families of that guard |
 | `models.<connection>` | Declared with `application.PruneModels` | [Prunable models](model-pruning.md#scheduled-pruning) of one connection, selected again each run |
 | declared name | Declared with `application.PruneWith` | Another store's bounded prune (challenge flows, verifications, resets, MFA factors, outbound webhook deliveries) |
@@ -208,14 +221,26 @@ constructed there with `NewBrowserGuard`/`NewTokenGuard` because a guard's
 provider, not configuration, identifies its credentials. Defaults run each task
 hourly with 500-row batches, 20 batches and a 5-minute timeout. Override them for
 all tasks under `features.maintenance.defaults` or per task under
-`features.maintenance.<outbox|idempotency|audit|job_archive|notifications|sessions|tokens|models|custom>`
+`features.maintenance.<outbox|idempotency|audit|job_archive|notifications|attachments|sessions|tokens|models|custom>`
 (`interval`, `batch`, `max_batches`, `timeout`, `retention`; `disabled` per task
 only). `outbox`, `job_archive` and `notifications` have their own default
 `retention`, which `defaults.retention` does not replace. With maintenance
 enabled, Build rejects `defaults.disabled`, intervals under one second, timeouts
 over a day and batches above the store's own bound (a `PruneWith` or
-`PruneService` bound only where `scheduler.enabled` registers the task). Audit
-applies its batch size but not `max_batches`; one run
+`PruneService` bound only where `scheduler.enabled` registers the task).
+
+`attachments` stays off until `features.maintenance.attachments.interval` is set;
+`defaults.interval` does not turn it on. An application that schedules
+`ReconcilePending` itself can therefore move to the task when it wants: set the
+interval and delete its own job and schedule, or its `PruneService` declaration. A
+declaration that is also named `attachments` would stop the build as a duplicate. The
+default batch is 100 uploads, which `defaults.batch` does not replace.
+`retention` does not apply: the grace periods of `features.attachments.config` decide
+when a file may be removed. An upload that cannot be cleaned fails the run, which the
+scheduler reports. The uploads after it are still cleaned: in the same run, or in a
+later one when nothing in a whole batch could be cleaned.
+
+Audit applies its batch size but not `max_batches`; one run
 removes every expired batch within its timeout. Cache backends and datatable
 export artifacts own their cleanup and are not scheduled. Outbound webhooks
 (`webhook/outbound`) are constructed by the application rather than configured

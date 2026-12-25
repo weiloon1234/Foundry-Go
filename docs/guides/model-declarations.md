@@ -4,7 +4,7 @@
 ## Agent entry
 
 - Declare: [Model and generated table](#recipe-declare-table)
-- Choose: [Fields and roles](#recipe-field-roles)
+- Choose: [Fields and roles](#recipe-field-roles), [Enum columns and their lists](#recipe-enum-narrowing)
 - Delete: [Soft-delete capability](#recipe-soft-delete)
 - Register: [Tables and identity](#recipe-register-tables)
 - Regenerate: [Stale declarations](#recipe-stale-declarations)
@@ -86,8 +86,8 @@ behavior; redundant options fail generation.
 | `column=email_address` | Overrides the inferred snake-case column name. A redundant override is rejected. |
 | `default=database` | Omitted insert values use the database default; the migration must define it. |
 | `input=EmailInput` | Write assignments accept `EmailInput`; reads and predicates retain the stored type. |
-| `mutate=normalizeEmail` | Names a package-local `func(EmailInput) (Stored, error)` instead of the conventional `MutateEmail` method. Requires `input`. |
-| `codec=emailCodec` | Calls a package-local `func() codec.Codec[Stored]` and selects a plain column. Do not combine it with a role. |
+| `mutate=normalizeEmail` | Names a package-local `func(EmailInput) (Stored, error)` instead of the conventional `MutateEmail` method. Requires `input`. For a `value.Nullable[Stored]` field both return `Stored`. |
+| `codec=emailCodec` | Calls a package-local `func() codec.Codec[Stored]` and selects a plain column. Do not combine it with a role. For a `value.Nullable[Stored]` field declare the codec of `Stored`: the generator adds `value.Nullable` itself. |
 | `role=column` | Selects a plain column when that differs from the inferred constructor. |
 | `values=Draft\|Published` | Declares the enum cases a deliberately narrower column holds, by Go constant name. Only on an enum field or a collection of enums; run `foundry generate` after adding it. See [enum columns and their lists](#recipe-enum-narrowing). |
 | `foundry:"-"` | Excludes a transient field from persistence; it still participates in the structural guard. |

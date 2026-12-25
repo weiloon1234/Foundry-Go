@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -68,9 +69,10 @@ func WithQueryObserver(observer QueryObserver) Option {
 }
 
 // WithSlowQueryLog logs statements taking at least threshold at Warn level
-// with role, operation, duration, pool wait, row count, classification and a
+// with role, operation, duration, pool wait, row count, classification, a
 // statement fingerprint (FNV-1a of the SQL text) that groups identical
-// statements. Neither SQL text nor argument values are logged.
+// statements, and call_site, the application file and line that started the statement.
+// Neither SQL text nor argument values are logged.
 func WithSlowQueryLog(logger *slog.Logger, threshold time.Duration) Option {
 	return func(settings *poolSettings) error {
 		if logger == nil || threshold <= 0 {
@@ -142,6 +144,45 @@ type statementProbe struct {
 	wait               time.Duration
 	transactionControl bool
 	site               string
+	// waiting takes slow statements that finish in a goroutine without an application line.
+	waiting *slowStatements
+}
+
+// slowStatements holds records over the threshold until the goroutine that called the framework
+// is back. Rows are decoded, and framework transactions run, in goroutines of their own, whose
+// stack does not lead to the application.
+type slowStatements struct {
+	mu      sync.Mutex
+	records []slowStatement
+}
+
+type slowStatement struct {
+	ctx   context.Context
+	event QueryEvent
+}
+
+// maxWaitingSlowStatements bounds the records of one transaction, savepoint or result. More
+// are logged at once, without the application line.
+const maxWaitingSlowStatements = 64
+
+func (w *slowStatements) hold(ctx context.Context, event QueryEvent) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.records) == maxWaitingSlowStatements {
+		return false
+	}
+	w.records = append(w.records, slowStatement{ctx, event})
+	return true
+}
+
+func (w *slowStatements) flush(probe statementProbe) {
+	w.mu.Lock()
+	records := w.records
+	w.records = nil
+	w.mu.Unlock()
+	for _, record := range records {
+		probe.reportSlow(record.ctx, record.event)
+	}
 }
 
 func (db *DB) instrumented(role PoolRole) statementProbe {
@@ -160,7 +201,7 @@ func (p statementProbe) control() statementProbe {
 func (p statementProbe) locate(ctx context.Context) statementProbe {
 	if p.hooks != nil && p.hooks.detector != nil && !p.transactionControl && p.hooks.detector.active(ctx) {
 		site := statementmeta.CallSite(ctx)
-		if site != "unavailable:0" || p.site == "" {
+		if site != statementmeta.Unavailable || p.site == "" {
 			p.site = site
 		}
 	}
@@ -195,14 +236,26 @@ func (p statementProbe) finish(ctx context.Context, operation, statement string,
 		}
 	}
 	if p.hooks.logger != nil && p.hooks.threshold > 0 && event.Duration >= p.hooks.threshold {
-		fingerprint := fnv.New64a()
-		_, _ = fingerprint.Write([]byte(statement))
-		p.hooks.logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelWarn, "slow database statement",
-			slog.String("role", string(event.Role)), slog.String("operation", operation),
-			slog.Duration("duration", event.Duration), slog.Duration("pool_wait", event.PoolWait),
-			slog.Int64("rows", rows), slog.String("code", diagnosticCode(event.Code)), slog.String("sqlstate", diagnosticState(event.SQLState)),
-			slog.String("statement_fingerprint", strconv.FormatUint(fingerprint.Sum64(), 16)))
+		p.reportSlow(ctx, event)
 	}
+}
+
+// reportSlow runs only for statements over the threshold, so a fast one never walks a stack.
+func (p statementProbe) reportSlow(ctx context.Context, event QueryEvent) {
+	site := statementmeta.CallSite(ctx)
+	if site == statementmeta.Unavailable && p.waiting != nil && p.waiting.hold(ctx, event) {
+		return
+	}
+	fingerprint := fnv.New64a()
+	_, _ = fingerprint.Write([]byte(event.Statement))
+	attributes := []slog.Attr{slog.String("role", string(event.Role)), slog.String("operation", event.Operation),
+		slog.Duration("duration", event.Duration), slog.Duration("pool_wait", event.PoolWait),
+		slog.Int64("rows", event.Rows), slog.String("code", diagnosticCode(event.Code)), slog.String("sqlstate", diagnosticState(event.SQLState)),
+		slog.String("statement_fingerprint", strconv.FormatUint(fingerprint.Sum64(), 16))}
+	if site != statementmeta.Unavailable {
+		attributes = append(attributes, slog.String("call_site", site))
+	}
+	p.hooks.logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelWarn, "slow database statement", attributes...)
 }
 
 // Internal write transactions execute in an owned callback goroutine. Preserve
@@ -210,5 +263,6 @@ func (p statementProbe) finish(ctx context.Context, operation, statement string,
 func (tx *Tx) instrumented() statementProbe {
 	p := tx.owner.instrumented(PrimaryPool)
 	p.site = tx.statementSite
+	p.waiting = &tx.slow
 	return p
 }

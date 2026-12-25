@@ -92,10 +92,19 @@ on the host. `rclone` uploads and verifies only the encrypted key/config archive
 storage credentials remain part of bootstrap runtime configuration.
 
 Before pending migrations, the lifecycle checks the latest full or differential
-backup. If it is less than 24 hours old, the lifecycle reuses it. Otherwise it
+backup. If it is less than 24 hours and 40 minutes old, the lifecycle reuses it: the daily
+backup starts up to ten minutes late and may need 30 minutes. Otherwise it
 takes a differential, or a full when the repository has no base. It then creates
 a named PostgreSQL restore point and forces WAL archival. Migrations do not
 create an extra full backup each time.
+
+A [feature instance](host-capabilities.md) does this while its site is open, so a backup
+storage that does not answer ends the deploy and nothing else. The key archive of that point
+describes the release that was running. After the deploy, the lifecycle archives the keys and
+the deployment again, because a recovery of the migrated database needs the new release. When
+that upload fails, the deploy still succeeds and returns the warning `key_archive_outdated`:
+run `ACTION=backup-run make deploy` when the storage answers again. The next scheduled backup
+does it too.
 
 A bundle records its database point and key archive separately under its
 operation UUID. Completed phases survive retries. Unknown outcomes require
@@ -150,6 +159,36 @@ preparation share these comparisons; the plan token binds this
 effect. The upgrade verifies systemd's loaded commands and PostgreSQL's live
 setting before clearing the upgrade operation. If the rebind fails, the upgrade
 stays pending. Resume it with the original bundle.
+
+### Who can delete the backups
+
+The server itself deletes old backups, so its storage key has the right to delete. Root on
+the server, and everybody who has this key, can delete the database backups and the key
+archives. Encryption keeps them from reading the archives, not from deleting them.
+
+- Keep to the [rules for the backup bucket](deployment-storage.md): one for each server, apart
+  from the files of the application. Give the server a key that reaches only the objects of
+  that bucket, never one that can also change the settings of a bucket.
+- Lock the objects below `keys/` at the storage provider, for example with a
+  [bucket lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/) of Cloudflare R2.
+  The tool writes each of them once, under a name of its own, and never changes or deletes one.
+  A key that reaches only objects cannot lift the lock. You cannot delete a locked object
+  earlier either, so choose the time of the lock with care.
+- Do not lock `/foundry`, the path of the pgBackRest repository. pgBackRest writes
+  `backup.info` again after each backup and deletes expired backups, and a lock refuses both.
+- For the database, keep a second copy that this server cannot reach. Let another machine
+  copy the bucket with a key that can only read, into a storage with a different key, and
+  keep some earlier states there: a plain mirror also deletes what was deleted here. A
+  provider with versioning and object lock can keep the earlier states in the bucket itself.
+  Reading them needs [`repo-target-time`](https://pgbackrest.org/configuration.html) of
+  pgBackRest 2.54 or later, which the recovery of Foundry does not set.
+- To recover from the second copy, put the objects into an empty bucket under the same names,
+  and the address, the name and the key of that bucket into
+  `recovery/pgbackrest-repository.json` of the decrypted key archive. Then follow
+  [the recovery](deployment-recovery.md).
+
+The Foundry tools set up neither the lock nor the second copy, and their tests do not cover
+them. Rehearse the recovery from the second copy before you rely on it.
 
 ### PITR and restore drills
 

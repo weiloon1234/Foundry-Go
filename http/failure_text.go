@@ -2,18 +2,11 @@ package http
 
 import (
 	"context"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/failuretext"
-	"github.com/weiloon1234/Foundry-Go/internal/filename"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
-
-// maxFailureTextBytes bounds the error text added to one request log record.
-const maxFailureTextBytes = 4 << 10
 
 type failureTextKey struct{}
 
@@ -34,33 +27,4 @@ func WithFailureText(grant failuretext.Grant) ServerOption {
 func failureTextEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(failureTextKey{}).(bool)
 	return enabled
-}
-
-// failureText joins the distinct messages of an error chain. Error methods are
-// application code, so they run isolated and each panic is contained.
-func failureText(err error) string {
-	const unavailable = "(error text unavailable)"
-	var out strings.Builder
-	add := func(text string) {
-		if text == "" || strings.Contains(out.String(), text) {
-			return
-		}
-		if out.Len() > 0 {
-			text = " | " + text
-		}
-		out.WriteString(filename.Truncate(text, maxFailureTextBytes-out.Len()))
-	}
-	complete := false
-	if failed := callback.Isolated("HTTP failure text", func() error {
-		complete = errorgraph.Walk(err, func(current error) bool {
-			if callback.Invoke("HTTP failure text", func() error { add(current.Error()); return nil }) != nil {
-				add(unavailable)
-			}
-			return out.Len() < maxFailureTextBytes
-		})
-		return nil
-	}); failed != nil || !complete {
-		add(unavailable)
-	}
-	return out.String()
 }

@@ -201,3 +201,58 @@ func TestRevokeWithPreviousGenerationEndsTheFamily(t *testing.T) {
 		t.Fatal("revoked family refreshed", err)
 	}
 }
+
+// The cap counts the tokens of one member, and a revocation ends only the tokens
+// of the member that it names.
+func TestTokenCapacityAndRevocationStayWithinTheSubject(t *testing.T) {
+	s := prepare(t)
+	for _, limit := range []auth.LimitPolicy{auth.RejectNew, auth.EvictOldest} {
+		tokens := rebind(t, s, func(c *token.Config) { c.Limit = limit })
+		issued := map[int64][]secret.String{}
+		// The oldest token belongs to member 8. A cap that counts the tokens of
+		// member 7 too ends it with the last issue.
+		for _, id := range []int64{8, 7, 7, 8} {
+			s.clock.Advance(time.Second)
+			proof, err := auth.NewProof(member{ID: id}.reference(), auth.Authenticated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := tokens.Issue(t.Context(), proof, token.IssueOptions[member]{Scopes: s.grants})
+			if err != nil {
+				t.Fatal("the tokens of another member used up the cap", limit, err)
+			}
+			issued[id] = append(issued[id], next.AccessSecret())
+		}
+		expect := func(id int64, live ...bool) {
+			t.Helper()
+			count := 0
+			for i, raw := range issued[id] {
+				err := authenticate(t, s, raw)
+				if live[i] && err != nil || !live[i] && !errors.Is(err, auth.Unauthenticated) {
+					t.Fatal("wrong state of a token", limit, id, i, err)
+				}
+				if live[i] {
+					count++
+				}
+			}
+			if listed, err := tokens.List(t.Context(), member{ID: id}.reference()); err != nil || len(listed) != count {
+				t.Fatal("wrong list of tokens", limit, id, len(listed), err)
+			}
+		}
+		expect(7, true, true)
+		expect(8, true, true)
+		if count, err := tokens.RevokeOthers(scoped(t, s, tokens, issued[7][1])); err != nil || count != 1 {
+			t.Fatal(limit, count, err)
+		}
+		expect(7, false, true)
+		expect(8, true, true)
+		if count, err := tokens.RevokeAll(t.Context(), member{ID: 7}.reference()); err != nil || count != 1 {
+			t.Fatal(limit, count, err)
+		}
+		expect(7, false, false)
+		expect(8, true, true)
+		if count, err := tokens.RevokeAll(t.Context(), member{ID: 8}.reference()); err != nil || count != 2 {
+			t.Fatal(limit, count, err)
+		}
+	}
+}

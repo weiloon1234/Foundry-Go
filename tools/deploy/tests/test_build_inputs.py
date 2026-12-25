@@ -98,7 +98,7 @@ class BuildInputTests(unittest.TestCase):
                 execute.assert_called_once_with(["docker", "run", "--rm", "--platform", "linux/amd64",
                                                 "ubuntu:24.04@" + inputs["ubuntu"], "dpkg", "--print-architecture"], timeout=120)
 
-    def mocked_build(self, architecture, *, cached=False, preflight_failure=False):
+    def mocked_build(self, architecture, *, cached=False, preflight_failure=False, busy_volume=False):
         project, profile = fixture()
         request, _, _ = self.request_and_stage()
         request["manifest"]["version"] = "20261116T000000Z-aaaaaaaaaaaa"
@@ -114,6 +114,8 @@ class BuildInputTests(unittest.TestCase):
             calls.append(args)
             if args[1] == "version":
                 return "arm64\n"
+            if args[1] == "volume" and busy_volume:
+                raise cli.LocalError("docker failed (exit 1)")
             if args[1:3] == ["image", "ls"]:
                 return "\n".join([other, old, legacy, self.superseded] + ([image] if cached else []))
             if args[1:3] == ["image", "inspect"]:
@@ -161,17 +163,34 @@ class BuildInputTests(unittest.TestCase):
                     builds = [args for args in calls if args[1:3] == ["buildx", "build"]]
                     self.assertEqual(len(builds), 0 if cached else 1)
                     runs = [args for args in calls if args[1] == "run"]
-                    self.assertEqual(len(runs), 3 if arch == "amd64" else 2)
+                    self.assertEqual(len(runs), 4 if arch == "amd64" else 3)
                     for args in builds + runs:
                         self.assertEqual(args[args.index("--platform") + 1], "linux/" + arch)
-                    for args in runs:
-                        if image in args:
-                            self.assertIn("type=volume,src=foundry-cache-" + record["project_id"] + "-" + arch + ",dst=/cache", args)
+                    frontends, release, cleanup = [args for args in runs if image in args]
+                    go_cache = "type=volume,src=foundry-go-cache-" + record["project_id"] + "-" + arch + ",dst=/cache"
+                    npm_cache = "type=volume,src=foundry-npm-cache-" + record["project_id"] + "-" + arch + ",dst=/cache/npm"
+                    self.assertEqual(["/foundry-deploy/local/build_frontends.sh", "/foundry-deploy/local/build.sh"],
+                                     [frontends[-1], release[-1]])
+                    # Packages of the frontends run code: only their own cache and their hand-over directory are writable.
+                    writable = [value for value in frontends if value.startswith("type=") and not value.endswith(",readonly")]
+                    self.assertEqual([npm_cache], [value for value in writable if value.startswith("type=volume")])
+                    self.assertEqual([",dst=/frontends"], [value[value.rindex(",dst="):] for value in writable if value != npm_cache])
+                    self.assertTrue(any(value.endswith(",dst=/frontends,readonly") for value in release))
+                    self.assertIn(go_cache, release)
+                    self.assertNotIn(npm_cache, release)
+                    self.assertTrue({go_cache, npm_cache} <= set(cleanup))
+                    self.assertEqual({args[args.index("--name") + 1] for args in (frontends, release, cleanup)}, set(record["containers"]))
                     self.assertIn(["docker", "image", "rm", old], calls)
                     self.assertNotIn(["docker", "image", "rm", other], calls)
                     self.assertNotIn(["docker", "image", "rm", legacy], calls)
                     self.assertIn(["docker", "image", "rm", self.superseded], calls)
-                    self.assertFalse(any(args[1] == "volume" for args in calls))
+                    # Packages could write to the Go cache of earlier tools: no build reads it again.
+                    self.assertEqual([["docker", "volume", "rm", "--force", "foundry-cache-" + record["project_id"] + "-" + arch]],
+                                     [args for args in calls if args[1] == "volume"])
+
+    def test_a_build_completes_while_another_container_uses_the_superseded_cache(self):
+        _, record, *_ = self.mocked_build("amd64", busy_volume=True)
+        self.assertEqual("completed", record["phase"])
 
     def test_build_preflight_refuses_before_image_build_or_cache_mount(self):
         calls, record, *_ = self.mocked_build("amd64", preflight_failure=True)
@@ -188,7 +207,7 @@ class BuildInputTests(unittest.TestCase):
             cli.recover_build_containers(project)
         names = {call.args[0][call.args[0].index("--filter") + 1] for call in execute.call_args_list}
         self.assertEqual(names, {"name=^/foundry-" + kind + "-" + project["id"] + suffix + "$"
-                                for kind in ("build", "cache-clean") for suffix in ("-amd64", "-arm64")})
+                                for kind in ("frontends", "build", "cache-clean") for suffix in ("-amd64", "-arm64")})
 
     def test_epoch_uses_snapshot_commit_for_clean_and_dirty_builds(self):
         _, profile = fixture()

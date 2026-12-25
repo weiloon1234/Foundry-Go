@@ -1311,6 +1311,44 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotIn("rebind", command.args[0])
         self.assertIsNone(self.host.registry["tools"]["upgrade_operation"])
 
+    def test_an_upgrade_reserves_the_database_ports_and_finishes_after_an_interruption(self):
+        import capacity
+        import postgres
+        import reserved_ports
+        import shutil
+
+        self.install()
+        postgresql = {**postgres._allocation(16, 55433, "a" * 64, capacity.postgres(4096)), "state": "ready"}
+        self.host.registry["shared"] = {"postgresql": postgresql, "redis": {
+            "state": "ready", "unit": "redis-server@foundry.service", "port": 56379}}
+        for name in (reserved_ports.UNIT, "foundry-postgresql-dpkg-hook.sh", "foundry-postgresql-apt.conf"):
+            shutil.copy(Path(__file__).resolve().parents[1] / "server/templates" / name, self.source / "server/templates" / name)
+        plan = upgrades.plan_upgrade(self.host, self.source)
+        step, = [item for item in plan["upgrade"]["migration_steps"] if item["kind"] == reserved_ports.STEP]
+        self.assertEqual([{"path": reserved_ports.PATH, "action": "install"}], step["changes"])
+        path, operation, commands = self.host.paths.p(reserved_ports.PATH), str(uuid.uuid4()), []
+        original = self.host.run
+
+        def run(args, **kwargs):
+            commands.append(args)
+            if args == ["systemctl", "daemon-reload"]:
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args == ["systemctl", "enable", "--now", reserved_ports.UNIT]:
+                if commands.count(args) == 1:
+                    raise OSError("the connection ended")
+                return subprocess.CompletedProcess(args, 0, "", "")
+            return original(args, **kwargs)
+
+        with patch.object(self.host, "run", side_effect=run):
+            with self.assertRaises(OSError):
+                upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], operation)
+            self.assertTrue(path.exists())
+            result = upgrades.apply_upgrade(self.host, self.source, plan["plan_token"], operation)
+        self.assertEqual("succeeded", result["outcome"])
+        self.assertIn("55433,56379", path.read_text())
+        self.assertEqual(2, commands.count(["systemctl", "enable", "--now", reserved_ports.UNIT]))
+        self.assertFalse([args for args in commands if {"restart", "stop"} & set(args)])
+
     def test_old_generation_20_upgrade_installs_postgres_dpkg_hook_without_restart(self):
         import capacity
         import hashlib

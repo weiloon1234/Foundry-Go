@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": {
-    "settings_foundry.gen.go": "2d662c2429331afdc1abf80b6a31b569d7709027b5d680b6ad8c8d4e4ee5b287"
+    "settings_foundry.gen.go": "474fb5716c26fc6904f35e25b82523cb28f698d3a517799dcf97139fc2787eeb",
+    "signup_rules_foundry.gen.go": "86a1120b0c603a23b27e21097fa86f26259be92c6fe1fde9e7093c4db14ebfb9"
   }
 }

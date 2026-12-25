@@ -16,7 +16,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import rehearsal_storage
-from contracts import (DeployError, MAX_JSON, canonical_digest, check_path, digest, identity,
+from contracts import (DeployError, MAX_JSON, canonical_digest, check_path, digest, exact_object, identity,
                        read_json, require, slug, validate_project)
 from topology import parse_profile, parse_topology, validate_topology
 from containers import ASSETS, S3_IMAGE, ContainerError, Resources, boot_host, create_ca, create_host, run, s3_certification
@@ -121,10 +121,9 @@ def network_plan(topology, profile):
 
 def validate_bindings(value, environment, config):
     """Validate declarations without private file permissions, credentials or containers."""
-    required = {"environment", "configuration", "storage_disks"}
-    require(isinstance(value, dict) and required <= set(value)
-            and set(value) <= required | {"allow_single_request_conditions"}
-            and value["environment"] == environment, "rehearsal_bindings", "Test bindings must name the selected acceptance environment.")
+    exact_object(value, ("environment", "configuration", "storage_disks"), ("allow_single_request_conditions",),
+                 "test bindings", "rehearsal_bindings")
+    require(value["environment"] == environment, "rehearsal_bindings", "Test bindings must name the selected acceptance environment.")
     require(isinstance(value["configuration"], dict) and all(isinstance(k, str) and isinstance(v, str)
             and not k.endswith("_FILE") for k, v in value["configuration"].items()),
             "rehearsal_bindings", "Test configuration accepts literal strings, without host file references.")

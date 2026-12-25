@@ -7,6 +7,7 @@ import (
 	foundrycontract "github.com/weiloon1234/Foundry-Go/contract"
 	decimal "github.com/weiloon1234/Foundry-Go/decimal"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -26,4 +27,36 @@ var foundryDecimalAmountQueryDescriptor = sync.OnceValue(func() foundryhttp.Quer
 		foundryhttp.OptionalQueryParam[DecimalAmountQuery, decimal.Decimal]("optional_amount", foundryhttp.TextQuery[decimal.Decimal, *decimal.Decimal](), func(query *DecimalAmountQuery) *foundryvalue.Optional[decimal.Decimal] { return &query.OptionalAmount }).WithPresentation(foundrycontract.Presentation{Kind: "money", LabelKey: "fields.optional_amount", HelpKey: ""}),
 		foundryhttp.QueryParam[DecimalAmountQuery, AppSKU]("sku", foundryhttp.TextQuery[AppSKU, *AppSKU](), func(query *DecimalAmountQuery) *AppSKU { return &query.SKU }).WithPresentation(foundrycontract.Presentation{Kind: "", LabelKey: "fields.sku", HelpKey: ""}),
 	)
+})
+
+// DecimalAmountQueryValidationFieldSet retains concrete DTO and value types for validation.
+// Example: DecimalAmountQueryValidationFields()
+type DecimalAmountQueryValidationFieldSet struct {
+	// Amount validates the declared query parameter "amount".
+	Amount foundryvalidation.Field[DecimalAmountQuery, decimal.Decimal]
+	// OptionalAmount validates the declared query parameter "optional_amount".
+	OptionalAmount foundryvalidation.Field[DecimalAmountQuery, foundryvalue.Optional[decimal.Decimal]]
+	// SKU validates the declared query parameter "sku".
+	SKU foundryvalidation.Field[DecimalAmountQuery, AppSKU]
+}
+
+// DecimalAmountQueryValidationFields returns typed field descriptors.
+// Example: DecimalAmountQueryValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func DecimalAmountQueryValidationFields() DecimalAmountQueryValidationFieldSet {
+	return *foundryDecimalAmountQueryValidationFields()
+}
+
+var foundryDecimalAmountQueryValidationFields = sync.OnceValue(func() *DecimalAmountQueryValidationFieldSet {
+	return &DecimalAmountQueryValidationFieldSet{
+		Amount: foundryvalidation.WithLabelKey(foundryvalidation.DefineField("amount", func(input DecimalAmountQuery) decimal.Decimal {
+			return input.Amount
+		}), "fields.amount"),
+		OptionalAmount: foundryvalidation.WithLabelKey(foundryvalidation.DefineField("optional_amount", func(input DecimalAmountQuery) foundryvalue.Optional[decimal.Decimal] {
+			return input.OptionalAmount
+		}), "fields.optional_amount"),
+		SKU: foundryvalidation.WithLabelKey(foundryvalidation.DefineField("sku", func(input DecimalAmountQuery) AppSKU {
+			return input.SKU
+		}), "fields.sku"),
+	}
 })

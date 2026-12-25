@@ -74,6 +74,16 @@ func (v Nullable[T]) IsNull() bool { return !v.valid }
 func (v Nullable[T]) Get() (T, bool) { return v.value, v.valid }
 func (v Nullable[T]) nullableValue() {}
 
+// ToNullable returns the value of v, or null when v is omitted. The result no longer
+// tells an omitted field from a null one, so do not use it for a partial update, whose
+// input is Optional[Nullable[T]].
+// Example: orm.SetNullable(Users.Nickname, value.ToNullable(nickname)).
+func ToNullable[T any](v Optional[T]) Nullable[T] { return Nullable[T]{value: v.value, valid: v.set} }
+
+// ToOptional returns the value of v, or an omitted Optional when v is null.
+// Example: UserResource{Nickname: value.ToOptional(user.Nickname)}.
+func ToOptional[T any](v Nullable[T]) Optional[T] { return Optional[T]{value: v.value, set: v.valid} }
+
 // MarshalJSON encodes null or the present value as JSON. A present value that itself encodes
 // as null, such as a nil slice, map or pointer passed to Of, is rejected unless T is a Nullable
 // or a JSON document.

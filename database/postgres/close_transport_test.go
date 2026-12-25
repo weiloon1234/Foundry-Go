@@ -20,6 +20,25 @@ import (
 // when PostgreSQL terminates a backend; it never starts another database server.
 func postgresTLSBridge(t *testing.T, upstream postgres.Config, configure ...func(*tls.Config)) (func(*postgres.Config), <-chan struct{}) {
 	t.Helper()
+	return postgresWatchedBridge(t, upstream, func([]byte) error { return nil }, configure...)
+}
+
+type watchedWriter struct {
+	io.Writer
+	sent func([]byte) error
+}
+
+func (w watchedWriter) Write(data []byte) (int, error) {
+	if err := w.sent(data); err != nil {
+		return 0, err
+	}
+	return w.Writer.Write(data)
+}
+
+// postgresWatchedBridge shows every chunk that the client sends. An error from sent
+// drops the chunk and both sockets, like a connection that is lost on its way.
+func postgresWatchedBridge(t *testing.T, upstream postgres.Config, sent func([]byte) error, configure ...func(*tls.Config)) (func(*postgres.Config), <-chan struct{}) {
+	t.Helper()
 	certificate := httptest.NewTLSServer(nil)
 	serverTLS := certificate.TLS.Clone()
 	for _, adjust := range configure {
@@ -88,7 +107,7 @@ func postgresTLSBridge(t *testing.T, upstream postgres.Config, configure ...func
 				copied := make(chan struct{})
 				go func() {
 					defer close(copied)
-					_, _ = io.Copy(backend, secured)
+					_, _ = io.Copy(watchedWriter{backend, sent}, secured)
 					_ = backend.Close()
 				}()
 				_, _ = io.Copy(secured, backend)

@@ -70,6 +70,10 @@ func IdempotentHeaders[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R], prepare
 // ValidateIdempotent checks the operation, store and endpoint, requiring replayable
 // middleware and supported noncredential input and response contracts.
 func ValidateIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R]) error {
+	return refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, idempotentEndpointValidate(e))
+}
+
+func idempotentEndpointValidate[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R]) error {
 	if e.endpoint.headers != nil {
 		// Replays must reproduce the stored outcome exactly.
 		return safeerror.NewFault(fault.Invalid, "idempotent endpoints declare replayable headers with IdempotentHeaders")
@@ -143,7 +147,7 @@ func idempotentEndpointContributionContract[P, Q, B, R any](e IdempotentEndpoint
 // Scope callbacks must authenticate/verify public webhook requests on every call.
 func (e IdempotentEndpoint[P, Q, B, R]) Handle(scope func(context.Context, Input[P, Q, B]) (idempotency.Scope, error), handler TransactionHandler[P, Q, B, R]) RouteRegistration {
 	if scope == nil || handler == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "idempotent endpoint requires scope and transaction callbacks"))
+		return InvalidRouteRegistration(refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "idempotent endpoint requires scope and transaction callbacks")))
 	}
 	return PrepareIdempotent(e, func(ctx context.Context, in Input[P, Q, B]) (idempotency.Scope, TransactionHandler[P, Q, B, R], error) {
 		identity, err := scope(ctx, in)
@@ -158,11 +162,11 @@ func PrepareIdempotent[P, Q, B, R any](e IdempotentEndpoint[P, Q, B, R], prepare
 		return InvalidRouteRegistration(err)
 	}
 	if prepare == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "idempotent endpoint requires request preparation"))
+		return InvalidRouteRegistration(refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "idempotent endpoint requires request preparation")))
 	}
 	operation, err := idempotency.Define(e.store, e.definition, idempotentEndpointInputEncoding(e), idempotentEndpointOutputEncoding(e))
 	if err != nil {
-		return InvalidRouteRegistration(err)
+		return InvalidRouteRegistration(refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, err))
 	}
 	endpoint := idempotentEndpointDescribed(e)
 	registration := endpointHandlePrepared(endpoint, func(ctx context.Context, in Input[P, Q, B], strict *strictResponse) (preparedResponse, error) {

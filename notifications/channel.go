@@ -3,10 +3,10 @@ package notifications
 import (
 	"context"
 	"encoding/json"
-	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/email"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
@@ -64,7 +64,7 @@ type Transport[D any] interface {
 func Custom[M, P, D any](id ChannelID, payload contract.JSON[D], render Renderer[M, P, D], transport Transport[D]) Channel[M, P] {
 	c := Channel[M, P]{definition: channelDefinition{id: id, kind: "custom"}}
 	c.definition.validate = func() error {
-		if render == nil || nilInterface(transport) {
+		if render == nil || nilvalue.Is(transport) {
 			return invalid()
 		}
 		return payload.Validate()
@@ -84,18 +84,6 @@ func Custom[M, P, D any](id ChannelID, payload contract.JSON[D], render Renderer
 		return transport.Deliver(ctx, id, output)
 	}
 	return c
-}
-
-func nilInterface(input any) bool {
-	if input == nil {
-		return true
-	}
-	v := reflect.ValueOf(input)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
-		return v.IsNil()
-	}
-	return false
 }
 
 // DatabaseChannel retains the concrete inbox representation for typed decoding.

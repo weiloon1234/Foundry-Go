@@ -11,6 +11,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/clientnetwork"
 	"github.com/weiloon1234/Foundry-Go/internal/httpheader"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/ratelimit"
@@ -88,7 +89,7 @@ type IPRateLimitOptions struct {
 
 // DefaultIPRateLimitOptions keys IPv4 per address and IPv6 per /64 network.
 func DefaultIPRateLimitOptions() IPRateLimitOptions {
-	return IPRateLimitOptions{IPv4Prefix: 32, IPv6Prefix: 64}
+	return IPRateLimitOptions{IPv4Prefix: 32, IPv6Prefix: clientnetwork.IPv6Bits}
 }
 
 // Validate checks that the IP rate-limit options can be compiled.

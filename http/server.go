@@ -6,13 +6,17 @@ import (
 	"log/slog"
 	"net"
 	stdhttp "net/http"
-	"reflect"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/internal/httpdeadline"
 	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/upload"
 	"github.com/weiloon1234/Foundry-Go/observability"
 )
 
@@ -62,12 +66,8 @@ func prepare(handler stdhttp.Handler, config ServerConfig, options ...ServerOpti
 	if handler == nil {
 		return nil, safeerror.NewFault(fault.Invalid, "HTTP server needs a handler")
 	}
-	value := reflect.ValueOf(handler)
-	switch value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		if value.IsNil() {
-			return nil, safeerror.NewFault(fault.Invalid, "HTTP server needs a non-nil handler")
-		}
+	if nilvalue.Is(handler) {
+		return nil, safeerror.NewFault(fault.Invalid, "HTTP server needs a non-nil handler")
 	}
 	if _, _, err := presentationDispatch(handler); err != nil {
 		return nil, err
@@ -109,7 +109,8 @@ func (s *Server) Ready(ctx context.Context) (string, error) {
 // server that has never run is not done. A shutdown deadline cannot kill Go code.
 func (s *Server) Done() <-chan struct{} { return s.done }
 
-// Run claims the router's upload pools, then binds and serves once until
+// Run claims the router's upload pools, removes the temporary uploads that ended
+// processes left in its other multipart directories, then binds and serves once until
 // cancellation or a listener failure. Normal
 // cancellation stops admission, then allows active requests the configured
 // shutdown grace. Expiry cancels their contexts and closes ordinary connections,
@@ -146,9 +147,14 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 		}
 		defer func() { result = safeerror.Join("HTTP upload pool shutdown failed", result, pool.Close()) }()
 	}
+	for _, directory := range uploadPlacesOf(s.handler).directories {
+		if err := upload.RemoveAbandoned(directory, time.Now()); err != nil {
+			logger.LogAttrs(ctx, slog.LevelWarn, "temporary upload files of an ended process were not removed", slog.Any("diagnostic", errordiag.Describe(err)))
+		}
+	}
 	listener, err := httplisten.Listen(ctx, s.config.Address)
 	if err != nil {
-		err = safeerror.WrapFault(fault.Internal, "HTTP listener could not start", err)
+		err = safeerror.WrapFault(fault.Internal, "HTTP listener could not start"+listenReason(s.config.Address, err), err)
 		s.completeStart("", err)
 		if shutdown != nil && ctx.Err() == nil {
 			shutdown.PublishFailure(err)
@@ -182,6 +188,7 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 		requests = context.WithValue(requests, failureTextKey{}, true)
 	}
 	owners := newHandlerLifetime()
+	requests = context.WithValue(requests, drainingKey{}, (<-chan struct{})(owners.closing))
 	owners.plain = s.plain
 	owners.proxy = s.proxy
 	owners.capture = s.capture
@@ -252,12 +259,15 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 		}
 	}
 	if shutdownErr != nil {
+		// The connections close before the requests are canceled: a handler that returns because
+		// of the cancellation would end its response normally, and a cut stream would look complete.
+		closeErr := server.Close()
 		cancel()
 		code := fault.Internal
 		if errors.Is(shutdownErr, context.DeadlineExceeded) {
 			code = fault.Timeout
 		}
-		shutdownErr = safeerror.Join("operation failed", safeerror.WrapFault(code, "HTTP shutdown grace did not complete", shutdownErr), server.Close())
+		shutdownErr = safeerror.Join("operation failed", safeerror.WrapFault(code, "HTTP shutdown grace did not complete", shutdownErr), closeErr)
 	}
 	// Shutdown ignores hijacked connections. The admitted handler itself may
 	// still be running, so its ownership is tracked independently of net/http.
@@ -269,6 +279,24 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 		serveErr = nil
 	}
 	return safeerror.Join("operation failed", ctx.Err(), serveErr, shutdownErr)
+}
+
+// listenReason says which address cannot be used, why when the cause is known, and which
+// setting holds it. The system's text stays private.
+func listenReason(address string, err error) string {
+	reason := "; check"
+	var unresolved *net.DNSError
+	switch {
+	case errors.Is(err, syscall.EADDRINUSE):
+		reason = ": the address is already in use; stop the other process or change"
+	case errors.Is(err, syscall.EACCES):
+		reason = ": the process may not use this port; change"
+	case errors.Is(err, syscall.EADDRNOTAVAIL):
+		reason = ": this machine does not have the address; change"
+	case errors.As(err, &unresolved):
+		reason = ": the host name cannot be resolved; change"
+	}
+	return " on " + address + reason + " http.server.address (realtime.http.address for a separate realtime listener)"
 }
 
 func (s *Server) completeStart(address string, err error) {

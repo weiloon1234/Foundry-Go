@@ -155,6 +155,7 @@ func (d maintenanceDecision) reject(w stdhttp.ResponseWriter, r *stdhttp.Request
 		strict.reject(w, r, Unavailable)
 		return
 	}
+	recordErrorCode(r.Context(), Unavailable)
 	if IsHTMLNavigation(r, r.URL.Path) {
 		if err := writeMaintenancePage(w, r, d.state.Message); err == nil {
 			return

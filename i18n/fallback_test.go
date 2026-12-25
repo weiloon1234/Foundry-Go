@@ -27,9 +27,9 @@ func TestLocaleSetMatchUsesSupportedParentsOnly(t *testing.T) {
 	}
 }
 
-// A script subtag after the language ends the parent chain, as in CLDR:
-// traditional Chinese never falls back to zh, nor Latin Serbian to sr.
-func TestLocaleParentsNeverSwitchWritingSystem(t *testing.T) {
+// A region implies a script, and a named script is never exchanged for another:
+// Traditional Chinese does not fall back to zh, nor Latin Serbian to sr.
+func TestLocaleRelativesKeepTheWritingSystem(t *testing.T) {
 	set, err := NewLocaleSet("en", "en", "zh", "sr", "zh-Hant")
 	if err != nil {
 		t.Fatal(err)
@@ -38,8 +38,9 @@ func TestLocaleParentsNeverSwitchWritingSystem(t *testing.T) {
 		id, want LocaleID
 		ok       bool
 	}{
-		{"zh-Hant-TW", "zh-Hant", true}, {"zh-Hans", "", false}, {"zh-Hans-CN", "", false}, {"zh-TW", "zh", true},
-		{"sr-Latn", "", false}, {"sr-Latn-RS", "", false}, {"sr-RS", "sr", true}, {"en-u-nu-thai", "en", true},
+		{"zh-Hant-TW", "zh-Hant", true}, {"zh-Hans", "zh", true}, {"zh-Hans-CN", "zh", true}, {"zh-CN", "zh", true},
+		{"zh-TW", "zh-Hant", true}, {"zh-HK", "zh-Hant", true}, {"zh-TW-u-nu-hanidec", "zh-Hant", true},
+		{"sr-Latn", "", false}, {"sr-Latn-RS", "", false}, {"sr-Cyrl", "sr", true}, {"sr-RS", "sr", true}, {"en-u-nu-thai", "en", true},
 	} {
 		if got, ok := set.Match(test.id); got != test.want || ok != test.ok {
 			t.Fatal(test, got, ok)
@@ -48,6 +49,40 @@ func TestLocaleParentsNeverSwitchWritingSystem(t *testing.T) {
 	chain, err := set.Fallbacks("zh-Hant")
 	if err != nil || chain[1] != "en" {
 		t.Fatal("script locale fell back to its language before the default", chain, err)
+	}
+	scripts, err := NewLocaleSet("en", "en", "zh-Hans", "zh-Hant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for header, want := range map[string]LocaleID{
+		"zh-CN,zh;q=0.9,en;q=0.8": "zh-Hans", "zh-TW,zh;q=0.9,en;q=0.8": "zh-Hant", "zh,en;q=0.5": "zh-Hans", "zh-Latn,en;q=0.5": "en",
+	} {
+		if got, ok := scripts.MatchAcceptLanguage(header); !ok || got != want {
+			t.Error(header, got, ok)
+		}
+	}
+	simplified, err := NewLocaleSet("en", "en", "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := simplified.Match("zh-TW"); !ok || got != "zh" {
+		t.Fatal("a region without its own script locale lost its language", got, ok)
+	}
+	regional, err := NewLocaleSet("en", "en", "zh", "zh-Hant", "zh-TW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chain, err := regional.Fallbacks("zh-TW"); err != nil || !slices.Equal(chain, []LocaleID{"zh-TW", "zh-Hant", "zh", "en"}) {
+		t.Fatal("content of a region skipped its own script", chain, err)
+	}
+	siblings, err := NewLocaleSet("en", "en", "zh-CN", "zh-TW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []LocaleID{"zh", "zh-HK", "zh-Hant-TW"} {
+		if got, ok := siblings.Match(id); ok {
+			t.Error("a locale of another region was selected", id, got)
+		}
 	}
 }
 

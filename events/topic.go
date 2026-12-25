@@ -10,7 +10,9 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/redactedjson"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -47,8 +49,17 @@ func (t Topic[E]) Name() Name { return t.name }
 func (t Topic[E]) Version() Version { return t.version }
 
 // Validate checks the topic name, positive schema version, and concrete payload type.
+// It refuses a payload type with a credential type such as secret.String in a field
+// that JSON writes, because the event would hold only the redaction marker.
 func (t Topic[E]) Validate() error {
-	return validateTopic(topicKey{t.name, t.version}, reflect.TypeFor[E]())
+	typ := reflect.TypeFor[E]()
+	if err := validateTopic(topicKey{t.name, t.version}, typ); err != nil {
+		return err
+	}
+	if redactedjson.InType(typ) {
+		return safeerror.NewFault(fault.Invalid, "event payload holds a type that encodes only as "+secret.Redacted+", such as secret.String; publish an ID and load the credential in the listener")
+	}
+	return nil
 }
 
 // Listener pairs a semantic name with a concrete handler. A declaration takes
@@ -75,7 +86,8 @@ func (Listener[E]) Format(state fmt.State, _ rune) { _, _ = state.Write([]byte("
 
 // Declare contributes this schema and ordered listeners. A declaration with no
 // listeners is valid and permits intentional no-op dispatch. Undeclared topics
-// are rejected. Payload JSON validation occurs when a concrete payload is captured.
+// are rejected, as is a payload type with a credential type such as secret.String;
+// see Validate. Payload JSON validation occurs when a concrete payload is captured.
 func (t Topic[E]) Declare(listeners ...Listener[E]) (Declaration, error) {
 	if err := t.Validate(); err != nil {
 		return Declaration{}, err

@@ -5,6 +5,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecore"
+	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/value"
 	"slices"
@@ -17,7 +18,7 @@ func CreateEach[M any](ctx context.Context, writer database.Transactor, q Query[
 	if err := writeContext(ctx, writer); err != nil {
 		return nil, err
 	}
-	if nilInterface(writer) {
+	if ormcore.NilDescriptor(writer) {
 		return nil, invalid("nil transactor")
 	}
 	if len(drafts) > MaxPerModelWriteRows {

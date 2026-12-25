@@ -256,7 +256,7 @@ func (p *Postgres) Up(ctx context.Context) (result RunResult, err error) {
 			}
 			applied, statement, err := p.apply(ctx, session, p.registry.ordered[p.registry.byKey[key]], batch)
 			if err != nil {
-				result.Failure, err = p.failure(key, statement, err)
+				result.Failure, err = p.failure(key, statement, "it was applied completely or not at all, so run migrate up again, which reads the history first", err)
 				return err
 			}
 			result.Applied = append(result.Applied, applied)
@@ -319,8 +319,10 @@ func (p *Postgres) restoreSession(ctx context.Context, session *database.Session
 
 // failure describes the refusal and names the migration and the next safe action.
 // It formats only declared identifiers and the database classification, never SQL
-// or values. An interrupted nontransactional migration keeps its own error.
-func (p *Postgres) failure(key Key, statement int, err error) (*Failure, error) {
+// or values. An interrupted nontransactional migration keeps its own error. uncertain
+// is the next action when the connection was lost during COMMIT: the history row is part
+// of the same transaction, so the history then tells whether the attempt took effect.
+func (p *Postgres) failure(key Key, statement int, uncertain string, err error) (*Failure, error) {
 	var interrupted *InterruptedMigration
 	var classified *database.Error
 	complete := false
@@ -344,7 +346,7 @@ func (p *Postgres) failure(key Key, statement int, err error) (*Failure, error) 
 	name, detail := string(key.Origin)+"/"+string(key.ID), refused.text()
 	switch {
 	case classified.Outcome() == database.Unknown:
-		return refused, safeerror.WrapFault(fault.Conflict, "migration "+name+" has an unknown commit outcome ("+detail+"); run migrate status and reconcile before retrying", err)
+		return refused, safeerror.WrapFault(fault.Conflict, "migration "+name+" has an unknown commit outcome ("+detail+"); "+uncertain, err)
 	case classified.Code() == database.LockNotAvailable:
 		return refused, safeerror.WrapFault(fault.Timeout, "migration "+name+" could not acquire a table lock within "+p.config.StatementLockTimeout.String()+" ("+detail+"); it was not committed and can be retried after conflicting transactions finish", err)
 	case classified.Code() == database.SerializationFailure || classified.Code() == database.Deadlock:

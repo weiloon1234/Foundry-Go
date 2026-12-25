@@ -40,8 +40,9 @@ type Limits struct {
 	// MaxInputBytes bounds CSV bytes read or the XLSX archive size.
 	MaxInputBytes int64
 	// MaxXMLBytes bounds all decompressed XLSX parts that are read. No single
-	// XML token may exceed eight times MaxCellBytes plus 4 KiB, whatever this
-	// total allows. Raise it together with MaxRows for very wide sheets.
+	// XML token may exceed eight times MaxCellBytes plus 4 KiB, and elements may
+	// not nest deeper than 64, whatever this total allows. Raise it together with
+	// MaxRows for very wide sheets.
 	MaxXMLBytes int64
 	// MaxSharedStrings bounds the entries of the XLSX string table, the only part
 	// held in memory for random access, 0 to 16,000,000.

@@ -61,6 +61,7 @@ type enrollment struct {
 	completed        uint64
 	revision, next   uint64
 	pending, current *session
+	lastEnd          plain.CloseCause
 }
 
 // Workers owns enrollment revisions and active sessions for one application.
@@ -238,6 +239,7 @@ func (w *Workers) Serve(ctx context.Context, id WorkerIdentity, c Socket) error 
 	for {
 		in, err := c.Read()
 		if err != nil {
+			w.noteEnd(id.Worker, err)
 			return err
 		}
 		if proof, ok := in.Proof(); ok {
@@ -258,6 +260,29 @@ func (w *Workers) Serve(ctx context.Context, id WorkerIdentity, c Socket) error 
 			return reject(c, code)
 		}
 	}
+}
+
+// doc-example:begin plain-close-cause
+func (w *Workers) noteEnd(worker WorkerID, err error) {
+	var closed *plain.ClosedError
+	if !errors.As(err, &closed) {
+		return // A message that the descriptor refused.
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.rows[worker].lastEnd = closed.Cause
+}
+
+// doc-example:end plain-close-cause
+
+// LastEnd returns why the worker's last connection ended, or an empty cause before the first end.
+func (w *Workers) LastEnd(worker WorkerID) plain.CloseCause {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if row := w.rows[worker]; row != nil {
+		return row.lastEnd
+	}
+	return ""
 }
 
 // Revoke invalidates approval before signing a notification for each detached

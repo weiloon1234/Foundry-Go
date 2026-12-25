@@ -29,13 +29,13 @@ The returned slice is a new slice; its service values retain ordinary applicatio
 
 ## Resource ownership and shutdown
 
-Acquire external resources in `Boot(ctx, runtime)` and immediately register each successful acquisition with `runtime.OnShutdown(resourceID, close)`. This includes acquisitions made before a later boot failure. If registering cleanup fails, the acquiring code retains responsibility for closing the resource. Cleanups receive a separate shutdown context because the application lifetime is already canceled; its deadline is the remainder of the shutdown budget described below.
+Acquire external resources in `Boot(ctx, runtime)` and immediately register each successful acquisition with `runtime.OnShutdown(resourceID, close)`. This includes acquisitions made before a later boot failure. If registering cleanup fails, the acquiring code retains responsibility for closing the resource. A resource or task ID must not be empty or contain spaces or control characters. Cleanups receive a separate shutdown context because the application lifetime is already canceled; its deadline is the remainder of the shutdown budget described below.
 
 `runtime.Go(taskID, run)` starts a managed critical task. An error, panic, or `runtime.Goexit` cancels the application and remains in its final error. Cooperative cancellation alone is normal: a cancellation returned after the application context is canceled. A cancellation or deadline error from the task's own child context while the application is running is a failure. Joined errors retain real failures even if another branch is cancellation. Tasks must observe their supplied context; durable work belongs in the [jobs subsystem](jobs.md).
 
 `app.Start(ctx)` boots once; the first caller's context owns application lifetime, and its cancellation requests shutdown. Concurrent callers wait for that startup using their own deadlines. `WithStartupTimeout(d)` optionally bounds provider boot: expiry cancels the lifetime and `Start` reports `fault.Timeout` (logged as `application startup failed`) even when a provider returns only `ctx.Err()`, so a CLI reports a failure rather than an interrupt, while boot callbacks remain owned until they return. A provider that fails only with its own deadline or cancellation, while nothing stopped startup, is a startup failure too: `Start` reports `fault.Timeout`. `Start` also returns and logs a managed task failure that stops startup when the running provider returns nil or only a cancellation error; any other provider error stays the `Start` result, and `Shutdown` carries both. `app.Run(ctx, kind)` starts the same lifecycle, executes one registered kernel, and requests shutdown when the kernel completes. Available kinds are HTTP, CLI, worker, scheduler, and WebSocket; their concrete modules must be registered by the application. `app.RunKernels(ctx, kinds...)` runs several distinct service kernels (for example HTTP and a worker) under one provider lifetime; the first to finish, a caller cancellation or a critical task failure stops all of them. The CLI kernel is one-shot and runs alone.
 
-Cancelling the `Run` context (for example on SIGINT/SIGTERM through `signal.NotifyContext`) is a graceful stop. A service kernel that drains cooperatively and a shutdown that completes cleanly make `Run` return nil, so `cli.Report` exits 0; the executable needs no second `Shutdown` call. This applies after startup has completed: a cancellation while providers are still booting makes `Run` return the cancellation error. An interrupted CLI command keeps its cancellation error (exit 130). Each failure is reported exactly once: kernel errors come from the kernel result, boot errors from `Start`, and task/cleanup errors from shutdown.
+Cancelling the `Run` context (for example on SIGINT/SIGTERM through `signal.NotifyContext`) is a graceful stop. A service kernel that drains cooperatively and a shutdown that completes cleanly make `Run` return nil, so a main function that passes only that result to `cli.Report` exits 0 (`console.Main` adds the signal and [exits 130](production-operations.md)); the executable needs no second `Shutdown` call. This applies after startup has completed: a cancellation while providers are still booting makes `Run` return the cancellation error. An interrupted CLI command keeps its cancellation error (exit 130). Each failure is reported exactly once: kernel errors come from the kernel result, boot errors from `Start`, and task/cleanup errors from shutdown.
 
 Shutdown cancels work, waits for boot and managed tasks, then closes resources once in reverse acquisition order. Cleanup errors are combined with task errors and remain discoverable through `errors.Is`/`errors.As`; `Shutdown` also returns a boot failure. Panic payloads are not put into framework errors.
 
@@ -77,6 +77,19 @@ Each feature owns its settings struct, default values, keys, and validation. `co
 `schema.Load(defaults, config.Inputs[Settings]{...})` applies decoded file layers in order, then environment, then typed overrides. The [consumer fixture](../../tests/fixtures/consumer/lifecycle_test.go) uses `appName.Set("Foundry")`; incompatible values/owners are compiler errors. Environment names map `http.timeout` to `PREFIX__HTTP__TIMEOUT`, with no prefix separator when the prefix is empty. `Environment: os.LookupEnv` opts into the process environment; tests supply a lookup function.
 
 Unknown file keys, invalid values, duplicate schema names, and ambiguous environment-name mappings fail. A field cannot also own a namespace: declaring both `http` and `http.port` fails. Invalid loads return zero settings and no partial report. `Report.Entries()` contains names, source labels, and secret flags, never values. Decoder/validation causes remain unwrap-accessible while the normal error message omits their contents.
+
+A refused setting is named with its full name, its source and what to do. For a file
+layer the source is `Options.Name`; it is `environment:<variable>` for a variable and
+`env-file:<name>:<line>:<variable>` for an environment file:
+
+```text
+unknown configuration field http.server.adress in config/app.toml; did you mean http.server.address?
+cannot decode configuration field services.database.connections.main.primary.port from config/app.toml: expected a whole number from 0 to 65535
+cannot parse TOML configuration from config/app.toml at line 2, column 11
+```
+
+The message never holds the value. A key that is not one word of at most 64
+letters, digits, `_` and `-` can be a pasted secret, so its place is printed as `?`.
 
 Loads copy mutable default/override data so applications do not share reference-containing defaults. Supported configuration values are structs, scalars, pointers, slices/arrays, and maps with string keys; cycles, excessive nesting, and opaque mutable fields fail. Callbacks must be safe for concurrent use if the schema is shared. Returned settings are caller-owned values, not a global mutable configuration registry. Declare secrets as `secret.String` and call `Reveal` only at a credential boundary.
 

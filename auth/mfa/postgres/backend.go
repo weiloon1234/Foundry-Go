@@ -14,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/mfastore"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
@@ -39,7 +40,7 @@ func DefaultConfig() Config { return Config{Schema: "public", Clock: clock.Syste
 
 // Validate requires a valid SQL schema and a non-nil clock.
 func (c Config) Validate() error {
-	if !sqlname.Valid(c.Schema) || credential.IsNil(c.Clock) {
+	if !sqlname.Valid(c.Schema) || nilvalue.Is(c.Clock) {
 		return safeerror.NewFault(fault.Invalid, "MFA PostgreSQL adapter requires a schema and clock")
 	}
 	return nil

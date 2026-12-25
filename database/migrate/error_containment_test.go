@@ -70,7 +70,7 @@ func TestMigrationFailureInspectionKeepsCauseAndRejectsRetryClaims(t *testing.T)
 		for _, mode := range []string{"panic", "goexit", "cycle"} {
 			t.Run(method+"/"+mode, func(t *testing.T) {
 				cause := &migrationInspectionError{method: method, mode: mode}
-				refused, err := p.failure(Key{Origin: "app", ID: "migration"}, 1, cause)
+				refused, err := p.failure(Key{Origin: "app", ID: "migration"}, 1, "", cause)
 				// Identity equality occurs before any hostile cause method.
 				if !errors.Is(err, cause) || refused != nil {
 					t.Fatal("original migration failure lost")
@@ -86,11 +86,11 @@ func TestMigrationFailureInspectionKeepsCauseAndRejectsRetryClaims(t *testing.T)
 	}
 	cause := &migrationInspectionError{method: "As", mode: "panic"}
 	interrupted := &InterruptedMigration{cause: cause}
-	if refused, err := p.failure(Key{}, 1, interrupted); err != interrupted || refused != nil || cause.calls > 130 || cause.formatted != 0 {
+	if refused, err := p.failure(Key{}, 1, "", interrupted); err != interrupted || refused != nil || cause.calls > 130 || cause.formatted != 0 {
 		t.Fatal("interrupted migration precedence changed")
 	}
 	classified := database.NewError("migration", database.LockNotAvailable)
-	if _, err := p.failure(Key{}, 1, classified); !errors.Is(err, fault.Timeout) {
+	if _, err := p.failure(Key{}, 1, "", classified); !errors.Is(err, fault.Timeout) {
 		t.Fatal("lock classification changed")
 	}
 }

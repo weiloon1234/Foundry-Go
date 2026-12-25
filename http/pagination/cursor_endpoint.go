@@ -18,9 +18,6 @@ type CursorEndpoint[P, F, M, T any] = pageEndpoint[P, F, orm.CursorRequest[M], C
 // Query execution still validates each token's query scope and authorization must
 // run for every request. Tokens are positions, not signed/encrypted credentials.
 func DefineCursor[M, P, F, T any](route foundryhttp.Route[P], filters foundryhttp.Query[F], item contract.JSON[T], config CursorConfig, options ...foundryhttp.EndpointOption) CursorEndpoint[P, F, M, T] {
-	if err := config.Validate(); err != nil {
-		return CursorEndpoint[P, F, M, T]{pageCore: pageCore{err: err}}
-	}
 	validate := func(page orm.CursorRequest[M]) error {
 		if err := page.Validate(); err != nil {
 			return err
@@ -30,7 +27,7 @@ func DefineCursor[M, P, F, T any](route foundryhttp.Route[P], filters foundryhtt
 		}
 		return nil
 	}
-	result := newPageEndpoint(route, cursorParameters[F, M](filters, config), cursorRules[F, M](config), CursorJSON(item), config.Links, validate, cursorResponse[P, F, M, T])
+	result := newPageEndpoint(route, cursorParameters[F, M](filters, config), cursorRules[F, M](config), CursorJSON(item), config.Links, config.Validate(), validate, cursorResponse[P, F, M, T])
 	result.classify = func(err error) error {
 		if errorgraph.Has[*orm.CursorInputError](err) {
 			return foundryhttp.BadRequest.WithCause(err)

@@ -2,6 +2,7 @@ package httpquery
 
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/validation"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -31,3 +32,15 @@ func RequestHeadersEndpoint() foundryhttp.Endpoint[foundryhttp.NoPath, RequestPa
 	}, foundryhttp.StaticPath("/headers"))
 	return foundryhttp.DefineEndpoint(route, RequestParametersDescriptor(), foundryhttp.EmptyBody(), RequestHeadersResponseResponse(200))
 }
+
+// doc-example:begin request-parameter-rules
+
+// ValidatedRequestHeadersEndpoint adds rules to one query parameter and one header.
+func ValidatedRequestHeadersEndpoint() foundryhttp.Endpoint[foundryhttp.NoPath, RequestParameters, foundryhttp.NoBody, RequestHeadersResponse] {
+	fields := RequestParametersValidationFields()
+	endpoint := RequestHeadersEndpoint()
+	endpoint = foundryhttp.ValidateQuery(endpoint, validation.Rules(fields.Search, validation.Optional(validation.MaxLength[string](80))))
+	return foundryhttp.ValidateHeaders(endpoint, validation.Rules(fields.AppVersion, validation.NonBlank[string]()))
+}
+
+// doc-example:end request-parameter-rules

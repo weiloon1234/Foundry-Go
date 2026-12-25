@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
-	"reflect"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"slices"
 	"time"
 
@@ -66,7 +66,9 @@ func Timeout(timeout time.Duration) RouteOption {
 	return routeOptionValue{endpointOptionValue{kind: optionTimeout, timeout: timeout}}
 }
 
-// BodyLimit declares the route's request-body byte limit.
+// BodyLimit replaces the server's MaxBodyBytes for this route. A typed endpoint also
+// applies its own payload limit (EndpointLimits.Body, Form, Multipart or Raw, 2 MiB
+// by default) and answers 413 above it, so raise that one with Limits as well.
 func BodyLimit(bytes int64) RouteOption {
 	return routeOptionValue{endpointOptionValue{kind: optionBodyLimit, bytes: bytes}}
 }
@@ -81,7 +83,9 @@ func Documentation(documentation RouteDocumentation) RouteOption {
 	return routeOptionValue{endpointOptionValue{kind: optionDocumentation, documentation: *documentation.clone()}}
 }
 
-// Limits declares the endpoint's decoding, response and validation budgets.
+// Limits declares the endpoint's decoding, response and validation budgets. The
+// server's MaxBodyBytes, or the route's BodyLimit, applies to the request body as
+// well and the smaller limit wins, so a larger body needs both options.
 func Limits(limits EndpointLimits) EndpointOption {
 	return endpointOptionValue{kind: optionLimits, limits: limits}
 }
@@ -91,10 +95,7 @@ func Limits(limits EndpointLimits) EndpointOption {
 func Errors(declarations ...ErrorDeclarationOption) EndpointOption {
 	values := make([]errorDeclaration, len(declarations))
 	for i, declaration := range declarations {
-		if declaration == nil {
-			continue
-		}
-		if value := reflect.ValueOf(declaration); value.Kind() == reflect.Pointer && value.IsNil() {
+		if nilvalue.Is(declaration) {
 			continue
 		}
 		values[i] = declaration.errorDeclarationOption()
@@ -150,7 +151,7 @@ func ConfigureEndpoint[P, Q, B, R any](endpoint Endpoint[P, Q, B, R], options ..
 		switch setting.kind {
 		case optionDeclarationError:
 			if endpoint.route.err == nil {
-				endpoint.route.err = safeerror.Prefix(fmt.Sprintf("endpoint %q", endpoint.route.spec.ID), setting.declarationError)
+				endpoint.route.err = refusedRoute(endpoint.route.spec, endpoint.route.path.pattern, setting.declarationError)
 			}
 		case optionTableOperation:
 			if endpoint.hasTableOperation {

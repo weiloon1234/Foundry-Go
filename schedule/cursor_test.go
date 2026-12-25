@@ -17,11 +17,13 @@ import (
 )
 
 // cursorBackend adds persisted catch-up cursors to the memory lease backend,
-// standing in for a shared coordination store across scheduler processes.
+// standing in for a shared coordination store across scheduler processes. It
+// drops a cursor after its ttl, as the Redis coordination client does.
 type cursorBackend struct {
 	*memory.Backend
 	mu      sync.Mutex
 	cursors map[lease.Key]time.Time
+	expires map[lease.Key]time.Time
 	// readEntered/readGate, when set, hold every cursor read until readGate closes.
 	readEntered chan struct{}
 	readGate    chan struct{}
@@ -37,17 +39,25 @@ func (b *cursorBackend) ScheduleCursor(_ context.Context, key lease.Key) (time.T
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if !time.Now().Before(b.expires[key]) {
+		delete(b.cursors, key)
+	}
 	at, ok := b.cursors[key]
 	return at, ok, nil
 }
 
-func (b *cursorBackend) AdvanceScheduleCursor(_ context.Context, key lease.Key, at time.Time, _ time.Duration) error {
+func (b *cursorBackend) AdvanceScheduleCursor(_ context.Context, key lease.Key, at time.Time, ttl time.Duration) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.expires[key] = time.Now().Add(ttl)
 	if at.After(b.cursors[key]) {
 		b.cursors[key] = at
 	}
 	return nil
+}
+
+func newCursorBackend(store *memory.Backend) *cursorBackend {
+	return &cursorBackend{Backend: store, cursors: make(map[lease.Key]time.Time), expires: make(map[lease.Key]time.Time)}
 }
 
 func newCursorTestManager(t *testing.T) (*lease.Manager, *cursorBackend) {
@@ -56,7 +66,7 @@ func newCursorTestManager(t *testing.T) (*lease.Manager, *cursorBackend) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := &cursorBackend{Backend: store, cursors: make(map[lease.Key]time.Time)}
+	backend := newCursorBackend(store)
 	manager, err := lease.NewManager(backend, lease.DefaultConfig(keyspace.Namespace{Application: "schedule", Environment: "test"}))
 	if err != nil {
 		t.Fatal(err)
@@ -436,6 +446,48 @@ func TestCatchUpReplaysOccurrenceWhenLeadershipReturnsBeforeCancelledRunExits(t 
 		history := scheduler.Snapshot().History
 		if calls.Load() != 2 || len(history) != 2 || history[0].Reason != schedule.LeadershipLost || history[1].State != schedule.Succeeded {
 			t.Fatalf("cancelled occurrence was not replayed: calls=%d history=%+v", calls.Load(), history)
+		}
+	})
+}
+
+// An occurrence that When refused is handled: the next scheduler process must not
+// run it, even if When agrees by then.
+func TestCatchUpDoesNotReplayARefusedOccurrenceAfterRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, _ := newCursorTestManager(t)
+		var open atomic.Bool
+		var calls atomic.Int32
+		options := schedule.DefaultOptions()
+		options.CatchUp = schedule.CatchUp{Window: 30 * time.Second, Max: 1}
+		options.When = func(context.Context, schedule.Invocation) (bool, error) { return open.Load(), nil }
+		registry, err := schedule.NewRegistry(every(t, "cursor", func(context.Context, schedule.Invocation) error { calls.Add(1); return nil }, options))
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func() []schedule.Record {
+			config := schedule.DefaultConfig("default")
+			config.Clock, config.Wake = testkit.NewClock(interruptedAt), make(chan struct{})
+			scheduler, err := schedule.New(manager, registry, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- scheduler.Run(t.Context()) }()
+			synctest.Wait()
+			if err := scheduler.Stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			return scheduler.Snapshot().History
+		}
+		if history := run(); len(history) != 1 || history[0].Reason != schedule.Filtered {
+			t.Fatalf("the occurrence was not refused: %+v", history)
+		}
+		open.Store(true)
+		if history := run(); len(history) != 0 || calls.Load() != 0 {
+			t.Fatalf("the refused occurrence was offered again: calls=%d history=%+v", calls.Load(), history)
 		}
 	})
 }

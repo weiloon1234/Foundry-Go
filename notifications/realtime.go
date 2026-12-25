@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/websocket"
 )
@@ -71,7 +72,7 @@ func RealtimeChannel[C any, M model.Identifiable, K comparable, P, D any](id Cha
 	c.definition.client = realtime.payload.Description
 	c.definition.realtime = &ClientRealtimeInfo{Channel: realtime.channel.ID(), Event: realtime.eventName}
 	c.definition.validate = func() error {
-		if nilInterface(publisher) || render == nil || !semantic(string(realtime.eventName)) {
+		if nilvalue.Is(publisher) || render == nil || !semantic(string(realtime.eventName)) {
 			return invalid()
 		}
 		if err := realtime.recipient.Validate(); err != nil {

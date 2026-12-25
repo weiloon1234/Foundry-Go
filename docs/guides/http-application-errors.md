@@ -272,9 +272,12 @@ var MemberCreateErrors = foundryhttp.TranslateErrors(
 )
 ```
 
-- Translation applies to an error returned by the handler or by a preparation
-  callback. Request authorization callbacks and binding callbacks are never
-  translated.
+- Translation applies to an error returned by the handler, by a preparation
+  callback or by the function that opens a `Download`, an inline file or a
+  `StreamFrom` body. A record that is gone when its file is opened answers as the
+  handler's own `database.NotFound` does. Request authorization callbacks, binding
+  callbacks and the producer of an event stream, which runs after the response has
+  started, are never translated.
 - Errors that already classify win: declared HTTP errors, validation,
   authentication, authorization, cancellation and overload.
 - Causes are matched as `errors.Is` does, in declaration order, within the
@@ -399,13 +402,14 @@ business conflicts.
 <a id="recipe-client-narrowing"></a>
 ## Client narrowing
 
-A client whose manifest includes detailed errors exports correlated unions at
-`Operations["membersCreate"]["error"]`. The operation guard checks operation
-membership, status and code; narrowing the code then selects the payload.
-Plain variants have no `details` property. Full and portal entries use the same
-`APIError` class and their own projected operations and codes. A portal with no
-detailed errors or strict operations generates no `isOperationError`, so code shared across portals
-cannot assume that export exists.
+`isOperationError(operation, error)` tells whether a caught error is an answer
+that this operation declares: it checks the status, the code and the body. It
+types the error, so a misspelled field and a code that the operation never
+returns do not compile. Narrowing the code then selects the payload of a detailed
+error; plain variants have no `details` property. Every entry exports the guard
+for its own operations, and all entries use the same `APIError` class.
+A HEAD answer has no body, so `isOperationError` never matches a HEAD operation;
+read `error.status` of the `APIError`.
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/error-details.ts#http-application-errors-example-2 -->
 ```typescript
@@ -429,6 +433,22 @@ Status alone cannot identify a business outcome; keep other failures explicit an
 unknown response into a declared error. See [form outcomes](client-forms.md#recipe-form-outcomes)
 for response-contract failures and uncertain mutation results.
 `APIError` remains extensible for application metadata, causes and stack traces.
+
+`error instanceof APIError` leaves `response` as `any`, because the class does not
+know the operation. In code that handles the errors of any operation, assign it to
+the type of the error body, and the compiler checks what follows:
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/error-details.ts#shared-error-text -->
+```typescript
+export function failureText(error: unknown): string | undefined {
+  if (!(error instanceof sdk.APIError)) return undefined;
+  const response: sdk.ErrorResponse | undefined = error.response;
+  return response?.message;
+}
+```
+
+An operation with a [strict error policy](#recipe-strict-error-policy) answers with
+its own body instead of `ErrorResponse`. Narrow it with `isOperationError`.
 
 A rejected idempotent operation is not replayed. A detailed 409 from inside the
 [idempotent runner](idempotent-operations.md) rolls back the business write, outbox entry

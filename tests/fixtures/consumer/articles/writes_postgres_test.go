@@ -77,6 +77,34 @@ func TestSlotSyncInRefusesRepeatableRead(t *testing.T) {
 	}
 }
 
+// The recipe of the guide keeps no file of a write that rolled back.
+func TestReplaceLogoLeavesNoFileAfterARollback(t *testing.T) {
+	f := startApplication(t)
+	runtime, err := f.services.ModelExtensions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := articles.NewService(f.store, runtime)
+	article := f.createArticle(t, "replaced")
+	file := memoryFile{name: "logo.png", data: pngImage(t, 40)}
+	for _, test := range []struct {
+		visible orm.Query[articles.Article]
+		want    error
+		state   attachments.State
+	}{
+		{articles.Articles.Query().Where(orm.Eq(articles.Articles.Slug, "of another author")), database.NotFound, attachments.Cleaned},
+		{articles.Articles.Query(), nil, attachments.Ready},
+	} {
+		result, err := service.ReplaceLogo(t.Context(), test.visible, article, file, "renamed")
+		if !errors.Is(err, test.want) {
+			t.Fatal("logo replacement", err)
+		}
+		if status, err := runtime.Attachments.Inspect(t.Context(), result.Operation); err != nil || status.State != test.state {
+			t.Fatal("wrong state of the uploaded file", status.State, err)
+		}
+	}
+}
+
 // Slot writes take the model value, join the caller's transaction and keep
 // the translation, metadata and attachment semantics of their stores.
 func TestSlotWrites(t *testing.T) {

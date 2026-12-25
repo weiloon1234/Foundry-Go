@@ -324,11 +324,14 @@ class RecoveryTests(unittest.TestCase):
             result = recover._dns_result(self.host, journal)
         self.assertEqual(result["dns_cutover"], "external_pending")
         self.assertEqual(result["dns_recovery"]["observations"][0]["state"], "unavailable")
-        self.assertEqual(result["remaining_manual_steps"], ["Set DNS-only A relay.example.org: replace 203.0.113.10 with 203.0.113.20."])
+        site = f"Point DNS of {self.profile['domain']} at the new server."
+        listener = "Set DNS-only A relay.example.org: replace 203.0.113.10 with 203.0.113.20."
+        self.assertEqual(result["remaining_manual_steps"], [site, listener])
         observation = DNSObservation("relay.example.org", ("203.0.113.20",), backup.now(), "recursive")
         with patch.object(listeners, "observe_dns", return_value=observation):
             result = recover._dns_result(self.host, journal)
         self.assertEqual(result["dns_cutover"], "external_observed")
+        self.assertEqual(result["remaining_manual_steps"], [site, listener])
         self.assertEqual(result["traffic_cutover"], "operator_verification_required")
         self.assertIsNotNone(result["dns_matched_at"])
 
@@ -781,6 +784,8 @@ class RecoveryTests(unittest.TestCase):
                                     (recover, "read_credentials"), (recover.redis_acl, "provision"),
                                     (recover.provision, "_install_unit"), (recover.provision, "_install_site")):
                     stack.enter_context(patch.object(owner, name))
+                ports = stack.enter_context(patch.object(recover.reserved_ports, "install",
+                                                         side_effect=lambda *_: self.assertEqual("application", events[-1])))
                 save = recover._save
                 def crash_after_phase(host, journal):
                     save(host, journal)
@@ -795,6 +800,7 @@ class RecoveryTests(unittest.TestCase):
                 again = recover.apply(host, self.project, self.profile, TOOLS, **args)
                 self.assertEqual(result, again)
                 self.assertEqual(events, list(recover.PHASES[:-1]))
+                ports.assert_called_once()
                 self.assertEqual(result["remaining_manual_steps"], ["Point DNS at the new server."])
 
     def test_failed_restore_is_not_automatically_restarted(self):

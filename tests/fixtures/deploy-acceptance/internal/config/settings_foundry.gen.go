@@ -211,6 +211,12 @@ type SettingsAppServicesDatabaseConfigKeySet struct {
 	// 128); assembly refuses to exceed it.
 	//
 	MaxConnections config.Key[Settings, int]
+	// SlowQueryThreshold selects app.services.database.slow_query_threshold. Set accepts time.Duration.
+	//
+	// SlowQueryThreshold is the ConnectionSettings.SlowQueryThreshold of every connection that sets none; zero,
+	// the default, logs no slow statement of those connections.
+	//
+	SlowQueryThreshold config.Key[Settings, time.Duration]
 	// Connections selects app.services.database.connections. Set accepts infrastructure.DatabaseConnections.
 	//
 	// Connections holds the named PostgreSQL connections; an empty map disables the database and leaves
@@ -490,7 +496,7 @@ type SettingsAppHTTPConfigKeySet struct {
 	//
 	StatementDetector SettingsAppHTTPStatementDetectorConfigKeySet
 	//
-	// FailureText adds error text to local request failure logs; off by default.
+	// FailureText adds error text to the local failure logs of requests, jobs and scheduled runs; off by default.
 	//
 	FailureText SettingsAppHTTPFailureTextConfigKeySet
 	// Enabled selects app.http.enabled. Set accepts bool.
@@ -621,7 +627,8 @@ type SettingsAppHTTPUploadsStagingConfigKeySet struct {
 type SettingsAppHTTPStatementDetectorConfigKeySet struct {
 	// Enabled selects app.http.statement_detector.enabled. Set accepts bool.
 	//
-	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	// Enabled turns detection on. The section that holds it, worker or scheduler, must be enabled too; a process
+	// without HTTP ignores it for http.
 	//
 	Enabled config.Key[Settings, bool]
 	// AllowNonDevelopment selects app.http.statement_detector.allow_non_development. Set accepts bool.
@@ -657,7 +664,8 @@ type SettingsAppHTTPStatementDetectorLimitsConfigKeySet struct {
 type SettingsAppHTTPFailureTextConfigKeySet struct {
 	// Enabled selects app.http.failure_text.enabled. Set accepts bool.
 	//
-	// Enabled adds the bounded error text to server failure logs; only a development or testing environment accepts it.
+	// Enabled adds the bounded error text to the failure logs of requests, jobs and scheduled runs; only a
+	// development or testing environment accepts it.
 	//
 	Enabled config.Key[Settings, bool]
 }
@@ -715,6 +723,7 @@ type SettingsAppHTTPServerConfigKeySet struct {
 	// MaxBodyBytes is a positive default ceiling for known and streamed bodies.
 	// Increasing it does not preallocate a buffer; raw handlers own their reads.
 	// A matched route declared with BodyLimit replaces it for that route only.
+	// A typed endpoint also applies its own payload limit; see BodyLimit.
 	//
 	MaxBodyBytes config.Key[Settings, int64]
 	// MaxConcurrentRequests selects app.http.server.max_concurrent_requests. Set accepts int.
@@ -756,6 +765,15 @@ type SettingsAppHTTPServerConfigKeySet struct {
 	// AccessLog emits one metadata-only completion event to the server logger.
 	//
 	AccessLog config.Key[Settings, bool]
+	// AccessLogActor selects app.http.server.access_log_actor. Set accepts bool.
+	//
+	// AccessLogActor adds the account that a request acted as to that event: the guard, the model's table and the
+	// key. It covers every route whose guard authenticated the request, also a route with optional authentication.
+	// During an impersonation it is the impersonated account. The setting needs AccessLog and is off by default,
+	// because the log then holds personal data. Metrics and observers never receive the account. A WebSocket
+	// upgrade names none, so the setting has no effect on a dedicated realtime listener.
+	//
+	AccessLogActor config.Key[Settings, bool]
 }
 
 // SettingsAppHTTPCSPAllowlistConfigKeySet exposes compiler-checked configuration overrides.
@@ -959,7 +977,8 @@ type SettingsAppWorkerArchiveConfigKeySet struct {
 type SettingsAppWorkerStatementDetectorConfigKeySet struct {
 	// Enabled selects app.worker.statement_detector.enabled. Set accepts bool.
 	//
-	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	// Enabled turns detection on. The section that holds it, worker or scheduler, must be enabled too; a process
+	// without HTTP ignores it for http.
 	//
 	Enabled config.Key[Settings, bool]
 	// AllowNonDevelopment selects app.worker.statement_detector.allow_non_development. Set accepts bool.
@@ -1061,7 +1080,8 @@ type SettingsAppSchedulerConfigKeySet struct {
 type SettingsAppSchedulerStatementDetectorConfigKeySet struct {
 	// Enabled selects app.scheduler.statement_detector.enabled. Set accepts bool.
 	//
-	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	// Enabled turns detection on. The section that holds it, worker or scheduler, must be enabled too; a process
+	// without HTTP ignores it for http.
 	//
 	Enabled config.Key[Settings, bool]
 	// AllowNonDevelopment selects app.scheduler.statement_detector.allow_non_development. Set accepts bool.
@@ -1251,9 +1271,11 @@ type SettingsAppRealtimeConfigConfigKeySet struct {
 	DrainTimeout config.Key[Settings, time.Duration]
 	// MaxConnectionsPerIP selects app.realtime.config.max_connections_per_ip. Set accepts int.
 	//
-	// MaxConnectionsPerIP is how many connections one client IP may have on this hub process: 1 to
-	// 65536, default 64. A further upgrade gets 503. Behind a proxy, resolve the client IP with
-	// trusted-proxy middleware.
+	// MaxConnectionsPerIP is how many connections one client address may have on this hub process: 1
+	// to 65536, default 64. IPv6 addresses count per /64 network, because one subscriber usually
+	// controls all of it. A further upgrade gets 503. Everybody behind one office address shares
+	// the number, and each browser tab needs a connection. Behind a proxy, resolve the client
+	// address with trusted-proxy middleware.
 	//
 	MaxConnectionsPerIP config.Key[Settings, int]
 	// MaxConnectionsPerSubject selects app.realtime.config.max_connections_per_subject. Set accepts int.
@@ -1405,6 +1427,7 @@ type SettingsAppRealtimeHTTPConfigKeySet struct {
 	// MaxBodyBytes is a positive default ceiling for known and streamed bodies.
 	// Increasing it does not preallocate a buffer; raw handlers own their reads.
 	// A matched route declared with BodyLimit replaces it for that route only.
+	// A typed endpoint also applies its own payload limit; see BodyLimit.
 	//
 	MaxBodyBytes config.Key[Settings, int64]
 	// MaxConcurrentRequests selects app.realtime.http.max_concurrent_requests. Set accepts int.
@@ -1446,6 +1469,15 @@ type SettingsAppRealtimeHTTPConfigKeySet struct {
 	// AccessLog emits one metadata-only completion event to the server logger.
 	//
 	AccessLog config.Key[Settings, bool]
+	// AccessLogActor selects app.realtime.http.access_log_actor. Set accepts bool.
+	//
+	// AccessLogActor adds the account that a request acted as to that event: the guard, the model's table and the
+	// key. It covers every route whose guard authenticated the request, also a route with optional authentication.
+	// During an impersonation it is the impersonated account. The setting needs AccessLog and is off by default,
+	// because the log then holds personal data. Metrics and observers never receive the account. A WebSocket
+	// upgrade names none, so the setting has no effect on a dedicated realtime listener.
+	//
+	AccessLogActor config.Key[Settings, bool]
 }
 
 // SettingsAppFeaturesConfigKeySet exposes compiler-checked configuration overrides.
@@ -3138,6 +3170,16 @@ type SettingsAppFeaturesMaintenanceConfigKeySet struct {
 	//
 	NotificationsUnread config.Key[Settings, bool]
 	//
+	// Attachments runs attachments.Manager.ReconcilePending. It removes the files of
+	// uploads that were never published, of replaced or deleted attachments whose cleanup
+	// grace has passed, and of those whose cleanup after the commit failed or was
+	// interrupted. It is off until its own Interval is set, because an application may
+	// already schedule that sweep; Defaults.Interval does not turn it on. Batch is at most
+	// attachments.MaxReconcileBatch. The grace periods of features.attachments.config
+	// decide when a file may be removed; Retention does not apply.
+	//
+	Attachments SettingsAppFeaturesMaintenanceAttachmentsConfigKeySet
+	//
 	// Sessions, Tokens, Models and Custom tune declared Pruning of each kind.
 	//
 	Sessions SettingsAppFeaturesMaintenanceSessionsConfigKeySet
@@ -3376,6 +3418,44 @@ type SettingsAppFeaturesMaintenanceNotificationsConfigKeySet struct {
 	//
 	Timeout config.Key[Settings, time.Duration]
 	// Retention selects app.features.maintenance.notifications.retention. Set accepts time.Duration.
+	//
+	// Retention keeps younger rows of stores pruned by age (outbox, job archive
+	// and notification inbox).
+	//
+	Retention config.Key[Settings, time.Duration]
+}
+
+// SettingsAppFeaturesMaintenanceAttachmentsConfigKeySet exposes compiler-checked configuration overrides.
+type SettingsAppFeaturesMaintenanceAttachmentsConfigKeySet struct {
+	// Disabled selects app.features.maintenance.attachments.disabled. Set accepts bool.
+	//
+	// Disabled turns this task off.
+	//
+	Disabled config.Key[Settings, bool]
+	// Interval selects app.features.maintenance.attachments.interval. Set accepts time.Duration.
+	//
+	// Interval separates runs. Each task keeps a stable offset within its
+	// interval, so housekeeping does not pile onto the top of every hour.
+	//
+	Interval config.Key[Settings, time.Duration]
+	// Batch selects app.features.maintenance.attachments.batch. Set accepts int.
+	//
+	// Batch bounds the rows one statement or transaction removes (default 500), within the store's own
+	// maximum.
+	//
+	Batch config.Key[Settings, int]
+	// MaxBatches selects app.features.maintenance.attachments.max_batches. Set accepts int.
+	//
+	// MaxBatches bounds the batches of one run, so a backlog continues at the next run: 1 to 10000 (default
+	// 20). A model pruning task applies it to each declaration; the audit task ignores it.
+	//
+	MaxBatches config.Key[Settings, int]
+	// Timeout selects app.features.maintenance.attachments.timeout. Set accepts time.Duration.
+	//
+	// Timeout bounds one run.
+	//
+	Timeout config.Key[Settings, time.Duration]
+	// Retention selects app.features.maintenance.attachments.retention. Set accepts time.Duration.
 	//
 	// Retention keeps younger rows of stores pruned by age (outbox, job archive
 	// and notification inbox).
@@ -3938,8 +4018,9 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 					Environment: config.Scalar[Settings, string]("app.services.namespace.environment", func(settings *Settings) *string { return &settings.App.Services.Namespace.Environment }),
 				},
 				Database: SettingsAppServicesDatabaseConfigKeySet{
-					Default:        config.Scalar[Settings, database.ConnectionName]("app.services.database.default", func(settings *Settings) *database.ConnectionName { return &settings.App.Services.Database.Default }),
-					MaxConnections: config.Scalar[Settings, int]("app.services.database.max_connections", func(settings *Settings) *int { return &settings.App.Services.Database.MaxConnections }),
+					Default:            config.Scalar[Settings, database.ConnectionName]("app.services.database.default", func(settings *Settings) *database.ConnectionName { return &settings.App.Services.Database.Default }),
+					MaxConnections:     config.Scalar[Settings, int]("app.services.database.max_connections", func(settings *Settings) *int { return &settings.App.Services.Database.MaxConnections }),
+					SlowQueryThreshold: config.Duration[Settings]("app.services.database.slow_query_threshold", func(settings *Settings) *time.Duration { return &settings.App.Services.Database.SlowQueryThreshold }),
 					Connections: config.Text[Settings, infrastructure.DatabaseConnections, *infrastructure.DatabaseConnections]("app.services.database.connections", func(settings *Settings) *infrastructure.DatabaseConnections {
 						return &settings.App.Services.Database.Connections
 					}).Sensitive(),
@@ -4076,6 +4157,7 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 					TrustTraceContext:     config.Scalar[Settings, bool]("app.http.server.trust_trace_context", func(settings *Settings) *bool { return &settings.App.HTTP.Server.TrustTraceContext }),
 					MaintenanceReadPaths:  config.JSON[Settings, []string]("app.http.server.maintenance_read_paths", func(settings *Settings) *[]string { return &settings.App.HTTP.Server.MaintenanceReadPaths }),
 					AccessLog:             config.Scalar[Settings, bool]("app.http.server.access_log", func(settings *Settings) *bool { return &settings.App.HTTP.Server.AccessLog }),
+					AccessLogActor:        config.Scalar[Settings, bool]("app.http.server.access_log_actor", func(settings *Settings) *bool { return &settings.App.HTTP.Server.AccessLogActor }),
 				},
 				SecurityHeaders: config.Scalar[Settings, bool]("app.http.security_headers", func(settings *Settings) *bool { return &settings.App.HTTP.SecurityHeaders }),
 				CSPAllowlist: SettingsAppHTTPCSPAllowlistConfigKeySet{
@@ -4204,6 +4286,7 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 					TrustTraceContext:     config.Scalar[Settings, bool]("app.realtime.http.trust_trace_context", func(settings *Settings) *bool { return &settings.App.Realtime.HTTP.TrustTraceContext }),
 					MaintenanceReadPaths:  config.JSON[Settings, []string]("app.realtime.http.maintenance_read_paths", func(settings *Settings) *[]string { return &settings.App.Realtime.HTTP.MaintenanceReadPaths }),
 					AccessLog:             config.Scalar[Settings, bool]("app.realtime.http.access_log", func(settings *Settings) *bool { return &settings.App.Realtime.HTTP.AccessLog }),
+					AccessLogActor:        config.Scalar[Settings, bool]("app.realtime.http.access_log_actor", func(settings *Settings) *bool { return &settings.App.Realtime.HTTP.AccessLogActor }),
 				},
 				Path: config.Scalar[Settings, string]("app.realtime.path", func(settings *Settings) *string { return &settings.App.Realtime.Path }),
 			},
@@ -4674,6 +4757,18 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 						}),
 					},
 					NotificationsUnread: config.Scalar[Settings, bool]("app.features.maintenance.notifications_unread", func(settings *Settings) *bool { return &settings.App.Features.Maintenance.NotificationsUnread }),
+					Attachments: SettingsAppFeaturesMaintenanceAttachmentsConfigKeySet{
+						Disabled: config.Scalar[Settings, bool]("app.features.maintenance.attachments.disabled", func(settings *Settings) *bool { return &settings.App.Features.Maintenance.Attachments.Disabled }),
+						Interval: config.Duration[Settings]("app.features.maintenance.attachments.interval", func(settings *Settings) *time.Duration {
+							return &settings.App.Features.Maintenance.Attachments.Interval
+						}),
+						Batch:      config.Scalar[Settings, int]("app.features.maintenance.attachments.batch", func(settings *Settings) *int { return &settings.App.Features.Maintenance.Attachments.Batch }),
+						MaxBatches: config.Scalar[Settings, int]("app.features.maintenance.attachments.max_batches", func(settings *Settings) *int { return &settings.App.Features.Maintenance.Attachments.MaxBatches }),
+						Timeout:    config.Duration[Settings]("app.features.maintenance.attachments.timeout", func(settings *Settings) *time.Duration { return &settings.App.Features.Maintenance.Attachments.Timeout }),
+						Retention: config.Duration[Settings]("app.features.maintenance.attachments.retention", func(settings *Settings) *time.Duration {
+							return &settings.App.Features.Maintenance.Attachments.Retention
+						}),
+					},
 					Sessions: SettingsAppFeaturesMaintenanceSessionsConfigKeySet{
 						Disabled:   config.Scalar[Settings, bool]("app.features.maintenance.sessions.disabled", func(settings *Settings) *bool { return &settings.App.Features.Maintenance.Sessions.Disabled }),
 						Interval:   config.Duration[Settings]("app.features.maintenance.sessions.interval", func(settings *Settings) *time.Duration { return &settings.App.Features.Maintenance.Sessions.Interval }),
@@ -4821,6 +4916,7 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.App.Services.Namespace.Environment,
 		keys.App.Services.Database.Default,
 		keys.App.Services.Database.MaxConnections,
+		keys.App.Services.Database.SlowQueryThreshold,
 		keys.App.Services.Database.Connections,
 		keys.App.Services.Redis.Default,
 		keys.App.Services.Redis.MaxConnections,
@@ -4891,6 +4987,7 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.App.HTTP.Server.TrustTraceContext,
 		keys.App.HTTP.Server.MaintenanceReadPaths,
 		keys.App.HTTP.Server.AccessLog,
+		keys.App.HTTP.Server.AccessLogActor,
 		keys.App.HTTP.SecurityHeaders,
 		keys.App.HTTP.CSPAllowlist.Presets,
 		keys.App.HTTP.CSPAllowlist.ScriptOrigins,
@@ -4987,6 +5084,7 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.App.Realtime.HTTP.TrustTraceContext,
 		keys.App.Realtime.HTTP.MaintenanceReadPaths,
 		keys.App.Realtime.HTTP.AccessLog,
+		keys.App.Realtime.HTTP.AccessLogActor,
 		keys.App.Realtime.Path,
 		keys.App.Features.Idempotency.Enabled,
 		keys.App.Features.Idempotency.Database,
@@ -5241,6 +5339,12 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.App.Features.Maintenance.Notifications.Timeout,
 		keys.App.Features.Maintenance.Notifications.Retention,
 		keys.App.Features.Maintenance.NotificationsUnread,
+		keys.App.Features.Maintenance.Attachments.Disabled,
+		keys.App.Features.Maintenance.Attachments.Interval,
+		keys.App.Features.Maintenance.Attachments.Batch,
+		keys.App.Features.Maintenance.Attachments.MaxBatches,
+		keys.App.Features.Maintenance.Attachments.Timeout,
+		keys.App.Features.Maintenance.Attachments.Retention,
 		keys.App.Features.Maintenance.Sessions.Disabled,
 		keys.App.Features.Maintenance.Sessions.Interval,
 		keys.App.Features.Maintenance.Sessions.Batch,

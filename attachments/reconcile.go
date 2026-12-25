@@ -222,19 +222,83 @@ func (m *Manager) settleCutoff(now temporal.DateTime) (temporal.DateTime, error)
 	return temporal.NewDateTime(now.UTC().Add(-(longest + m.config.SettleAfter)))
 }
 
+// sweepPosition names the last row that a sweep examined. A row that cannot be
+// settled, for example because its disk is no longer registered, keeps its update
+// time, as a cleanup grace counts from it. The next sweep of this manager
+// continues behind the position, so such rows never hide the rows after them.
+type sweepPosition[T any] struct {
+	updatedAt temporal.DateTime
+	id        model.ID[T]
+}
+
+// sweepReads is how many rows a sweep examines for each row that it may settle.
+const sweepReads = 4
+
+// sweepRows settles rows in the order of their update time until limit of them are
+// settled or every row that was read is examined. It reads behind the stored
+// position and starts again at the oldest row after the last one. settle reports
+// whether the row needs no further attempt now.
+func sweepRows[T, R any](ctx context.Context, m *Manager, position *sweepPosition[T], limit int, read func(after sweepPosition[T], limit int) ([]R, error), at func(R) sweepPosition[T], settle func(R) (bool, error)) error {
+	m.mu.Lock()
+	after := *position
+	// settle skips the rows of active writers.
+	reads := limit*sweepReads + len(m.writing) + len(m.variantWriting)
+	m.mu.Unlock()
+	found, err := read(after, reads)
+	if err == nil && len(found) == 0 && !after.id.IsZero() {
+		after = sweepPosition[T]{}
+		found, err = read(after, reads)
+	}
+	if err != nil {
+		return err
+	}
+	var failures error
+	examined := 0
+	for settled := 0; examined < len(found) && settled < limit; examined++ {
+		if err := ctx.Err(); err != nil {
+			failures = joinFailures(failures, err)
+			break
+		}
+		done, err := settle(found[examined])
+		if done {
+			settled++
+		}
+		failures = joinFailures(failures, err)
+	}
+	if examined == len(found) && len(found) < reads {
+		after = sweepPosition[T]{}
+	} else if examined > 0 {
+		after = at(found[examined-1])
+	}
+	m.mu.Lock()
+	*position = after
+	m.mu.Unlock()
+	return failures
+}
+
 // ReconcilePending is an explicit bounded sweep, suitable for an ordinary
-// scheduled job. It retries Cleanup and abandons old Stored intents after the
-// configured grace. Writing/Uncertain intents older than the settlement cutoff
-// are inspected with Stat and settled only when storage is unambiguous: absent,
-// or present with this intent's exact size and full checksum. Anything else
-// stays Uncertain for operator Settle. Locally active writers are excluded.
+// scheduled job. It retries Cleanup whose CleanupGrace has passed and abandons
+// Stored intents older than StoredGrace. Writing/Uncertain intents older than the
+// settlement cutoff are inspected with Stat and settled only when storage is
+// unambiguous: absent, or present with this intent's exact size and full checksum.
+// Anything else stays Uncertain for operator Settle. Locally active writers are
+// excluded.
+//
+// It settles at most limit intents, from 1 to MaxReconcileBatch, oldest first. An intent that
+// fails, or still waits for one of its variants, takes no place of another one: the
+// sweep goes on behind it and examines about four times limit at most. The next call of the
+// same manager continues where this one stopped and starts again at the oldest intent
+// after the last one. The result names every examined intent, so it can hold more than
+// limit entries, and the error joins every failure. Fewer than limit results mean that no
+// further intent was waiting behind them; the next call starts again at the oldest one.
+//
 // The same sweep retries variant cleanup, settles aged variant intents and
 // scans one scoped object page for tombstoned keys after the age and cleanup grace limits.
 func (m *Manager) ReconcilePending(ctx context.Context, limit int) ([]ReconcileResult, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
-	if limit < 1 || limit > 1000 {
+	if limit < 1 || limit > MaxReconcileBatch {
 		return nil, invalid()
 	}
 	var result []ReconcileResult
@@ -251,37 +315,28 @@ func (m *Manager) ReconcilePending(ctx context.Context, limit int) ([]ReconcileR
 		if err != nil {
 			return err
 		}
-		var rows []store.FileIndex
-		m.mu.Lock()
-		active := make(map[model.ID[store.File]]bool, len(m.writing))
-		for id := range m.writing {
-			active[id] = true
-		}
-		m.mu.Unlock()
-		err = m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
-			f := store.Files
-			q := store.Files.Query().Where(orm.Or(orm.Eq(f.State, string(CleanupPending)), orm.And(orm.Eq(f.State, string(Stored)), orm.Lte(f.UpdatedAt, cutoff)), orm.And(orm.In(f.State, string(Writing), string(Uncertain)), orm.Lte(f.UpdatedAt, settleCutoff)))).OrderBy(orm.Asc(f.UpdatedAt), orm.Asc(f.ID)).Limit(limit + len(active))
-			found, err := rowset.Read(store.Index(q)).All(ctx, tx)
-			if err != nil {
-				return err
-			}
-			for _, row := range found {
-				if !active[row.ID] {
-					rows = append(rows, row)
-					if len(rows) == limit {
-						break
-					}
-				}
-			}
-			return nil
-		})
+		cleanupCutoff, err := m.cleanupCutoff()
 		if err != nil {
 			return err
 		}
-		var failures error
-		for _, row := range rows {
-			if err := ctx.Err(); err != nil {
-				return joinFailures(failures, err)
+		failures := sweepRows(ctx, m, &m.fileSweep, limit, func(after sweepPosition[store.File], limit int) ([]store.FileIndex, error) {
+			f := store.Files
+			q := store.Files.Query().Where(orm.Or(orm.And(orm.Eq(f.State, string(CleanupPending)), orm.Lte(f.UpdatedAt, cleanupCutoff)), orm.And(orm.Eq(f.State, string(Stored)), orm.Lte(f.UpdatedAt, cutoff)), orm.And(orm.In(f.State, string(Writing), string(Uncertain)), orm.Lte(f.UpdatedAt, settleCutoff)))).OrderBy(orm.Asc(f.UpdatedAt), orm.Asc(f.ID)).Limit(limit)
+			if !after.id.IsZero() {
+				q = q.Where(orm.Or(orm.Gt(f.UpdatedAt, after.updatedAt), orm.And(orm.Eq(f.UpdatedAt, after.updatedAt), orm.UUIDGreater(f.ID, after.id))))
+			}
+			var found []store.FileIndex
+			err := m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
+				var err error
+				found, err = rowset.Read(store.Index(q)).All(ctx, tx)
+				return err
+			})
+			return found, err
+		}, func(row store.FileIndex) sweepPosition[store.File] {
+			return sweepPosition[store.File]{updatedAt: row.UpdatedAt, id: row.ID}
+		}, func(row store.FileIndex) (bool, error) {
+			if m.isWriting(row.ID) {
+				return false, nil
 			}
 			var state ReconcileResult
 			var err error
@@ -291,10 +346,12 @@ func (m *Manager) ReconcilePending(ctx context.Context, limit int) ([]ReconcileR
 				state, err = m.reconcile(ctx, row.ID, true)
 			}
 			result = append(result, state)
-			failures = joinFailures(failures, err)
-		}
+			// Without an error, an original stays in cleanup only while a variant does.
+			waiting := row.State == string(CleanupPending) && state.State == CleanupPending
+			return err == nil && !waiting, err
+		})
 		// Variant journal rows share the same bounded sweep and cutoff.
-		failures = joinFailures(failures, m.sweepVariants(ctx, settleCutoff, limit))
+		failures = joinFailures(failures, m.sweepVariants(ctx, settleCutoff, cleanupCutoff, limit))
 		if cutoff.UTC().Before(settleCutoff.UTC()) {
 			settleCutoff = cutoff
 		}
@@ -347,24 +404,28 @@ func (m *Manager) settle(ctx context.Context, target model.ID[store.File], polic
 	if policy.automatic {
 		marker = "automatic_settlement"
 	}
+	fenced := false
 	row, err := m.reconcileWrite(ctx, store.File{ID: target}, func(ctx context.Context, tx *database.Tx, row store.File) (store.File, error) {
 		if _, err := m.validateRow(row); err != nil {
 			return row, err
 		}
-		if row.State != string(Writing) && row.State != string(Uncertain) {
-			return row, attachmentFailure(fault.Conflict, "upload does not require settlement")
+		unresolved := row.State == string(Writing) || row.State == string(Uncertain)
+		if policy.automatic && (!unresolved || row.UpdatedAt.UTC().After(policy.cutoff.UTC())) {
+			// Another sweep has settled this upload since it was read, or settles it now.
+			return row, nil
 		}
-		if policy.automatic && row.UpdatedAt.UTC().After(policy.cutoff.UTC()) {
-			return row, attachmentFailure(fault.Conflict, "upload is too recent for automatic settlement")
+		if !unresolved {
+			return row, attachmentFailure(fault.Conflict, "upload does not require settlement")
 		}
 		now, err := m.store.Now()
 		if err != nil {
 			return row, err
 		}
 		// Fence the original writer: it can no longer pin or record this intent.
+		fenced = true
 		return orm.Update(ctx, tx, store.Files.Query(), store.Files.Key(), target, orm.Set(store.Files.State, string(Uncertain)), orm.Set(store.Files.WriterID, m.writer), orm.Set(store.Files.LastFailure, marker), orm.Set(store.Files.UpdatedAt, now))
 	})
-	if err != nil {
+	if err != nil || !fenced {
 		return status(row), err
 	}
 	result := status(row)

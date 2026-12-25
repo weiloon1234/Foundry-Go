@@ -109,7 +109,8 @@ func classify(err error) database.Detail {
 		if network.Timeout() {
 			detail.Code = database.DeadlineExceeded
 		}
-	} else if errorgraph.Is(err, io.EOF) || errorgraph.Is(err, io.ErrUnexpectedEOF) {
+	} else if errorgraph.Is(err, io.EOF) || errorgraph.Is(err, io.ErrUnexpectedEOF) || errorgraph.Is(err, pgconn.ErrConnClosed) {
+		// A statement without arguments reports a lost connection only as ErrConnClosed.
 		detail.Code = database.Unavailable
 	}
 	return detail

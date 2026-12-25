@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/observability"
 )
 
@@ -88,6 +90,28 @@ func TestLogReporterSuppressesDuplicatesAndFilters(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "password") {
 		t.Fatal("unexpected content")
+	}
+}
+
+func TestLogReporterSkipsApplicationFaultsByCode(t *testing.T) {
+	var output bytes.Buffer
+	config := observability.DefaultLogReporterConfig()
+	config.DontReportFaults = []fault.Code{fault.Conflict}
+	reporter, err := observability.LogReporter(slog.New(slog.NewJSONHandler(&output, nil)), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []fault.Code{fault.Conflict, fault.Timeout, "invoice.locked"} {
+		report := failedReport(observability.Name("invoice."+string(code)), 500, "")
+		report.Diagnostic = errordiag.Describe(fmt.Errorf("invoice: %w", fault.New(code, "private")))
+		if err := reporter(t.Context(), report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The listed code is skipped. A code that is not the framework's is not in the diagnostic, so it cannot match.
+	records := logRecords(t, &output)
+	if len(records) != 2 || strings.Contains(output.String(), string(fault.Conflict)) || strings.Contains(output.String(), "private") {
+		t.Fatal("reports of application faults", output.String())
 	}
 }
 

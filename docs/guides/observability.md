@@ -148,7 +148,9 @@ realtime hub exports `foundry_realtime_connections`, `_subscriptions`,
 `_active_operations`, `_background_tasks`, `_degraded`, `_stopping`,
 `_streaming`, `_queued_bytes` and the accepted/rejected/publication/
 slow-consumer/failure/stream-gap/resubscription/dropped-envelope/
-operation-overload `_total` counters. Owned log channels (not an injected
+operation-overload `_total` counters, and `foundry_realtime_refused_total{limit}` for
+the refusals at a connection limit (`max_connections`, `max_connections_per_ip` or
+`max_connections_per_subject`). Owned log channels (not an injected
 default logger) export `foundry_log_records_total{channel}`,
 `foundry_log_write_failures_total`, `foundry_log_fallbacks_total`,
 `foundry_log_dropped_total`, `foundry_log_rotation_failures_total`,
@@ -311,8 +313,10 @@ frames, never IDs or times) for one minute; the first report after the window
 carries a `suppressed` count. `Window` zero logs every report. At most
 `MaxFingerprints` (default 256) fingerprints are retained, forgetting the least
 recently reported. `DontReportFaults`, `DontReportStatuses` and
-`DontReportOutcomes` skip matching reports; fault codes match any framework fault
-recorded in the diagnostic.
+`DontReportOutcomes` skip matching reports; fault codes match every fault recorded
+in the diagnostic: the framework's own, and an application's `fault.New` or
+`fault.Wrap` when its code is one of the framework's, such as `fault.Conflict`. A
+code of your own is not recorded, so listing it has no effect.
 
 Configured applications enable it on the default logger with
 `features.observability.error_log.enabled = true`, plus optional `window`,

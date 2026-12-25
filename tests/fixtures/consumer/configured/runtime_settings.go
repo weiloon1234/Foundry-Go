@@ -17,7 +17,7 @@ var SiteName = settings.Define("site.name", 1, contract.StringJSON[string](),
 func SettingsApplication(ctx context.Context, deployment application.Settings) (*application.App, error) {
 	deployment.Features.Extensions.Enabled = true
 	return application.New(deployment).Features(func(application.Services) (application.FeatureDeclarations, error) {
-		return application.FeatureDeclarations{Settings: []settings.Registration{SiteName.Registration(), MailPortRegistration()}}, nil
+		return application.FeatureDeclarations{Settings: []settings.Registration{SiteName.Registration(), Signup.Registration(), MailPortRegistration()}}, nil
 	}).Build(ctx)
 }
 
@@ -41,6 +41,34 @@ func SaveSiteNameIn(ctx context.Context, tx *database.Tx, manager *settings.Mana
 }
 
 // doc-example:end seed-runtime-setting
+
+// doc-example:begin change-runtime-setting
+
+//foundry:dto
+type SignupRules struct {
+	Open       bool `json:"open"`
+	InviteOnly bool `json:"invite_only"`
+}
+
+var Signup = settings.Define("site.signup", 1, SignupRulesJSON(),
+	settings.Presentation{Kind: settings.JSON, Label: "Sign-up", Group: "site"})
+
+// SwitchSignup changes one part of the stored rules and keeps the others. It reports whether
+// this call changed it, so that the caller records only real changes.
+func SwitchSignup(ctx context.Context, tx *database.Tx, manager *settings.Manager, open bool) (bool, error) {
+	defaults := SignupRules{InviteOnly: true}
+	if err := Signup.EnsureIn(ctx, tx, manager, defaults); err != nil {
+		return false, err
+	}
+	rules, err := Signup.GetOr(ctx, manager, defaults)
+	if err != nil || rules.Open == open {
+		return false, err
+	}
+	rules.Open = open
+	return true, Signup.SetIn(ctx, tx, manager, rules)
+}
+
+// doc-example:end change-runtime-setting
 
 // doc-example:begin upgrade-runtime-setting
 var MailPort = settings.Define("mail.port", 2, contract.IntegerJSON[int64](),

@@ -260,6 +260,10 @@ after the application build and before artifact acquisition. It receives
 `ARCHITECTURE`, `GOOS=linux`, `GOARCH`, and the builder's target `CC`. It has a
 20-minute deadline. Arguments undergo no shell expansion. Keep the build script
 and its inputs in the repository; ignored or excluded files are not build inputs.
+The command finds the [output of the frontend builds](deployment.md#invocation), but not
+their installed packages. Let a frontend build make a file that needs npm packages, and copy it
+here: the code of packages that this command installs can change the finished program and the
+Go cache.
 The output must not exist before this command runs. A nonzero exit, missing file,
 symlink, hard link, duplicate source path, or source change during copying fails
 the build. The builder does not search directories or expand globs.

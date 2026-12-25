@@ -8,16 +8,22 @@ import (
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/internal/statementlog"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 )
 
 // RepeatedStatements returns a log handler that fails t when a statement detector
 // (HTTP, worker or scheduler) reports a repeated shape, or more shapes than it can
 // count. Enable the detectors in the application settings and use this handler for
-// the application logger. Records
-// are forwarded to next; nil discards them. After test cleanup, records only forward.
+// the application logger. Records are forwarded to next; nil forwards them to
+// testkit.LogHandler(t), so a failing test shows the log of its application, such as
+// the cause of a 500, and a passing one stays quiet. Pass slog.DiscardHandler to drop
+// them. After test cleanup, records only forward.
 // Example: logger := slog.New(dbassert.RepeatedStatements(t, nil)).
 func RepeatedStatements(t testing.TB, next slog.Handler) slog.Handler {
 	t.Helper()
+	if next == nil {
+		next = testkit.LogHandler(t)
+	}
 	return repeatedStatements(t, next)
 }
 
@@ -39,9 +45,6 @@ type statementLogHandler struct {
 
 func repeatedStatements(t statementReporter, next slog.Handler) slog.Handler {
 	t.Helper()
-	if next == nil {
-		next = slog.DiscardHandler
-	}
 	state := &statementLogState{t: t}
 	t.Cleanup(func() {
 		state.mu.Lock()

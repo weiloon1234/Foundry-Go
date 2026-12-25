@@ -9,7 +9,8 @@ Feature execution fails explicitly when an unsupported operation is requested.
 Feature instances support
 service-secret intake and delivery, configuration changes and holds, rollback to
 feature or standard releases, release reactivation, maintenance down/up, backup
-configuration and runs, restore drills and replacement-host recovery. The
+configuration and runs, replacement of the backup keys and recipients, restore drills and
+replacement-host recovery. The
 following are limitations; unsupported lifecycle operations return
 `capability_unavailable`.
 
@@ -22,7 +23,7 @@ following are limitations; unsupported lifecycle operations return
 | Automatic reconciliation of interrupted lifecycle operations | Unresolved cleanup blocks later starts until an [explicit `reconcile`](host-capabilities-troubleshooting.md#recover-from-a-failed-or-interrupted-operation) releases the instance. No action releases an interrupted replacement-host recovery. |
 | Bundle ABI without package-version evidence | Bundle consumers must use package executables with one matching observed service package version. An artifact executable cannot supply this ABI proof. |
 | Feature release, artifact and helper retention | A fresh successful deploy can remove up to four eligible release directories and up to eight eligible copied source-map keys. Artifacts, helper bundles and upgrade journals stay on the host. See [feature release retention](deployment-releases.md#feature-release-retention) and [start receipt cleanup](host-capabilities-troubleshooting.md#start-receipts-and-their-cleanup). |
-| Host capacity changes involving features | Capacity changes are unsupported for feature instances. Standard instances keep their supported operations. |
+| Host capacity changes involving features | `ACTION=capacity` is refused while a feature instance is on the server, also for a standard instance of that server. |
 
 ### Operator commands
 
@@ -50,7 +51,7 @@ instance. `hello` returns before the client capability gate.
 | `tools-plan`, `tools-apply`, `upgrade-resume` | Prepare first | Supported by upgrade protocol | `test_feature_wiring.py` |
 | `capacity-plan`, `capacity-apply` | Refused | No feature admission transition for resizing; retain allocation, inspect `status` | `test_operator_feature_path.py` |
 | `keys-rotate` | Refused | No feature keyring transition; retain keyring, use `config` for service secrets only | `test_operator_feature_path.py` |
-| `backup-keys-rotate`, `backup-recipients-rotate` | Refused | No reviewed feature recovery-archive rotation; retain recipients, use `backup-run` with current settings. Run on a standard instance of the same host, `backup-keys-rotate` replaces the shared backup access keys for feature instances too | `test_operator_feature_path.py` |
+| `backup-keys-rotate`, `backup-recipients-rotate` | Prepare first | Supported; each one [writes a fresh recovery archive](deployment-credentials.md#credential-replacement). The first replaces the access keys for all instances of the host | `test_operator_feature_path.py`, `test_feature_recovery.py` |
 | `dns-token-rotate` | Refused | No coordinated managed-record credential rotation; inspect DNS evidence in `status`. Run on a standard instance in the same zone, it replaces the shared token for feature instances too | `test_operator_feature_path.py` |
 | `reconcile` | Refused: no operation to release | [An operation that failed or was interrupted in any phase](host-capabilities-troubleshooting.md#recover-from-a-failed-or-interrupted-operation); completes its cleanup and selection and starts nothing. The instance ends `stopped`, `degraded` after a partial operation, or as it was when nothing had stopped | `test_feature_reconcile.py`, `test_feature_cleanup.py`, `test_feature_copies.py`, `test_operator_feature_path.py`, `vm_acceptance.py` |
 

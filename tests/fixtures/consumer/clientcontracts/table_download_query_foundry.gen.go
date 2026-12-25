@@ -6,6 +6,7 @@ package clientcontracts
 import (
 	datatable "github.com/weiloon1234/Foundry-Go/datatable"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	sync "sync"
 )
 
@@ -23,4 +24,31 @@ var foundryTableDownloadQueryDescriptor = sync.OnceValue(func() foundryhttp.Quer
 		foundryhttp.QueryParam[TableDownloadQuery, datatable.ExportFormat]("format", foundryhttp.URLType("github.com/weiloon1234/Foundry-Go/datatable.ExportFormat", foundryhttp.EnumQuery[datatable.ExportFormat, *datatable.ExportFormat](datatable.ExportFormat("").EnumDescriptor())), func(query *TableDownloadQuery) *datatable.ExportFormat { return &query.Format }),
 		foundryhttp.QueryParam[TableDownloadQuery, string]("ticket", foundryhttp.URLType("string", foundryhttp.StringQuery[string]()), func(query *TableDownloadQuery) *string { return &query.Ticket }),
 	)
+})
+
+// TableDownloadQueryValidationFieldSet retains concrete DTO and value types for validation.
+// Example: TableDownloadQueryValidationFields()
+type TableDownloadQueryValidationFieldSet struct {
+	// Format validates the declared query parameter "format".
+	Format foundryvalidation.Field[TableDownloadQuery, datatable.ExportFormat]
+	// Ticket validates the declared query parameter "ticket".
+	Ticket foundryvalidation.Field[TableDownloadQuery, string]
+}
+
+// TableDownloadQueryValidationFields returns typed field descriptors.
+// Example: TableDownloadQueryValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func TableDownloadQueryValidationFields() TableDownloadQueryValidationFieldSet {
+	return *foundryTableDownloadQueryValidationFields()
+}
+
+var foundryTableDownloadQueryValidationFields = sync.OnceValue(func() *TableDownloadQueryValidationFieldSet {
+	return &TableDownloadQueryValidationFieldSet{
+		Format: foundryvalidation.DefineField("format", func(input TableDownloadQuery) datatable.ExportFormat {
+			return input.Format
+		}),
+		Ticket: foundryvalidation.DefineField("ticket", func(input TableDownloadQuery) string {
+			return input.Ticket
+		}),
+	}
 })

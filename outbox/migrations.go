@@ -12,6 +12,10 @@ const (
 	// AddClaimIndexes is the migration that indexes pending rows for claiming and published rows for pruning.
 	// On a very large table, build the two indexes concurrently beforehand to avoid blocking writes.
 	AddClaimIndexes migrate.ID = "000003_add_claim_indexes"
+	// IndexFailedMessages is the migration that indexes failed rows for listing and requeueing, and drops the
+	// index of the first migration on (kind, destination, created_at, id), which it replaces.
+	// On a very large table, build the new index concurrently beforehand to avoid blocking writes.
+	IndexFailedMessages migrate.ID = "000004_index_failed_messages"
 	// Introduced is the framework release recorded as the Version of every outbox migration. It is part of their
 	// historical identity, not the installed framework version.
 	Introduced migrate.Version = "v0.1.0"
@@ -61,6 +65,23 @@ ADD COLUMN publish_reason text NOT NULL DEFAULT '' CHECK (publish_reason IN ('',
 		SQL: []string{
 			`CREATE INDEX IF NOT EXISTS foundry_outbox_pending_claim ON foundry_outbox (created_at, id) WHERE publish_state = 'pending'`,
 			`CREATE INDEX IF NOT EXISTS foundry_outbox_published_prune ON foundry_outbox (published_at, id) WHERE publish_state = 'published'`,
+		},
+	}, {
+		// One transaction, so that a failure leaves nothing to reconcile. The drop comes
+		// first: it needs the stronger lock, and taking it after the weaker one could
+		// deadlock with a publisher that has read its rows and is about to update them.
+		// A concurrent build beforehand that failed leaves an index that no query can use.
+		Key: migrate.Key{Origin: MigrationOrigin, ID: IndexFailedMessages}, Version: Introduced,
+		SQL: []string{
+			`DO $$ BEGIN
+IF EXISTS (SELECT FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('foundry_outbox_order') AND indrelid = to_regclass('foundry_outbox')) THEN
+DROP INDEX foundry_outbox_order;
+END IF;
+IF EXISTS (SELECT FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('foundry_outbox_failed') AND indrelid = to_regclass('foundry_outbox') AND NOT indisvalid) THEN
+DROP INDEX foundry_outbox_failed;
+END IF;
+END $$`,
+			`CREATE INDEX IF NOT EXISTS foundry_outbox_failed ON foundry_outbox (created_at, id) WHERE publish_state = 'failed'`,
 		},
 	}}
 }

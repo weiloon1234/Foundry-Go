@@ -23,6 +23,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/contextlink"
+	"github.com/weiloon1234/Foundry-Go/internal/filelock"
 	"github.com/weiloon1234/Foundry-Go/internal/filename"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/statementmeta"
@@ -300,7 +301,7 @@ func (t Table[S, R, A]) Export(ctx context.Context, m *Manager, subject A, reque
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		file, err := os.CreateTemp(m.config.TempDir, "foundry-report-*")
+		file, err := createExportFile(m.config.TempDir)
 		if err != nil {
 			return safeerror.WrapFailure(fault.Internal, "create export file failed", err)
 		}
@@ -375,6 +376,19 @@ func (t Table[S, R, A]) Export(ctx context.Context, m *Manager, subject A, reque
 		return nil, err
 	}
 	return artifact, nil
+}
+
+const exportFilePrefix = "foundry-report-"
+
+// createExportFile locks the file to show other processes that its owner lives.
+// Every read uses the descriptor, so an export whose lock failed stays whole even
+// when another process removes its name.
+func createExportFile(directory string) (*os.File, error) {
+	file, err := os.CreateTemp(directory, exportFilePrefix+"*")
+	if err == nil {
+		_, _ = filelock.Try(file)
+	}
+	return file, err
 }
 
 // exportBufferBytes batches small CSV/ZIP writes into fewer file writes.

@@ -17,6 +17,7 @@ StateDirectoryMode=0750
 UMask=0077
 RuntimeDirectory=@RUNTIME_DIRECTORY@/http
 RuntimeDirectoryMode=0750
+Environment=GOMEMLIMIT=@MEMORY_LIMIT@MiB
 ExecStart=@APPLICATION@/current/artisan serve --config @APPLICATION@/current/config/deploy.toml --env-file @CONFIGURATION@/app.env
 Restart=on-failure
 RestartSec=5s

@@ -5,6 +5,7 @@ package httpquery
 
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -25,4 +26,36 @@ var foundryRequestParametersDescriptor = sync.OnceValue(func() foundryhttp.Query
 		foundryhttp.OptionalHeaderParam[RequestParameters, string]("X-Device-Id", foundryhttp.URLType("string", foundryhttp.StringQuery[string]()), func(query *RequestParameters) *foundryvalue.Optional[string] { return &query.DeviceID }),
 		foundryhttp.OptionalQueryParam[RequestParameters, string]("q", foundryhttp.URLType("string", foundryhttp.StringQuery[string]()), func(query *RequestParameters) *foundryvalue.Optional[string] { return &query.Search }),
 	)
+})
+
+// RequestParametersValidationFieldSet retains concrete DTO and value types for validation.
+// Example: RequestParametersValidationFields()
+type RequestParametersValidationFieldSet struct {
+	// AppVersion validates the declared request header "X-App-Version".
+	AppVersion foundryvalidation.Field[RequestParameters, string]
+	// DeviceID validates the declared request header "X-Device-Id".
+	DeviceID foundryvalidation.Field[RequestParameters, foundryvalue.Optional[string]]
+	// Search validates the declared query parameter "q".
+	Search foundryvalidation.Field[RequestParameters, foundryvalue.Optional[string]]
+}
+
+// RequestParametersValidationFields returns typed field descriptors.
+// Example: RequestParametersValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func RequestParametersValidationFields() RequestParametersValidationFieldSet {
+	return *foundryRequestParametersValidationFields()
+}
+
+var foundryRequestParametersValidationFields = sync.OnceValue(func() *RequestParametersValidationFieldSet {
+	return &RequestParametersValidationFieldSet{
+		AppVersion: foundryvalidation.DefineField("X-App-Version", func(input RequestParameters) string {
+			return input.AppVersion
+		}),
+		DeviceID: foundryvalidation.DefineField("X-Device-Id", func(input RequestParameters) foundryvalue.Optional[string] {
+			return input.DeviceID
+		}),
+		Search: foundryvalidation.DefineField("q", func(input RequestParameters) foundryvalue.Optional[string] {
+			return input.Search
+		}),
+	}
 })

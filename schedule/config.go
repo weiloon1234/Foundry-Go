@@ -2,13 +2,14 @@ package schedule
 
 import (
 	"log/slog"
-	"reflect"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/failuretext"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/lease"
 )
@@ -53,7 +54,8 @@ type Config struct {
 	// catch-up run still waiting for its overlap lease is cancelled when the
 	// drain starts.
 	DrainTimeout time.Duration
-	// Logger receives skipped occurrences and failures with redacted
+	// Logger receives skipped occurrences, failed and cancelled invocations,
+	// trouble with the leadership lease and a clock that moved back, with redacted
 	// diagnostics. Module uses the application logger when it is nil.
 	Logger *slog.Logger
 	// Wake optionally replaces the polling ticker for controlled application time.
@@ -64,27 +66,21 @@ type Config struct {
 	// including RunNow, and reports violations to the scheduler's logger. Without
 	// a logger nothing is reported. Install the same detector on the pools.
 	StatementDetector *database.StatementDetector
+	// FailureText adds application error text, bounded to 4 KiB, to the log record
+	// of a failed run. The text never reaches observations, telemetry or error
+	// reporters. The grant's type is internal: configured application assembly
+	// supplies it for http.failure_text.enabled. The zero value adds no text.
+	FailureText failuretext.Grant
 }
 
 // DefaultConfig returns the default scheduler settings for group using the system clock.
 func DefaultConfig(group Group) Config {
 	return Config{Group: group, Clock: clock.System{}, Concurrency: 16, MaxHistory: 1024, MaxPerTick: 256, PollInterval: 100 * time.Millisecond, LeadershipTTL: 30 * time.Second, Grace: time.Second, CapacityWait: 5 * time.Second, DrainTimeout: 5 * time.Second}
 }
-func nilValue(value any) bool {
-	if value == nil {
-		return true
-	}
-	r := reflect.ValueOf(value)
-	switch r.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return r.IsNil()
-	}
-	return false
-}
 
 // Validate checks scheduler identity, clock, capacity and timing bounds, including the leadership duration.
 func (c Config) Validate() error {
-	if !identifier.Semantic(string(c.Group)) || nilValue(c.Clock) || c.Concurrency < 1 || c.Concurrency > 4096 || c.MaxHistory < 1 || c.MaxHistory > 65536 || c.MaxPerTick < 1 || c.MaxPerTick > 4096 || c.PollInterval <= 0 || c.PollInterval > time.Minute || c.Grace < 0 || c.Grace > 24*time.Hour || c.CapacityWait < 0 || c.CapacityWait > time.Hour || c.DrainTimeout < 0 || c.DrainTimeout > time.Hour {
+	if !identifier.Semantic(string(c.Group)) || nilvalue.Is(c.Clock) || c.Concurrency < 1 || c.Concurrency > 4096 || c.MaxHistory < 1 || c.MaxHistory > 65536 || c.MaxPerTick < 1 || c.MaxPerTick > 4096 || c.PollInterval <= 0 || c.PollInterval > time.Minute || c.Grace < 0 || c.Grace > 24*time.Hour || c.CapacityWait < 0 || c.CapacityWait > time.Hour || c.DrainTimeout < 0 || c.DrainTimeout > time.Hour {
 		return safeerror.NewFault(fault.Invalid, "invalid scheduler configuration")
 	}
 	return lease.ValidateDuration(c.LeadershipTTL)

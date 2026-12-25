@@ -3,6 +3,7 @@ package errordiag_test
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -107,5 +108,56 @@ func TestTransparentSnapshotsDoNotExhaustFaultNotes(t *testing.T) {
 	result := errordiag.Describe(errors.Join(wrapped, second, panicked))
 	if len(result.Faults) != 3 || len(result.Frames) != 1 || result.Frames[0].Function != "origin" {
 		t.Fatalf("transparent wrappers hid distinct snapshots: %+v", result)
+	}
+}
+
+func TestApplicationFaultsAreRecordedByCodeOnly(t *testing.T) {
+	private := fault.Wrap(fault.Overloaded, "gateway refused hunter2", secretError{})
+	d := errordiag.Describe(fmt.Errorf("charge: %w", private))
+	if len(d.Faults) != 1 || d.Faults[0] != (fault.Note{Code: fault.Overloaded, Message: "overloaded"}) {
+		t.Fatalf("application fault code missing: %+v", d)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", d), "hunter2") {
+		t.Fatal("diagnostic published an application message", d)
+	}
+	// One application fault that two errors wrap is one failure, and the framework's own fault around it is another.
+	d = errordiag.Describe(errors.Join(private, safeerror.WrapFault(fault.Internal, "job failed", private)))
+	if len(d.Faults) != 2 || d.Faults[0].Code != fault.Overloaded || d.Faults[1] != (fault.Note{Code: fault.Internal, Message: "job failed"}) {
+		t.Fatalf("faults: %+v", d.Faults)
+	}
+	var missing *fault.Error
+	for _, unrecorded := range []error{fault.New("private.code", "private"), fault.New(fault.Panicked, "private"), missing} {
+		if d := errordiag.Describe(unrecorded); len(d.Faults) != 0 {
+			t.Fatalf("a private code or a panic that the framework did not recover was published: %+v", d.Faults)
+		}
+	}
+}
+
+func TestRevealedErrorsAreDescribedByTheErrorItself(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		cause error
+		want  fault.Diagnostic
+	}{
+		{"private error", secretError{}, fault.Diagnostic{Types: []string{"errordiag_test.secretError"}}},
+		{"framework fault", safeerror.WrapFault(fault.Invalid, "stored value does not fit", secretError{}), fault.Diagnostic{
+			Types:  []string{"*safeerror.owned", "*fault.Error", "errordiag_test.secretError"},
+			Faults: []fault.Note{{Code: fault.Invalid, Message: "stored value does not fit"}},
+		}},
+		{"application fault", fault.Wrap(fault.Conflict, "hunter2", secretError{}), fault.Diagnostic{
+			Types:  []string{"*fault.Error", "errordiag_test.secretError"},
+			Faults: []fault.Note{{Code: fault.Conflict, Message: "conflict"}},
+		}},
+		{"framework attributes", database.NewError("read", database.UniqueViolation), fault.Diagnostic{
+			Types:      []string{"*database.Error"},
+			Attributes: []fault.Attribute{{Key: "database_code", Value: "unique_violation"}},
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.want.Types = append([]string{"*safeerror.redacted", "*fmt.wrapError"}, test.want.Types...)
+			if d := errordiag.Describe(safeerror.Reveal("driver failed", fmt.Errorf("scan: %w", test.cause))); !reflect.DeepEqual(d, test.want) {
+				t.Fatalf("diagnostic = %+v, want %+v", d, test.want)
+			}
+		})
 	}
 }

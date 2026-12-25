@@ -83,9 +83,26 @@ func (c EventStreamConfig) Validate() error {
 // EventSink accepts events for one stream. Send is safe for concurrent use by
 // the producer and goroutines it owns, until the producer returns.
 type EventSink[T any] struct {
-	queue   chan Event[T]
-	stopped chan struct{}
+	queue    chan Event[T]
+	stopped  chan struct{}
+	draining <-chan struct{}
 }
+
+// drainingKey carries handlerLifetime.closing in the server's base context, so
+// that a request without an event stream pays nothing for it.
+type drainingKey struct{}
+
+// Draining is closed when the server starts to stop, while the stream can still
+// send. A producer that waits for new events selects on it as well and returns
+// nil: the stream then ends normally after the events it already accepted. A
+// browser's EventSource connects again by itself, but closes for good when that
+// request gets an error such as 503 during the restart. The generated TypeScript
+// client does not connect again, and its loop ends without an error, as after a
+// complete stream. A stream that stays open holds the shutdown until
+// ServerConfig.ShutdownTimeout has passed, and the server then cuts the
+// connection. The channel never closes on a handler that runs outside the
+// framework's server.
+func (s *EventSink[T]) Draining() <-chan struct{} { return s.draining }
 
 // Send validates one event and queues it in order, waiting while the queue is
 // full. It returns ctx's error if ctx ends first, fault.Closed once the stream
@@ -122,8 +139,10 @@ func (s *EventSink[T]) Send(ctx context.Context, event Event[T]) error {
 // must return promptly then; ServeEvents waits for its actual return, including
 // after cancellation, and contains its panics and Goexit. Declare the route's
 // http.Timeout for the stream's longest lifetime: the kernel RequestTimeout and
-// WriteTimeout otherwise end it. The client resumes with the Last-Event-ID
-// request header, which the handler reads from the request.
+// WriteTimeout otherwise end it. A producer that can run until then also selects
+// on EventSink.Draining, so that a restart does not wait for it. The client
+// resumes with the Last-Event-ID request header, which the handler reads from the
+// request.
 //
 // It returns nil after produce returned nil and every accepted event was
 // written. Otherwise it returns the first failure: produce's own error (after
@@ -164,6 +183,7 @@ func ServeEvents[T any](w stdhttp.ResponseWriter, r *stdhttp.Request, descriptor
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sink := &EventSink[T]{queue: make(chan Event[T], config.Queue), stopped: make(chan struct{})}
+	sink.draining, _ = ctx.Value(drainingKey{}).(<-chan struct{})
 	produced := make(chan error, 1)
 	go func() {
 		var returned error

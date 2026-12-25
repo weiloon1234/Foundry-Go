@@ -243,6 +243,30 @@ func TestClientAwareSuccessResetAndUnknownClients(t *testing.T) {
 	}
 }
 
+// One IPv6 subscriber usually holds a whole /64 network, so its addresses share
+// one window. An IPv4 address inside IPv6 is the same client as the plain one.
+func TestClientLockoutGroupsIPv6ByNetwork(t *testing.T) {
+	b, _ := local(t)
+	limits := lockout.DefaultLimits()
+	limits.PerClient.MaxFailures = 1
+	th := login(t, store(t, b), limits)
+	for _, test := range []struct{ locked, same, other string }{
+		{"2001:db8:0:1::1", "2001:db8:0:1:ffff::2", "2001:db8:0:2::1"},
+		{"::ffff:192.0.2.1", "192.0.2.1", "::ffff:192.0.2.2"},
+	} {
+		account := email(test.locked)
+		if ok, err := th.Run(from(t, test.locked), account, wrong); ok || !errors.Is(err, lockout.Locked) {
+			t.Fatal("the first failure did not lock the client", test.locked, ok, err)
+		}
+		if ok, err := th.Run(from(t, test.same), account, right); ok || !errors.Is(err, lockout.Locked) {
+			t.Error("another address of the same client was not locked", test.same, ok, err)
+		}
+		if ok, err := th.Run(from(t, test.other), account, right); !ok || err != nil {
+			t.Error("another client was locked", test.other, ok, err)
+		}
+	}
+}
+
 func TestClientAwareObserverAndValidation(t *testing.T) {
 	b, _ := local(t)
 	limits := lockout.DefaultLimits()

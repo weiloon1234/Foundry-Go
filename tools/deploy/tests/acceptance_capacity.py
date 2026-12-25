@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real PostgreSQL/Redis sizing and explicit resize acceptance."""
+import argparse
 import importlib.util
 from pathlib import Path
 import sys
@@ -14,10 +15,15 @@ import postgres
 import redis_acl
 
 
-def verify_settings(host, memory):
+def verify_settings(host, memory=None):
+    """Compare the effective settings with the recorded sizes, and those with the sizes for memory when it is given.
+
+    A host that older tools set up keeps their sizes until an operator applies new ones, so it has no memory to give.
+    """
     registry = host.read_registry()
-    assert registry['shared']['postgresql']['capacity'] == capacity.postgres(memory)
-    assert registry['shared']['redis']['capacity'] == capacity.redis(memory)
+    if memory is not None:
+        assert registry['shared']['postgresql']['capacity'] == capacity.postgres(memory)
+        assert registry['shared']['redis']['capacity'] == capacity.redis(memory)
     # These compare pg_settings/CONFIG GET to the persisted values, including
     # PostgreSQL's normalized memory units, durability, TLS and Redis persistence.
     postgres.inspect(host, registry)
@@ -25,21 +31,28 @@ def verify_settings(host, memory):
     redis_acl._verify_runtime(host, registry['shared']['redis']['capacity'])
 
 
-def verify(host, memory):
+def verify(host, memory=None):
     verify_settings(host, memory)
     failed = unready_instances(host)
     assert not failed, f'Instances failed readiness after capacity apply: {failed}'
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--after-upgrade', action='store_true', help='older tools recorded the sizes of this host')
+    args = parser.parse_args()
     guard()
     host, project, profile, _ = fixture()
     memory = capacity.memory_mib(host)
-    verify(host, memory)
+    verify(host, None if args.after_upgrade else memory)
     spec = importlib.util.spec_from_file_location('acceptance_capacity_manage', TOOLS / 'server/manage.py')
     manage = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(manage)
     payload = request(project, profile)
+    if args.after_upgrade:
+        plan = manage.execute(host, 'capacity-plan', payload)
+        assert manage.execute(host, 'capacity-apply', {**payload, 'plan_token': plan['plan_token']})['noop'] == plan['noop']
+        verify(host, memory)
     units = [host.read_registry()['shared'][name]['unit'] for name in ('postgresql', 'redis')]
     original = {unit: service(unit) for unit in units}
     # The disposable harness caps this host at 4 GiB; exercise both shrink and

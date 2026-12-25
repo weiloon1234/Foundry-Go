@@ -19,7 +19,8 @@ import (
 func TestExtensionHandlesDoNotExposeLegacyFamilies(t *testing.T) {
 	for _, handle := range []any{e.ArticleExtensions.Title, e.ArticleExtensions.Cover, e.ArticleExtensions.Gallery, e.ArticleExtensions.SEO} {
 		typ := reflect.TypeOf(handle)
-		if typ.NumMethod() > 25 {
+		// Every method is compiled again for each model, so a new one needs a reason. The 26th is DiscardOnRollback.
+		if typ.NumMethod() > 26 {
 			t.Fatal("handle exceeds R1 method budget", typ, typ.NumMethod())
 		}
 		for i := 0; i < typ.NumField(); i++ {

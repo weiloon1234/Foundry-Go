@@ -27,6 +27,7 @@ type Manager struct {
 	closing      bool
 	done         chan struct{}
 	closeErr     error
+	leftUntil    time.Time // when the key that closeErr left behind expires
 }
 
 // NewManager validates configuration and constructs a manager borrowing backend without performing I/O.
@@ -81,19 +82,29 @@ func (m *Manager) end() {
 		close(m.done)
 	}
 }
-func (m *Manager) cleanupError(err error) {
-	if err == nil {
-		return
-	}
+
+// cleanupError keeps the failed cleanup whose key can exist longest.
+func (m *Manager) cleanupError(err error, ttl time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closeErr == nil {
-		m.closeErr = err
+	if until := time.Now().Add(ttl); until.After(m.leftUntil) {
+		m.closeErr, m.leftUntil = err, until
 	}
+}
+
+// closeResult reports a failed cleanup only while its key can still exist.
+func (m *Manager) closeResult() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !time.Now().Before(m.leftUntil) {
+		return nil
+	}
+	return m.closeErr
 }
 
 // Close starts cancellation once. A canceled caller stops waiting, while owned
 // cleanup continues. Noncooperative domain callbacks delay Done; they are not abandoned.
+// It returns a failed cleanup whose key can still exist, and forgets one whose TTL has ended.
 // Do not call Close synchronously from one of this manager's own callbacks.
 func (m *Manager) Close(ctx context.Context) error {
 	if m == nil || m.done == nil || ctx == nil {
@@ -110,12 +121,12 @@ func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Unlock()
 	select {
 	case <-m.done:
-		return m.closeErr
+		return m.closeResult()
 	default:
 	}
 	select {
 	case <-m.done:
-		return m.closeErr
+		return m.closeResult()
 	case <-ctx.Done():
 		return ctx.Err()
 	}

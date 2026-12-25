@@ -21,6 +21,8 @@ var typedDiagnosticOwners = map[string]int{
 	// the original database commit outcome.
 	"attachments/variants.go#finishVariants#VariantPublicationUnknown": 1,
 	// Check findings are captured by Err and Caused before their typed value escapes.
+	// Names from declarations and plain names; report captures its text.
+	"config/failure.go#refused#settingFailure": 1,
 	// Constant text and a child exit code; the console maps it to its own exit code.
 	"console/process.go#runChild#childFailure":                1,
 	"datatable/request_filter.go#FilterRefused#FilterRefusal": 1,
@@ -51,6 +53,8 @@ var typedDiagnosticOwners = map[string]int{
 	// Public constructor: untrusted until a framework owner captures it.
 	"database/errors.go#NewError#Error": 1,
 	// Typed execution/reconciliation result captured by its presentation owner.
+	"database/errors.go#failedRollback#Error": 1,
+	// Typed execution/reconciliation result captured by its presentation owner.
 	"database/errors.go#failure#Error": 1,
 	// Typed execution/reconciliation result captured by its presentation owner.
 	"database/errors.go#inspect#Error": 3,
@@ -66,12 +70,12 @@ var typedDiagnosticOwners = map[string]int{
 	"internal/querycore/cursor_error.go#CursorInputFailure#CursorInputError": 1,
 	// Typed execution/reconciliation result captured by its presentation owner.
 	"database/orm/write.go#writeFailure#WriteError": 1,
+	// Constant text; the driver boundary classifies it like any other cause.
+	"database/postgres/callback_driver.go#Connect#NoTLS": 1,
 	// Typed execution/reconciliation result captured by its presentation owner.
 	"database/routing.go#FoundryAutocommitQuery#Error": 1,
 	// Typed execution/reconciliation result captured by its presentation owner.
 	"database/transaction.go#afterCommitFailure#Error": 1,
-	// Typed execution/reconciliation result captured by its presentation owner.
-	"database/transaction.go#runTransaction#Error": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"datatable/importer/importer.go#headings#HeadingError": 1,
 	// Public constructor: untrusted until a framework owner captures it.
@@ -111,6 +115,8 @@ var typedDiagnosticOwners = map[string]int{
 	"internal/jsoncodec/stream.go#MethodError#streamFailure": 1,
 	// Immutable metadata attached to an opaque native JSON callback capsule.
 	"internal/jsoncodec/methods.go#outcome#callbackFailure": 1,
+	// Concrete diagnostic with a fixed text, captured by WrapFault at this owner.
+	"internal/plainsocket/conn.go#closed#ClosedError": 1,
 	// Shared immutable diagnostic or opaque foreign-library capsule.
 	"internal/safeerror/diagnostic.go#Panic#owned": 1,
 	// Shared immutable diagnostic or opaque foreign-library capsule.
@@ -162,7 +168,7 @@ var typedDiagnosticOwners = map[string]int{
 	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"validation/rule.go#take#LimitError": 2,
 	// Concrete diagnostic captured by Owned/Retain at this owner.
-	"validation/text.go#textValue#LimitError": 1,
+	"validation/text.go#boundedText#LimitError": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.
 	"websocket/cluster_backend.go#NotApplied#notPublished": 1,
 	// Concrete diagnostic captured by Owned/Retain at this owner.

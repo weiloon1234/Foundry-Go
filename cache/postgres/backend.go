@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"log/slog"
 	"sync"
@@ -20,7 +21,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/cacheatomic"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkadapter"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
@@ -78,7 +78,7 @@ func (c Config) Validate() error {
 	if err := c.limits().Validate(); err != nil {
 		return err
 	}
-	if !sqlname.Valid(c.Schema) || c.Clock != nil && credential.IsNil(c.Clock) || !cacheatomic.ValidPruneInterval(c.PruneInterval) {
+	if !sqlname.Valid(c.Schema) || c.Clock != nil && nilvalue.Is(c.Clock) || !cacheatomic.ValidPruneInterval(c.PruneInterval) {
 		return safeerror.NewFault(fault.Invalid, "invalid PostgreSQL cache configuration")
 	}
 	return nil

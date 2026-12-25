@@ -86,7 +86,7 @@ type ownedReader struct {
 }
 
 // Read serializes reads, checks declared length and full-object checksum, and refreshes
-// the idle deadline on progress.
+// the idle deadline on progress. The last bytes are returned only after the checksum matched.
 func (r *ownedReader) Read(p []byte) (n int, err error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -117,11 +117,13 @@ func (r *ownedReader) Read(p []byte) (n int, err error) {
 			_, _ = r.digest.Write(p[:n])
 		}
 	}
-	if err == io.EOF && r.read == r.length && r.digest != nil {
+	if r.read == r.length && r.digest != nil && (err == nil || err == io.EOF) {
+		// A caller that knows the length, such as an HTTP download, never asks for EOF. The last bytes of a
+		// damaged object are held back, so it cannot arrive as complete.
 		var actual SHA256
 		copy(actual[:], r.digest.Sum(nil))
 		if actual != r.checksum {
-			err = newFailure(IntegrityFailed, OpenOperation, NotApplicable, nil)
+			n, err = 0, newFailure(IntegrityFailed, OpenOperation, NotApplicable, nil)
 		}
 	}
 	if err == io.EOF && r.read != r.length {

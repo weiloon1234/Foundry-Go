@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	rand "math/rand/v2"
-
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -14,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/lease"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
@@ -28,27 +28,30 @@ import (
 // when every owned handler has actually returned, including context-ignoring
 // ones. Close borrowed infrastructure only after Done. A Worker must not be copied.
 type Worker struct {
-	backend             Backend
-	registry            *Registry
-	config              WorkerConfig
-	logger              atomic.Pointer[slog.Logger]
-	schedule            []Key
-	queues              []Key
-	cursor              atomic.Uint64
-	active              atomic.Int64
-	mu                  sync.Mutex
-	reservationWaiters  int
-	reservationsResumed bool
-	running             bool
-	draining            bool
-	stopped             bool
-	cancel              context.CancelFunc
-	stopReserving       context.CancelFunc
-	drainTimer          *time.Timer
-	done                chan struct{}
-	sinks               []FailureSink
+	backend  Backend
+	registry *Registry
+	config   WorkerConfig
+	logger   atomic.Pointer[slog.Logger]
+	schedule []Key
+	queues   []Key
+	cursor   atomic.Uint64
+	active   atomic.Int64
+	mu       sync.Mutex
+	// heldWaiters counts the loops and inline runs that maintenance holds now; heldReported says that the log has a record of it.
+	heldWaiters   int
+	heldReported  bool
+	running       bool
+	draining      bool
+	stopped       bool
+	cancel        context.CancelFunc
+	stopReserving context.CancelFunc
+	drainTimer    *time.Timer
+	done          chan struct{}
+	sinks         []FailureSink
 	// statements is nil unless repeated-statement detection is enabled.
 	statements *database.StatementDetector
+	// failureText adds error text to failed attempts' log records.
+	failureText bool
 }
 
 // workerRun separates the two shutdown phases. Reservations use reserve, which
@@ -62,7 +65,7 @@ type workerRun struct {
 // NewWorker validates and snapshots configuration and applies options without starting reservation loops.
 // The worker borrows backend and registry.
 func NewWorker(backend Backend, registry *Registry, config WorkerConfig, options ...WorkerOption) (*Worker, error) {
-	if backend == nil || isNil(backend) || registry == nil || registry.entries == nil {
+	if nilvalue.Is(backend) || registry == nil || registry.entries == nil {
 		return nil, safeerror.NewFault(fault.Invalid, "worker requires a backend and registry")
 	}
 	if err := config.Validate(); err != nil {
@@ -207,19 +210,24 @@ func (w *Worker) reserveOne(run workerRun, key Key) (Reservation, time.Time, boo
 	err := maintenance.FromContext(run.reserve).WaitHeld(run.reserve, func() {
 		held = true
 		w.mu.Lock()
-		w.reservationWaiters++
-		first := w.reservationWaiters == 1
+		w.heldWaiters++
+		report := !w.heldReported && run.reserve.Err() == nil
+		w.heldReported = w.heldReported || report
 		w.mu.Unlock()
-		if first {
+		if report {
 			w.logReservationsHeld(run.work)
 		}
 	})
 	if held {
-		admitted := err == nil && run.reserve.Err() == nil
+		ended := run.reserve.Err() != nil
 		w.mu.Lock()
-		w.reservationWaiters--
-		resumed := admitted && !w.reservationsResumed
-		w.reservationsResumed = w.reservationWaiters > 0 && (w.reservationsResumed || resumed)
+		w.heldWaiters--
+		resumed := w.heldReported && err == nil && !ended
+		// Inline runs that their callers cancel end the report with the last waiter, so the next pause is
+		// reported again. A drained gate holds nobody any more: a loop that arrives late must add no record.
+		if resumed || ended && w.heldWaiters == 0 {
+			w.heldReported = false
+		}
 		w.mu.Unlock()
 		if resumed {
 			w.logReservationsResumed(run.work)

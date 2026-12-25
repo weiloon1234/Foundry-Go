@@ -69,6 +69,9 @@ func TestRelationsAreAddedToModelAndLinks(t *testing.T) {
 	if strings.Count(source, "var RunLinks") != 1 {
 		t.Fatal("links declared twice", source)
 	}
+	if strings.Count(source, "\n// ") != 1 {
+		t.Fatal("the added relations carry prose comments", source)
+	}
 }
 
 func TestRelationKeepsSingleLineLinks(t *testing.T) {

@@ -572,6 +572,64 @@ func TestRedisWebSocketLowerConnectionLimitIsAPolicyConflict(t *testing.T) {
 	}
 }
 
+// A release that changes the channels takes the namespace over as soon as nobody uses the old policy.
+// The stored state would live for a minute, so only a replacement can end the conflict here.
+func TestRedisWebSocketReplacesAnUnusedPolicy(t *testing.T) {
+	f := newHistoryFixture(t, false)
+	ctx := t.Context()
+	next, err := ws.NewClusterKey(f.key.Namespace(), strings.Repeat("b", 64), f.key.Limits(), false)
+	websocketOK(t, err)
+	conflict := func(state string) {
+		t.Helper()
+		if err := f.backend.WebSocketCheck(ctx, next); !errors.Is(err, ws.PolicyConflict) {
+			t.Fatalf("replaced the policy of %s: %v", state, err)
+		}
+	}
+	instance, id := websocketID[ws.Instance](t), websocketID[ws.Connection](t)
+	websocketOK(t, f.backend.WebSocketCheck(ctx, f.key))
+	stream, err := f.backend.Subscribe(ctx, []pubsub.Channel{f.key.Topic()}, pubsub.Limits{Messages: 16, Bytes: 1 << 20, PayloadBytes: 1 << 16, Channels: 1})
+	websocketOK(t, err)
+	conflict("a hub without connections")
+	websocketOK(t, f.backend.WebSocketOpen(ctx, f.key, instance, id))
+	websocketOK(t, stream.Close(ctx))
+	<-stream.Done()
+	conflict("a connection")
+	if err := f.backend.WebSocketOpen(ctx, next, instance, id); !errors.Is(err, ws.PolicyConflict) {
+		t.Fatal("a connection replaced the policy", err)
+	}
+	// The process ended without closing its connection, and the lease is over.
+	lapsed := driver.Z{Score: float64(time.Now().Add(-time.Second).UnixMilli()), Member: id.String()}
+	websocketOK(t, f.client.raw.ZAdd(ctx, f.name("connections"), lapsed).Err())
+	// Redis notices the closed subscription a moment later.
+	for started := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+		if err = f.backend.WebSocketCheck(ctx, next); err == nil {
+			break
+		}
+		if !errors.Is(err, ws.PolicyConflict) || time.Since(started) > 10*time.Second {
+			t.Fatal("an unused policy was not replaced", err)
+		}
+	}
+	if err := f.backend.WebSocketOpen(ctx, f.key, instance, id); !errors.Is(err, ws.PolicyConflict) {
+		t.Fatal("the replaced policy opened a connection", err)
+	}
+	websocketOK(t, f.backend.WebSocketOpen(ctx, next, instance, websocketID[ws.Connection](t)))
+}
+
+// Retained events belong to the policy that wrote them, so a namespace with history waits for their expiry.
+func TestRedisWebSocketKeepsAnUnusedPolicyWithHistory(t *testing.T) {
+	f := newHistoryFixture(t, true)
+	next, err := ws.NewClusterKey(f.key.Namespace(), strings.Repeat("b", 64), f.key.Limits(), true)
+	websocketOK(t, err)
+	websocketOK(t, f.backend.WebSocketCheck(t.Context(), f.key))
+	before := f.snapshot()
+	if err := f.backend.WebSocketCheck(t.Context(), next); !errors.Is(err, ws.PolicyConflict) {
+		t.Fatal("the policy of a namespace with history was replaced", err)
+	}
+	if fmt.Sprint(f.snapshot()) != fmt.Sprint(before) {
+		t.Fatal("a policy conflict wrote")
+	}
+}
+
 func TestRedisWebSocketScopeCapEvictsWholeScopes(t *testing.T) {
 	f := newHistoryFixture(t, true)
 	ctx := t.Context()
@@ -965,6 +1023,20 @@ func TestRedisWebSocketDeniedPublishRefusesCheckAndAppendBeforeAnyWrite(t *testi
 	}
 	if snapshot := f.snapshot(); len(snapshot) != 0 {
 		t.Fatalf("a denied PUBLISH wrote: %v", snapshot)
+	}
+}
+
+// Redis answers a command that a script may not run with another code than a refused command.
+func TestRedisWebSocketNamesAMissingPermission(t *testing.T) {
+	for _, denied := range []string{"zadd", "evalsha"} {
+		t.Run(denied, func(t *testing.T) {
+			f := newHistoryFixture(t, false)
+			user := f.restricted([]string{denied}, true)
+			err := user.backend.WebSocketOpen(t.Context(), f.key, websocketID[ws.Instance](t), websocketID[ws.Connection](t))
+			if !errors.Is(err, fault.Internal) || err.Error() != "internal: the Redis user lacks a permission" {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

@@ -38,6 +38,9 @@ func TestConfigHasNoAmbientSettingsAndSnapshotsTLS(t *testing.T) {
 	if options.Addr != "127.0.0.1:6379" || options.DB != 0 || options.Password != "private-password" || options.MaxRetries != -1 || options.DialerRetries != 1 || !options.ContextTimeoutEnabled || options.MaxActiveConns != c.MaxConnections {
 		t.Fatal("configuration changed")
 	}
+	if options.Protocol != 2 {
+		t.Fatal("containedTLSConn.SyscallConn is safe only with protocol 2, see its comment")
+	}
 	if strings.Contains(fmt.Sprint(c), "private-password") {
 		t.Fatal("credential exposed")
 	}

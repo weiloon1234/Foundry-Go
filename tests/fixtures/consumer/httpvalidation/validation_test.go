@@ -24,6 +24,9 @@ type service struct{ calls atomic.Int32 }
 
 func (s *service) Update(_ context.Context, input httpendpoints.UpdateRequest) (httpdto.UserResponse, error) {
 	s.calls.Add(1)
+	if email, _ := input.Body.Email.Get(); email == "taken@example.test" {
+		return httpdto.UserResponse{}, httpvalidation.ErrEmailTaken
+	}
 	return httpdto.UserResponse{ID: input.Path.User, Email: "stored@example.test", State: models.StatusActive}, nil
 }
 
@@ -81,10 +84,43 @@ func TestValidationThroughRealHTTP(t *testing.T) {
 		}
 		response.Body.Close()
 	}
-	if domain.calls.Load() != 2 {
+	request, err := http.NewRequestWithContext(t.Context(), "PATCH", server.URL+location, strings.NewReader(`{"email":"taken@example.test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var refused foundryhttp.ErrorResponse
+	if err := json.NewDecoder(response.Body).Decode(&refused); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 422 || len(refused.Issues) != 1 || refused.Issues[0].Path != "/body/email" || refused.Issues[0].Code != "users.email_taken" {
+		t.Fatalf("the refusal of the domain is not on its field: %d %+v", response.StatusCode, refused)
+	}
+	if domain.calls.Load() != 3 {
 		t.Fatal("validation changed handler admission")
 	}
 	if router.Endpoints()[0].Validation == nil {
 		t.Fatal("consumer validation metadata missing")
+	}
+}
+
+func TestRefusedLinesNameTheirPlaceInTheBody(t *testing.T) {
+	t.Parallel()
+	response := httptest.NewRecorder()
+	order := httpvalidation.Order{Lines: []httpvalidation.OrderLine{{SKU: "a"}, {SKU: "b"}, {SKU: "c"}}}
+	foundryhttp.WriteError(response, httptest.NewRequest("POST", "/orders", nil), httpvalidation.RejectLines(t.Context(), order, []int{0, 2}))
+	var answer struct {
+		Issues []struct{ Path, Code string }
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != 422 || len(answer.Issues) != 2 || answer.Issues[0].Path != "/body/lines/0/sku" || answer.Issues[1].Path != "/body/lines/2/sku" || answer.Issues[0].Code != "orders.sku_taken" {
+		t.Fatal(response.Code, response.Body.String())
 	}
 }

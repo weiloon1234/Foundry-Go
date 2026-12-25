@@ -90,6 +90,18 @@ func (p *packageInput) checkGeneratedNames(outputs map[string]*ast.File, origins
 	return nil
 }
 
+// handwritten reports whether the package or its tests declare one of the names
+// themselves. The field selectors of a query are newer than such declarations, so
+// they give way to them instead of failing as a collision.
+func (p *packageInput) handwritten(names ...string) bool {
+	for _, name := range names {
+		if p.definedAt[name].IsValid() || p.testDefinedAt[name].IsValid() {
+			return true
+		}
+	}
+	return false
+}
+
 // jsonDescriptorNames is shared by codec emission and scaffold name allocation.
 func jsonDescriptorNames(name string) (public, cached string) {
 	return name + "JSON", "foundry" + name + "JSON"

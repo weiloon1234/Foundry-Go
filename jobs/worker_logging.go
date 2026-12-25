@@ -2,11 +2,14 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
+	"github.com/weiloon1234/Foundry-Go/internal/failuretext"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -26,11 +29,37 @@ func WithWorkerLogger(logger *slog.Logger) WorkerOption {
 	}
 }
 
-func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, attempt, retries uint32, result, applied Result, diagnostic fault.Diagnostic) {
+// RegisterFailureText adds application error text, bounded to 4 KiB, to the
+// failure log record of each job attempt that a worker kernel makes for the
+// dispatcher named by key. Inline execution logs no attempts. The text never
+// reaches the queue, observations, telemetry or error reporters. The grant's type is internal:
+// configured application assembly supplies it for http.failure_text.enabled.
+func RegisterFailureText(r *foundation.Registrar, key foundation.Key[*Dispatcher], grant failuretext.Grant) error {
+	if r == nil || key.Name() == "" || !grant.Granted() {
+		return safeerror.NewFault(fault.Invalid, "job failure text requires a dispatcher and one local-environment grant")
+	}
+	return contributeOption(r, key, "failure-text", func(worker *Worker) error {
+		worker.failureText = true
+		return nil
+	})
+}
+
+// contributedOptions holds the options of every worker kernel and inline
+// execution of the dispatcher named by key.
+func contributedOptions(key foundation.Key[*Dispatcher]) foundation.Collection[WorkerOption] {
+	return foundation.NewCollection[WorkerOption](fmt.Sprintf("jobs.worker-options.%q", key.Name()))
+}
+
+func contributeOption(r *foundation.Registrar, key foundation.Key[*Dispatcher], id string, option WorkerOption) error {
+	return foundation.Contribute(r, contributedOptions(key), id, func(foundation.Resolver) (WorkerOption, error) { return option, nil })
+}
+
+func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, state attemptState, retries uint32, diagnostic fault.Diagnostic) {
 	logger := w.logger.Load()
 	if logger == nil || !w.config.FailureLog {
 		return
 	}
+	result, applied := state.completion, state.applied
 	committed := applied.State != ""
 	level := slog.LevelWarn
 	message := "job attempt failed"
@@ -49,18 +78,22 @@ func (w *Worker) logAttempt(ctx context.Context, envelope Envelope, attempt, ret
 		message = "job completion unconfirmed"
 	}
 	// Only primitive, framework-owned metadata and a redacted diagnostic (type
-	// names, framework fault codes, panic frames) reach custom handlers. Logging
+	// names, fault codes, panic frames) reach custom handlers, and error text only
+	// with the grant of a local environment. Logging
 	// happens after finalization and never turns a successful effect into a retry.
 	// An uncooperative sink still owns its worker slot until it actually exits.
 	_ = callback.Isolated("log job attempt", func() error {
 		attrs := []slog.Attr{slog.String("job_id", envelope.ID().String()), slog.String("job", string(envelope.Name())),
 			slog.Uint64("version", uint64(envelope.Version())), slog.String("queue", string(envelope.Queue())),
-			slog.Uint64("attempt", uint64(attempt)), slog.Uint64("max_attempts", uint64(envelope.Policy().Attempts)),
+			slog.Uint64("attempt", uint64(state.number)), slog.Uint64("max_attempts", uint64(envelope.Policy().Attempts)),
 			slog.Uint64("retry", uint64(retries)),
 			slog.String("reason", string(result.Reason)), slog.String("requested_state", string(result.State)),
 			slog.Duration("retry_delay", result.Delay), slog.Bool("finalized", committed)}
 		if !diagnostic.IsZero() {
 			attrs = append(attrs, slog.Any("diagnostic", diagnostic))
+		}
+		if w.failureText && state.failure != nil {
+			attrs = append(attrs, slog.String("error_text", failuretext.Text(state.failure)))
 		}
 		logger.LogAttrs(ctx, level, message, attrs...)
 		return nil

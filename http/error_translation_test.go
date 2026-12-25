@@ -67,6 +67,35 @@ func serveErrorEndpoint(t *testing.T, registration RouteRegistration) *httptest.
 	return response
 }
 
+func TestTranslateErrorsCoversOpeningAFileOrStream(t *testing.T) {
+	t.Parallel()
+	option := TranslateErrors(AnswerWith(NotFound, database.NotFound))
+	route := func(id RouteID) Route[NoPath] {
+		return DefineRoute(RouteSpec{ID: id, Method: GET, Access: Public}, StaticPath("/pages"))
+	}
+	missing := fmt.Errorf("load document: %w", database.NotFound)
+	download := ConfigureEndpoint(DefineEndpoint(route("pages.file"), EmptyQuery(), EmptyBody(), DownloadResponse("text/plain")), option)
+	stream := ConfigureEndpoint(DefineEndpoint(route("pages.stream"), EmptyQuery(), EmptyBody(), StreamResponse("text/plain")), option)
+	for name, test := range map[string]struct {
+		registration RouteRegistration
+		status       int
+	}{
+		"download": {download.Handle(func(context.Context, Input[NoPath, NoQuery, NoBody]) (Download, error) {
+			return DownloadFrom(func(context.Context) (DownloadContent, error) { return DownloadContent{}, missing }), nil
+		}), 404},
+		"stream": {stream.Handle(func(context.Context, Input[NoPath, NoQuery, NoBody]) (Stream, error) {
+			return StreamFrom(func(context.Context) (StreamContent, error) { return StreamContent{}, missing }), nil
+		}), 404},
+		"invalid content": {download.Handle(func(context.Context, Input[NoPath, NoQuery, NoBody]) (Download, error) {
+			return DownloadFrom(func(context.Context) (DownloadContent, error) { return DownloadContent{}, nil }), nil
+		}), 500},
+	} {
+		if response := serveErrorEndpoint(t, test.registration); response.Code != test.status {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body)
+		}
+	}
+}
+
 func TestTranslateErrorsPublishesAnswerDeclarationsOnce(t *testing.T) {
 	t.Parallel()
 	taken := DefineError("pages.slug_taken", 409, "The slug is taken.")

@@ -98,7 +98,9 @@ default, and an explicit `Options.Queue` wins. The advanced
 `ReportJob.Dispatch(ctx, dispatcher, ...)` retains the definition's queue. The
 application warns when built, in a process that enables a worker, if a job
 registered on that worker's connection has a policy queue the worker does not
-consume, or if queued event listeners use an unconsumed queue of that connection;
+consume, if queued event listeners use an unconsumed queue of that connection, or
+if that connection has a job or an event outbox and the worker does not consume its
+default queue;
 see [queue routing](jobs.md#recipe-declare-job).
 Capture retains a stable job ID for intentional retry. `application.Job` accepts a
 constructor returning `jobs.Handler[ReportPayload]`; `.On(name)` chooses which

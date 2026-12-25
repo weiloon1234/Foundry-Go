@@ -522,7 +522,7 @@ def _candidate_evidence(host, transaction):
     fields = dict(line.split("=", 1) for line in os_release.read_text().splitlines() if "=" in line)
     codename = fields.get("VERSION_CODENAME", "").strip('"')
     require(bool(re.fullmatch(r"[a-z]+", codename)), "package_origin", "Cannot establish the supported distro archive suite.")
-    result = host.run(["/usr/bin/python3", "-c", _APT_EVIDENCE, json.dumps(transaction)], timeout=120)
+    result = host.run(["/usr/bin/python3", "-I", "-c", _APT_EVIDENCE, json.dumps(transaction)], timeout=120)
     evidence = parse_json(result.stdout)
     _validate_evidence(evidence, transaction, codename)
     return evidence
@@ -610,29 +610,50 @@ def _supply_digest(journal):
     return _digest({key: journal[key] for key in ("evidence", "activation_before", "activation_units", "cron_defaults")})
 
 
-def _rebase_after_reboot(host, journal):
-    """Give the recorded baseline the processes of a new boot.
+def _with_runtime(record, observed):
+    return {**record, **{key: value for key, value in observed.items() if key in RUNTIME}}
 
-    A reboot replaces every process, so preexisting units and services take the
-    runtime state observed before this attempt's package commands, which still
-    must not stop, start or restart them. Their configuration stays as recorded.
-    The new baseline is saved before those commands run.
+
+def _unless_down(record, observed):
+    """The record with a later runtime state, or as it is when a running unit stopped or any unit failed since.
+    A unit that systemd is starting again (activating) is not down, and one that was only starting never ran."""
+    was, now = record.get("ActiveState"), observed.get("ActiveState")
+    stopped = now in ("inactive", "deactivating") and was not in ("inactive", "activating", "deactivating", "failed")
+    return record if was != now and (now == "failed" or stopped) else _with_runtime(record, observed)
+
+
+def _rebase_runtime(host, journal) -> bool:
+    """Give the recorded baseline the processes of a new boot or of the time after a refusal; tell whether it did.
+
+    A reboot replaces every process, and a refusal has named each service that changed to the operator.
+    So preexisting units and services take the runtime state observed before this attempt's package
+    commands, which still must not stop, start or restart them. Their configuration stays as recorded.
+    Only a reboot may leave a service down: within one boot, one that stopped or failed stays refused
+    until it runs again. The new baseline is saved before those commands run.
     """
-    if "boot_id" not in journal or journal["boot_id"] == boot_id(host):
-        return
+    rebooted = "boot_id" in journal and journal["boot_id"] != boot_id(host)
+    reported = journal.pop("reported", False)
+    if not rebooted and not reported:
+        return False
     units, defaults = _activation_snapshot(host), _defaults(host)
+    running = _with_runtime if rebooted else _unless_down
 
-    def running(record, observed):
-        return {**record, **{key: value for key, value in observed.items() if key in RUNTIME}}
+    def ended(name, record):
+        # systemd unloads an instance or a transient unit that ended; a template's file is compared by itself.
+        template = name.split("@", 1)[0] + "@." + name.rsplit(".", 1)[1]
+        return name not in units and (_transient(record) or "template_state" in units.get(template, {})
+                                      and (rebooted or record.get("UnitFileState") == "static"))
 
     journal["activation_before"] = {name: running(record, units.get(name, {}))
-                                    for name, record in journal["activation_before"].items()}
+                                    for name, record in journal["activation_before"].items() if not ended(name, record)}
     for name, record in journal["defaults"]["clusters"].items():
         record["service"] = running(record["service"], defaults["clusters"].get(name, {}).get("service", {}))
     journal["defaults"]["redis"] = running(journal["defaults"]["redis"], defaults["redis"])
-    journal.update(boot_id=boot_id(host), rebooted=True)
+    if rebooted:
+        journal.update(boot_id=boot_id(host), rebooted=True)
     journal["supply_sha256"] = _supply_digest(journal)
     _save(host, journal)
+    return True
 
 
 def _run_to_completion(kind):
@@ -842,7 +863,7 @@ def _prepare_payloads(host, transaction, evidence):
         name = wanted[checksum]
         found.add(name)
         allowed_cron = BUILTIN_CRON.get(name, ()) if name in REQUIREMENTS else ()
-        result = host.run(["/usr/bin/python3", "-c", _DEB_UNITS, str(path), json.dumps(allowed_cron)], timeout=120)
+        result = host.run(["/usr/bin/python3", "-I", "-c", _DEB_UNITS, str(path), json.dumps(allowed_cron)], timeout=120)
         inspected = parse_json(result.stdout)
         require(isinstance(inspected, dict) and set(inspected) == {"units", "cron"},
                 "package_activation", "Invalid package activation inventory.")
@@ -980,16 +1001,17 @@ def _mask_defaults(host, journal):
     host.run(["systemctl", "daemon-reload"])
 
 
-def _finish_activation(host, journal):
+def _finish_activation(host, journal, *, commands=True):
     before, current = journal["activation_before"], _activation_snapshot(host)
+    if not commands:  # This attempt restarted nothing: a service in a crash loop does so by itself.
+        before = {name: _unless_down(record, current.get(name, {})) for name, record in before.items()}
     classification = _activation_classification(host, {**before, **current})
     if journal.get("rebooted"):
         # A transient unit belongs to the work of its boot, not to the installation.
         before, current = ({name: record for name, record in units.items() if not _transient(record)}
                            for units in (before, current))
     differences = _activation_differences(before, current, classification, allow_new=True)
-    require(not differences, "package_service_changed",
-            "Preexisting host activation changed during installation; operator review required: " + _difference_detail(differences))
+    require(not differences, "package_service_changed", _difference_detail(differences, limit=len(differences)))
     for name, record in current.items():
         if name in before:
             continue
@@ -1196,7 +1218,7 @@ def _run_transaction(host: Host, args: list[str]) -> None:
     gateway = ("import os,sys; "
                "token=sys.stdin.buffer.read(1); "
                "sys.exit(125) if token != b'G' else os.execvpe(sys.argv[1],sys.argv[1:],os.environ)")
-    process = subprocess.Popen(["/usr/bin/python3", "-c", gateway, *args], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+    process = subprocess.Popen(["/usr/bin/python3", "-I", "-c", gateway, *args], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
     try:
         journal = _load(host)
@@ -1259,12 +1281,16 @@ def _check_resume(inventory: dict, journal: dict, since: dict | None = None) -> 
     _clean_inventory({name: record for name, record in inventory.items() if name not in owned})
 
 
-def _finish_defaults(host: Host, journal: dict) -> None:
+def _finish_defaults(host: Host, journal: dict, *, commands: bool = True) -> None:
     before, current = journal["defaults"], _defaults(host)
-    for name, record in before["clusters"].items():
-        require(current["clusters"].get(name) == record, "package_service_changed", "A preexisting PostgreSQL service changed during installation.")
-    require(current["redis"] == before["redis"] or before["redis"]["LoadState"] == "not-found",
-            "package_service_changed", "A preexisting Redis service changed during installation.")
+    if not commands:
+        before = {**before, "redis": _unless_down(before["redis"], current["redis"]), "clusters": {
+            name: {**record, "service": _unless_down(record["service"], current["clusters"].get(name, {}).get("service", {}))}
+            for name, record in before["clusters"].items()}}
+    changed = [f"PostgreSQL cluster {name}" for name, record in before["clusters"].items() if current["clusters"].get(name) != record]
+    if before["redis"]["LoadState"] != "not-found" and current["redis"] != before["redis"]:
+        changed.append("redis-server.service")
+    require(not changed, "package_service_changed", ", ".join(changed))
     if before["redis"]["LoadState"] == "not-found" and current["redis"]["LoadState"] != "not-found":
         require(current["redis"]["MainPID"] == "0" and current["redis"]["ActiveState"] == "inactive",
                 "package_autostart", "A newly available default Redis service started unexpectedly.")
@@ -1382,7 +1408,7 @@ def install_missing(host: Host, names: Sequence[str], *, reviewed: dict | None =
         inventory = _inventory(host)
         _check_resume(inventory, journal)
     since = inventory
-    _rebase_after_reboot(host, journal)
+    rebased = _rebase_runtime(host, journal)
     _suppress(host, journal)
     try:
         _mask_defaults(host, journal)
@@ -1405,8 +1431,20 @@ def install_missing(host: Host, names: Sequence[str], *, reviewed: dict | None =
         _check_resume(inventory, journal, since)
         require(all(_installed(inventory, name) for name in journal["transaction"]),
                 "package_incomplete", "The owned package transaction remains incomplete.")
-        _finish_defaults(host, journal)
-        _finish_activation(host, journal)
+        changed, commands = [], not rebased or bool(partial or targets)
+        for finish in (_finish_defaults, _finish_activation):
+            try:
+                finish(host, journal, commands=commands)
+            except DeployError as error:
+                if error.code != "package_service_changed":
+                    raise
+                changed.append(error.detail)
+        if changed:  # The next run goes on from the state it finds, so this refusal names every change.
+            journal["reported"] = True
+            _save(host, journal)
+            raise DeployError("package_service_changed", "Services of the host changed while or after packages were installed: "
+                              + ", ".join(changed) + ". Check them, start a stopped one again, restore a changed unit "
+                              "configuration, then run this action again.")
         _finish_cron(host, journal)
         journal["state"] = "complete"
         _save(host, journal)

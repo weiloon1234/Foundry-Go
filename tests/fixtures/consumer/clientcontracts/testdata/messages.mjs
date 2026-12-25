@@ -35,6 +35,14 @@ for (const files of [
 assert.deepEqual(sdk.catalogLocales, { default: "en", supported: ["ar", "en", "ms"] });
 assert.ok(Object.isFrozen(sdk.catalogLocales) && Object.isFrozen(sdk.catalogLocales.supported));
 assert.deepEqual(members.catalogLocales, sdk.catalogLocales);
+// The public metadata describes every message, although the runtime itself reads only the plural ones.
+for (const entry of [sdk, members]) {
+  const { messages: declared, frontend_messages: frontend } = entry.contractMetadata().locales;
+  assert.deepEqual(declared.find(message => message.key === "welcome").parameters.map(parameter => parameter.name), ["name"]);
+  assert.ok(declared.some(message => message.key === "cart.items" && message.plural === "count"));
+  assert.ok(frontend.some(message => message.key === "ui.farewell"));
+  assert.deepEqual(JSON.parse(entry.manifestJSON).locales.messages.map(message => message.key), declared.map(message => message.key));
+}
 // Surfaces keep every declared message and share the runtime renderer.
 assert.equal(members.formatMessage(messages, "welcome", { name: "Ada" }), "Helo Ada");
 assert.equal(members.formatText, sdk.formatText);

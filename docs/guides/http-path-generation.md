@@ -39,9 +39,10 @@ in the same manifest used by model and enum generation. Handwritten route variab
 and methods can refer to generated descriptors on a fresh checkout.
 
 Registration uses `foundryhttp.HandleRaw(ShowUser, handler)`, whose handler receives a concrete
-`UserPath`. It cannot accept a path struct for another route. URL generation
-cannot accept an ID belonging to a different model. ID parsing does not fetch a
-model or establish authorization; those are separate boundaries.
+`UserPath`. It cannot accept a path struct for another route. A helper that several
+handlers share takes the bound value, for example `in.Path.Device`, not the path
+struct. URL generation cannot accept an ID belonging to a different model. ID parsing
+does not fetch a model or establish authorization; those are separate boundaries.
 
 ## Field discovery and codecs
 

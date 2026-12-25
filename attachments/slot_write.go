@@ -2,12 +2,9 @@ package attachments
 
 import (
 	"context"
-	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"mime"
 
 	"github.com/weiloon1234/Foundry-Go/database"
-	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/filename"
 	"github.com/weiloon1234/Foundry-Go/internal/upload"
 	"github.com/weiloon1234/Foundry-Go/storage"
 )
@@ -106,51 +103,13 @@ func (s slotDefinition[M, K, S]) clearIn(ctx context.Context, tx *database.Tx, o
 	return s.collection.ClearIn(ctx, tx, m, s.binding.Reference(owner))
 }
 
-// accepts reports whether file satisfies this slot's policy, using the same
-// filename, size and byte-detected media checks as a write, including image
-// inspection under an image plan, without storage or database work. It
-// returns false for a rejected file and an error only when checking fails.
-// Image transformation limits are checked by the write, which stays
-// authoritative. Wrap Accepts in validation.Custom with an application rule ID
-// to report rejected uploads as request validation issues.
+// accepts checks file against this slot's policy; see Collection.Accepts.
 func (s slotDefinition[M, K, S]) accepts(ctx context.Context, file FileSource) (bool, error) {
 	m, err := s.bound()
 	if err != nil {
 		return false, err
 	}
-	if file == nil {
-		return false, invalid()
-	}
-	policy := s.collection.definition.policy
-	if !validFilename(filename.StripInvisible(file.Name())) {
-		return false, nil
-	}
-	// Admission covers capture, inspection and actual cleanup.
-	accepted := false
-	err = m.runUpload(ctx, policy, "attachment acceptance", func(ctx context.Context) error {
-		_, err := withFile(ctx, file, func(input Upload) (struct{}, error) {
-			candidate, err := prepareInput(ctx, m, policy, input, false)
-			if err != nil {
-				var cleanup *upload.CleanupError
-				if matched, inspectionErr := callback.ErrorAsResult(err, &cleanup); matched || inspectionErr != nil {
-					return struct{}{}, joinFailures(err, inspectionErr)
-				}
-				var readFailure *upload.ReadError
-				if matched, inspectionErr := callback.ErrorAsResult(err, &readFailure); matched || inspectionErr != nil {
-					return struct{}{}, joinFailures(err, inspectionErr)
-				}
-				if callback.ErrorIs(err, fault.Invalid) || callback.ErrorIs(err, storage.LimitExceeded) {
-					return struct{}{}, nil
-				}
-				return struct{}{}, err
-			}
-			err = candidate.body.close()
-			accepted = err == nil
-			return struct{}{}, err
-		})
-		return err
-	})
-	return accepted, err
+	return s.collection.acceptsFile(ctx, m, file)
 }
 
 // addFile appends file to owner's multiple-file collection.
@@ -243,7 +202,13 @@ func withFile[T any](ctx context.Context, file FileSource, run func(Upload) (T, 
 		return *new(T), err
 	}
 	defer func() { err = joinFailures(err, reader.Close()) }()
-	return run(Upload{Source: reader, OriginalName: file.Name(), ContentType: hintOf(file)})
+	input := Upload{Source: reader, OriginalName: file.Name(), ContentType: hintOf(file)}
+	if captured, ok := file.(upload.File); ok {
+		if reader, ok := reader.(*upload.Reader); ok {
+			input.Source = requestFile{Reader: reader, file: captured}
+		}
+	}
+	return run(input)
 }
 
 // hintOf keeps a client content type only when it is a valid media type,

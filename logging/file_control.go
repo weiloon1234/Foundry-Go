@@ -16,11 +16,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// FileID identifies one owned log generation. It is not a filesystem path.
+// FileID identifies one log generation. It is not a filesystem path. Use it with
+// the Sink or the FileReader that listed it: the two name a file differently.
 type FileID string
 
-// FileInfo never exposes an absolute server path. IDs expire on owner restart;
-// an active ID also expires on clear or rotation.
+// FileInfo never exposes an absolute server path. The IDs of a Sink expire when
+// its process restarts, and the ID of an active file expires on clear or rotation.
 type FileInfo struct {
 	ID       FileID    `json:"id"`
 	Name     string    `json:"name"`
@@ -137,12 +138,8 @@ func (f *rotatingFile) fileInfo(name string) (FileInfo, error) {
 	return FileInfo{ID: f.fileID(name), Name: name, Active: name == f.name, Bytes: info.Size(), Modified: info.ModTime().UTC()}, nil
 }
 func (f *rotatingFile) files() ([]FileInfo, error) {
-	dir, err := f.root.Open(".")
+	archives, err := listArchives(f.root, f.name)
 	if err != nil {
-		return nil, err
-	}
-	archives, readErr := f.readArchives(dir)
-	if err := safeerror.Join("operation failed", readErr, dir.Close()); err != nil {
 		return nil, err
 	}
 	names := []string{f.name}
@@ -160,7 +157,13 @@ func (f *rotatingFile) files() ([]FileInfo, error) {
 		}
 		result = append(result, info)
 	}
-	slices.SortFunc(result, func(a, b FileInfo) int {
+	sortFiles(result)
+	return result, nil
+}
+
+// sortFiles puts the active file first and then the newest archive.
+func sortFiles(files []FileInfo) {
+	slices.SortFunc(files, func(a, b FileInfo) int {
 		if a.Active != b.Active {
 			if a.Active {
 				return -1
@@ -169,11 +172,10 @@ func (f *rotatingFile) files() ([]FileInfo, error) {
 		}
 		return strings.Compare(b.Name, a.Name)
 	})
-	return result, nil
 }
 func (f *rotatingFile) findFile(id FileID) (FileInfo, error) {
-	if len(id) != 64 {
-		return FileInfo{}, safeerror.NewFault(fault.Invalid, "invalid log file identity")
+	if err := id.validate(); err != nil {
+		return FileInfo{}, err
 	}
 	files, err := f.files()
 	if err != nil {
@@ -184,7 +186,18 @@ func (f *rotatingFile) findFile(id FileID) (FileInfo, error) {
 			return info, nil
 		}
 	}
-	return FileInfo{}, safeerror.NewFault(fault.Conflict, "log file generation expired")
+	return FileInfo{}, expiredFile()
+}
+
+func (id FileID) validate() error {
+	if len(id) != 64 {
+		return safeerror.NewFault(fault.Invalid, "invalid log file identity")
+	}
+	return nil
+}
+
+func expiredFile() error {
+	return safeerror.NewFault(fault.Conflict, "log file generation expired")
 }
 
 // Files lists files through the sink's file access operation.
@@ -193,11 +206,35 @@ func (s *Sink) Files(ctx context.Context) (files []FileInfo, err error) {
 	return
 }
 
+func (r FileRead) validate() error {
+	if r.Offset < -1 || r.Limit < 1 || r.Limit > MaxFileReadBytes {
+		return safeerror.NewFault(fault.Invalid, "invalid bounded log read")
+	}
+	return nil
+}
+
+// from reads the requested range of the listed file.
+func (r FileRead) from(file io.ReaderAt, info FileInfo) (FileChunk, error) {
+	offset := r.Offset
+	if offset == -1 {
+		offset = max(0, info.Bytes-int64(r.Limit))
+	}
+	if offset > info.Bytes {
+		return FileChunk{}, safeerror.NewFault(fault.Conflict, "log read position expired")
+	}
+	data := make([]byte, min(int64(r.Limit), info.Bytes-offset))
+	n, err := file.ReadAt(data, offset)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return FileChunk{}, err
+	}
+	return FileChunk{File: info, Data: data[:n], Offset: offset, Next: offset + int64(n), More: offset+int64(n) < info.Bytes}, nil
+}
+
 // ReadFile reads a bounded file chunk; offset -1 reads the tail and an offset beyond the file
 // returns a conflict fault.
 func (s *Sink) ReadFile(ctx context.Context, request FileRead) (chunk FileChunk, err error) {
-	if request.Offset < -1 || request.Limit < 1 || request.Limit > MaxFileReadBytes {
-		return chunk, safeerror.NewFault(fault.Invalid, "invalid bounded log read")
+	if err := request.validate(); err != nil {
+		return chunk, err
 	}
 	err = s.withFile(ctx, func(f *rotatingFile) error {
 		info, err := f.findFile(request.ID)
@@ -209,20 +246,8 @@ func (s *Sink) ReadFile(ctx context.Context, request FileRead) (chunk FileChunk,
 			return err
 		}
 		defer file.Close()
-		offset := request.Offset
-		if offset == -1 {
-			offset = max(0, info.Bytes-int64(request.Limit))
-		}
-		if offset > info.Bytes {
-			return safeerror.NewFault(fault.Conflict, "log read position expired")
-		}
-		data := make([]byte, min(int64(request.Limit), info.Bytes-offset))
-		n, err := file.ReadAt(data, offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		chunk = FileChunk{File: info, Data: data[:n], Offset: offset, Next: offset + int64(n), More: offset+int64(n) < info.Bytes}
-		return nil
+		chunk, err = request.from(file, info)
+		return err
 	})
 	return
 }

@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -31,11 +32,13 @@ func TestMaintenanceAdmissionRendersStateAndHonorsExemptionsAndBypass(t *testing
 	config := foundryhttp.DefaultServerConfig()
 	config.Address = "127.0.0.1:0"
 	config.MaintenanceReadPaths = []string{"/operations"}
+	config.AccessLog = true
+	var completed bytes.Buffer
 	handled := 0
 	server, err := foundryhttp.Prepare(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		handled++
 		w.WriteHeader(stdhttp.StatusNoContent)
-	}), config, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}), config, slog.New(slog.NewTextHandler(&completed, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +51,10 @@ func TestMaintenanceAdmissionRendersStateAndHonorsExemptionsAndBypass(t *testing
 		case err := <-done:
 			if err != nil && !errors.Is(err, context.Canceled) {
 				t.Error(err)
+			}
+			// The page for a browser and the JSON answer name the same code.
+			if paused := strings.Count(completed.String(), "status=503"); paused == 0 || strings.Count(completed.String(), "error_code=unavailable") != paused {
+				t.Error("paused requests without an error code", completed.String())
 			}
 		case <-time.After(3 * time.Second):
 			t.Error("server did not stop")

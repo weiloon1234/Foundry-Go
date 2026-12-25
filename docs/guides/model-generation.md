@@ -48,7 +48,7 @@ Publication rechecks source/target state, stages synced output and backups, reco
 Generation never edits handwritten files. Field comments belong to the author.
 Unknown journal fields and unsupported journal versions are rejected without
 changing staging. Supported journal formats are defined in
-[`internal/generate/recover.go`](../../internal/generate/recover.go).
+[`internal/publication/recover.go`](../../internal/publication/recover.go).
 
 On the implemented Unix advisory-lock platforms, the next ordinary generation automatically recovers an interrupted publication. `foundry generate --recover --dir generation-root` performs recovery alone, using the scope recorded in the journal; omit `--recursive` for this command. Recovery keeps a completely published set or restores an incomplete set, including deleted and newly created outputs. It verifies hashes, file types, permissions and backups before restoration, and refuses to run while another publisher holds the process guard. `--check` never performs recovery or creates staging/guards.
 
@@ -145,8 +145,25 @@ including fields otherwise skipped by their transport tag.
 
 These descriptors retain the existing ownership manifest and `sync.OnceValue`
 cache. Regenerate with the matching framework generator after changing tags.
-Query declarations, with or without headers, generate no `ValidationFields`
-helper; `//foundry:form` declarations do.
+
+Every `//foundry:query` declaration also generates `<Name>ValidationFields()`, with
+one typed selector per field, the parameter or canonical header name and the label
+key of its tag. Use the selectors of query fields in `ValidateQuery` and those of
+header fields in `ValidateHeaders`:
+
+<!-- compiled-source: tests/fixtures/consumer/httpquery/request_headers.go#request-parameter-rules -->
+```go
+// ValidatedRequestHeadersEndpoint adds rules to one query parameter and one header.
+func ValidatedRequestHeadersEndpoint() foundryhttp.Endpoint[foundryhttp.NoPath, RequestParameters, foundryhttp.NoBody, RequestHeadersResponse] {
+	fields := RequestParametersValidationFields()
+	endpoint := RequestHeadersEndpoint()
+	endpoint = foundryhttp.ValidateQuery(endpoint, validation.Rules(fields.Search, validation.Optional(validation.MaxLength[string](80))))
+	return foundryhttp.ValidateHeaders(endpoint, validation.Rules(fields.AppVersion, validation.NonBlank[string]()))
+}
+```
+
+A package that already declares one of these names itself keeps its own
+declaration, and the generator adds no selectors for that query.
 
 Persistence models are never implicitly public responses. A row projection may
 hydrate a separate DTO whose transport declaration is generated independently;

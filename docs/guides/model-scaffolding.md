@@ -27,7 +27,10 @@ Generation writes the table type, variable, field bindings and identity block to
 `<file>_foundry.gen.go`. Include the generated table in the application's explicit
 registry. It does not create SQL tables or a package-wide `Tables()` helper.
 
-The scaffolded source is compiled with its generated table:
+A scaffold writes no prose comments, so it passes the comment rule of an application
+as it is; only an extension slot gets a field comment, which generation copies. The
+command prints what is left to do. The scaffolded source is compiled with its
+generated table:
 
 <!-- compiled-source: tests/fixtures/goway/modelguide/widget_model.go -->
 ```go
@@ -38,20 +41,12 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 )
 
-// Widget is a persisted model. Add domain fields, then run foundry generate.
-// Example: Widget{}.
-//
 //foundry:model table=widgets key=ID var=Widgets
 type Widget struct {
-	// ID is the concrete owner key. Example: record.ID.
 	ID model.ID[Widget]
 }
 
-// WidgetTables supplies this declaration to the package's Tables helper.
-// Example: orm.Check(WidgetTables()...).
 func WidgetTables() []orm.CheckedTable { return []orm.CheckedTable{Widgets} }
-
-// Declare relations after the tables they reference to avoid initialization cycles.
 ```
 
 <a id="recipe-add-fields"></a>
@@ -90,8 +85,10 @@ has another form than `var <Model>Links = struct{ ... }{ ... }`, or generated
 output is stale. Other source stays as it was; in a gofmt-formatted file the
 struct the entry joins is realigned. It publishes no generated output.
 
-For other relation kinds, and for relations across packages or through pivots,
-declare the field and its computation by hand. See [relations](model-relations.md).
+Declare relations after the tables that they reference; this avoids an
+initialization cycle. For other relation kinds, and for relations across packages or
+through pivots, declare the field and its computation by hand. See
+[relations](model-relations.md).
 
 <a id="recipe-scaffold-slots"></a>
 ## Add extension slots

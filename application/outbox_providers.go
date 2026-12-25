@@ -24,8 +24,8 @@ const OutboxProvider foundation.ProviderID = "foundry.application.outbox"
 var OutboxKey = foundation.NewKey[*publisher.Publisher](string(OutboxProvider))
 var jobOutboxesKey = foundation.NewKey[map[jobs.ConnectionName]*jobs.Outbox](string(OutboxProvider) + ".jobs")
 
-// schemaTransactor preserves publisher transactions while selecting the exact
-// configured schema. sqlscope contains and restores search_path in a savepoint.
+// schemaTransactor selects the configured schema for the publisher's own transactions.
+// SET LOCAL ends with the transaction, so nothing has to be restored.
 type schemaTransactor struct {
 	db     *database.DB
 	schema string
@@ -33,7 +33,12 @@ type schemaTransactor struct {
 
 // Transaction runs the callback in a transaction scoped to the configured schema.
 func (s schemaTransactor) Transaction(ctx context.Context, fn func(*database.Tx) error, options ...database.TxOptions) error {
-	return s.db.Transaction(ctx, func(tx *database.Tx) error { return sqlscope.InSchema(ctx, tx, s.db, s.schema, fn) }, options...)
+	return s.db.Transaction(ctx, func(tx *database.Tx) error {
+		if err := sqlscope.SetLocal(ctx, tx, s.schema); err != nil {
+			return err
+		}
+		return fn(tx)
+	}, options...)
 }
 func registerOutbox(builder *foundation.Builder, s OutboxSettings, source clock.Clock) error {
 	const producerProvider foundation.ProviderID = "foundry.application.outbox-producers"

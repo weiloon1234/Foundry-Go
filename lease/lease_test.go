@@ -109,6 +109,50 @@ func TestAcquireWaitAndExpiry(t *testing.T) {
 		}
 	})
 }
+
+// Work under a guard stops when its context ends, so expiry must end the context
+// by itself. Guard.Err checks the time and would hide a missing timer.
+func TestExpiryEndsTheGuardContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, l := manager(t, nil, nil)
+		g := acquire(t, l, "a")
+		select {
+		case <-g.Context().Done():
+		case <-time.After(time.Second):
+			t.Fatal("the context outlived the lease")
+		}
+		if cause := context.Cause(g.Context()); !errors.Is(cause, lease.ErrLost) {
+			t.Fatal("expiry reported another cause", cause)
+		}
+	})
+}
+
+// The authority can take a lease and lose the reply. The caller gets an error, so
+// nobody would release the key before its lifetime ends.
+func TestLostAcquireReplyReleasesTheKey(t *testing.T) {
+	b, _ := memory.New(2)
+	t.Cleanup(func() { b.Close() })
+	lost := errors.New("reply lost")
+	backend := wrapped{Backend: b}
+	backend.acquire = func(ctx context.Context, key lease.Key, owner lease.Owner, ttl time.Duration) (bool, error) {
+		ok, err := b.LeaseAcquire(ctx, key, owner, ttl)
+		if lost != nil {
+			ok, err, lost = false, lost, nil
+		}
+		return ok, err
+	}
+	_, l := manager(t, backend, nil)
+	if _, ok, err := l.TryAcquire(t.Context(), "a", time.Minute); ok || err == nil {
+		t.Fatal("the lost reply was not reported", ok, err)
+	}
+	g, ok, err := l.TryAcquire(t.Context(), "a", time.Minute)
+	if err != nil || !ok {
+		t.Fatal("the key stayed held after a lost reply", ok, err)
+	}
+	if err := g.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestWithHeartbeatAndLoss(t *testing.T) {
 	t.Run("renews-across-ttl", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

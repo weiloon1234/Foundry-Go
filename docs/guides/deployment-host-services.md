@@ -29,6 +29,7 @@ configuration revision.
 | `/usr/local/sbin/foundry-host` | Stable root mutation launcher |
 | `/usr/local/sbin/foundry-postgresql-dpkg-hook` | Standalone POSIX shell APT dpkg hook restoring active PostgreSQL across package runs |
 | `/etc/apt/apt.conf.d/99foundry-postgresql` | APT `DPkg::Pre-Invoke` and `DPkg::Post-Invoke` hook configuration |
+| `/etc/systemd/system/foundry-ports.service` | Reserves the ports of PostgreSQL and Redis before either service starts |
 | `/usr/local/bin/foundry-host-report` | Nonroot report entry point |
 | `/opt/foundry/<name>/releases/<release>/` | Immutable application artifacts |
 | `/opt/foundry/<name>/current` | Active application release pointer |
@@ -113,6 +114,17 @@ during a run may be started again when the run ends. The hook covers package run
 through `apt` (including `unattended-upgrades`), not a direct `dpkg -i`. A
 rehearsal host gets the hook too when its recovered cluster becomes managed.
 
+The ports of both services lie in the range from which the kernel takes the port of an
+outgoing connection. When a connection inside the server, for example from nginx to an
+application, holds the port while the service starts, PostgreSQL starts without that
+address, and Redis does not start. The unit
+`foundry-ports.service` prevents this: before each start of the two services it adds
+their ports to the kernel's list `net.ipv4.ip_local_reserved_ports`, and keeps every other
+entry of the list. A program that asks for one of these ports by its number still gets it.
+Bootstrap and `ACTION=tools-apply` install the unit without a restart of a service. It sets
+the list only while the server runs. When you run `sysctl --system` with an entry of your
+own for this list, add the two ports to your entry.
+
 Redis uses `redis-server@foundry.service`, `/etc/foundry/redis/`, and
 `/var/lib/foundry/redis/`. Its TLS port is 56379 and its plaintext listener is
 disabled. The default ACL user is disabled. Each instance receives only literal
@@ -140,6 +152,25 @@ data remains intact. Shared nginx changes affect only the owned site and use
 configuration validation followed by a graceful reload. Foreign configuration,
 PostgreSQL and Redis process identities, data, and reachability must remain
 unchanged. Nginx retains its master PID while a reload may replace workers.
+
+### Several projects on one server
+
+The instances of a server have separate accounts, files, databases and Redis rights. The
+address 127.0.0.1 belongs to every process of the server, also to those of other projects:
+
+- An application of the Starter trusts 127.0.0.1 as its proxy, because nginx connects from
+  there. So on a shared server every local process counts as the
+  [proxy](http-trusted-proxy.md). It can send a request with a forged `X-Forwarded-For` and
+  choose the client address that rate limits, audit records and the networks allowed during
+  maintenance see.
+- nginx sends the requests of a standard instance to a port between 8100 and 8999. That port
+  is free while the instance restarts. A process of another instance that takes it at that
+  moment receives the requests of the site, with sign-in data and cookies, until somebody
+  stops it. The deploy command notices the foreign process and fails, but these requests are
+  already gone.
+
+So put only projects on one server whose code you trust in the same way.
+
 ## Service capacity
 
 New PostgreSQL and Redis allocations use the smaller of the server's `MemTotal`
@@ -159,24 +190,29 @@ units, causing a brief application interruption. Apply verifies effective
 settings and readiness for instances recorded as `healthy` or `rolled_back` before
 acknowledging the new allocations. Never-deployed and stopped instances stay as they are.
 Shrinking is supported. When values already match, apply does nothing. Rehearsals,
-pending recovery and interrupted deployments cannot change capacity.
+pending recovery and interrupted deployments cannot change capacity. The command is refused
+while a [feature instance](host-capabilities.md) is on the server, also for a standard
+instance of that server. Such a server keeps its values, and a
+[move](deployment-recovery.md#plan-a-move) sizes the new server.
 
 Sizing uses these rules (memory amounts below are in MiB):
 
 - PostgreSQL `shared_buffers`: `M / 4`, rounded down to 64, capped at 8192.
   `effective_cache_size`: `M / 2`, rounded down to 64.
-- `max_connections`: `floor(M / 40)`, clamped to 40–200.
+- `max_connections`: `floor(M / 40)`, clamped to 105–200.
   `work_mem`: `floor(M / 8 / max_connections)`, clamped to 4–16.
 - `maintenance_work_mem`: `M / 16`, rounded down to 16, clamped to 64–1024.
   Recorded PostgreSQL budget: shared buffers + maintenance memory + connections × work memory.
 - Redis `maxmemory`: `M / 8`, rounded down to 64, clamped to 128–4096.
   Its recorded budget is twice `maxmemory`; `maxclients` remains 256.
+- `GOMEMLIMIT` of each HTTP role: `M / 8`, rounded down to 64, at least 384. See
+  [the memory of the HTTP role](#memory-of-the-http-role).
 
 | RAM (MiB) | shared_buffers | effective_cache_size | Connections | work_mem | maintenance_work_mem | Redis (MiB) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1536 | 384MB | 768MB | 40 | 4MB | 96MB | 192 |
-| 1950 | 448MB | 960MB | 48 | 5MB | 112MB | 192 |
-| 3900 | 960MB | 1920MB | 97 | 5MB | 240MB | 448 |
+| 1536 | 384MB | 768MB | 105 | 4MB | 96MB | 192 |
+| 1950 | 448MB | 960MB | 105 | 4MB | 112MB | 192 |
+| 3900 | 960MB | 1920MB | 105 | 4MB | 240MB | 448 |
 | 7900 | 1920MB | 3904MB | 197 | 5MB | 480MB | 960 |
 | 32000 | 8000MB | 16000MB | 200 | 16MB | 1GB | 3968 |
 | 64000 | 8GB | 32000MB | 200 | 16MB | 1GB | 4096 |
@@ -189,6 +225,55 @@ verifies the new invocation. If restarting keeps failing, recreate the server wi
 `ACTION=recover`. A new resize refuses while a scheduled backup is running; wait
 for it to finish and rerun. Other mutations remain blocked while a capacity
 transition is pending.
+
+### Database connections of all instances
+
+Each process of the `http`, `worker` and `scheduler` role opens at most 17 connections with
+the default settings: 16 of its [pool](database-runtime.md) and one for its
+readiness check. PostgreSQL keeps 3 of `max_connections` for its administrator. One instance
+with the three roles can open 51. PostgreSQL accepts at least 102, which is enough for two
+such instances, for example staging and production.
+
+A third instance on a server with 4 GiB can already ask for more than PostgreSQL accepts, and
+so can a second one on a server that earlier tools sized. Under load PostgreSQL then refuses
+connections of every instance on that server, also those of a health check or a migration.
+Two places show it, and neither refuses anything:
+
+- `ACTION=report` has `host.database_connections` with `accepted` and `possible`.
+- The review of `make bootstrap` prints the warning `database_connections` when `possible` is
+  larger.
+
+The connection settings that the tool writes name no pool size, so each process has the
+default one. The numbers leave out a role with
+[an executable of its own](host-capabilities.md) and a pool that the application's Go code
+sizes itself.
+
+When earlier tools sized a server with less than 4.1 GiB of memory, `ACTION=capacity` raises
+the number to 105. It also uses memory that the server got later. It restarts PostgreSQL, and
+it is refused while a feature instance is on the server. What helps otherwise is fewer
+instances on the server.
+
+### Memory of the HTTP role
+
+The tool sets the soft memory limit of Go, `GOMEMLIMIT`, for each HTTP role. Near the limit
+Go collects garbage more often. It refuses no request, and the process can grow beyond
+the limit when it really holds more.
+
+Sign-in is why the limit is there. One password check with
+[the default settings](password-hashing.md#rehash-and-resource-policy) holds 64 MiB, and 4 run
+at the same time. So a burst of sign-ins holds 256 MiB, and without a limit Go lets the memory
+grow to a little more than twice that before it collects. The least limit of 384 MiB has room
+for these four checks and 128 MiB for everything else.
+
+An application that always holds more, for example a large cache, would collect garbage all
+the time. It sets a limit of its own at its start with
+[`debug.SetMemoryLimit`](https://pkg.go.dev/runtime/debug#SetMemoryLimit), which replaces the
+one of the unit. Drop-in files for the units are refused.
+
+`ACTION=tools-apply` writes the limit into the unit, and it takes effect at the next start of
+the HTTP role. When the server gets more memory later, `ACTION=prepare make bootstrap` writes
+the new limit for a standard instance. A feature instance gets it with its next deploy or
+`ACTION=restart`.
 
 ## Cloudflare and certificates
 
@@ -265,3 +350,14 @@ acceptance.
   bundle of your framework pin with `ACTION=tools-plan` and
   `ACTION=tools-apply` (see
   [tool protocol and upgrades](deployment-releases.md#recipe-upgrade-tools)).
+
+### `postgres_port_unavailable`
+
+- **Symptom:** A command of the deploy tools ends with this code and names a port and one of
+  the addresses 127.0.0.1 and ::1. PostgreSQL runs, but it does not listen there. The stored
+  password is not the cause, so change no credential.
+- **Check:** As root, `ss -tnap 'sport = :55432'` shows who holds the port. Use the port from
+  the message.
+- **Recovery:** When the port is free, run
+  `sudo systemctl restart postgresql@<major>-foundry.service`, and the command again. The
+  restart interrupts the connections of every instance on the server.

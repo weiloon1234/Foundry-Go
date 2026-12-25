@@ -33,6 +33,7 @@ class PlanningHost(Host):
         os_release = self.paths.p("/etc/os-release")
         os_release.parent.mkdir(parents=True)
         os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
+        self.owned_write(self.paths.p("/proc/meminfo"), "MemTotal: 4194304 kB\n")
 
     def read_registry(self, missing=False):
         return copy.deepcopy(self.registry_value)
@@ -103,6 +104,25 @@ class FoundationProvisionTests(unittest.TestCase):
         self.register(plan)
         self.assertEqual(2, self.host.registry_value["schema"])
         self.assertEqual(provision.upgrades.protocol()["generation"], self.host.registry_value["tools"]["generation"])
+
+    def test_review_warns_when_the_roles_can_open_more_connections_than_postgresql_accepts(self):
+        def warnings():
+            return [item for item in self.plan()["findings"] if item["code"] == "database_connections"]
+
+        self.assertEqual([], warnings())
+        self.register(self.plan())
+        self.profile["host"]["host_id"] = self.host.registry_value["host_id"]
+        # The http and scheduler roles of this instance can open 34 connections.
+        for accepted, expected in ((34, 0), (33, 1)):
+            limits = {**provision.capacity.postgres(4096), "max_connections": accepted + 3}
+            self.host.registry_value["shared"]["postgresql"] = {"capacity": limits}
+            with self.subTest(accepted=accepted):
+                found = warnings()
+                self.assertEqual(expected, len(found))
+        self.assertEqual("warning", found[0]["kind"])
+        self.assertIn("can open 34 database connections", found[0]["detail"])
+        self.assertIn("PostgreSQL accepts 33", found[0]["detail"])
+        self.assertIn("ACTION=capacity", found[0]["detail"])
 
     def test_standard_review_warns_for_dual_family_closure_without_changing_token(self):
         original = self.host.run
@@ -385,6 +405,9 @@ class FoundationProvisionTests(unittest.TestCase):
             self.assertIn("KillMode=control-group", content)
             self.assertIn("postgresql@16-foundry.service", content)
             self.assertNotIn("postgresql.service", content)
+        http = written[next(iter(selected_units(entry, "http").values()))]
+        self.assertIn("\nEnvironment=GOMEMLIMIT=512MiB\n", http)
+        self.assertEqual(1, sum("GOMEMLIMIT" in content for content in written.values()))
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(["systemctl", "daemon-reload"], commands[0])
         self.assertEqual([["systemctl", "daemon-reload"]], commands)
@@ -535,6 +558,7 @@ class FoundationProvisionTests(unittest.TestCase):
             initialize = stack.enter_context(patch.object(provision, "initialize_bootstrap_secrets", return_value=credentials))
             for module, name, label in ((provision.packages, "install_missing", "packages"),
                     (provision.postgres, "prepare", "pg_prepare"), (provision.redis_acl, "prepare", "redis_prepare"),
+                    (provision.reserved_ports, "install", "ports"),
                     (provision.postgres, "provision", "postgres"), (provision.redis_acl, "provision", "redis"),
                     (provision, "_provision_environment", "environment"), (provision.backup, "configure", "backup"),
                     (provision, "_install_unit", "units"), (provision, "_install_site", "site")):
@@ -544,6 +568,7 @@ class FoundationProvisionTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(notice, result["retention"])
         initialize.assert_called_once_with(self.host, plan["entry"], private)
+        self.assertEqual(["pg_prepare", "redis_prepare", "ports"], calls[calls.index("pg_prepare"):][:3])
         self.assertLess(calls.index("postgres"), calls.index("backup"))
         self.assertLess(calls.index("environment"), calls.index("backup"))
         self.assertLess(calls.index("backup"), calls.index("units"))

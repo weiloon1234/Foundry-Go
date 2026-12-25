@@ -22,6 +22,8 @@ Package `orm.ForceDelete` accepts a query, soft token, typed key handle and stor
 
 Default queries select active rows. `WithTrashed()` includes both active and deleted rows, `OnlyTrashed()` selects deleted rows and `WithoutTrashed()` restores default visibility. These immutable choices preserve explicit predicates and global scopes.
 
+No foreign key refuses a soft delete. To delete a model only when nothing refers to it, [lock it, then check related rows](row-locking.md#recipe-lock-then-check).
+
 Ordinary delete always selects active rows. Restore selects deleted rows. Force deletion preserves the current query visibility: include trashed rows explicitly when removing already deleted models. Visibility applies to reads, counts, aggregates, relations, source queries and writes. Insert rejects non-default destination visibility.
 
 ## Relations and query composition

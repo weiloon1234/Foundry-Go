@@ -121,7 +121,7 @@ func (l Leases[K]) Restore(ctx context.Context, token Token[K]) (*Guard, error) 
 		if uncertain {
 			// A lost or late reply may hide an applied transfer. Release the
 			// fresh owner once; the consumed token cannot be restored again.
-			err = safeerror.Join("operation failed", err, l.manager.releaseOwner(token.key, owner))
+			err = safeerror.Join("operation failed", err, l.manager.releaseOwner(token.key, owner, token.ttl))
 		}
 		unlink()
 		return nil, err

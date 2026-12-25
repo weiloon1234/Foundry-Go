@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth/session"
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
@@ -45,7 +46,7 @@ func DefaultBrowserSessionConfig() BrowserSessionConfig {
 // Validate requires a clock, an HttpOnly cookie with server-owned expiry, valid cookie
 // options and CSRF configuration.
 func (c BrowserSessionConfig) Validate() error {
-	if nilCookieValue(c.Clock) || !c.Options.HTTPOnly || c.Options.MaxAge != 0 || !c.Options.Expires.IsZero() {
+	if nilvalue.Is(c.Clock) || !c.Options.HTTPOnly || c.Options.MaxAge != 0 || !c.Options.Expires.IsZero() {
 		return safeerror.NewFault(fault.Invalid, "browser sessions require a clock, HttpOnly and server-owned expiry")
 	}
 	if err := DefineCookie(c.Cookie, SecretCookie(), c.Options).Validate(); err != nil {
@@ -193,6 +194,7 @@ func (a *browserSessionAdapter) readCredential(r *stdhttp.Request) (value.Option
 		return value.Optional[secret.String]{}, err
 	}
 	if a.cookie.options.Secure && !IsSecure(r) {
+		recordRefusal(r.Context(), httpsRequired)
 		return value.Optional[secret.String]{}, BadRequest.WithCause(nil)
 	}
 	credential, err := a.cookie.Read(r)

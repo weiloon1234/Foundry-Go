@@ -6,6 +6,7 @@
 - [Construct a verifier](#recipe-webhook-verifier)
 - [Deduplicate verified delivery](#recipe-webhook-deduplication)
 - [Capture webhook requests for debugging](#recipe-webhook-capture)
+- [Send webhooks from a configured application](#recipe-webhook-sending)
 
 <a id="recipe-webhook-verifier"></a>
 ## Verify original request bytes
@@ -429,6 +430,71 @@ return outbound.Send(ctx, tx, queue, endpoint, InvoicePaid, payload)
 ```go
 return outbound.Publish(ctx, tx, queue, InvoicePaid, payload)
 ```
+
+<a id="recipe-webhook-sending"></a>
+### Send webhooks from a configured application
+
+`application.New` needs three registrations: the module that owns the service, the
+delivery job with `service.Deliver` as its handler, and the failure sink, which has no
+call of its own on the builder. Add the migrations to them. `connection` is the name of
+the worker's job connection, also when that is the default one, `config` is
+`outbound.DefaultConfig()` with your schema, and `webhooks` is an HTTP client whose
+destination policy is restricted:
+
+<!-- compiled-source: tests/fixtures/consumer/security/outbound_recipe.go#webhooks-application -->
+```go
+// WebhooksKey resolves the service in the application's constructors.
+var WebhooksKey = foundation.NewKey[*outbound.Service]("billing.webhooks")
+
+func ConfigureWebhooks(builder *application.Builder, connection jobs.ConnectionName, config outbound.Config) *application.Builder {
+	service := outbound.Module("billing.webhooks", WebhooksKey, []foundation.ProviderID{application.Provider}, func(resolver foundation.Resolver) (*outbound.Service, error) {
+		services, err := application.FromResolver(resolver)
+		if err != nil {
+			return nil, err
+		}
+		db, err := services.Database()
+		if err != nil {
+			return nil, err
+		}
+		keyring, err := services.Encryption()
+		if err != nil {
+			return nil, err
+		}
+		restrictedClient, err := services.HTTPClients.Client("webhooks")
+		if err != nil {
+			return nil, err
+		}
+		return outbound.New(outbound.Dependencies{DB: db, Keys: keyring, Client: restrictedClient, Clock: clock.System{}}, config)
+	})
+	failures := foundation.Module{Name: "billing.webhook-failures", OnRegister: func(r *foundation.Registrar) error {
+		return jobs.RegisterFailureSink(r, infrastructure.JobDispatcherKey(connection), "billing.webhooks", func(resolver foundation.Resolver) (jobs.FailureSink, error) {
+			service, err := foundation.Resolve(resolver, WebhooksKey)
+			if err != nil {
+				return nil, err
+			}
+			return deliverWebhooks.FailureSink(service)
+		})
+	}}
+	deliver := application.Job(deliverWebhooks.Definition(), func(services application.Services) (jobs.Handler[outbound.DeliveryRequest], error) {
+		service, err := application.Resolve(services, WebhooksKey)
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, request outbound.DeliveryRequest) error {
+			return service.Deliver(ctx, request.Delivery)
+		}, nil
+	})
+	return builder.Register(service, failures).Jobs(deliver.On(connection)).
+		Migrations(infrastructure.MigrationTarget{Schema: config.Schema, Definitions: outbound.Migrations()})
+}
+```
+
+The worker must consume the queue of the job's policy, here `webhooks`. The deliveries
+need `features.outbox` with an entry for that connection: `services.JobOutbox(connection)`
+is the `producer` of `ToOutbox` above, and `application.Resolve(services, WebhooksKey)`
+gives the service to the code that sends.
+
+### Endpoints, delivery and retention
 
 Apply `outbound.Migrations()` in the same schema as the job outbox and name it in
 `Config.Schema` (`public` by default);

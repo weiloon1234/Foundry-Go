@@ -1,7 +1,11 @@
 package application
 
 import (
+	"context"
+	"io/fs"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/attachments"
 	"github.com/weiloon1234/Foundry-Go/datatable"
@@ -54,6 +58,45 @@ type FeatureDeclarations struct {
 	// Pruning joins application stores to the maintenance schedule
 	// (features.maintenance); it is ignored while that schedule is disabled.
 	Pruning []Pruning
+}
+
+// CatalogDeclarations reads the translation trees of an application and returns
+// them as Messages and Catalog for one Builder.Features constructor. messages
+// are the application's definitions with parameters. Every other key of the trees
+// becomes a definition without parameters, except the framework's own keys, which
+// MessageDefinitions declares. Each tree has the layout of i18n.Load. A key that
+// two trees write for one locale fails with fault.Duplicate.
+// Example: application.CatalogDeclarations(ctx, locales, messages, shared, backend).
+func CatalogDeclarations(ctx context.Context, locales i18n.LocaleCatalog, messages []i18n.MessageDefinition, trees ...fs.FS) (FeatureDeclarations, error) {
+	declared := make(map[i18n.MessageKey]bool)
+	for _, definition := range slices.Concat(MessageDefinitions(), messages) {
+		declared[definition.Key] = true
+	}
+	catalog := make(map[i18n.LocaleID]map[i18n.MessageKey]i18n.Template)
+	var plain []i18n.MessageDefinition
+	for _, tree := range trees {
+		templates, err := i18n.ReadTemplates(ctx, tree, locales)
+		if err != nil {
+			return FeatureDeclarations{}, err
+		}
+		for locale, texts := range templates {
+			if catalog[locale] == nil {
+				catalog[locale] = make(map[i18n.MessageKey]i18n.Template, len(texts))
+			}
+			for key, template := range texts {
+				if _, exists := catalog[locale][key]; exists {
+					return FeatureDeclarations{}, safeerror.NewFault(fault.Duplicate, "two translation trees write message "+strconv.Quote(string(key))+" for locale "+strconv.Quote(string(locale)))
+				}
+				catalog[locale][key] = template
+				if !declared[key] {
+					declared[key] = true
+					plain = append(plain, i18n.MessageDefinition{Key: key})
+				}
+			}
+		}
+	}
+	slices.SortFunc(plain, func(a, b i18n.MessageDefinition) int { return strings.Compare(string(a.Key), string(b.Key)) })
+	return FeatureDeclarations{Messages: slices.Concat(messages, plain), Catalog: catalog}, nil
 }
 
 // Features constructs feature declarations from application services.

@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/config"
 	"github.com/weiloon1234/Foundry-Go/config/toml"
+	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 )
 
 func TestLoadFilePrecedenceAndOwnership(t *testing.T) {
@@ -54,6 +56,35 @@ func TestLoadFilePrecedenceAndOwnership(t *testing.T) {
 		_, _, err := toml.LoadFile(bad, schema, settings{}, config.Inputs[settings]{}, toml.Options{})
 		if err == nil || strings.Contains(err.Error(), bad) {
 			t.Fatal("bad path accepted or exposed")
+		}
+	}
+}
+
+// The notes of a failure go to logs and reporters: they say that a file cannot be read
+// only when that is the cause.
+func TestLoadFileNotesTheReasonOfTheSystemOnlyForAFileThatCannotBeRead(t *testing.T) {
+	type settings struct{ Name string }
+	schema, err := config.New(config.String("name", func(v *settings) *string { return &v.Name }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	wrong := filepath.Join(folder, "app.toml")
+	if err := os.WriteFile(wrong, []byte("nme = 'x'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string][]string{
+		wrong:                                {"cannot load TOML configuration file", "unknown configuration field nme in configuration; did you mean name?"},
+		folder:                               {"cannot load TOML configuration file", "configuration input must be a regular file"},
+		filepath.Join(folder, "absent.toml"): {"cannot load TOML configuration file: the file does not exist"},
+	} {
+		_, _, err := toml.LoadFile(path, schema, settings{}, config.Inputs[settings]{}, toml.Options{})
+		var got []string
+		for _, note := range errordiag.Describe(err).Faults {
+			got = append(got, note.Message)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	}
 }

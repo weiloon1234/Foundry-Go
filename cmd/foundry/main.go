@@ -19,6 +19,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 	"github.com/weiloon1234/Foundry-Go/internal/generate"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 func main() {
@@ -47,6 +48,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		{"routes", "Check staged route declarations and generated DTO helpers", runRoutes},
 		{"models", "Check model table declarations", runModels},
 		{"docs", "Check, render and list an application's documentation against its pinned framework and its own code", runDocs},
+		{"upgrade", "Move the application to a framework release and refresh what follows from it", runUpgrade},
 		{"deploy", "Run the deploy tool from the application's pinned framework", runDeploy},
 	} {
 		command := cli.Define(entry.name, entry.summary, func(args []string, _ io.Writer) (arguments, error) { return arguments{values: args}, nil })
@@ -91,7 +93,7 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		if *recursive {
 			return clidiag.Usage("--recover uses the journal's recorded package scope; omit --recursive")
 		}
-		report, err := generate.Recover(ctx, *dir)
+		report, err := publication.Recover(ctx, *dir)
 		if err != nil {
 			return err
 		}

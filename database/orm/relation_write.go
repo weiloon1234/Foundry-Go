@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/weiloon1234/Foundry-Go/database"
+	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 )
 
@@ -127,7 +128,7 @@ func pivotChanges[P any](out pivotWriteResult) PivotChanges[P] {
 
 func relationMutation[M, N, P, R any](ctx context.Context, writer database.Transactor, r ThroughRelation[M, N, P], source M, targets []N, create, update []Assignment[P], mode pivotWriteMode, decode func(pivotWriteResult) R) (R, error) {
 	var zero R
-	if nilInterface(writer) {
+	if ormcore.NilDescriptor(writer) {
 		return zero, invalid("nil transactor")
 	}
 	if err := writeContext(ctx, writer); err != nil {

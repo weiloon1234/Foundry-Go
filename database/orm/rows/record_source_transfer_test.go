@@ -130,6 +130,10 @@ func TestProjectionRejectsEagerLoads(t *testing.T) {
 	if _, err := CompileRead(Read(q)); !errors.Is(err, fault.Invalid) {
 		t.Fatal("projection silently lost eager load", err)
 	}
+	var number int64
+	if _, err := CountEach(t.Context(), nil, d.Query().With(r), CountWhere[model](&number)); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "eager-loaded") {
+		t.Fatal("CountEach ignores a requested relation", err)
+	}
 	if _, err := CompileRead(Read(Distinct(q))); !errors.Is(err, fault.Invalid) {
 		t.Fatal("DISTINCT lost eager load", err)
 	}

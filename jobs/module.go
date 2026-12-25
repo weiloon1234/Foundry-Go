@@ -48,7 +48,7 @@ func ConnectionModule(name foundation.ProviderID, key foundation.Key[*Dispatcher
 			return err
 		}
 		worker.logger.Store(runtime.Logger())
-		options, err := statementOptions(runtime.Services(), key)
+		options, err := foundation.Contributions(runtime.Services(), contributedOptions(key))
 		if err != nil {
 			return err
 		}
@@ -108,11 +108,11 @@ func registerWorker(r *foundation.Registrar, key foundation.Key[*Dispatcher], co
 		for _, contribution := range sinks {
 			options = append(options, WithFailureSink(contribution.sink))
 		}
-		statements, err := statementOptions(runtime.Services(), key)
+		contributed, err := foundation.Contributions(runtime.Services(), contributedOptions(key))
 		if err != nil {
 			return nil, err
 		}
-		options = append(options, statements...)
+		options = append(options, contributed...)
 		return NewWorker(dispatcher.backend, dispatcher.registry, config, options...)
 	})
 }

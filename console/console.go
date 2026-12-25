@@ -20,6 +20,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/logging"
 )
 
 // Console runs the commands of one application in one project directory.
@@ -61,7 +62,9 @@ func New[S any](root string, app Application[S], commands ...Command[S]) (*Conso
 
 // Main runs the console of the current directory with the process arguments and
 // streams, cancels on an interrupt or SIGTERM, reports the error and returns the
-// exit code. It owns standard input, which cancellation closes.
+// exit code. A command that ends because of the signal, without another error,
+// writes nothing and exits with 130. Main owns standard input, which
+// cancellation closes.
 //
 // Example: func main() { os.Exit(int(console.Main(app, createUser))) }
 func Main[S any](app Application[S], commands ...Command[S]) cli.ExitCode {
@@ -79,8 +82,14 @@ func Main[S any](app Application[S], commands ...Command[S]) cli.ExitCode {
 			err = console.Run(ctx, os.Args[1:], cli.Streams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr})
 		}
 	}
-	if ctx.Err() != nil {
-		err = safeerror.Join("console interrupted", err, ctx.Err())
+	if interrupted := ctx.Err(); interrupted != nil {
+		// why: whoever sent the signal knows of it; only what failed besides it is news.
+		if err == nil || err == interrupted {
+			return cli.Interrupted
+		}
+		if cli.Status(err) != cli.Interrupted {
+			err = safeerror.Join("console interrupted", err, interrupted)
+		}
 	}
 	return Report(os.Stderr, err)
 }
@@ -222,6 +231,14 @@ func (c *Console[S]) headless(settings S) S {
 		return settings
 	}
 	return c.app.Headless(settings)
+}
+
+// logged makes a command log to standard error, so that standard output holds
+// only the command's answer. Times are in the application's time zone; Build
+// refuses a zone that does not exist, and until then the log uses UTC.
+func (c *Console[S]) logged(settings S, streams cli.Streams) application.Option {
+	zone, _ := c.app.Framework(&settings).TimeZone.Location()
+	return application.WithLogger(logging.JSON(streams.Err, logging.Options{Location: zone}))
 }
 
 func (c *Console[S]) kernelSettings(settings S, kind foundation.KernelKind) (S, error) {

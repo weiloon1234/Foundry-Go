@@ -3,12 +3,14 @@ package teamworkflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	"github.com/weiloon1234/Foundry-Go/secret"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 	httptest "github.com/weiloon1234/Foundry-Go/testkit/http"
 	pgtest "github.com/weiloon1234/Foundry-Go/testkit/postgres"
 	pgapp "github.com/weiloon1234/Foundry-Go/testkit/postgres/application"
@@ -118,15 +120,16 @@ func scalar(t testing.TB, db *database.DB, statement string, args ...any) int64 
 	}
 	return result
 }
-func waitFor(t testing.TB, condition func() bool) {
+
+// doc-example:begin wait-for-state
+func awaitCount(t testing.TB, db *database.DB, want int64, statement string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	for !condition() {
-		select {
-		case <-time.After(10 * time.Millisecond):
-		case <-ctx.Done():
-			t.Fatal("workflow condition did not become true")
+	testkit.Eventually(t, 5*time.Second, func() error {
+		if got := scalar(t, db, statement); got != want {
+			return fmt.Errorf("%s is %d, want %d", statement, got, want)
 		}
-	}
+		return nil
+	})
 }
+
+// doc-example:end wait-for-state

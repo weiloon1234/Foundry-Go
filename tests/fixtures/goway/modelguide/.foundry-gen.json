@@ -6,6 +6,6 @@
     "article_foundry.gen.go": "11cc6b8540ab83c8d9656d2d3fd3bc11564c5584df0a5345341156860dac496e",
     "event_foundry.gen.go": "3345b604ac6352c4303fc34969856fa8ffd91de48ee51a43d5ecde1268513ede",
     "product_foundry.gen.go": "a89c91d3bc795ad7862c96a1d4e013d6e29b91d7cf2b4fbda9dbfe82dce4b9e7",
-    "widget_model_foundry.gen.go": "4a1baa1d77ca4f2b98fbfda381ec59c16d0d55f3fd7aadcfa03e68c3e1b8b53b"
+    "widget_model_foundry.gen.go": "b2af30d3d4f161baba20d442fcc542d723903930f48db6badac72535684ea17a"
   }
 }

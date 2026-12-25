@@ -39,5 +39,9 @@ func ComposePage(template contract.Schema, parameter, row, root contract.TypeID,
 	return result
 }
 
+// CursorPackage qualifies the type identity of every cursor in a contract. It is
+// published, so it does not follow the Go package that implements the type.
+const CursorPackage = "github.com/weiloon1234/Foundry-Go/database/orm"
+
 // PageRow is the named row parameter for metadata-only pagination templates.
 type PageRow struct{}

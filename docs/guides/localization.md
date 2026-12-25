@@ -26,6 +26,7 @@ selected message fallback.
 - [Format browser messages](client-contracts.md#recipe-browser-messages)
 - [Read the selected request locale](#recipe-request-locale)
 - [Declare enum and field labels](#recipe-feature-labels)
+- [Load several trees and labels without a Go declaration](#recipe-catalog-trees)
 - [Configure automatic HTTP selection](validation-messages.md#recipe-configure-messages)
 
 <a id="recipe-declare-messages"></a>
@@ -205,6 +206,33 @@ Compilation still rejects a placeholder the declaration lacks and plural forms o
 a key declared without a plural parameter, naming the locale and key. Templates
 from `ReadTemplates` carry no file names into those later errors.
 
+<a id="recipe-catalog-trees"></a>
+#### Several trees, and labels without a Go declaration
+
+`application.CatalogDeclarations(ctx, locales, messages, trees...)` does this for
+an application whose texts are in more than one tree. It returns the
+`FeatureDeclarations` with the templates of all trees. `messages` are the
+definitions with parameters; every other key of a tree becomes a definition
+without parameters, so a new label needs only its text:
+
+<!-- compiled-source: tests/fixtures/consumer/configured/catalog.go#catalog-trees -->
+```go
+func TranslatedApplication(deployment application.Settings, messages []i18n.MessageDefinition, shared, backend fs.FS) *application.Builder {
+	return application.New(deployment).Features(func(application.Services) (application.FeatureDeclarations, error) {
+		selection := deployment.Features.Locales
+		locales, err := i18n.NewLocaleSet(selection.Default, selection.Locales...)
+		if err != nil {
+			return application.FeatureDeclarations{}, err
+		}
+		return application.CatalogDeclarations(context.Background(), locales, messages, shared, backend)
+	})
+}
+```
+
+A key that two trees write for one locale fails with `fault.Duplicate` naming the
+key and the locale. A tree may translate the framework's own messages; their
+definitions stay the framework's.
+
 <a id="recipe-catalog-completeness"></a>
 ### Check completeness
 
@@ -347,12 +375,21 @@ on a user's stored preference. The framework's `LocaleSet` and `*Catalog` run no
 application code, so `WithLocale` and `SnapshotLocales` read them directly without
 an isolation goroutine; other `LocaleCatalog` implementations remain isolated.
 
-`LocaleSet.Match(id)` is the one parent-locale rule: it returns `id` when
-supported, otherwise its nearest supported parent tag (`en-GB` → `en`,
-`zh-Hant-TW` → `zh-Hant`), never an unrelated sibling. As in CLDR, a script
-subtag directly after the language ends the chain: `zh-Hant` does not fall back
-to `zh`, nor `sr-Latn` to `sr`, because the parent may use another writing
-system; such requests continue with the default. `MatchTag` parses
+`LocaleSet.Match(id)` is the one parent-locale rule. It returns `id` when it is
+supported, otherwise the first supported locale of this list:
+
+1. a parent tag: `en-GB` → `en`, `zh-Hant-TW` → `zh-Hant`;
+2. the language with the script that the tag implies: `zh-CN` → `zh-Hans`,
+   `zh-TW` and `zh-HK` → `zh-Hant`;
+3. the bare language, unless the tag names another script than that language
+   implies: `zh-Hans` → `zh` and `sr-Cyrl` → `sr`, but `zh-Hant` never `zh` and
+   `sr-Latn` never `sr`.
+
+It never selects an unrelated sibling. With `zh-CN` and `zh-TW` supported, `zh`
+and `zh-HK` match nothing; name the scripts instead, `zh-Hans` and `zh-Hant`. The
+implied scripts come from CLDR through `golang.org/x/text/language`. In a browser,
+`matchLocale(tag)` of the generated client applies the same rule to the exported
+catalog. `MatchTag` parses
 external text first, and `MatchAcceptLanguage` applies the header rules above.
 
 UI lookup tries the requested locale, its supported parents, then the configured

@@ -63,7 +63,7 @@ type HTTPSettings struct {
 	Uploads http.UploadSettings
 	// StatementDetector warns about repeated statements within one request; off by default.
 	StatementDetector StatementDetectorSettings
-	// FailureText adds error text to local request failure logs; off by default.
+	// FailureText adds error text to the local failure logs of requests, jobs and scheduled runs; off by default.
 	FailureText FailureTextSettings
 	// Enabled builds the router and server (default true). When false, routes, fallbacks, SPAs, middleware,
 	// observers and webhook captures fail Build.

@@ -17,6 +17,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 )
@@ -146,7 +147,7 @@ func (d *tableDefinition[S, R, A]) initialize(spec Spec[S, R, A]) error {
 		return invalid("invalid datatable declaration")
 	}
 	for _, order := range spec.Stable {
-		if nilValue(order) {
+		if nilvalue.Is(order) {
 			return invalid("stable ordering requires typed expressions")
 		}
 	}
@@ -412,17 +413,7 @@ func (r *Registry) Descriptions() ([]Description, error) {
 func validName(name string) bool {
 	return len(name) > 0 && len(name) <= 128 && utf8.ValidString(name) && !strings.ContainsFunc(name, func(r rune) bool { return r < 32 || r == 127 })
 }
-func nilValue(v any) bool {
-	if v == nil {
-		return true
-	}
-	r := reflect.ValueOf(v)
-	switch r.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return r.IsNil()
-	}
-	return false
-}
+
 func cloneScalar(info foundryhttp.URLScalarInfo) (foundryhttp.URLScalarInfo, error) {
 	return info.Normalize()
 }

@@ -179,6 +179,11 @@ same value is not a change. Formatting, JSON, logs and audit values are redacted
 and cursor and identity keys reject encrypted fields. `encrypted.JSON[T]` opens
 with the same strict shape checks as `value.ParseJSON`.
 
+Declare the fields inside `T` with plain types, such as `string` for a token: the
+whole value is encrypted and redacted. `encrypted.NewJSON` refuses a value with a
+type that encodes only as `[REDACTED]`, such as `secret.String`, because the stored
+text could not give the credential back.
+
 ## Rotation and disclosure
 
 Install the next key alongside retained keys and make it active. `Reencrypt`

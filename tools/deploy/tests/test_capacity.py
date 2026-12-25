@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import release
 import upgrades
 from contracts import DeployError
 from host import Host, Paths
+from topology import BUILTIN_COMMANDS, instance_units
 from test_contracts import fixture, registry
 from test_postgres import LEGACY_CAPACITY
 
@@ -24,9 +26,10 @@ from test_postgres import LEGACY_CAPACITY
 class SizingTests(unittest.TestCase):
     def test_exact_table(self):
         for memory, shared, cache, connections, work, maintenance, redis_mib in (
-            (1536, '384MB', '768MB', 40, '4MB', '96MB', 192),
-            (1950, '448MB', '960MB', 48, '5MB', '112MB', 192),
-            (3900, '960MB', '1920MB', 97, '5MB', '240MB', 448),
+            (1536, '384MB', '768MB', 105, '4MB', '96MB', 192),
+            (1950, '448MB', '960MB', 105, '4MB', '112MB', 192),
+            (3900, '960MB', '1920MB', 105, '4MB', '240MB', 448),
+            (4240, '1GB', '2112MB', 106, '5MB', '256MB', 512),
             (7900, '1920MB', '3904MB', 197, '5MB', '480MB', 960),
             (32000, '8000MB', '16000MB', 200, '16MB', '1GB', 3968),
             (64000, '8GB', '32000MB', 200, '16MB', '1GB', 4096),
@@ -41,6 +44,27 @@ class SizingTests(unittest.TestCase):
                                  'budget_bytes': redis_mib * 2 * capacity.MIB, 'maxclients': 256})
                 self.assertTrue(capacity.postgres_valid(result))
                 self.assertTrue(capacity.redis_valid(capacity.redis(memory)))
+
+    def test_one_http_process_gets_an_eighth_of_the_memory(self):
+        for memory, limit in ((1536, 384), (1950, 384), (3900, 448), (7900, 960), (32000, 3968)):
+            with self.subTest(memory=memory):
+                self.assertEqual(capacity.http(memory), limit)
+
+    def test_the_connections_of_the_built_in_roles_follow_the_default_pool(self):
+        pool = (Path(__file__).resolve().parents[3] / 'database/pool.go').read_text()
+        maximum = int(re.search(r'return PoolConfig\{MaxOpen: (\d+),', pool)[1])
+        self.assertEqual(capacity.ROLE_CONNECTIONS, maximum + 1)
+        value = registry(fixture()[2])
+        self.assertIsNone(capacity.connections(value))
+        value['shared']['postgresql'] = {'capacity': capacity.postgres(2048)}
+        self.assertEqual(capacity.connections({**value, 'instances': {}}), {'accepted': 102, 'possible': 0})
+        roles = sum(len(instance_units(entry)) for entry in value['instances'].values())
+        self.assertGreater(roles, 0)
+        self.assertEqual(capacity.connections(value), {'accepted': 102, 'possible': 17 * roles})
+
+    def test_the_smallest_server_accepts_every_role_of_two_instances(self):
+        smallest = capacity.postgres(capacity.MINIMUM_MEMORY_MIB)
+        self.assertEqual(smallest['max_connections'] - capacity.RESERVED_CONNECTIONS, 2 * len(BUILTIN_COMMANDS) * capacity.ROLE_CONNECTIONS)
 
     def test_memory_and_container_limits(self):
         with tempfile.TemporaryDirectory() as root:

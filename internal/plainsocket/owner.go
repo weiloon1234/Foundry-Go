@@ -9,6 +9,7 @@ import (
 
 	ws "github.com/coder/websocket"
 	"github.com/weiloon1234/Foundry-Go/internal/admission"
+	"github.com/weiloon1234/Foundry-Go/internal/clientnetwork"
 	"github.com/weiloon1234/Foundry-Go/internal/tokenbucket"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
@@ -30,8 +31,9 @@ type Endpoint struct {
 	listener *Listener
 	limits   plain.Limits
 	total    *admission.Semaphore
-	ips      map[netip.Addr]int
-	bytes    int
+	// ips counts connections by clientnetwork.Of.
+	ips   map[netip.Addr]int
+	bytes int
 }
 
 func (l *Listener) Endpoint(limits plain.Limits) *Endpoint {
@@ -76,6 +78,9 @@ type Peer struct {
 	resumed   chan struct{}
 	paused    bool
 	lastInput time.Time
+	// sending holds the Send that SendBackpressure serves; the runtime wakes the others in the
+	// order they came. room wakes that one Send when bytes or a queue slot became free.
+	sending, room chan struct{}
 }
 
 func requestExpired(ctx context.Context) bool {
@@ -91,11 +96,12 @@ func (e *Endpoint) Reserve(ctx context.Context, ip netip.Addr, physical net.Conn
 		l.refusals[Unavailable]++
 		return nil
 	}
+	ip = clientnetwork.Of(ip)
 	if e.ips[ip] >= e.limits.MaxConnectionsPerIP || !e.total.TryAcquire() {
 		l.refusals[Capacity]++
 		return nil
 	}
-	p := &Peer{Endpoint: e, ip: ip, physical: physical, readable: make(chan struct{}, 1), writable: make(chan struct{}, 1), resumed: make(chan struct{}, 1)}
+	p := &Peer{Endpoint: e, ip: ip, physical: physical, readable: make(chan struct{}, 1), writable: make(chan struct{}, 1), resumed: make(chan struct{}, 1), sending: make(chan struct{}, 1), room: make(chan struct{}, 1)}
 	if !p.take(e.limits.MaxMessageBytes) {
 		l.refusals[Capacity]++
 		e.total.Release()
@@ -154,6 +160,7 @@ func (p *Peer) refund(n int) {
 	p.Endpoint.bytes -= n
 	p.listener.bytes -= n
 	notify(p.resumed)
+	notify(p.room)
 }
 
 func (p *Peer) releaseData(data []byte) {

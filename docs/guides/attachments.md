@@ -7,6 +7,7 @@
 - [Publish and reconcile files](#recipe-publish-files)
 - [Read current membership](#recipe-read-files)
 - [Retire membership](#recipe-retire-files)
+- [Derive image variants](#recipe-image-variants)
 - [Declare model slots](model-extension-slots.md#recipe-declare-slots)
 - [Validate uploads](http-uploads.md#recipe-file-kinds)
 - [Serve private bytes](storage.md#recipe-storage-http)
@@ -31,7 +32,7 @@ still AVIF and explicit animation plans without an OS codec installation.
 
 `Profile` and `Article` are the application's own models, with their generated `ProfileIdentity`, `ArticleIdentity` and `Articles` table. `Owners` is the profile model's `extensions.Owner` and `Files` a disk declaration from `storage.DefineDisk`. `Services` is the application's struct whose `Attachments` field is the `*attachments.Manager`. The article `Service` has an extension `store` (`*extensions.Store`) and `handles`, its bound `ArticleSlotHandles` from [model extension slots](model-extension-slots.md#recipe-slot-policies).
 
-Framework imports from `github.com/weiloon1234/Foundry-Go`: `attachments`, `database`, `database/orm`, `imaging`, `jobs`, `model`, `storage`, `value`; the framework's `http` package is imported as `foundryhttp` and `storage/http` as `storagehttp`.
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `attachments`, `database`, `database/orm`, `imaging`, `jobs`, `model`, `storage`, `validation`, `value`; the framework's `http` package is imported as `foundryhttp` and `storage/http` as `storagehttp`.
 
 <!-- compiled-source: tests/fixtures/consumer/profiles/profile.go#attachments-avatar -->
 ```go
@@ -130,6 +131,24 @@ specialize generic plain text to CSV, TSV, Markdown, calendar or valid JSON, and
 only when the policy accepts that type; otherwise the file stays `text/plain`.
 Detection alone is not a full content validator.
 
+A write refuses a file its policy does not accept with a domain error, which an
+endpoint answers as a server failure. Check the file as part of the request, so
+that the form gets a 422 on its file field. `Accepts` applies the policy of the
+collection, so the endpoint repeats no media type or size:
+
+<!-- compiled-source: tests/fixtures/consumer/profiles/upload_rules.go#collection-upload-rule -->
+```go
+// AvatarRule refuses a file that the policy of the Avatar collection refuses.
+func (s Services) AvatarRule() validation.Rule[foundryhttp.UploadedFile] {
+	return validation.Custom(validation.Spec{ID: "profiles.avatar", Message: "The file is not an accepted image."}, func(ctx context.Context, file foundryhttp.UploadedFile) (bool, error) {
+		return Avatar.Accepts(ctx, s.Attachments, file)
+	})
+}
+```
+
+Bind it with `validation.Rules(fields.Avatar, services.AvatarRule())`. The write
+remains authoritative: it also checks image transformation and `MaxFiles`.
+
 > **Warning: script-capable files.** SVG (`image/svg+xml`), HTML, XHTML, other
 > XML types and JavaScript can run scripts when a browser renders them inline,
 > in the origin that serves them (stored XSS). Accepting `image/svg+xml` is not
@@ -188,6 +207,17 @@ remain borrowed. `Prepare` returns a durable token, never a temporary-file handl
 `Accepts` uses the same preparation and cleanup without image transformation or
 storage publication. Small policies retain the existing bounded byte path.
 
+A file of an HTTP request needs no spool: `PrepareFile`, `ReplaceFile` and `AddFile`
+check the file that the request already holds on disk and store it from there. A reader
+passed to `Prepare`, `Add` or `Replace`, another `FileSource` and a URL import are
+spooled. Pass the uploaded file itself instead of a reader to avoid that second copy.
+
+A process that is killed leaves its spools. The next start of the attachments module
+removes those whose process is gone. It removes the spool of a release without this
+cleanup only when nothing changed it for 24 hours. Processes may share the directory on
+a local file system, because each one locks its spools while it lives. A failure is
+logged and does not stop the start. `attachments.New` without the module removes nothing.
+
 Set `Config.MaxLargeActive` below `MaxActive` to reserve mutation slots for small
 policies. Zero uses the shared admission only. Large policies acquire
 this sublimit before shared admission, source capture or remote download, even
@@ -205,7 +235,7 @@ under large policies retain complete-content detection with one exact-sized buff
 
 Budget preparation separately from request capture, proxy buffering and local
 storage staging. A manager can retain up to `MaxActive` spools, each bounded by
-the effective policy ceiling. A directory does not itself enforce a quota. The
+the effective policy ceiling; files of HTTP requests use none. A directory does not itself enforce a quota. The
 HTTP/deployment owner must admit large requests before multipart capture and wire
 both request and attachment directories to provisioned capacity, with small-request
 reserves. Align request/body and multipart limits, proxy body limits, total upload
@@ -233,8 +263,8 @@ acknowledgement remains unknown even when staging abort succeeds.
 
 Call `Prepare` before opening the caller transaction; then `AddIn`/`ReplaceIn`
 publishes membership in that transaction. A confirmed rollback leaves a tracked
-`Stored` intent and preserves prior membership. `Discard` can retire it explicitly;
-a scheduled `ReconcilePending` reclaims it after `StoredGrace`
+`Stored` intent and preserves prior membership. `DiscardOnRollback` or `Discard` retires it
+without waiting for `StoredGrace`; a scheduled `ReconcilePending` reclaims it after `StoredGrace`
 and `CleanupGrace`. Unknown outer commits require inspection of durable state,
 never blind deletion or replay. Storage staging and attachment objects have
 separate cleanup owners; retain and inspect adapter cleanup references when abort
@@ -286,15 +316,25 @@ func (s *Service) ReplaceLogo(ctx context.Context, visible orm.Query[Article], a
 		result, err = s.handles.Logo.ReplaceIn(ctx, tx, locked, prepared)
 		return err
 	})
-	// Publication inside the callback remains subject to the outer commit.
-	// Preserve both the result and transaction error for reconciliation.
-	return result, err
+	// A write that rolled back leaves no file. An unknown commit keeps it, so
+	// return both the result and the error.
+	return result, s.handles.Logo.DiscardOnRollback(ctx, prepared, err)
 }
 ```
 
 Inspect the returned operation and transaction outcome together. A callback result
-marked `Published` remains subject to the outer commit. This example leaves failed
-preparations for reconciliation; it never discards an uncertain publication.
+marked `Published` remains subject to the outer commit.
+
+End such a write with `DiscardOnRollback(ctx, prepared, err)` on the slot handle, or
+`DiscardOnRollback(ctx, manager, prepared, err)` on the collection, where `err` is what the
+transaction returned. It returns the same error. Without it, a write that fails, for example
+because a name is already taken, leaves its uploaded file until a sweep removes it.
+
+| Transaction | Stored file |
+| --- | --- |
+| Rolled back, or never committed because the callback returned an error | Discarded at once, also after `ctx` ended. With a `cleanup_grace`, the stored file is deleted by the sweep after that time. A failed discard is joined to the error, and the sweep below retries it. |
+| Unknown commit | Stays. Leave it to the sweep, or call `Discard`: it waits for a transaction that is still open, removes the file when the write rolled back, and refuses a published one with `fault.Conflict`. |
+| Committed, also when an after-commit callback failed | Stays |
 
 <!-- compiled-source: tests/fixtures/consumer/articles/attachment_recipes.go#reconcile-files -->
 ```go
@@ -302,6 +342,22 @@ func ReconcileFiles(ctx context.Context, manager *attachments.Manager) ([]attach
 	return manager.ReconcilePending(ctx, 100)
 }
 ```
+
+Something must call `ReconcilePending` regularly. Without it, uploads that were never
+published, files that wait for a `cleanup_grace`, and files whose cleanup after the
+commit failed or was interrupted stay in storage. Turn on the built-in task instead of
+writing a job for it:
+
+```toml
+[features.maintenance]
+enabled = true
+
+[features.maintenance.attachments]
+interval = "5m"
+```
+
+It runs on the scheduler leader and needs a process with `scheduler.enabled`; see the
+[housekeeping schedule](production-operations.md#housekeeping-schedule).
 
 The storage disk must implement conditional creation and reading. Missing either
 capability rejects manager construction. Conditional deletion selects pinned
@@ -435,7 +491,17 @@ transaction outcome search remains unknown. Custom error methods must return.
 explicit bounded sweep of cleanup and abandoned stored intents. Stored intents
 must exceed `StoredGrace` (five minutes by default), and locally active writers
 are excluded. Moving stored to cleanup locks and fences any later publication
-before deleting bytes. There is no hidden background worker.
+before deleting bytes. Nothing runs in the background by itself.
+
+A call settles at most `limit` intents (1 to `attachments.MaxReconcileBatch`), oldest
+first. An intent that cannot be settled, for example because its disk is no longer
+registered, is reported and takes no place of another one: the sweep examines about
+four times `limit` intents at most, and the next call of the same manager continues behind the
+last one. After the newest intent it starts again at the oldest. The results name every
+intent that was examined, and the error joins every failure, so handle the results
+also when an error is returned. Intents that only wait for a grace period are not
+examined and not listed. There can be more results than `limit`. Fewer mean that nothing
+else was waiting behind them; the next call then starts again at the oldest intent.
 
 `Config.CleanupGrace` (`features.attachments.config.cleanup_grace` in application
 configuration) sets the minimum time before physically deleting a retired or
@@ -481,6 +547,7 @@ streaming hash of pinned bytes) exactly match the intent. Anything else stays
 `uncertain` with the failure category `settlement_ambiguous` for an operator; it is never deleted.
 Locally active writers are excluded.
 
+<a id="recipe-image-variants"></a>
 ## Image variants
 
 The next two blocks use the `Article` model and `Owner` of [model extension slots](model-extension-slots.md#recipe-declare-slots), whose key is an `int64`.
@@ -634,17 +701,26 @@ verifies the complete checksum and length (a disk-verified full read whose
 stored checksum equals the pin is not hashed again). `Image` applies an explicit
 plan to those bytes. `ReadBytes` and `Image` retain their in-memory limits even
 under a large policy. `Open` streams using the persisted size, pinned to its
-ETag/version and verified at EOF. Lowering the current upload policy does not
-change that historical read bound. Early Close makes no complete-digest claim.
+ETag/version, and returns the last bytes only after the checksum matched. Lowering the
+current upload policy does not change that historical read bound. Early Close makes no complete-digest claim.
 Only the lookup uses manager read admission; the returned reader uses the caller
 context and holds one disk stream slot until closed.
+
+`SaveFile(ctx, manager, owner, id, path)` writes the attachment into a local file, for
+a program such as ffmpeg or for a cache. The file appears at `path` only after its
+length and SHA-256 were verified; on a failure an earlier file at `path` keeps its
+content. The path rules are those of [`Disk.SaveFile`](storage.md#save-an-object-into-a-local-file).
 
 `OpenSeek` returns `(io.ReadSeekCloser, Attachment[M, K], error)` after the same
 ready-owner/collection/locale lookup. It validates the stored size and pins before
 returning. Storage opens payloads lazily and pins every reopened range to that
 snapshot. A concurrent replacement fails instead of mixing representations.
-Always close the handle before closing the disk. A range verifies only its pinned
-span, not the attachment's whole SHA-256; use `Open` through EOF for that proof.
+Always close the handle before closing the disk. A read from the first byte to the last is
+verified against the SHA-256 stored with the object. When the bytes are damaged, it fails
+before the last ones, so an HTTP download of the whole file breaks off. A client that then
+resumes the download asks for a range, which is not verified, and can still end up with the
+damaged file. A read that starts elsewhere is only pinned to the version; use `Open` or
+`SaveFile` when the whole file must be verified.
 
 For an authorized video download handler, return a deferred source with the
 existing HTTP download response contract (for example,

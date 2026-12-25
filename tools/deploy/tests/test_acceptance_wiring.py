@@ -130,7 +130,7 @@ class AcceptanceRunnerTests(unittest.TestCase):
                                                "upgrade " + old, first])
         self.assertEqual(names["host-a"][4:], ["roles", "backup", "foreign verify", "recover source", "recover unchanged"])
         # Replaced PostgreSQL packages are a fresh-host exercise.
-        self.assertEqual(names["host-b"][4:], ["capacity", "backup", "nginx --rounds 1", "edge", "uploads", "foreign verify"])
+        self.assertEqual(names["host-b"][4:], ["capacity --after-upgrade", "backup", "nginx --rounds 1", "edge", "uploads", "foreign verify"])
 
     def test_feature_run_recovers_the_host_whose_releases_were_removed(self):
         process = self.start("--fresh", "--feature-preview")

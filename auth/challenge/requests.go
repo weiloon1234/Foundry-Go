@@ -10,9 +10,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/admission"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/ratelimit"
@@ -69,7 +69,7 @@ type Requests[M model.Identifiable, K, I any, P Purpose] struct {
 // NewRequests validates dependencies and creates bounded background recovery dispatch.
 // The caller must close the requester to drain its work.
 func NewRequests[M model.Identifiable, K, I any, P Purpose](issuer Issuer[M, K, P], limiter ratelimit.Limiter[I], callbacks RequestCallbacks[M, K, I, P], logger *slog.Logger, config auth.Config) (*Requests[M, K, I, P], error) {
-	if credential.IsNil(issuer) || callbacks.Lookup == nil || callbacks.Deliver == nil || logger == nil {
+	if nilvalue.Is(issuer) || callbacks.Lookup == nil || callbacks.Deliver == nil || logger == nil {
 		return nil, safeerror.NewFault(fault.Invalid, "recovery requests require issuer, lookup, delivery and logger")
 	}
 	for _, err := range []error{issuer.Validate(), limiter.Validate(), config.Validate()} {

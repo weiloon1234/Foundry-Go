@@ -160,7 +160,9 @@ func CheckReferenceSet(s Source, refs []Reference, referenceFree bool) error {
 	return CheckReferences(s, refs)
 }
 
-// NilDescriptor handles typed nils at public declaration boundaries.
+// NilDescriptor reports a nil interface or a nil pointer at public declaration
+// boundaries. It accepts a nil map or function, whose methods can work;
+// nilvalue.Is refuses those too.
 func NilDescriptor(v any) bool {
 	return v == nil || reflect.ValueOf(v).Kind() == reflect.Pointer && reflect.ValueOf(v).IsNil()
 }

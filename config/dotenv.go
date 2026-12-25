@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/regularfile"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -71,14 +72,14 @@ func readEnvFile(input EnvFile) (envDocument, error) {
 	}
 	info, err := os.Stat(input.Path)
 	if err != nil {
-		return fail("cannot inspect input", err)
+		return fail("cannot inspect input: "+regularfile.Reason(err), err)
 	}
 	if !info.Mode().IsRegular() {
 		return fail("input must be a regular file", nil)
 	}
 	file, err := os.Open(input.Path)
 	if err != nil {
-		return fail("cannot open input", err)
+		return fail("cannot open input: "+regularfile.Reason(err), err)
 	}
 	// Recheck the opened descriptor, as with the TOML file adapter.
 	info, statErr := file.Stat()

@@ -104,9 +104,9 @@ func actorQualifier(importPath string) string {
 // binding and access rule, so no decision about who may call it is assumed.
 func renderGuardedEndpoint(pkg string, options ScaffoldOptions) string {
 	request, response := endpointContracts(options)
-	body, bodyType, status, contracts := "foundryhttp.EmptyBody()", "foundryhttp.NoBody", 200, response
+	body, bodyType, status := "foundryhttp.EmptyBody()", "foundryhttp.NoBody", 200
 	if request != "" {
-		body, bodyType, contracts = routecontract.HelperName(request, "Body")+"()", request, request+" and "+response
+		body, bodyType = routecontract.HelperName(request, "Body")+"()", request
 	}
 	if options.Method == "POST" {
 		status = 201
@@ -127,7 +127,6 @@ func renderGuardedEndpoint(pkg string, options ScaffoldOptions) string {
 		"{id}", fmt.Sprintf("%q", options.ID),
 		"{method}", options.Method,
 		"{path}", fmt.Sprintf("%q", options.Path),
-		"{contracts}", contracts,
 		"{bodyType}", bodyType,
 		"{response}", response,
 		"{body}", body,
@@ -144,18 +143,13 @@ import (
 	foundryhttp {http}
 {actorImport})
 
-// {name}Route is the stable identity, method and path of this endpoint.
 var {name}Route = foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: {id}, Method: foundryhttp.{method}, Access: foundryhttp.Guarded}, foundryhttp.StaticPath({path}))
 
-// {name}Endpoint connects the route to the generated {contracts} contracts.
-// binding comes from foundryhttp.BindGuard and access states who may call it.
 func {name}Endpoint(binding foundryhttp.GuardBinding[{actor}], access foundryhttp.AccessRule[{actor}]) foundryhttp.AuthenticatedEndpoint[foundryhttp.NoPath, foundryhttp.NoQuery, {bodyType}, {actor}, {response}] {
 	endpoint := foundryhttp.DefineEndpoint({name}Route, foundryhttp.EmptyQuery(), {body}, {helper}({status}))
 	return foundryhttp.Authenticated(endpoint, binding, access)
 }
 
-// Handle{name} performs the domain work for the signed-in actor. Register
-// {name}Endpoint(binding, access).Handle(Handle{name}) with the application router.
 func Handle{name}(ctx context.Context, actor {actor}, input foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, {bodyType}]) ({response}, error) {
 	return {response}{}, fault.New(fault.Invalid, {message})
 }

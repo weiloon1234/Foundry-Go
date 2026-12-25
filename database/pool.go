@@ -335,9 +335,10 @@ func (db *DB) acquire(ctx context.Context) (*sql.Conn, func() error, error) {
 	return conn, release, err
 }
 
+// acquirePool checks out one connection. Its failure is NoCommit: the operation did not start.
 func (db *DB) acquirePool(ctx context.Context, role PoolRole) (*sql.Conn, func() error, classifier, error) {
 	if err := db.own(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, notCommitted(err)
 	}
 	raw, config, classify := db.raw, db.config, db.classify
 	if role == ReadPool && db.read != nil {
@@ -352,7 +353,7 @@ func (db *DB) acquirePool(ctx context.Context, role PoolRole) (*sql.Conn, func()
 		if ctx.Err() == nil && acquire.Err() != nil {
 			failure = poolExhausted(failure)
 		}
-		return nil, nil, classify, failure
+		return nil, nil, classify, notCommitted(failure)
 	}
 	var release sync.Once
 	var closeErr error

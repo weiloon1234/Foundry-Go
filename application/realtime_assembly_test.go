@@ -322,7 +322,7 @@ func TestConfiguredMetricsIncludeLoggingAndRealtimeCollectors(t *testing.T) {
 	if err := app.Observability().WritePrometheus(&output); err != nil {
 		t.Fatal(err)
 	}
-	for _, metric := range []string{`foundry_log_records_total{channel="audit"} 0`, `foundry_log_write_failures_total{channel="audit"} 0`, "foundry_realtime_connections 0", "foundry_realtime_streaming 1", "go_goroutines "} {
+	for _, metric := range []string{`foundry_log_records_total{channel="audit"} 0`, `foundry_log_write_failures_total{channel="audit"} 0`, "foundry_realtime_connections 0", "foundry_realtime_streaming 1", `foundry_realtime_refused_total{limit="max_connections_per_ip"} 0`, "go_goroutines "} {
 		if !strings.Contains(output.String(), metric) {
 			t.Fatalf("metrics exposition is missing %q", metric)
 		}

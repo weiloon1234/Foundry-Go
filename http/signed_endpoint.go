@@ -42,6 +42,10 @@ func SignedEndpointPattern[P, Q, B, R any](e SignedEndpoint[P, Q, B, R]) string 
 // ValidateSigned checks the endpoint and signer and rejects query fields colliding with
 // signing or ignored parameters.
 func ValidateSigned[P, Q, B, R any](e SignedEndpoint[P, Q, B, R]) error {
+	return refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, signedEndpointValidate(e))
+}
+
+func signedEndpointValidate[P, Q, B, R any](e SignedEndpoint[P, Q, B, R]) error {
 	if e.err != nil {
 		return e.err
 	}

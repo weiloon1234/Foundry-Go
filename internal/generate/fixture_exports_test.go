@@ -49,8 +49,8 @@ func (cache *fixtureExportCache) list(g *packageGraph, ctx context.Context, argu
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(g.moduleFiles[filepath.Join(g.scope.root, "go.mod")].data, files.mod) ||
-		!bytes.Equal(g.moduleFiles[filepath.Join(g.scope.root, "go.sum")].data, files.sum) || g.scope.vendor || os.Getenv("GOWORK") != "off" {
+	if !bytes.Equal(g.moduleFiles[filepath.Join(g.scope.root, "go.mod")].Data, files.mod) ||
+		!bytes.Equal(g.moduleFiles[filepath.Join(g.scope.root, "go.sum")].Data, files.sum) || g.scope.vendor || os.Getenv("GOWORK") != "off" {
 		return g.goList(ctx, arguments, receive)
 	}
 	separator := slices.Index(arguments, "--")

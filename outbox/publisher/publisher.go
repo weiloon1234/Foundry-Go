@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	rand "math/rand/v2"
 
-	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -26,6 +25,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/outboxstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
@@ -85,6 +85,10 @@ type Route struct {
 // ends after MaxAttempts attempts: the defaults (1s doubling to 5 minutes, 1000
 // attempts) keep retrying through roughly 83 hours of broker outage.
 //
+// These delays belong to one row. After a batch that failed as a whole, such as
+// with an unavailable database, Run waits at most 5 seconds, or RetryDelay,
+// PollInterval or MaxPollInterval when one of them is longer.
+//
 // MaxInFlight bounds both the rows claimed per transaction and concurrent
 // publications. Idle polling starts at PollInterval and doubles up to
 // MaxPollInterval (zero keeps a fixed interval). Logger receives redacted
@@ -134,24 +138,13 @@ func DefaultConfig() Config {
 
 // Validate checks retry, polling, concurrency, timeout, and clock configuration bounds.
 func (c Config) Validate() error {
-	if c.MaxAttempts == 0 || c.MaxAttempts > 1000000 || c.RetryDelay <= 0 || c.RetryDelay > 24*time.Hour || c.OperationTimeout <= 0 || c.OperationTimeout > time.Hour || c.PollInterval <= 0 || c.PollInterval > time.Minute || c.MaxInFlight < 1 || c.MaxInFlight > 1024 || nilValue(c.Clock) {
+	if c.MaxAttempts == 0 || c.MaxAttempts > 1000000 || c.RetryDelay <= 0 || c.RetryDelay > 24*time.Hour || c.OperationTimeout <= 0 || c.OperationTimeout > time.Hour || c.PollInterval <= 0 || c.PollInterval > time.Minute || c.MaxInFlight < 1 || c.MaxInFlight > 1024 || nilvalue.Is(c.Clock) {
 		return safeerror.NewFault(fault.Invalid, "invalid outbox publication bounds or clock")
 	}
 	if c.MaxRetryDelay < 0 || c.MaxRetryDelay > 24*time.Hour || c.MaxRetryDelay != 0 && c.MaxRetryDelay < c.RetryDelay || c.Jitter < 0 || c.Jitter > time.Hour || c.MaxPollInterval < 0 || c.MaxPollInterval > time.Minute || c.MaxPollInterval != 0 && c.MaxPollInterval < c.PollInterval {
 		return safeerror.NewFault(fault.Invalid, "invalid outbox retry or polling bounds")
 	}
 	return nil
-}
-func nilValue(v any) bool {
-	if v == nil {
-		return true
-	}
-	r := reflect.ValueOf(v)
-	switch r.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return r.IsNil()
-	}
-	return false
 }
 
 // retryDelay is the exponential, jittered wait after a failed attempt number.
@@ -212,7 +205,7 @@ type Publisher struct {
 // that ownership contract (for example selecting an isolated schema per call).
 // Construction performs no I/O or migrations. Routes freeze before publication.
 func New(writer database.Transactor, config Config, routes ...Route) (*Publisher, error) {
-	if nilValue(writer) {
+	if nilvalue.Is(writer) {
 		return nil, safeerror.NewFault(fault.Invalid, "outbox publisher requires a transaction authority")
 	}
 	if _, nested := writer.(*database.Tx); nested {
@@ -509,11 +502,16 @@ func (p *Publisher) run(ctx context.Context, logger *slog.Logger) error {
 	return nil
 }
 
+// maxFailureDelay bounds the wait after a failed batch, because nothing wakes the
+// publisher when the database is back. An idle publisher asks it even more often.
+const maxFailureDelay = 5 * time.Second
+
 // failureDelay backs off after whole-batch failures (for example an unavailable
-// database), from PollInterval up to the largest of MaxRetryDelay, RetryDelay and
-// PollInterval, selecting from the upper half.
+// database), selecting from the upper half of a delay that doubles from
+// PollInterval up to maxFailureDelay. A longer RetryDelay, PollInterval or
+// MaxPollInterval and a shorter MaxRetryDelay of the configuration replace that bound.
 func (p *Publisher) failureDelay(failures int) time.Duration {
-	ceiling := max(p.config.MaxRetryDelay, p.config.RetryDelay, p.config.PollInterval)
+	ceiling := max(min(p.config.MaxRetryDelay, maxFailureDelay), p.config.RetryDelay, p.config.PollInterval, p.config.MaxPollInterval)
 	delay := p.config.PollInterval
 	for i := 1; i < failures && delay < ceiling; i++ {
 		delay *= 2

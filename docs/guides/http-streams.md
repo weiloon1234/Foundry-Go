@@ -129,12 +129,20 @@ route = foundryhttp.ConfigureRoute(route, foundryhttp.Timeout(time.Hour))
 registration := foundryhttp.HandleRaw(route, func(w stdhttp.ResponseWriter, r *stdhttp.Request, _ foundryhttp.NoPath) {
 	err := foundryhttp.ServeEvents(w, r, OrderEventJSON(), foundryhttp.DefaultEventStreamConfig(),
 		func(ctx context.Context, sink *foundryhttp.EventSink[OrderEvent]) error {
-			for update := range orders.Watch(ctx, r.Header.Get("Last-Event-ID")) {
-				if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Name: "order", Data: update.Event}); err != nil {
-					return err
+			updates := orders.Watch(ctx, r.Header.Get("Last-Event-ID"))
+			for {
+				select {
+				case <-sink.Draining():
+					return nil // The server stops. The client opens the stream again and resumes.
+				case update, open := <-updates:
+					if !open {
+						return nil
+					}
+					if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Name: "order", Data: update.Event}); err != nil {
+						return err
+					}
 				}
 			}
-			return nil
 		})
 	if err != nil {
 		// If the stream has started, the response is already committed.
@@ -153,6 +161,24 @@ shutdown or the route deadline) or a failed write; `ServeEvents` waits for the
 producer's actual return and contains its panics and Goexit. Events accepted
 before a producer returns normally are all written. An event whose data violates
 its contract or `EventStreamConfig.Data` ends the stream without a partial event.
+When the server starts to stop, `sink.Draining()` is closed while the stream still
+works: a producer that waits for updates returns nil then, and the stream ends
+normally. A stream that is still open delays the restart. After
+`ServerConfig.ShutdownTimeout` the server closes the connection and then cancels
+the request, so the client sees a broken connection and never a normal end.
+
+What happens next depends on the client:
+
+- A browser's `EventSource` connects again by itself, after a normal end and after
+  a broken connection. It gives up when that request gets another status than 200,
+  such as the 503 of a site that still restarts. Its `readyState` is then
+  `EventSource.CLOSED`, and the page has to open a new one.
+- The generated TypeScript client never connects again. Its loop throws an error for
+  a broken connection, but ends without an error after a normal end, as after a
+  complete stream. Open the stream again with the last `id` in both cases, and
+  repeat that while the server restarts. When a stream can also be complete, send a
+  last event of your own that says so.
+
 Compression and automatic ETags pass event streams through. Declare the route's
 `Timeout` for the longest stream lifetime; the kernel `RequestTimeout` and
 `WriteTimeout` otherwise end it. Raw-route event streams appear in route
@@ -179,12 +205,20 @@ orderEvents = foundryhttp.ConfigureEndpoint(orderEvents, foundryhttp.Timeout(tim
 registration := orderEvents.Handle(func(ctx context.Context, in foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (foundryhttp.Events[OrderEvent], error) {
 	return foundryhttp.EventsFrom(func(ctx context.Context, sink *foundryhttp.EventSink[OrderEvent]) error {
 		after, _ := foundryhttp.LastEventID(ctx) // Set when the client resumes.
-		for update := range orders.Watch(ctx, after) {
-			if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Data: update.Event}); err != nil {
-				return err
+		updates := orders.Watch(ctx, after)
+		for {
+			select {
+			case <-sink.Draining():
+				return nil // The server stops. The client opens the stream again and resumes.
+			case update, open := <-updates:
+				if !open {
+					return nil
+				}
+				if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Data: update.Event}); err != nil {
+					return err
+				}
 			}
 		}
-		return nil
 	}), nil
 })
 ```

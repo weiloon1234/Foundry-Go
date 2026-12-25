@@ -283,7 +283,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	var logChannelsOpen atomic.Bool
 	appLogger := logger
 	if configured.logger == nil {
-		appLogger = lifecycleLogger(logger, &logChannelsOpen)
+		appLogger = lifecycleLogger(logger, dates.Location(), &logChannelsOpen)
 	}
 	// A migrate or seed command opens no log channels, so without a supplied
 	// logger the statement log writes to standard error while they are closed.
@@ -303,7 +303,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	}
 	infrastructureOptions = append(infrastructureOptions, detectorOptions...)
 	middleware = append(detectorMiddleware, middleware...)
-	failureTextOption, err := prepareFailureText(s)
+	failureText, err := prepareFailureText(s)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +380,7 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 		return nil, err
 	}
 	queuedListeners := false
-	if err := registerKernelDeclarations(builder, plan, s, configured.clock, jobDeclarations, eventDeclarations, schedules, realtime, detectors, &queuedListeners); err != nil {
+	if err := registerKernelDeclarations(builder, plan, s, configured.clock, jobDeclarations, eventDeclarations, schedules, realtime, detectors, failureText, &queuedListeners); err != nil {
 		return nil, err
 	}
 	registerEventOutboxes(builder, eventOutboxes)
@@ -392,6 +392,10 @@ func (b *Builder) Build(ctx context.Context) (*App, error) {
 	}
 	if mount := realtimeRoutes(s); mount != nil {
 		routes = append(routes, mount)
+	}
+	var failureTextOption http.ServerOption
+	if failureText.Granted() {
+		failureTextOption = http.WithFailureText(failureText)
 	}
 	registerHTTP(builder, s.HTTP, s.Features.Locales.Enabled, stickyReadsConfigured(s.Services.Database), routes, spas, fallbacks, middleware, observers, collector, captureOption, failureTextOption)
 	registerWebhookCapture(builder, s.Features.WebhookCapture, captureRecorder)

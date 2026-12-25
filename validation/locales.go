@@ -4,14 +4,16 @@ import (
 	"context"
 
 	"github.com/weiloon1234/Foundry-Go/i18n"
+	"github.com/weiloon1234/Foundry-Go/internal/blanktext"
 )
 
 // Locales checks a locale-keyed map, such as translated text, against one
 // locale catalog snapshot per check. Every key must be a supported locale
 // (foundry.supported_locale at the entry path, such as /title/fr), and every
-// locale require selects must be present with nonblank content
-// (foundry.required at its entry path, such as /title/ms). The catalog is
-// runtime configuration, so the rule is server-only metadata.
+// locale require selects must be present with text that is not blank (see NonBlank;
+// foundry.required at its entry path, such as /title/ms). Use EachValue for rules
+// on the texts themselves. The catalog is runtime configuration, so the rule is
+// server-only metadata.
 func Locales[M ~map[i18n.LocaleID]V, V ~string](catalog i18n.LocaleCatalog, require i18n.LocaleRequirement) Rule[M] {
 	if i18n.ValidateLocaleCatalog(catalog) != nil {
 		return failed[M](invalid("locale validation requires a locale catalog"))
@@ -67,7 +69,9 @@ func Locales[M ~map[i18n.LocaleID]V, V ~string](catalog i18n.LocaleCatalog, requ
 				report.Add(string(locale))
 				continue
 			}
-			if isEmpty, valid := empty.inspect(s, text); isEmpty || !valid {
+			// Text with a NUL character is supplied content. The rules of the values
+			// refuse it with their own reason.
+			if !boundedText(s, string(text)) || blanktext.Is(string(text)) {
 				report.Add(string(locale))
 			}
 		}

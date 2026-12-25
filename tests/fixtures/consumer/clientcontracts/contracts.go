@@ -52,6 +52,10 @@ var Updates = websocket.Public[PublicOwner]("updates", websocket.DefineRooms(fou
 var Updated = websocket.DefineOutgoing(Updates, "updated", PayloadJSON())
 var Relay = websocket.DefineIncoming(Updates, "relay", PayloadJSON()).AcknowledgeAccepted()
 
+// Notices keeps no history: its event is a hint, and the page then reads its state by HTTP.
+var Notices = websocket.Public[PublicOwner]("notices", websocket.DefineRooms(foundryhttp.IntegerPath[int64]()))
+var NoticesChanged = websocket.DefineOutgoing(Notices, "changed", contract.StringJSON[string]())
+
 var Echo = func() foundryhttp.Endpoint[ItemPath, Filters, Payload, Payload] {
 	itemsEchoRoute := foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "items.echo", Method: foundryhttp.POST, Access: foundryhttp.Public}, ItemPathDescriptor())
 	itemsEchoEndpoint := foundryhttp.DefineEndpoint(
@@ -130,7 +134,7 @@ func NewFixture(ctx context.Context, root *os.Root, temporary string) (Fixture, 
 	}
 	private := websocket.OwnedRooms[PrivateOwner]("accounts", websocket.DefineRooms(foundryhttp.IntegerPath[int64]()), guard, (Account{}).FoundryReference()).WithAccessScopes(approvalScopes)
 	presence := websocket.WithPresence(private, MemberJSON(), func(_ context.Context, account Account) (Member, error) { return Member{Display: account.Display}, nil })
-	channels, err := websocket.NewRegistry(websocket.Register(Updates, Updated.Registration(), Relay.Authorize(func(context.Context, websocket.MessageContext[int64, websocket.Anonymous], Payload) error { return nil }).Relay(Updated)), websocket.Register(presence.Channel()))
+	channels, err := websocket.NewRegistry(websocket.Register(Updates, Updated.Registration(), Relay.Authorize(func(context.Context, websocket.MessageContext[int64, websocket.Anonymous], Payload) error { return nil }).Relay(Updated)), websocket.Register(Notices, NoticesChanged.Registration()), websocket.Register(presence.Channel()))
 	if err != nil {
 		return result, err
 	}

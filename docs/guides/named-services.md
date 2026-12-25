@@ -18,6 +18,15 @@ reuses the existing providers and lifecycle. The
 passes its typed services into ordinary domain constructors. The following API
 is also available directly for advanced composition.
 
+A setting that selects a name without an entry stops Build with the setting, the name
+and the collection, for example `services.coordination.redis selects "delivry", which is
+not in services.redis.connections`. A PostgreSQL or Redis connection that refuses the
+first connection stops the start with its setting and the cause, for example
+`services.database.connections.main.primary: the server refused the login (SQLSTATE
+28P01); check user and password`. A cause that is not recognized leaves the error of
+the driver package as it is. The names in these messages are those of
+`application.Settings`; a project that nests it as `App` adds `app.` in its file.
+
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `cache`, `foundation`, `infrastructure`.
 `Settings` is the application's `//foundry:config` struct with a nested
 `infrastructure.Settings` field named `Services`, and `Reports` is its own

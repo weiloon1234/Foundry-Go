@@ -18,8 +18,9 @@ import (
 // redacted. The endpoint requires POST and TLS (or a configured TrustedProxy),
 // disables caching, and checks access expiry before preparing its bounded JSON.
 // The clock must agree with the token backend. Construction performs no I/O.
-// A committed credential cannot be atomically delivered over HTTP: failed or
-// uncertain delivery must not retry issuance/refresh automatically.
+// A committed credential cannot be atomically delivered over HTTP: after a failed or
+// uncertain delivery, issuance must not be retried automatically. A refresh may be
+// asked again, because a consumed credential is refused.
 func TokenResponse[M, K any](status int, source clock.Clock) Response[token.Issued[M, K]] {
 	return credentialResponse(status, authtransport.TokenResponseJSON(), func() error { return credentialClockValid(source) },
 		func(_ context.Context, issued token.Issued[M, K]) (authtransport.TokenResponse, error) {

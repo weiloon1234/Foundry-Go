@@ -22,8 +22,8 @@ var extensionStorage = map[string]string{
 	valueSlot: "foundry_model_metadata",
 }
 
-// extensionSlotDescription is the one-line summary shared by the scaffolded
-// field and handle comments.
+// extensionSlotDescription is the summary of a scaffolded slot field, which
+// generation copies to the documentation of the slot's handle.
 func extensionSlotDescription(slot extensionSlot) string {
 	switch slot.kind {
 	case textSlot:

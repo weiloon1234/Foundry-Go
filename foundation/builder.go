@@ -12,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/dependency"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/logging"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
@@ -39,7 +40,7 @@ type settings struct {
 // WithClock injects application time without changing lifecycle deadlines.
 func WithClock(source clock.Clock) Option {
 	return func(s *settings) error {
-		if nilValue(source) {
+		if nilvalue.Is(source) {
 			return safeerror.NewFault(fault.Invalid, "clock cannot be nil")
 		}
 		s.clock = source
@@ -183,7 +184,7 @@ func (b *Builder) add(provider Provider, replace bool) {
 		b.err = safeerror.NewFault(fault.Closed, "builder has already been built")
 		return
 	}
-	if nilValue(provider) {
+	if nilvalue.Is(provider) {
 		b.err = safeerror.NewFault(fault.Invalid, "nil provider")
 		return
 	}

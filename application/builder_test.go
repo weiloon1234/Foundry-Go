@@ -176,6 +176,7 @@ func TestOwnedFileLoggerRoutesLifecycleRecords(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	s.TimeZone = "Asia/Kuala_Lumpur"
 	s.Log.Channels["default"] = logging.ChannelSettings{Sink: logging.SinkConfig{Driver: logging.File, Path: path}}
 	app, err := application.New(s).Build(t.Context())
 	if err != nil {
@@ -197,6 +198,12 @@ func TestOwnedFileLoggerRoutesLifecycleRecords(t *testing.T) {
 	bootstrap, err := os.ReadFile(bootstrapPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// stderr and the file are read as one log, so both use the application's zone.
+	for line := range strings.Lines(string(data) + string(bootstrap)) {
+		if !strings.Contains(line, `+08:00","level"`) {
+			t.Error("record in another time zone", line)
+		}
 	}
 	for _, test := range []struct {
 		message string

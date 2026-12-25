@@ -72,9 +72,7 @@ func TestGeneratedWorkflowClientAgainstCompleteApplication(t *testing.T) {
 		t.Fatal("generated client duplicated a durable submission")
 	}
 	receiver, _ := app.app.Resources().Databases.Connection("receiver")
-	waitFor(t, func() bool {
-		return scalar(t, receiver, `SELECT total FROM workflow_delivery_totals WHERE name='submissions'`) == 1
-	})
+	awaitCount(t, receiver, 1, `SELECT total FROM workflow_delivery_totals WHERE name='submissions'`)
 }
 
 // paginationCatalogue renders the two pagination labels the workflow's paged

@@ -4,7 +4,7 @@
 
 ## Select conflict behavior
 
-Framework imports from `github.com/weiloon1234/Foundry-Go`: `database`, `database/orm`, `database/orm/expr`, `database/orm/rows`, `value`. `models` is the application's own package of declared models.
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `database`, `database/orm`, `database/orm/expr`, `database/orm/rows`, `decimal`, `value`. `models` is the application's own package of declared models.
 
 `upsertUser` inserts a user, or on an email conflict takes the incoming age:
 
@@ -26,6 +26,28 @@ The migration must provide a matching unique index. `orm.ConflictKey` retains mo
 A single upsert returns `value.Optional[M]`. Absence means `DO NOTHING` or a false update condition skipped the result. It never invents the existing row or identifies insertion versus update. Explicit query predicates are invalid on an insert destination; put update conditions on the policy's `Where` or `rows.ConflictWhereRows`.
 
 The conflict update condition includes registered destination scopes and soft-delete visibility. By default, only active rows are eligible for update. On a soft-deletable model, `WithTrashed()` allows updates to both active and trashed conflict rows, while `OnlyTrashed()` allows updates only to trashed conflict rows. Both modes preserve registered scopes and apply to the conflict update. When an unconditional conflict update has effective visibility predicates, fewer returned rows than inputs causes `fault.Conflict` and rolls back the write. This rule applies to registered scopes and implicit soft-delete filters. Any row PostgreSQL declines to update counts as skipped, including a row suppressed by a trigger. An update with a user-supplied condition retains its ordinary skipped-result meaning. Applications still authorize supplied insert values.
+
+## Update every assigned column
+
+`DoUpdateAssigned` updates a conflicting row with every column that the rows assign. Use it when the insert and the update write the same values: a column added to the rows is then updated too, and cannot be forgotten in a second list. Use `DoUpdate` with a list to update only a part of the columns or to calculate a value.
+
+<!-- compiled-source: tests/fixtures/consumer/upsertqueries/assigned.go#upsert-assigned -->
+```go
+func SaveAmounts(ctx context.Context, db database.Transactor, amounts map[string]decimal.Decimal) ([]models.WriteRecord, error) {
+	f := models.WriteRecords
+	rows := make([][]orm.Assignment[models.WriteRecord], 0, len(amounts))
+	for _, name := range slices.Sorted(maps.Keys(amounts)) {
+		rows = append(rows, []orm.Assignment[models.WriteRecord]{
+			orm.Set(f.Name, name), orm.Set(f.Amount, amounts[name]), orm.Set(f.Enabled, true)})
+	}
+	policy := orm.OnConflict(orm.ConflictKey(f.Name)).DoUpdateAssigned()
+	return orm.UpsertMany(ctx, db, f.Query(), policy, rows)
+}
+```
+
+The `ConflictKey` columns, the primary key and the creation time of the stored row stay as they are, and a managed update time is set as with `DoUpdate`. A constraint name or an expression target names no column, so the columns behind it are updated too. With an expression target the stored value can change: with a unique index on `lower(email)`, saving `ADA@example.test` replaces a stored `ada@example.test`. List the columns with `DoUpdate` to keep the stored spelling.
+
+Every row of a batch must assign the same columns; otherwise the call is refused before any SQL, because one statement would write the default of a missing column over the stored value. The example sorts its rows because [the order of a batch](#atomic-batches-and-outcomes) matters.
 
 ## Calculating conflict updates
 
@@ -57,6 +79,8 @@ Target constants are fixed schema values rendered as escaped SQL literals after 
 ## Atomic batches and outcomes
 
 `InsertMany` and `UpsertMany` accept `[][]orm.Assignment[M]`. One call is bounded by `orm.MaxInsertRows` and the statement-wide `orm.MaxParameters` parameter/cell limit; wide rows can require smaller batches. See the [consumer resource limits](../../database/orm/README.md#consumer-resource-limits). It is atomic; a failed row, malformed return, codec error or duplicate conflict target rolls back the batch. Empty batches still validate declarations and policies without executing SQL or mutators.
+
+Rows are written in the order you pass them. Two processes that upsert the same keys in a different order can deadlock; PostgreSQL then ends one whole batch with `database.Deadlock`. Sort the rows by their conflict key before the call (rows collected from a map have a random order), or run the call through [`database.Retry`](database-runtime.md). This also applies to `DoNothing` when both insert the same new keys.
 
 Batches return only complete inserted/updated rows. Skipped rows are absent, and PostgreSQL return order is not an input mapping. Do not zip results to inputs. Use stable domain keys to associate results.
 

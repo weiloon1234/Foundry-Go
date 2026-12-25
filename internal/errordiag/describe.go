@@ -1,9 +1,11 @@
 // Package errordiag builds redacted failure diagnostics for logs and reporters.
-// It records dynamic type names, framework fault notes and framework-owned
-// attributes; it never calls Error or formats application errors or payloads.
+// It records dynamic type names, framework fault notes, the codes of application
+// faults and framework-owned attributes; it never calls Error or formats
+// application errors, fault messages or payloads.
 package errordiag
 
 import (
+	"errors"
 	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -47,9 +49,10 @@ func Describe(err error) fault.Diagnostic {
 	var diagnostic fault.Diagnostic
 	seen := make(map[safeerror.DiagnosticID]bool)
 	attributes := make(map[error]bool)
+	faults := make(map[*fault.Error]bool)
 	failed := callback.Isolated("error diagnostic", func() error {
 		complete := errorgraph.Walk(err, func(current error) bool {
-			record(&diagnostic, current, seen, attributes)
+			record(&diagnostic, current, seen, attributes, faults)
 			return true
 		})
 		if !complete {
@@ -63,21 +66,28 @@ func Describe(err error) fault.Diagnostic {
 	return diagnostic
 }
 
-func record(d *fault.Diagnostic, err error, seen map[safeerror.DiagnosticID]bool, attributes map[error]bool) {
+// record adds one error of the graph. faults holds every *fault.Error that is already recorded, so the
+// framework's own fault, whose note comes from the wrapper around it, does not count twice.
+func record(d *fault.Diagnostic, err error, seen map[safeerror.DiagnosticID]bool, attributes map[error]bool, faults map[*fault.Error]bool) {
+	// Behind a driver call the graph holds views. The error of a view has the type, the note and the attributes.
+	err = safeerror.Concrete(err)
 	if len(d.Types) < maxTypes {
 		d.Types = append(d.Types, reflect.TypeOf(err).String())
 	} else {
 		d.Truncated = true
 	}
-	if note, frames, ok := safeerror.FaultDiagnostic(err); ok && !seen[safeerror.FaultDiagnosticID(err)] {
-		seen[safeerror.FaultDiagnosticID(err)] = true
-		if len(d.Faults) < maxFaults {
-			d.Faults = append(d.Faults, note)
-		} else {
-			d.Truncated = true
+	if note, frames, ok := safeerror.FaultDiagnostic(err); ok {
+		for _, owned := range [...]error{err, errors.Unwrap(err)} {
+			if failure, ok := owned.(*fault.Error); ok {
+				faults[failure] = true
+			}
 		}
-		if len(d.Frames) == 0 {
-			d.Frames = frames
+		if !seen[safeerror.FaultDiagnosticID(err)] {
+			seen[safeerror.FaultDiagnosticID(err)] = true
+			recordFault(d, note)
+			if len(d.Frames) == 0 {
+				d.Frames = frames
+			}
 		}
 	}
 	if source := safeerror.AttributeSource(err); source != nil && !attributes[source] {
@@ -88,14 +98,13 @@ func record(d *fault.Diagnostic, err error, seen map[safeerror.DiagnosticID]bool
 	}
 	switch current := err.(type) {
 	case fault.Code:
-		// Code is public and string-backed. Unknown application values are private.
-		switch current {
-		case fault.Invalid, fault.Duplicate, fault.Missing, fault.Cycle, fault.Closed, fault.Conflict, fault.Internal, fault.Panicked, fault.Timeout, fault.Overloaded:
-			if len(d.Faults) < maxFaults {
-				d.Faults = append(d.Faults, fault.Note{Code: current, Message: string(current)})
-			} else {
-				d.Truncated = true
-			}
+		recordCode(d, current)
+	case *fault.Error:
+		// Only the framework's own recovery reports a panic, and its wrapper carries the note.
+		// An application's fault with that code is left out.
+		if current != nil && !faults[current] && current.Code() != fault.Panicked {
+			faults[current] = true
+			recordCode(d, current.Code())
 		}
 	case Provider:
 		if !frameworkadapter.IsFrameworkType(current) {
@@ -111,6 +120,23 @@ func record(d *fault.Diagnostic, err error, seen map[safeerror.DiagnosticID]bool
 			recordAttribute(d, attribute)
 		}
 	}
+}
+
+// recordCode records a classification that an application chose. Its message
+// stays private, and so does a code that is not one of the framework's.
+func recordCode(d *fault.Diagnostic, code fault.Code) {
+	switch code {
+	case fault.Invalid, fault.Duplicate, fault.Missing, fault.Cycle, fault.Closed, fault.Conflict, fault.Internal, fault.Panicked, fault.Timeout, fault.Overloaded:
+		recordFault(d, fault.Note{Code: code, Message: string(code)})
+	}
+}
+
+func recordFault(d *fault.Diagnostic, note fault.Note) {
+	if len(d.Faults) == maxFaults {
+		d.Truncated = true
+		return
+	}
+	d.Faults = append(d.Faults, note)
 }
 
 func recordAttribute(d *fault.Diagnostic, attribute fault.Attribute) {

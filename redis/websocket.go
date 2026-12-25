@@ -411,14 +411,11 @@ func (b *WebSocketBackend) connection(ctx context.Context, key websocket.Cluster
 	return b.command(ctx, key, websocketRequest{Op: op, Instance: instance.String(), Connection: connection.String()})
 }
 
-// WebSocketCheck validates or establishes the cluster policy under Redis authority.
+// WebSocketCheck validates or establishes the cluster policy under Redis authority. Without history every
+// call, also one of a publisher, replaces the state of another policy when no connection holds a lease and
+// no hub is subscribed. A hub therefore checks again after its first subscription.
 func (b *WebSocketBackend) WebSocketCheck(ctx context.Context, key websocket.ClusterKey) error {
-	var extra []any
-	if key.History() {
-		// The script checks that the Redis user may publish the fan-out topic.
-		extra = append(extra, key.Topic().String())
-	}
-	_, err := b.command(ctx, key, websocketRequest{Op: "check"}, extra...)
+	_, err := b.command(ctx, key, websocketRequest{Op: "check"}, key.Topic().String())
 	return err
 }
 

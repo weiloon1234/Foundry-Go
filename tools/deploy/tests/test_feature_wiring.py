@@ -97,6 +97,7 @@ class WiringHost(Host):
         self.candidates = {name: "1" for name in ("nginx", "nginx-common", "libnginx-mod-stream", "redis-server", "postgresql-common", "certbot")}
         self.redis_host = RedisServiceHost(root)
         self.owned_write(self.paths.p("/etc/os-release"), 'ID=ubuntu\nVERSION_ID="24.04"\n')
+        self.owned_write(self.paths.p("/proc/meminfo"), "MemTotal: 4194304 kB\n")
         self.owned_write(self.paths.p("/proc/sys/kernel/random/boot_id"), BOOT)
         self.owned_write(self.paths.p("/usr/bin/jq"), elf("linux-arm64"), 0o755)
 
@@ -129,8 +130,12 @@ class WiringHost(Host):
         pin = c.HelperInvocation(admission.boot_id(self), inventory.specs[role].identity, process, bundle,
                                 c.canonical_digest(c.record_document(inventory.specs[role])), inventory.resolution.id, 1, None)
         self.owned_write(self.paths.p("/proc/self/cgroup"), "0::/system.slice/" + unit)
+        # systemd gives the environment of the unit to every command of the unit.
+        environment = dict(pair.split("=", 1) for line in text.splitlines() if line.startswith("Environment=")
+                           for pair in shlex.split(line.removeprefix("Environment=")))
         try:
-            with patch.object(shared_directories, "prepare", side_effect=AssertionError("Unit hooks must not prepare host caches")), \
+            with patch.object(feature_runtime.os, "environ", {**environment, "INVOCATION_ID": invocation}), \
+                    patch.object(shared_directories, "prepare", side_effect=AssertionError("Unit hooks must not prepare host caches")), \
                     patch.object(shared_directories, "verify", wraps=shared_directories.verify) as verified:
                 for action in ("admit", "prepare"):
                     c.require(feature_runtime.run(action, c.record_document(pin), launch) == 0,
@@ -380,8 +385,8 @@ class WiringHost(Host):
             output = "\n".join(rows)
         elif args[0] == "runuser":
             if Path(args[4]).name == "python3":
-                if args[5] == release.service_script(self):
-                    assert args[6] in ("copy-runtime-maps", "prune-runtime-maps")
+                if args[6] == release.service_script(self):
+                    assert args[4:6] == ["/usr/bin/python3", "-I"] and args[7] in ("copy-runtime-maps", "prune-runtime-maps")
                 else:
                     assert args[4:7] == ["/usr/bin/python3", "-I", "-c"], "Instance probes must not open files from the tool bundle"
                     assert args[7] == Path(unix_sockets.__file__).with_name("unix_socket_probe.py").read_text(encoding="utf-8")
@@ -508,7 +513,7 @@ class FeatureWiringFixture(unittest.TestCase):
         for name in ("ufw-init", "ufw-init-functions"):
             self.host.owned_write(self.host.paths.p("/usr/lib/ufw/" + name), (ROOT / name).read_text())
 
-    def build_archive(self, *, artifact_kind="executable", artifact_version="1", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, arguments=(), version="20261114T000000Z-abcdef12"):
+    def build_archive(self, *, artifact_kind="executable", artifact_version="1", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, arguments=(), environment=None, version="20261114T000000Z-abcdef12"):
         binary = elf("linux-arm64")
         checksum = hashlib.sha256(binary).hexdigest()
         self.topology = parse_topology({"schema": 2, "roles": [
@@ -519,6 +524,7 @@ class FeatureWiringFixture(unittest.TestCase):
             {"name": "relay", "kind": "executable", "executable": {"artifact": "relay", "entry": "server"},
              "arguments": [{"listener_address": "api"}, {"listener_port": "api"}, *arguments],
              **({"secret_files": {"TOKEN_FILE": "relay-token"}} if secrets else {}),
+             **({"environment": environment} if environment else {}),
              **({"configs": {"private": {"source": "deploy/files/private.yaml", "mode": "rendered-template",
                     "format": "yaml", "path": "relay.yaml", "directory_environment": "XDG_CONFIG_HOME"}}} if templates else {}),
              **({"recovery_rehearsal_safe": True} if rehearsal_safe else {}),
@@ -668,6 +674,19 @@ class FeatureWiringFixture(unittest.TestCase):
 
 
 class FeatureWiringTests(FeatureWiringFixture):
+    def test_the_memory_limit_reaches_the_http_process(self):
+        self.build_archive(worker=True, environment={"GOMEMLIMIT": {"literal": "100MiB"}})
+        plan = self.request("bootstrap-plan", topology=self.topology.projection())
+        self.request("bootstrap-apply", topology=self.topology.projection(), plan_token=plan["plan_token"], confirm=True)
+        self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        limits = {}
+        for process, inventory, name in self.host.running.values():
+            base = services.ServicePaths.for_unit(inventory.specs[name].identity, inventory.resolution.id).base
+            dispatch = c.read_json(self.host.paths.p(base) / "invocations" / process.invocation_id / "dispatch.json")
+            limits[name.role] = dispatch["environment"].get("GOMEMLIMIT")
+        # A role with an executable of its own keeps the value that its declaration sets.
+        self.assertEqual(limits, {"http": "512MiB", "relay": "100MiB", "worker": None})
+
     def test_a_release_that_was_only_reviewed_never_extends_the_certificate(self):
         bootstrap = self.request("bootstrap-plan", topology=self.topology.projection())
         self.request("bootstrap-apply", topology=self.topology.projection(),

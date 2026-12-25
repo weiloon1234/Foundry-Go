@@ -103,9 +103,7 @@ func TestWorkflowOutcomeReplaysInANewProcess(t *testing.T) {
 	path, key := "/teams/1/projects/shared/submissions", "process-workflow-key-0001"
 	first := send(t, original, "POST", path, "alice", key, `{"name":"Restart"}`, 202)
 	db, _ := original.app.Resources().Database()
-	waitFor(t, func() bool {
-		return scalar(t, db, `SELECT count(*) FROM foundry_outbox WHERE publish_state='published'`) == 1
-	})
+	awaitCount(t, db, 1, `SELECT count(*) FROM foundry_outbox WHERE publish_state='published'`)
 	original.stop()
 	fresh := restartClient(t, main, receiver)
 	replay := send(t, fresh, "POST", path, "alice", key, `{"name":" Restart "}`, 202)

@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	stdhttp "net/http"
-	"reflect"
 	"strings"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/safeformat"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -30,7 +30,7 @@ type Cookie[V any] struct {
 // concurrent use. Foundry waits for their completion and catches panic/Goexit.
 func DefineCookie[V any](name CookieName, codec CookieCodec[V], options CookieOptions) Cookie[V] {
 	owned, err := compileCookieOptions(name, options)
-	if err == nil && nilCookieValue(codec) {
+	if err == nil && nilvalue.Is(codec) {
 		err = safeerror.NewFault(fault.Invalid, "cookie requires a codec")
 	}
 	return Cookie[V]{name: name, codec: codec, options: owned, owned: err == nil && cookieCodecOwned(codec), err: err}
@@ -64,7 +64,7 @@ func (c Cookie[V]) Validate() error {
 	if c.err != nil {
 		return c.err
 	}
-	if nilCookieValue(c.codec) {
+	if nilvalue.Is(c.codec) {
 		return safeerror.NewFault(fault.Invalid, "cookie requires a codec")
 	}
 	_, err := compileCookieOptions(c.name, c.options)
@@ -232,7 +232,7 @@ func (c Cookie[V]) format(ctx context.Context, v V) (string, error) {
 	return text, nil
 }
 func (c Cookie[V]) publish(w stdhttp.ResponseWriter, text string, remove bool) error {
-	if nilCookieValue(w) {
+	if nilvalue.Is(w) {
 		return safeerror.NewFault(fault.Invalid, "cookie write requires a response writer")
 	}
 	header, err := c.header(text, remove)
@@ -256,16 +256,4 @@ func (c Cookie[V]) header(text string, remove bool) (string, error) {
 		return "", safeerror.NewFault(fault.Invalid, "cookie exceeds its complete header bound")
 	}
 	return header, nil
-}
-
-func nilCookieValue(v any) bool {
-	if v == nil {
-		return true
-	}
-	reflected := reflect.ValueOf(v)
-	switch reflected.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return reflected.IsNil()
-	}
-	return false
 }

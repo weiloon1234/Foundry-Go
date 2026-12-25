@@ -1,4 +1,5 @@
 import * as sdk from "./contracts_foundry.gen.js";
+import type { TokenSession } from "./contracts_runtime_auth_foundry.gen.js";
 
 // doc-example:begin realtime-connection
 export async function withRealtimeConnection(
@@ -8,16 +9,8 @@ export async function withRealtimeConnection(
   use: (realtime: sdk.Realtime) => Promise<void>,
   onError: (error: Error) => void,
 ): Promise<void> {
-  signal.throwIfAborted();
-  const ticket = await issueTicket(signal);
-  const transport = await openBrowserSocket(url, ticket, signal);
-  let realtime: sdk.Realtime;
-  try {
-    realtime = sdk.createRealtime(transport, { onError });
-  } catch (error) {
-    transport.close();
-    throw error;
-  }
+  const transport = await sdk.openRealtimeSocket(url, await issueTicket(signal), signal);
+  const realtime = sdk.createRealtime(transport, { onError });
   try {
     await use(realtime);
   } finally {
@@ -76,15 +69,8 @@ export function keepUpdatesSynced(
     signal,
     onError,
     load: refetch,
-    open: async (attempt) => {
-      const transport = await openBrowserSocket(url, await issueTicket(attempt), attempt);
-      try {
-        return sdk.createRealtime(transport, { onError });
-      } catch (error) {
-        transport.close();
-        throw error;
-      }
-    },
+    open: async (attempt) =>
+      sdk.createRealtime(await sdk.openRealtimeSocket(url, await issueTicket(attempt), attempt), { onError }),
     channel: (realtime) => realtime.channels.updates(roomID),
     attach: (room) => {
       room.on.updated(apply);
@@ -92,6 +78,38 @@ export function keepUpdatesSynced(
   });
 }
 // doc-example:end realtime-follow
+
+// doc-example:begin realtime-share
+export function connectPage(
+  url: string,
+  session: TokenSession,
+  issueTicket: (signal: AbortSignal) => Promise<string>,
+  onError: (error: Error) => void,
+): sdk.RealtimeShare<sdk.Realtime> {
+  return sdk.shareRealtime({
+    session,
+    onError,
+    open: async (signal) =>
+      sdk.createRealtime(await sdk.openRealtimeSocket(url, await issueTicket(signal), signal)),
+  });
+}
+
+export function followNotices(
+  live: sdk.RealtimeShare<sdk.Realtime>,
+  roomID: sdk.Int64,
+  refetch: () => void,
+  hide: () => void,
+): () => void {
+  return live.follow({
+    channel: (realtime) => realtime.channels.notices(roomID),
+    attach: (room) => {
+      room.on.changed(refetch);
+    },
+    onSubscribed: refetch,
+    onDenied: hide,
+  });
+}
+// doc-example:end realtime-share
 
 // doc-example:begin realtime-manual-resume
 export async function syncUpdatesOnce(
@@ -116,68 +134,3 @@ export async function syncUpdatesOnce(
   }
 }
 // doc-example:end realtime-manual-resume
-
-// doc-example:begin browser-realtime-transport
-async function openBrowserSocket(
-  url: string,
-  ticket: string,
-  signal: AbortSignal,
-): Promise<sdk.RealtimeTransport> {
-  signal.throwIfAborted();
-  const native = new WebSocket(url, sdk.realtimeProtocols(ticket));
-  native.binaryType = "arraybuffer";
-  await new Promise<void>((resolve, reject) => {
-    const cleanup = () => {
-      clearTimeout(timer);
-      native.removeEventListener("open", opened);
-      native.removeEventListener("error", failed);
-      native.removeEventListener("close", failed);
-      signal.removeEventListener("abort", aborted);
-    };
-    const opened = () => {
-      cleanup();
-      resolve();
-    };
-    const failed = () => {
-      cleanup();
-      native.close();
-      reject(new Error("Realtime connection did not open"));
-    };
-    const aborted = () => {
-      cleanup();
-      native.close();
-      reject(signal.reason);
-    };
-    const timer = setTimeout(failed, 10_000);
-    native.addEventListener("open", opened);
-    native.addEventListener("error", failed);
-    native.addEventListener("close", failed);
-    signal.addEventListener("abort", aborted, { once: true });
-    if (signal.aborted) aborted();
-  });
-  return {
-    protocol: native.protocol,
-    send: (text) => native.send(text),
-    close: () => native.close(),
-    listen(receive, closed) {
-      if (native.readyState !== WebSocket.OPEN) {
-        closed();
-        return () => {};
-      }
-      const message = (event: MessageEvent<unknown>) => {
-        if (typeof event.data === "string") receive(event.data);
-        else if (event.data instanceof ArrayBuffer) receive(new Uint8Array(event.data));
-        else closed();
-      };
-      native.addEventListener("message", message);
-      native.addEventListener("close", closed);
-      native.addEventListener("error", closed);
-      return () => {
-        native.removeEventListener("message", message);
-        native.removeEventListener("close", closed);
-        native.removeEventListener("error", closed);
-      };
-    },
-  };
-}
-// doc-example:end browser-realtime-transport

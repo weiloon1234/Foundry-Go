@@ -3,6 +3,7 @@ package plainsocket
 import (
 	ws "github.com/coder/websocket"
 	"github.com/weiloon1234/Foundry-Go/observability"
+	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
 
 // Classifications describe a decision by the owning listener. Neither wire
@@ -27,6 +28,25 @@ const (
 	internalFailure
 	closeClasses
 )
+
+// closeCauses gives each class its name for the application and in the metrics.
+var closeCauses = [closeClasses]plain.CloseCause{
+	normal:             plain.HandlerReturned,
+	applicationClose:   plain.ApplicationClosed,
+	sessionExpiry:      plain.Expired,
+	rateExceeded:       plain.RateExceeded,
+	assemblyTimeout:    plain.AssemblyTimeout,
+	capacityExceeded:   plain.CapacityExceeded,
+	descriptorRejected: plain.MessageRejected,
+	binaryFrame:        plain.BinaryMessage,
+	oversized:          plain.MessageTooLarge,
+	invalidText:        plain.InvalidText,
+	draining:           plain.ServerStopping,
+	peerClose:          plain.PeerClosed,
+	transportLost:      plain.TransportLost,
+	heartbeatTimeout:   plain.PongTimeout,
+	internalFailure:    plain.InternalFailure,
+}
 
 func (p *Peer) Outcome() observability.Outcome {
 	switch p.class {
@@ -97,24 +117,8 @@ func (l *Listener) RegisterCollector(rec *observability.Recorder) error {
 		w.Gauge("foundry_plain_socket_frames", "Outstanding application messages including active codecs and writes.", float64(s.frames))
 		w.Gauge("foundry_plain_socket_retained_bytes", "Retained wire bytes across all endpoints.", float64(s.retained))
 		w.Gauge("foundry_plain_socket_reserved_bytes", "Charged wire credit beyond retained payloads.", float64(s.reserved))
-		for i, name := range [...]string{
-			normal:             "normal",
-			applicationClose:   "application",
-			sessionExpiry:      "expiry",
-			rateExceeded:       "rate",
-			assemblyTimeout:    "assembly_timeout",
-			capacityExceeded:   "capacity",
-			descriptorRejected: "descriptor",
-			binaryFrame:        "binary",
-			oversized:          "oversize",
-			invalidText:        "invalid_text",
-			draining:           "drain",
-			peerClose:          "peer_close",
-			transportLost:      "transport_loss",
-			heartbeatTimeout:   "heartbeat",
-			internalFailure:    "internal",
-		} {
-			w.Counter("foundry_plain_socket_closes_total", "Completed plain socket lifetimes by local outcome.", float64(s.closed[i]), observability.Label{Name: "reason", Value: name})
+		for i, cause := range closeCauses {
+			w.Counter("foundry_plain_socket_closes_total", "Completed plain socket lifetimes by local outcome.", float64(s.closed[i]), observability.Label{Name: "reason", Value: string(cause)})
 		}
 		for i, name := range [...]string{
 			InvalidRequest: "invalid",

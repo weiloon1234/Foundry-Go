@@ -71,6 +71,43 @@ share one.
 Credentials limited to object access on their bucket are enough; the tooling
 never lists or creates buckets.
 
+### Separate storage for backups
+
+Every process of the application can read the storage keys of the application. A key that
+also reaches the backup repository lets a compromised application delete the backups. All
+instances of a server keep their backups in one repository. So these rules apply to every
+instance of a server, unless each of them has the runtime environment `testing` or
+`development` and none is named `production`:
+
+- Bootstrap refuses `app_storage` with a disk in the bucket of the backup repository
+  (`backup_bucket_shared`) or with credentials that have its access key (`backup_key_shared`).
+- `ACTION=config` refuses a change that adds one of the two.
+- `ACTION=backup-keys-rotate` refuses a replacement key that an application of the server has.
+- An instance that was set up earlier keeps working. The root
+  [report](deployment.md#host-report) names it.
+
+To correct an instance that the report names with `backup_key_shared`:
+
+1. Create a key that reaches only the bucket of the application, and set it with `ACTION=config`.
+2. Create a key that reaches only the bucket of the backups, and set it with
+   [`ACTION=backup-keys-rotate`](deployment-credentials.md#credential-replacement). The
+   application knew the key that both used, and old files on the server can still hold it.
+3. Delete that key at the provider. The backups stay open until then, although the report no
+   longer names the instance after the first step.
+
+With `backup_bucket_shared` the backups cannot move, so the files of the application do:
+
+1. Create a bucket for the files, with a key that reaches only this bucket. Copy the files.
+2. Stop every process with [`ACTION=stop`](deployment.md#invocation) and copy the changes since
+   then. `ACTION=down` is not enough: work that it finds running still writes files.
+3. Set the disk and the credentials with one `ACTION=config`, then run `ACTION=restart`.
+4. When the application works with the new bucket, delete its old key at the provider and then
+   its old files. With `backup_key_shared` too, this is also the key of the backups: replace
+   it first with `ACTION=backup-keys-rotate`.
+
+The tool compares buckets and key IDs. It cannot see the rights of a key: two keys that
+both reach every bucket of the account pass this check and still share the risk.
+
 Bootstrap intake repairs two slips before saving: a missing scheme becomes
 `https://`, and a path equal to the bucket name is removed (R2's dashboard shows
 the S3 URL that way). An explicit `http://` stays, and any other path is refused,

@@ -34,14 +34,16 @@ type NoContent struct{}
 // Body is a typed request payload contract. Its zero value is invalid.
 type Body[B any] struct {
 	uploadPool *UploadPool
-	validate   func() error
-	read       func(stdhttp.ResponseWriter, *stdhttp.Request, EndpointLimits) (B, func() error, error)
-	describe   func() *PayloadInfo
-	kind       payloadKind
-	encodeJSON func(context.Context, B, contract.JSONLimits) ([]byte, error)
-	decodeJSON func(context.Context, []byte, contract.JSONLimits) (B, error)
-	form       Query[B]
-	raw        *rawBodyDescriptor[B]
+	// uploadDirectory is the temporary directory of a multipart body without a pool.
+	uploadDirectory *string
+	validate        func() error
+	read            func(stdhttp.ResponseWriter, *stdhttp.Request, EndpointLimits) (B, func() error, error)
+	describe        func() *PayloadInfo
+	kind            payloadKind
+	encodeJSON      func(context.Context, B, contract.JSONLimits) ([]byte, error)
+	decodeJSON      func(context.Context, []byte, contract.JSONLimits) (B, error)
+	form            Query[B]
+	raw             *rawBodyDescriptor[B]
 	// refreshCookie reads a refresh credential from its cookie instead of a body.
 	refreshCookie *RefreshCookie
 	fromCookie    func(*stdhttp.Request) (B, error)
@@ -65,7 +67,11 @@ func JSONBody[B any](descriptor contract.JSON[B]) Body[B] {
 
 // MultipartBody declares a generated or handwritten typed multipart form.
 func MultipartBody[B any](descriptor Multipart[B]) Body[B] {
-	return Body[B]{uploadPool: descriptor.pool, kind: payloadMultipart, validate: func() error { return ValidateMultipart(descriptor) }, read: func(w stdhttp.ResponseWriter, r *stdhttp.Request, limits EndpointLimits) (B, func() error, error) {
+	var directory *string
+	if descriptor.pool == nil {
+		directory = &descriptor.directory
+	}
+	return Body[B]{uploadPool: descriptor.pool, uploadDirectory: directory, kind: payloadMultipart, validate: func() error { return ValidateMultipart(descriptor) }, read: func(w stdhttp.ResponseWriter, r *stdhttp.Request, limits EndpointLimits) (B, func() error, error) {
 		return multipartRead(descriptor, w, r, limits)
 	}, describe: func() *PayloadInfo {
 		form, _ := InspectMultipart(descriptor)

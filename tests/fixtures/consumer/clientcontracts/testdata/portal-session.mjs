@@ -46,6 +46,7 @@ assert.equal("cookieName" in portal.authDescriptor, false);
   assert.deepEqual(JSON.parse(api.sent[0].body), { login_id: "member@example.test", password: "fixture-password" });
   assert.equal(api.sent[0].headers.authorization, undefined);
   assert.equal(api.sent[1].headers.authorization, "Bearer access");
+  assert.deepEqual(api.sent.map(request => request.anonymous), [true, undefined], "only the profile route is guarded");
   assert.equal(instance.session.status(), "signed-in");
   await instance.signOut();
   assert.equal(new URL(api.sent[2].url).pathname, "/browser/logout");
@@ -121,7 +122,8 @@ for (const transition of ["sign-out", "sign-in", "dispose"]) {
 }
 
 // M5: generated refresh calls receive owned cancellation, releasing the lock
-// only once the transport has settled. A canceled rotation must not be retried.
+// only once the transport has settled. A timed-out renewal rejects its call and
+// keeps the session; a disposed session never asks again.
 for (const cancellation of ["timeout", "dispose"]) {
   const entered = deferred();
   let refreshRequest;
@@ -129,6 +131,8 @@ for (const cancellation of ["timeout", "dispose"]) {
   const transport = async request => {
     if (request.url !== "/browser/refresh") return { status: 204, headers: {}, body: "", close: () => undefined };
     refreshes++;
+    if (refreshes > 1)
+      return { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ tokens: { access_token: "renewed", expires_in: 900, token_type: "Bearer" }, mfa_required: false }), close: () => undefined };
     refreshRequest = request;
     entered.resolve();
     return new Promise((resolve, reject) => {
@@ -140,15 +144,57 @@ for (const cancellation of ["timeout", "dispose"]) {
   await entered.promise;
   if (cancellation === "dispose") instance.session.dispose();
   // Bound the test itself so a missing signal cannot hang the test runner.
-  const settled = await Promise.race([pending.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 100))]);
-  assert.equal(settled, true, `M5 ${cancellation} must settle refresh`);
+  const outcome = pending.then(value => ({ value }), error => ({ error: error.name }));
+  const settled = await Promise.race([outcome, new Promise(resolve => setTimeout(() => resolve("still waiting"), 100))]);
+  assert.deepEqual(settled, cancellation === "timeout" ? { error: "TimeoutError" } : { value: null }, `M5 ${cancellation}`);
   assert.equal(refreshRequest.signal.aborted, true);
+  assert.equal(await instance.session.accessToken(), cancellation === "timeout" ? "renewed" : null);
+  assert.equal(refreshes, cancellation === "timeout" ? 2 : 1);
   let acquired = false;
   await instance.session.runCredentials(async () => { acquired = true; });
   assert.equal(acquired, true);
+  // A credential operation without a sign-in leaves no session to renew.
   assert.equal(await instance.session.accessToken(), null);
-  assert.equal(refreshes, 1);
+  assert.equal(refreshes, cancellation === "timeout" ? 2 : 1);
   instance.session.dispose();
+}
+
+// Only a 401 of the refresh route ends a session. Every other answer, and a lost one, fails that one call and keeps the
+// session. The next call asks with one request: a cookie that the server did not use renews, a used one gets the 401.
+{
+  const json = (status, payload, headers = {}) => ({ status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(payload) });
+  const refusal = (status, error_code, message, headers) => json(status, { status, error_code, message, request_id: "fixture-request" }, headers);
+  const outages = {
+    maintenance: refusal(503, "unavailable", "Back at ten.", { "retry-after": "3600", vary: "Accept" }),
+    "an unavailable limiter": refusal(503, "unavailable", "Service unavailable"),
+    "the rate limit": refusal(429, "rate_limited", "Rate limit exceeded", { "retry-after": "12" }),
+    "the error page of a proxy": { status: 502, headers: { "content-type": "text/html" }, body: "<html><title>502 Bad Gateway</title></html>" },
+    "no answer": new TypeError("Failed to fetch"),
+  };
+  for (const [name, outage] of Object.entries(outages)) for (const used of [false, true]) {
+    const answers = [outage, used ? refusal(401, "unauthenticated", "Authentication required")
+      : json(200, { tokens: { access_token: "renewed", expires_in: 900, token_type: "Bearer" }, mfa_required: false })];
+    const instance = portal.createPortalSession(async request => {
+      assert.equal(request.url, "/browser/refresh");
+      const answer = answers.shift();
+      assert.ok(answer, `${name}: one request for each call`);
+      if (answer instanceof Error) throw answer;
+      return { ...answer, close: () => undefined };
+    }, { channel: null });
+    const failure = await instance.session.accessToken().then(token => assert.fail(`${name} gave ${token}`), error => error);
+    if (outage.status === 503 || outage.status === 429) {
+      assert.ok(failure instanceof APIError, name);
+      assert.equal(failure.status, outage.status, name);
+    }
+    assert.equal(instance.session.status(), "unknown", `${name} says nothing about the session`);
+    assert.equal(answers.length, 1, `${name}: no repeat within the call`);
+    for (const attempt of ["the next call", "a later call"]) {
+      assert.equal(await instance.session.accessToken(), used ? null : "renewed", `${name}, ${attempt}`);
+      assert.equal(instance.session.status(), used ? "signed-out" : "signed-in", `${name}, ${attempt}`);
+      assert.equal(answers.length, 0, `${name}, ${attempt}`);
+    }
+    instance.session.dispose();
+  }
 }
 
 console.log("portal auth descriptor and sessions ok");

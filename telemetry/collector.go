@@ -183,8 +183,10 @@ func (c *Collector) ObserveSecurityRequest(_ context.Context, e http.SecurityReq
 
 // Report accepts safe recorder diagnostics at HTTP/job/schedule business
 // boundaries. Resource/provider reports, app exclusions and telemetry's own
-// operations are ignored to prevent recursive reporting. Fault messages and
-// attributes are not retained. Queue-full admission counts loss and returns nil.
+// operations are ignored to prevent recursive reporting. The issue is named after
+// the first error type that is not only a wrapper, followed by its database code
+// or else its first fault code. Fault messages and other attributes are not
+// retained. Queue-full admission counts loss and returns nil.
 func (c *Collector) Report(_ context.Context, r observability.ErrorReport) error {
 	if !c.beginObservation() {
 		return nil
@@ -201,18 +203,14 @@ func (c *Collector) Report(_ context.Context, r observability.ErrorReport) error
 		c.drop(1)
 		return err
 	}
-	code := string(r.Entry.Operation.Name)
-	var errorType string
-	if len(r.Diagnostic.Types) > 0 {
-		errorType = safeIdentifier(r.Diagnostic.Types[0], maxIdentityBytes)
-	}
+	code, failure := string(r.Entry.Operation.Name), failureName(r.Diagnostic)
 	switch {
 	case r.Entry.Operation.Kind != observability.HTTP:
 		// Jobs and schedules have no route, so the code names the operation that
 		// separates their issue groups. The name leads, so the bound keeps it whole.
-		code = safeIdentifier(strings.TrimSpace(code+" "+string(r.Entry.Operation.Kind)+" "+errorType), maxIdentityBytes)
-	case len(r.Diagnostic.Types) > 0:
-		code = errorType
+		code = safeIdentifier(strings.TrimSpace(code+" "+string(r.Entry.Operation.Kind)+" "+failure), maxIdentityBytes)
+	case failure != "":
+		code = failure
 	}
 	detail := Detail{RequestID: attribution.RequestID(safeIdentifier(string(r.Entry.RequestID), attribution.MaxRequestIDBytes)), TraceID: r.Entry.TraceID}
 	for _, frame := range r.Diagnostic.Frames[:min(maxFrames, len(r.Diagnostic.Frames))] {

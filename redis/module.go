@@ -9,7 +9,8 @@ import (
 
 // Module prepares a distinct client for each application and starts it at boot.
 // Dependents resolve the typed key during construction; cleanup is installed
-// before the connectivity check and participates in reverse-order shutdown.
+// before the connectivity check and participates in reverse-order shutdown. A boot that
+// has to wait for Redis logs each attempt; see Config.StartupTimeout.
 func Module(name foundation.ProviderID, key foundation.Key[*Client], config Config) foundation.Module {
 	config = config.snapshot()
 	return foundation.Module{Name: name, OnRegister: func(r *foundation.Registrar) error {
@@ -26,6 +27,9 @@ func Module(name foundation.ProviderID, key foundation.Key[*Client], config Conf
 		}); err != nil {
 			return safeerror.Join("operation failed", err, client.Close(ctx))
 		}
+		client.mu.Lock()
+		client.logger = r.Logger()
+		client.mu.Unlock()
 		return client.Start(ctx)
 	}}
 }

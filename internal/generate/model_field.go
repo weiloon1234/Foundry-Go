@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/modelmeta"
+	"github.com/weiloon1234/Foundry-Go/internal/modelmeta/enumfield"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -125,7 +126,7 @@ func discoverModelField(p *packageInput, d *modelDeclaration, field *types.Var, 
 			f.bytes = true
 		}
 	}
-	if len(tag.Values) != 0 && modelmeta.FieldEnum(f.stored, func(named *types.Named) bool { return p.enumTypes[named] || hasEnumDescriptor(named) }) == nil {
+	if len(tag.Values) != 0 && enumfield.FieldEnum(f.stored, func(named *types.Named) bool { return p.enumTypes[named] || hasEnumDescriptor(named) }) == nil {
 		return fail("values applies only to an enum field or a collection of enums; mark the field's type with //foundry:enum, or remove the values option")
 	}
 	if f.slot {
@@ -324,6 +325,7 @@ func discoverModelField(p *packageInput, d *modelDeclaration, field *types.Var, 
 				f.constructor = prefix + "InputBytesOf"
 			}
 		}
+		transform := "(" + p.sourceType(f.input) + ") (" + p.sourceType(f.stored) + ", error)" + f.nullableNote()
 		method, _, _ := types.LookupFieldOrMethod(types.NewPointer(d.typ), true, p.types, "Mutate"+field.Name())
 		if tag.Mutate == "Mutate"+field.Name() && method != nil {
 			return fail("mutate names the conventional method; remove it")
@@ -337,7 +339,7 @@ func discoverModelField(p *packageInput, d *modelDeclaration, field *types.Var, 
 				return f, err
 			}
 			if !modelTransform(fn, f.input, f.stored) {
-				return fail("mutate has an incompatible signature; declare func(<input>) (<stored>, error)")
+				return fail("mutate has an incompatible signature; declare func " + tag.Mutate + transform)
 			}
 		} else {
 			fn, ok := method.(*types.Func)
@@ -345,7 +347,7 @@ func discoverModelField(p *packageInput, d *modelDeclaration, field *types.Var, 
 				return fail("input requires Mutate" + field.Name() + " or mutate; declare the method or mutate=<function>")
 			}
 			if !modelTransform(fn, f.input, f.stored) {
-				return fail("Mutate" + field.Name() + " has an incompatible signature; declare func(<input>) (<stored>, error)")
+				return fail(fn.Name() + " has an incompatible signature; declare func (" + d.name + ") " + fn.Name() + transform)
 			}
 			if _, pointer := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer); pointer {
 				return fail("model field method " + fn.Name() + " requires a value receiver; declare it on the value type")
@@ -363,16 +365,38 @@ func discoverModelField(p *packageInput, d *modelDeclaration, field *types.Var, 
 		if err != nil {
 			return f, err
 		}
-		sig := fn.Type().(*types.Signature)
-		if sig.Params().Len() != 0 || sig.Results().Len() != 1 {
-			return fail("codec has an incompatible signature; declare func() codec.Codec[<stored type>]")
-		}
-		codecType, _ := types.Unalias(sig.Results().At(0).Type()).(*types.Named)
-		if codecType == nil || !isNamed(codecType, framework+"/database/codec", "Codec") || codecType.TypeArgs().Len() != 1 || !types.Identical(codecType.TypeArgs().At(0), f.stored) {
-			return fail("codec has an incompatible signature; declare func() codec.Codec[<stored type>]")
+		if !modelCodec(fn, f.stored) {
+			return fail("codec has an incompatible signature; declare func " + tag.Codec + "() codec.Codec[" + p.sourceType(f.stored) + "]" + f.nullableNote())
 		}
 	}
 	return f, nil
+}
+
+// sourceType is typ as this package writes it in Go source.
+func (p *packageInput) sourceType(typ types.Type) string {
+	return types.TypeString(typ, func(pkg *types.Package) string {
+		if pkg.Path() == p.path {
+			return ""
+		}
+		return pkg.Name()
+	})
+}
+
+// nullableNote explains why a function of a nullable field takes the inner type.
+func (f modelField) nullableNote() string {
+	if f.nullable {
+		return "; the generator adds value.Nullable itself"
+	}
+	return ""
+}
+
+func modelCodec(fn *types.Func, stored types.Type) bool {
+	sig := fn.Type().(*types.Signature)
+	if sig.Params().Len() != 0 || sig.Results().Len() != 1 {
+		return false
+	}
+	result, _ := types.Unalias(sig.Results().At(0).Type()).(*types.Named)
+	return result != nil && isNamed(result, framework+"/database/codec", "Codec") && result.TypeArgs().Len() == 1 && types.Identical(result.TypeArgs().At(0), stored)
 }
 
 func modelTransform(fn *types.Func, input, stored types.Type) bool {

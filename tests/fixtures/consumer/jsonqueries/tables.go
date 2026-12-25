@@ -42,6 +42,13 @@ func ProfileAgeQuery() rows.Scalar[Document, value.Nullable[int64]] {
 
 // doc-example:end json-models-2
 
+// doc-example:begin json-list-element
+func TaggedDocuments(tag string) orm.Query[Document] {
+	return Documents.Query().Where(orm.ContainsElement(Documents.Tags, tag))
+}
+
+// doc-example:end json-list-element
+
 var NicknameField = expr.JSONFieldOf(func(p *Profile) **string { return &p.Nickname })
 
 var ScoresField = expr.JSONFieldOf(func(p *Profile) *[]int64 { return &p.Scores })

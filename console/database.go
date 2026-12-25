@@ -5,7 +5,6 @@ import (
 	"context"
 	"flag"
 	"io"
-	"log/slog"
 
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/cli"
@@ -15,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	"github.com/weiloon1234/Foundry-Go/internal/clidiag"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -233,10 +233,10 @@ func (s *session[S]) migrate(ctx context.Context, a databaseArgs, streams cli.St
 	settings = s.console.headless(settings)
 	if a.Database != "" {
 		if _, exists := s.console.app.Framework(&settings).Services.Database.Connections[a.Database]; !exists {
-			return safeerror.NewFault(fault.Missing, "selected database connection is not configured")
+			return namedservice.Unknown("--database", a.Database, "services.database.connections")
 		}
 	}
-	app, err := s.console.build(ctx, settings, application.WithLogger(slog.New(slog.NewJSONHandler(streams.Err, nil))))
+	app, err := s.console.build(ctx, settings, s.console.logged(settings, streams))
 	if err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func (s *session[S]) runSelected(ctx context.Context, invocation cli.Invocation,
 	framework := app.Framework(&settings)
 	connection, exists := framework.Services.Database.Connections[plan.name]
 	if !exists {
-		return safeerror.NewFault(fault.Missing, "selected database connection is not configured")
+		return namedservice.Unknown("--database", plan.name, "services.database.connections")
 	}
 	tokens := framework.Features.Auth.Tokens
 	if plan.options.Identity || plan.seeding && tokens.Enabled {
@@ -276,10 +276,10 @@ func (s *session[S]) runSelected(ctx context.Context, invocation cli.Invocation,
 	target.Encryption = framework.Encryption
 	target.Features.Locales = framework.Features.Locales
 	target.Services.Namespace = framework.Services.Namespace
+	target.Services.Database = framework.Services.Database
 	target.Services.Database.Default = plan.name
 	connection.ReadEnabled = false
 	target.Services.Database.Connections = infrastructure.DatabaseConnections{plan.name: connection}
-	target.Services.Database.MaxConnections = framework.Services.Database.MaxConnections
 	providers := []foundation.ProviderID{infrastructure.DatabaseProvider(plan.name)}
 	if plan.options.Profile != nil {
 		extra, err := plan.options.Profile(settings, &profile)
@@ -288,7 +288,7 @@ func (s *session[S]) runSelected(ctx context.Context, invocation cli.Invocation,
 		}
 		providers = append(providers, extra...)
 	}
-	builder, err := app.Compose(profile, application.WithLogger(slog.New(slog.NewJSONHandler(streams.Err, nil))))
+	builder, err := app.Compose(profile, s.console.logged(settings, streams))
 	if err != nil {
 		return err
 	}

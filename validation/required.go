@@ -2,10 +2,11 @@ package validation
 
 import "github.com/weiloon1234/Foundry-Go/value"
 
-// Required requires a supplied, nonempty Optional value. Supplied numeric zero
-// and false pass. Additional same-type rules run only after that requirement
-// succeeds and bail on the first rejection. For nullable input use
-// RequiredNullable; ordinary fields use NonEmpty without inferring presence.
+// Required requires a supplied, nonempty Optional value. Blank text (see
+// NonBlank) fails; supplied numeric zero and false pass. Additional same-type
+// rules run only after that requirement succeeds and bail on the first
+// rejection. For nullable input use RequiredNullable; ordinary fields use
+// NonEmpty without inferring presence.
 func Required[T any](rules ...Rule[T]) Rule[value.Optional[T]] {
 	check := nativeEmptyCheck[T]()
 	if check.err != nil {
@@ -55,8 +56,8 @@ func requiredSpec(parameters []Parameter) Spec {
 	return Spec{ID: "foundry.required", Parameters: parameters}
 }
 
-// Prohibited accepts omission or empty content. Unlike Absent, supplied blank
-// text and empty collections pass. Supplied numeric zero and false reject.
+// Prohibited accepts omission or empty content. Unlike Absent, supplied empty or
+// white-space text and empty collections pass. Supplied numeric zero and false reject.
 // Use ProhibitedNullable when explicit null is a representable input state.
 func Prohibited[T any]() Rule[value.Optional[T]] {
 	check := nativeEmptyCheck[T]()

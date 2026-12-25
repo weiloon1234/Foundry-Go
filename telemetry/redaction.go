@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/http"
 )
 
@@ -46,6 +48,37 @@ func digest(text string) string {
 
 func fingerprint(issue observedIssue) Fingerprint {
 	return Fingerprint(digest(string(issue.Source) + "|" + issue.Code + "|" + string(issue.Route) + "|" + string(issue.Release)))
+}
+
+// failureName names a failure by type and code, never by text, such as "*database.Error unavailable". It is
+// empty without a type. An issue is grouped by it, so failures with different causes get different names.
+func failureName(d fault.Diagnostic) string {
+	if len(d.Types) == 0 {
+		return ""
+	}
+	name := d.Types[len(d.Types)-1]
+	if i := slices.IndexFunc(d.Types, func(text string) bool { return !wrapsOnly(text) }); i >= 0 {
+		name = d.Types[i]
+	}
+	if i := slices.IndexFunc(d.Attributes, func(a fault.Attribute) bool { return a.Key == "database_code" }); i >= 0 {
+		name += " " + d.Attributes[i].Value
+	} else if len(d.Faults) > 0 {
+		name += " " + string(d.Faults[0].Code)
+	}
+	return safeIdentifier(name, maxIdentityBytes)
+}
+
+// wrapsOnly reports an error type that says nothing about the cause: it adds context around another error, or
+// any failure can have it.
+func wrapsOnly(errorType string) bool {
+	switch errorType {
+	case "*fmt.wrapError", "*fmt.wrapErrors", "*errors.joinError", "*errors.errorString", "*fault.Error",
+		"*http.responseError", "*http.declaredResponseError", "*http.DetailedError", "http.untranslatedError",
+		"*jobs.permanentError", "*jobs.payloadError", "*lifecore.failure", "*jsoncodec.callbackFailure", "*jsoncodec.streamFailure",
+		"*websocket.notPublished", "pubsub.handlerFailure", "pubsub.keyFailure":
+		return true
+	}
+	return strings.HasPrefix(errorType, "*safeerror.")
 }
 
 func safeIdentifier(text string, limit int) string {

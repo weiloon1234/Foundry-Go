@@ -84,6 +84,12 @@ func TestPostgresExportUsesConfiguredTimeZoneAndExplicitOverride(t *testing.T) {
 
 func reportManager(t *testing.T, fixture extensiontest.Fixture, spec Spec[reportRecord, ReportRow, reportActor], configure func(*Config)) (*Manager, Table[reportRecord, ReportRow, reportActor]) {
 	t.Helper()
+	table := Define(spec)
+	return tableManager(t, fixture, table.Registration(), configure), table
+}
+
+func tableManager(t *testing.T, fixture extensiontest.Fixture, registration Registration, configure func(*Config)) *Manager {
+	t.Helper()
 	config := DefaultConfig()
 	config.Schema = fixture.Schema
 	config.TempDir = t.TempDir()
@@ -94,13 +100,12 @@ func reportManager(t *testing.T, fixture extensiontest.Fixture, spec Spec[report
 	if err != nil {
 		t.Fatal(err)
 	}
-	table := Define(spec)
 	manager, err := New(Dependencies{Database: fixture.DB, Locales: locales, Labels: func(_ context.Context, locale i18n.LocaleID, key i18n.MessageKey) (string, error) {
 		if locale == "ms" {
 			return "ms:" + string(key), nil
 		}
 		return strings.TrimPrefix(string(key), "reports."), nil
-	}}, config, table.Registration())
+	}}, config, registration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +114,7 @@ func reportManager(t *testing.T, fixture extensiontest.Fixture, spec Spec[report
 			t.Error(err)
 		}
 	})
-	return manager, table
+	return manager
 }
 
 // textCellFunc replaces a column formatter in tests with custom text output.

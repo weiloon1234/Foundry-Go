@@ -541,6 +541,43 @@ func TestXLSXImportBoundsTokensWhateverDelimitersTheyContain(t *testing.T) {
 	}
 }
 
+// encoding/xml keeps a record of every open element, so 128 MiB of "<a>" would need gigabytes.
+func TestXLSXImportBoundsNestedElements(t *testing.T) {
+	heading := `<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c></row>`
+	nameOnly := Spec[memberImport]{Columns: []Column[memberImport]{Field("Name", foundryhttp.StringQuery[string](), func(row *memberImport, v string) { row.Name = v })}}
+	run := func(shared string) error {
+		data := workbook(t, workbookParts(map[string]string{"Members": heading}, shared))
+		_, err := Define(nameOnly).Run(t.Context(), XLSXSource(bytes.NewReader(data), int64(len(data))), (&collected{}).handle)
+		return err
+	}
+	nested := func(open, inner string, depth int) string {
+		name, _, _ := strings.Cut(strings.Trim(open, "<>"), " ")
+		return strings.Repeat(open, depth) + inner + strings.Repeat("</"+name+">", depth)
+	}
+	const inside = maxXMLDepth - 1 // The sst element around the shared strings is open too.
+	for name, shared := range map[string]string{
+		"deepest":               nested("<a>", "", inside),
+		"empty elements":        strings.Repeat("<a/>", 1000) + strings.Repeat(`<a b="1"/>`, 1000) + strings.Repeat(`<a b="/"></a>`, 1000),
+		"delimiters in values":  nested(`<a b=">>/>" c='/'>`, "<!-- <a><a> --><![CDATA[<a><a>]]>", inside),
+		"closed one by one":     strings.Repeat(nested("<a>", "", inside), 100),
+		"namespace and newline": nested("<a\n xmlns:x=\"y\">", "", inside),
+	} {
+		if err := run(shared); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, shared := range map[string]string{
+		"one more":       nested("<a>", "", inside+1),
+		"in values":      nested(`<a b="/>" c='/'>`, "", inside+1),
+		"never closed":   strings.Repeat("<a>", 1<<20),
+		"beside closers": strings.Repeat("<a></a><a>", inside+1),
+	} {
+		if err := run(shared); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "nests its elements too deeply") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Audit 3 regressions for the importer.
 
 func inlineCell(ref, text string) string {

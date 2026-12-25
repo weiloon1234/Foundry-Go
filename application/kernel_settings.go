@@ -1,12 +1,15 @@
 package application
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 	"github.com/weiloon1234/Foundry-Go/jobs"
@@ -59,7 +62,7 @@ func prepareJobArchive(s Settings) (JobArchiveSettings, error) {
 		return a, nil
 	}
 	if _, ok := s.Services.Database.Connections[a.Database]; !ok {
-		return a, safeerror.NewFault(fault.Missing, "job archive database connection is not configured")
+		return a, namedservice.Unknown("worker.archive.database", a.Database, "services.database.connections")
 	}
 	if !sqlname.Valid(a.Schema) {
 		return a, safeerror.NewFault(fault.Invalid, "job archive requires a valid PostgreSQL schema")
@@ -139,6 +142,20 @@ type RealtimeServerSettings struct {
 	HTTP http.ServerConfig
 	// Path is the upgrade route, a canonical static path (default "/ws").
 	Path string
+}
+
+// RealtimeConnection returns the settings of the connection that the hub or the
+// publisher of this process uses: the one that realtime.connection names, or
+// services.realtime.default when that is empty. It reports false when no
+// connection has the name; Build fails then if either is enabled.
+// Example: connection, ok := settings.RealtimeConnection().
+func (s Settings) RealtimeConnection() (infrastructure.RealtimeConnectionSettings, bool) {
+	connection, exists := s.Services.Realtime.Connections[s.realtimeConnectionName()]
+	return connection, exists
+}
+
+func (s Settings) realtimeConnectionName() websocket.ConnectionName {
+	return cmp.Or(s.Realtime.Connection, s.Services.Realtime.Default)
 }
 
 // DefaultRealtimeServerSettings returns default realtime hub and HTTP listener settings.

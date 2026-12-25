@@ -14,7 +14,7 @@ import (
 )
 
 func runModels(ctx context.Context, args []string, stdout, stderr io.Writer) (resultErr error) {
-	const usage = "usage: foundry models check [--dir .] [--timeout 5m] [./...]\nCheck that table-backed models are declared only through the generator, that the CHECK value list of an enum column in the migrations equals its enum, and that every migration function is registered. No files are changed.\n--timeout bounds how long the CLI waits, including parsing and type checking; expiry exits with status 124."
+	const usage = "usage: foundry models check [--dir .] [--timeout 5m] [./...]\nCheck that table-backed models are declared only through the generator, that the CHECK value list of an enum column in the migrations equals its enum, that every migration function is registered, and that no statement drops the changed copy a query builder returns. No files are changed.\n--timeout bounds how long the CLI waits, including parsing and type checking; expiry exits with status 124."
 	if handled, err := subcommandHelp(args, stdout, usage); handled {
 		return err
 	}
@@ -57,7 +57,7 @@ func runModels(ctx context.Context, args []string, stdout, stderr io.Writer) (re
 	if len(report.Findings) > 0 {
 		return safeerror.New(fmt.Sprintf("models check: %d finding(s); each names the guide that teaches its fix", len(report.Findings)))
 	}
-	_, err = fmt.Fprintf(stdout, "Model tables are declared through the generator, %s and every migration is registered.\n", enumSummary(report))
+	_, err = fmt.Fprintf(stdout, "Model tables are declared through the generator, %s every migration is registered and no query builder result is dropped.\n", enumSummary(report))
 	return err
 }
 

@@ -56,8 +56,10 @@ type Options struct {
 	Timeout time.Duration
 	// WithoutOverlap holds a lease during a run and skips an occurrence as OverlapBusy while an earlier run of
 	// this schedule is active, on any replica of the group. With CatchUp, a scheduled occurrence first waits for
-	// a held lease, up to OverlapTTL plus the lease poll interval and at most Timeout, unless this scheduler has
-	// admitted one in its current leadership term and a scheduled run of this schedule is still active here.
+	// a lease that is held or whose backend fails, up to OverlapTTL plus the lease poll interval and at most
+	// Timeout, unless this scheduler has admitted one in its current leadership term and a scheduled run of this
+	// schedule is still active here.
+	// The run of a job target ends with the dispatch; see jobs.WithoutOverlapping for the job itself.
 	WithoutOverlap bool
 	// OverlapTTL is the duration of the overlap lease, renewed until the run exits; 10 milliseconds to 24 hours.
 	// It is validated even without WithoutOverlap; DefaultOptions uses 30 seconds.
@@ -195,17 +197,23 @@ func Hourly(id ID, zone *time.Location, handler Handler) (Declaration, error) {
 	return Cron(id, "0 0 * * * *", zone, handler)
 }
 
-// Daily declares an occurrence at local midnight in zone.
+// Daily declares an occurrence at local midnight in zone. Some zones change the
+// clock at midnight: a day whose clock skips midnight has no occurrence, and where
+// midnight occurs twice, it runs twice. Use DailyAt with a time such as 03:00 there.
 func Daily(id ID, zone *time.Location, handler Handler) (Declaration, error) {
 	return DailyAt(id, "00:00", zone, handler)
 }
 
-// Weekly declares an occurrence at local midnight each Monday in zone.
+// Weekly declares an occurrence at local midnight each Monday in zone. It
+// does not run where the clock skips that midnight, and runs twice where midnight
+// occurs twice; see Daily.
 func Weekly(id ID, zone *time.Location, handler Handler) (Declaration, error) {
 	return Cron(id, "0 0 0 * * MON", zone, handler)
 }
 
-// Monthly declares an occurrence at local midnight on the first of each month in zone.
+// Monthly declares an occurrence at local midnight on the first of each month in
+// zone. It does not run where the clock skips that midnight, and runs twice where
+// midnight occurs twice; see Daily.
 func Monthly(id ID, zone *time.Location, handler Handler) (Declaration, error) {
 	return Cron(id, "0 0 0 1 * *", zone, handler)
 }

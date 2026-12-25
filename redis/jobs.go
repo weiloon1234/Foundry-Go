@@ -270,7 +270,7 @@ func (b *JobBackend) command(ctx context.Context, key jobs.Key, request jobReque
 	case -2:
 		return jobReply{}, safeerror.WrapFault(fault.Invalid, "Redis job state or operation is invalid", queuefault.ErrRefused)
 	case -3:
-		return jobReply{}, safeerror.NewFault(fault.Conflict, "Redis job identity already belongs to a different envelope")
+		return jobReply{}, safeerror.NewFault(fault.Conflict, "Redis job identity already belongs to a different envelope; use a new ID, or Options.Unique to dispatch once")
 	case -4:
 		return jobReply{}, jobs.ErrOwnershipLost
 	case -5:

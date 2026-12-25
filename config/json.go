@@ -16,7 +16,7 @@ import (
 // Unknown struct fields and trailing JSON values are rejected. Custom decoding
 // behavior, including null handling, follows the declared Go type's JSON codec.
 func JSON[T, V any](name string, field func(*T) *V) Key[T, V] {
-	return NewKey(name, field, func(raw string) (V, error) {
+	key := NewKey(name, field, func(raw string) (V, error) {
 		var value V
 		decoder := json.NewDecoder(strings.NewReader(raw))
 		var data json.RawMessage
@@ -31,4 +31,6 @@ func JSON[T, V any](name string, field func(*T) *V) Key[T, V] {
 		}
 		return value, nil
 	})
+	key.accepted = acceptedText[V]()
+	return key
 }

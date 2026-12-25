@@ -2,6 +2,8 @@
 """Public build input and release packaging, shared by both target architectures."""
 import gzip
 from dataclasses import asdict
+import filecmp
+from fnmatch import fnmatchcase
 import hashlib
 import json
 import os
@@ -16,9 +18,104 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import artifacts
-from contracts import (ARCHIVE_SCHEMA, FEATURE_PROFILE_SCHEMA, TOPOLOGY_SCHEMA, PayloadMember,
-                       ReleaseDeclaration, check_path, read_json, require)
+from contracts import (ARCHIVE_SCHEMA, FEATURE_PROFILE_SCHEMA, TOPOLOGY_SCHEMA, DeployError, PayloadMember,
+                       ReleaseDeclaration, check_path, contract_path, read_json, require)
 from topology import ExecutableRole, ReleaseArtifactPlatform, parse_profile, parse_topology
+
+
+# The Go tool compiles these from the directory of a package.
+GO_SOURCES = frozenset({".go", ".c", ".cc", ".cpp", ".cxx", ".m", ".h", ".hh", ".hpp", ".hxx", ".f", ".for", ".f90", ".s", ".sx",
+                        ".swig", ".swigcxx", ".syso"})
+
+
+def _files(tree, wanted):
+    """The wanted files and links below tree, by their name relative to it. Installed packages are never among them."""
+    result = set()
+    for folder, directories, names in os.walk(tree):
+        directories[:] = [name for name in directories if name != "node_modules"]
+        links = [name for name in directories if (Path(folder) / name).is_symlink()]
+        result.update(name for name in (Path(folder).relative_to(tree) / name for name in [*names, *links]) if wanted(name))
+    return result
+
+
+def _same_file(left, right):
+    if left.is_symlink() or right.is_symlink():
+        return left.is_symlink() and right.is_symlink() and os.readlink(left) == os.readlink(right)
+    return left.is_file() and right.is_file() and filecmp.cmp(left, right, shallow=False)
+
+
+def _embedding(source, name):
+    """The Go file of the snapshot that embeds this file, if there is one."""
+    for path in sorted(_files(source, lambda path: path.suffix == ".go")):
+        for line in map(str.lstrip, (source / path).read_text(encoding="utf-8", errors="replace").splitlines()):
+            if line.startswith(("//go:embed ", "//go:embed\t")):
+                for pattern in re.findall(r'"[^"]*"|`[^`]*`|\S+', line[len("//go:embed"):]):
+                    parts = (path.parent / pattern.strip('"`').removeprefix("all:")).parts
+                    if len(parts) <= len(name.parts) and all(map(fnmatchcase, name.parts, parts)):
+                        return path
+    return None
+
+
+def _maps_directory(request):
+    return "storage/private-source-maps/" + request["manifest"]["version"]
+
+
+def _refuse_changed(name, reason):
+    raise DeployError("frontend_changed_sources", "The frontend build changed " + json.dumps(str(name)) + ". " + reason)
+
+
+def frontends(request, source, work, target):
+    """Hand over what the frontend build produced. Refuse a change that the release would silently miss."""
+    source, work = Path(source), Path(work)
+    before, after = (_files(tree, lambda name: name.parts[0] not in ("public", "storage") and str(name) != ".env")
+                     for tree in (source, work))
+    changed = {name for name in before & after if not _same_file(source / name, work / name)}
+    for name in sorted((before ^ after) | changed):
+        if name.parts[0] not in ("client", "web"):
+            _refuse_changed(name, "It may write only below client/, web/, public/ and storage/.")
+    for name in sorted(changed):
+        embedding = _embedding(source, name)
+        if embedding is not None:
+            _refuse_changed(name, f"{embedding} embeds this file, and a release compiles the files of its source snapshot. "
+                            "Remove the output of a build from Git (git rm --cached) and let Git ignore it.")
+    with tarfile.open(target, "x") as archive:
+        for output in ("public", _maps_directory(request)):
+            if (work / output).is_dir():
+                archive.add(work / output, output)
+        # Go code can embed the output that a frontend leaves in its own folder. Here a hard link is a file like any other.
+        archive.dereference = True
+        for name in sorted(after - before):
+            if (work / name).is_file() and not (work / name).is_symlink():
+                archive.add(work / name, name.as_posix())
+
+
+def take_frontends(request, archive, source, work):
+    """Add the output of the frontend build to a fresh source tree. Packages of the frontends wrote this archive: trust none of it."""
+    source, work = Path(source), Path(work)
+    outputs = ("public/", _maps_directory(request) + "/")
+    budget = artifacts.ExpansionBudget()
+    shutil.rmtree(work / "public", ignore_errors=True)
+    with tarfile.open(check_path(archive, "file"), "r:") as content:
+        for member in content:
+            name = contract_path(member.name)
+            target = check_path(work / name, "directory" if member.isdir() else "file")
+            # In the folders of the frontends only a file that the snapshot does not have.
+            allowed = member.isdir() or member.isfile() and not target.exists()
+            if not (name + "/").startswith(outputs):
+                allowed = allowed and member.isfile() and name.startswith(("client/", "web/")) and "node_modules" not in name.split("/")
+            require(allowed, "frontend_output", "The frontend build handed over " + json.dumps(name) + ", which is not one of its output files.")
+            budget.charge(name, member.size, directory=member.isdir())
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with content.extractfile(member) as incoming, target.open("xb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing, artifacts.CHUNK)
+    packages = {name.parent for name in _files(source, lambda name: name.suffix == ".go")}
+    before, after = (_files(tree, lambda name: name.parent in packages and name.suffix.lower() in GO_SOURCES) for tree in (source, work))
+    for name in sorted(before | after):
+        if name not in before or name not in after or not _same_file(source / name, work / name):
+            _refuse_changed(name, "A release compiles only the Go sources of its snapshot.")
 
 
 def public_env(request, destination):
@@ -306,10 +403,14 @@ def package(request, stage, output):
     return archive
 
 
-if __name__ == "__main__":
+def main():
     request = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
     if sys.argv[1] == "public-env":
         public_env(request, sys.argv[3])
+    elif sys.argv[1] == "frontends":
+        frontends(request, *sys.argv[3:6])
+    elif sys.argv[1] == "take-frontends":
+        take_frontends(request, *sys.argv[3:6])
     elif sys.argv[1] == "package":
         package(request, sys.argv[3], sys.argv[4])
     elif sys.argv[1] == "prepare":
@@ -317,3 +418,10 @@ if __name__ == "__main__":
         Path(sys.argv[6]).write_text(json.dumps(prepared, sort_keys=True) + "\n", encoding="utf-8")
     else:
         raise SystemExit("unknown build metadata operation")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except DeployError as error:
+        raise SystemExit(f"{error.code}: {error.detail}") from None

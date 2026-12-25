@@ -51,10 +51,10 @@ func (r Report) Check() error {
 
 type probe func(context.Context, Options, string, ...string) ([]byte, error)
 type moduleInfo struct {
-	Path, Version, GoVersion, Dir string
-	Main                          bool
-	Replace                       *moduleInfo
-	Error                         *struct{ Err string }
+	Path, Version, GoVersion, Dir, GoMod string
+	Main                                 bool
+	Replace                              *moduleInfo
+	Error                                *struct{ Err string }
 }
 
 func (m moduleInfo) selection() frameworkinfo.Selection {
@@ -70,6 +70,10 @@ func (m moduleInfo) selection() frameworkinfo.Selection {
 type Framework struct {
 	Dir       string
 	Selection frameworkinfo.Selection
+	// Replaced reports a replace directive of the consumer's go.mod.
+	Replaced bool
+	// Revision is the commit that the module cache recorded for the version; empty when it recorded none.
+	Revision string
 }
 
 func SelectedFramework(ctx context.Context, options Options) (Framework, error) {
@@ -85,7 +89,17 @@ func selectedFramework(ctx context.Context, options Options, execute probe) (Fra
 	if err != nil || json.Unmarshal(data, &module) != nil || module.Error != nil || module.Path != frameworkinfo.ModulePath || module.Dir == "" {
 		return Framework{}, safeerror.New("The selected Foundry-Go module could not be read. Check --dir, run `go mod download " + frameworkinfo.ModulePath + "` in the application module, and see `go tool foundry doctor` if it still fails")
 	}
-	return Framework{Dir: module.Dir, Selection: module.selection()}, nil
+	return Framework{Dir: module.Dir, Selection: module.selection(), Replaced: module.Replace != nil, Revision: recordedRevision(module.GoMod)}, nil
+}
+
+// recordedRevision reads the commit beside a go.mod of the module cache.
+func recordedRevision(goMod string) string {
+	var recorded struct{ Origin struct{ Hash string } }
+	data, err := os.ReadFile(strings.TrimSuffix(goMod, ".mod") + ".info")
+	if err != nil || json.Unmarshal(data, &recorded) != nil {
+		return ""
+	}
+	return recorded.Origin.Hash
 }
 
 // maxPackageListBytes bounds the package list of an application module.

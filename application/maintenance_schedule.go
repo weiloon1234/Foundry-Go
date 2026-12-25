@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/attachments"
 	"github.com/weiloon1234/Foundry-Go/audit"
 	"github.com/weiloon1234/Foundry-Go/auth/session"
 	"github.com/weiloon1234/Foundry-Go/auth/token"
@@ -54,7 +56,8 @@ type MaintenanceTaskSettings struct {
 // housekeeping schedules in processes with scheduler.enabled; the scheduler
 // kernel runs them when due. The
 // enabled outbox, idempotency, audit, job archive and notification inbox stores
-// get one schedule each; session, token, model and other stores join through
+// get one schedule each, and attachments get one when Attachments.Interval is set;
+// session, token, model and other stores join through
 // FeatureDeclarations.Pruning. Processes without the scheduler register
 // nothing, and declarations are ignored while disabled.
 type MaintenanceScheduleSettings struct {
@@ -81,6 +84,14 @@ type MaintenanceScheduleSettings struct {
 	Notifications MaintenanceTaskSettings
 	// NotificationsUnread also removes unread inbox records older than the Notifications retention.
 	NotificationsUnread bool
+	// Attachments runs attachments.Manager.ReconcilePending. It removes the files of
+	// uploads that were never published, of replaced or deleted attachments whose cleanup
+	// grace has passed, and of those whose cleanup after the commit failed or was
+	// interrupted. It is off until its own Interval is set, because an application may
+	// already schedule that sweep; Defaults.Interval does not turn it on. Batch is at most
+	// attachments.MaxReconcileBatch. The grace periods of features.attachments.config
+	// decide when a file may be removed; Retention does not apply.
+	Attachments MaintenanceTaskSettings
 	// Sessions, Tokens, Models and Custom tune declared Pruning of each kind.
 	Sessions MaintenanceTaskSettings
 	// Tokens tunes the PruneTokens tasks; their Batch is at most 1024.
@@ -100,6 +111,7 @@ func DefaultMaintenanceScheduleSettings() MaintenanceScheduleSettings {
 		Outbox:        MaintenanceTaskSettings{Retention: 30 * day},
 		JobArchive:    MaintenanceTaskSettings{Retention: 30 * day},
 		Notifications: MaintenanceTaskSettings{Retention: 90 * day},
+		Attachments:   MaintenanceTaskSettings{Batch: 100},
 	}
 }
 
@@ -386,6 +398,13 @@ func frameworkMaintenanceTasks(s Settings, source clock.Clock) ([]maintenanceTas
 				return manager.PruneInbox(ctx, cutoff, readOnly, limit)
 			}), nil
 		}),
+		add(f.Attachments.Enabled && m.Attachments.Interval != 0, "attachments", m.Attachments, attachments.MaxReconcileBatch, false, func(s Services) (pruneRun, error) {
+			manager, err := s.Attachments()
+			if err != nil {
+				return nil, err
+			}
+			return attachmentRun(manager), nil
+		}),
 	}
 	for _, err := range errs {
 		if err != nil {
@@ -405,6 +424,29 @@ func auditRun(source clock.Clock, scope *audit.Scope) pruneRun {
 		}
 		removed, err := scope.PruneRetention(ctx, now, t.Batch)
 		return removed, false, err
+	}
+}
+
+// attachmentRun repeats the attachment sweep until a batch is not full. A batch with
+// failures ends the run only when it cleaned nothing; the next run goes on behind it.
+func attachmentRun(manager *attachments.Manager) pruneRun {
+	return func(ctx context.Context, t MaintenanceTaskSettings) (int64, bool, error) {
+		var removed int64
+		var failures []error
+		for range t.MaxBatches {
+			results, err := manager.ReconcilePending(ctx, t.Batch)
+			failures = append(failures, err)
+			before := removed
+			for _, result := range results {
+				if result.State == attachments.Cleaned {
+					removed++
+				}
+			}
+			if len(results) < t.Batch || err != nil && removed == before {
+				return removed, len(results) >= t.Batch, safeerror.Join("attachment cleanup failed", failures...)
+			}
+		}
+		return removed, true, safeerror.Join("attachment cleanup failed", failures...)
 	}
 }
 
@@ -492,6 +534,39 @@ func maintenanceSchedules(s Settings, source clock.Clock) (Schedules, error) {
 		}
 		return result, nil
 	}, nil
+}
+
+// warnUnremovedRows reports once, where the scheduler runs, the enabled stores whose old
+// rows the framework does not remove because features.maintenance is off. A single task that is
+// switched off while the feature is on is a decision and is not reported.
+func warnUnremovedRows(s Settings, source clock.Clock) func(context.Context, *foundation.Runtime) error {
+	if s.Features.Maintenance.Enabled {
+		return nil
+	}
+	// The settings of a feature that is off are not validated, so the defaults select the tasks.
+	s.Features.Maintenance = DefaultMaintenanceScheduleSettings()
+	return func(ctx context.Context, r *foundation.Runtime) error {
+		tasks, err := frameworkMaintenanceTasks(s, source)
+		if err != nil {
+			return err
+		}
+		var stores []string
+		for _, task := range tasks {
+			stores = append(stores, task.name)
+		}
+		if s.Features.Auth.Sessions.Enabled {
+			stores = append(stores, "sessions")
+		}
+		if s.Features.Auth.Tokens.Enabled {
+			stores = append(stores, "tokens")
+		}
+		if len(stores) > 0 && slices.Contains(r.SelectedKernels(), foundation.Scheduler) {
+			r.Logger().WarnContext(ctx, "old rows of these features stay unless the application removes them; set features.maintenance.enabled "+
+				"(sessions and tokens also need application.PruneSessions or application.PruneTokens for each guard)",
+				"features", strings.Join(stores, ", "))
+		}
+		return nil
+	}
 }
 
 // maintenanceDeclaration builds one leader-only, non-overlapping schedule that

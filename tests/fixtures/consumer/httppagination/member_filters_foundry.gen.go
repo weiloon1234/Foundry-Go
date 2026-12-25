@@ -5,6 +5,7 @@ package httppagination
 
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -22,4 +23,26 @@ var foundryMemberFiltersDescriptor = sync.OnceValue(func() foundryhttp.Query[Mem
 	return foundryhttp.DefineQuery[MemberFilters](
 		foundryhttp.OptionalQueryParam[MemberFilters, string]("email", foundryhttp.URLType("string", foundryhttp.StringQuery[string]()), func(query *MemberFilters) *foundryvalue.Optional[string] { return &query.Email }),
 	)
+})
+
+// MemberFiltersValidationFieldSet retains concrete DTO and value types for validation.
+// Example: MemberFiltersValidationFields()
+type MemberFiltersValidationFieldSet struct {
+	// Email validates the declared query parameter "email".
+	Email foundryvalidation.Field[MemberFilters, foundryvalue.Optional[string]]
+}
+
+// MemberFiltersValidationFields returns typed field descriptors.
+// Example: MemberFiltersValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func MemberFiltersValidationFields() MemberFiltersValidationFieldSet {
+	return *foundryMemberFiltersValidationFields()
+}
+
+var foundryMemberFiltersValidationFields = sync.OnceValue(func() *MemberFiltersValidationFieldSet {
+	return &MemberFiltersValidationFieldSet{
+		Email: foundryvalidation.DefineField("email", func(input MemberFilters) foundryvalue.Optional[string] {
+			return input.Email
+		}),
+	}
 })

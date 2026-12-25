@@ -58,8 +58,10 @@ func (p Parameters) within(limit Parameters) bool {
 // hashes. At most MaxConcurrent KDFs run, each bounded by VerifyLimit.MemoryKiB.
 // Each running Argon2 check allocates its hash's memory cost: 64 MiB with the
 // default Parameters, up to VerifyLimit.MemoryKiB (128 MiB by default) for
-// stored hashes with other costs. The default of 4 therefore bounds KDF memory to about
-// 256 MiB (512 MiB worst case); size it to the instance's memory budget.
+// stored hashes with other costs. The default of 4 therefore keeps up to 256 MiB in
+// use (512 MiB worst case). Without a memory limit such as GOMEMLIMIT, the Go heap
+// grows to a little more than twice that during a burst and gives it back later.
+// Size MaxConcurrent to the instance's memory budget.
 // Excess requests queue for at most min(Timeout, 5s), then fail with
 // fault.Overloaded (HTTP 503) before any KDF work starts.
 // Timeout bounds admission. A started KDF owns its slot until it completes and

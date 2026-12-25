@@ -17,7 +17,8 @@ func FromModel[M any](q orm.Query[M]) Query[M, M] {
 }
 func (q Query[S, R]) rowSource(*S) ormcore.Source { return q.source }
 
-// GroupBy appends row-phase grouping keys. Example: rows.GroupBy(q,expr.Group(buyer)).
+// GroupBy returns the query with these grouping keys added; q itself does not change.
+// Example: q = rows.GroupBy(q,expr.Group(buyer)).
 func GroupBy[S, R any](q Query[S, R], keys ...expr.GroupKey[S]) Query[S, R] {
 	inputs := make([]ormcore.Expression, len(keys))
 	for i, key := range keys {
@@ -27,7 +28,8 @@ func GroupBy[S, R any](q Query[S, R], keys ...expr.GroupKey[S]) Query[S, R] {
 	return q
 }
 
-// Having appends group conditions. Example: rows.Having(q,expr.GtValue(count, 0)).
+// Having returns the query with these group conditions added; q itself does not change.
+// Example: q = rows.Having(q,expr.GtValue(count, 0)).
 func Having[S, R any](q Query[S, R], predicates ...expr.HavingPredicate[S]) Query[S, R] {
 	inputs := make([]ormcore.Predicate, len(predicates))
 	for i, p := range predicates {

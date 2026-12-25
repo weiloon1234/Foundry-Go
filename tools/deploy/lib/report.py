@@ -14,6 +14,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+import capacity
 import firewall
 import maintenance
 
@@ -783,6 +784,11 @@ def instance_report(host, entry, deadline, problems, *, payload_rows, host_claim
             result["admission_use"] = None
         for detail in use_high(result["admission_use"]) if result["admission_use"] else ():
             problem(problems, "admission_use_high", instance_id, detail=detail)
+    if os.geteuid() == 0 and provisioning.get("state") == "ready":
+        from backup import shared_access
+        for code, detail in checked(problems, "backup_access_unavailable", instance_id,
+                                    lambda: shared_access(host, host.read_registry(), entry)) or ():
+            problem(problems, code, instance_id, detail=detail)
     copy_report_details(host, entry, topology, selected, result.get("network"), problems, deadline)
     result["services"] = services_document(topology)
     # Without a deployment selection there is no required set of copies.
@@ -1083,7 +1089,7 @@ def collect_report(host):
     problems = []
     result = {"schema": REPORT_SCHEMA, "generated_at": now(), "complete": True,
               "host": {"host_id": None, "hostname": None, "layout_version": None,
-                       "registry_updated_at": None, "failed_units": None, "network": None, "ssh": None,
+                       "registry_updated_at": None, "failed_units": None, "network": None, "ssh": None, "database_connections": None,
                        "resources": dict.fromkeys(("cpu_count", "load_average", "memory_total_bytes", "memory_available_bytes", "disk_total_bytes", "disk_available_bytes", "uptime_seconds"))},
               "shared_services": dict.fromkeys(("postgresql", "redis", "nginx")), "projects": [], "problems": problems}
     payload_rows = []
@@ -1133,6 +1139,8 @@ def collect_inventory(host, result, deadline, payload_rows):
     result["host"].update({"host_id": registry["host_id"], "layout_version": registry["layout_version"], "registry_updated_at": string(registry.get("updated_at"))})
     closed = firewall.closed_http_detail(result["host"]["network"]["http_ports"])
     observe_shared_services(host, registry, deadline, problems, observed=result["shared_services"])
+    result["host"]["database_connections"] = checked(problems, "database_connections_unavailable", None,
+                                                     capacity.connections, registry)
     projects = {}
     selected = []
     entries = list(registry["instances"].values())

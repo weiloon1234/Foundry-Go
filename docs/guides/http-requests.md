@@ -73,6 +73,12 @@ Increase it for larger accepted uploads, or declare `BodyLimit` on the one route
 that needs another ceiling. The limit does not allocate a buffer of that size.
 It applies to both declared and unknown-length streams.
 
+A typed endpoint also applies its own payload limit: `EndpointLimits.Body`, `Form`,
+`Multipart` or `Raw`, 2 MiB by default. It answers 413 above that limit, whatever the
+two limits above allow, so a larger typed body needs both options:
+`BodyLimit(8<<20)` and `Limits(limits)` with `limits.Body.Bytes = 8 << 20`. See the
+[endpoint limits](http-endpoints.md).
+
 A declared oversized body is rejected before application handling or body reads.
 On HTTP/1.x the rejection closes the connection, allowing a `100-continue` client
 to receive the error without first sending its body. Unknown-length bodies use
@@ -127,6 +133,17 @@ The first explicit HTTP classification in an error chain takes precedence over
 an internal classified cause. Without one, `validation.Errors` becomes 422,
 authentication and lockout errors keep their own statuses, and cancellation,
 deadline expiry and `fault.Overloaded` become 503.
+
+`database.Unavailable` becomes 503 when the failed operation wrote nothing: it
+reports `database.NoCommit`, as every operation without a connection does, or
+`database.RolledBack`, or the request is GET or HEAD. A statement outside a
+transaction that lost its connection stays a 500, also beside a failure that wrote
+nothing, as does an error that also carries a committed or unknown outcome, because a
+client may repeat a request that answered 503. The rule sees the failed operation
+only, and a statement that the callback of a transaction runs on the pool counts as
+part of the transaction, although it commits on its own. When a handler committed
+something and a later operation then fails, return an answer of your own, for example
+`http.InternalError.WithCause(err)`.
 
 `WriteError(w, r, err)` writes an `ErrorResponse` to a fresh response and
 returns any encoding/write failure. Its JSON contains `status`, `error_code`,

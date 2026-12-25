@@ -7,6 +7,7 @@ Each guide is listed once, as a list item that starts with its link; `make docs-
 
 - [Using Foundry-Go in a team project](team-adoption.md) - open when starting an application: module layout, pinned tool and what you own.
 - [A complete typed API workflow](typed-api-workflow.md) - open when seeing one feature end to end, from model to HTTP endpoint to client.
+- [Names you might guess](names-you-might-guess.md) - open when a name you expected from Laravel or Go does not compile.
 - [Application bootstrap](application-bootstrap.md) - open when assembling an application with `application.New`.
 - [Application console](application-console.md) - open when writing `cmd/artisan`, adding a command, or replacing a copied console.
 - [Configured consumer profile](consumer-startup-acceptance.md) - open when you want the smallest runnable application, with no external service.
@@ -167,7 +168,7 @@ To get related data:
 
 ## Authentication and security
 
-- [Model-first authentication](authentication.md) - open when declaring guards and requiring a signed-in model.
+- [Model-first authentication](authentication.md) - open when declaring guards, requiring a signed-in model, or deciding what it may do (policies and permissions).
 - [Typed password hashing](password-hashing.md) - open when storing and checking passwords.
 - [Typed persistent sessions](sessions.md) - open when signing in with server-side sessions.
 - [Browser sessions and CSRF](browser-sessions.md) - open when serving a browser with cookies and CSRF protection.
@@ -218,7 +219,7 @@ To get related data:
 
 ## Testing
 
-- [Developer tooling and testing](developer-tooling-and-testing.md) - open when writing application tests, using factories and the CLI checks.
+- [Developer tooling and testing](developer-tooling-and-testing.md) - open when writing application tests (fakes for jobs, events, email and storage, factories, the test clock) or using the CLI checks.
 - [Isolated PostgreSQL HTTP tests](isolated-http-tests.md) - open when running HTTP tests against isolated data.
 
 ## Debugging and observability

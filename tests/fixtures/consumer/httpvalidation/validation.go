@@ -29,5 +29,5 @@ func validatedUpdate(endpoint UpdateEndpoint) UpdateEndpoint {
 var Update = validatedUpdate(httpendpoints.Update)
 
 func Router(service httpendpoints.Service) (*foundryhttp.Router, error) {
-	return foundryhttp.NewRouter(Update.Handle(service.Update))
+	return foundryhttp.NewRouter(Update.Handle(handleUpdate(service)))
 }

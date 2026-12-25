@@ -20,6 +20,8 @@ type Conflict struct {
 	Action ConflictAction
 	// Updates are the DO UPDATE assignments: required for ConflictDoUpdate and refused for ConflictNothing.
 	Updates []ConflictUpdate
+	// Assigned says that Updates stay empty until the insert knows which columns its rows assign.
+	Assigned bool
 	// Condition limits DO UPDATE to stored rows matching these predicates on the model's table.
 	Condition []Expression
 	// RowCondition limits DO UPDATE with predicates over ConflictStoredTable and ConflictProposedTable.

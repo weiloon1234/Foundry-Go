@@ -17,7 +17,7 @@ import runtime_config
 import upgrades
 from contracts import DeployError, dump_env, read_json
 from host import Host, Paths
-from test_contracts import fixture, registry
+from test_contracts import fixture, registry, storage_fixture
 from test_manage import manager
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -103,6 +103,91 @@ class RotationTests(unittest.TestCase):
             backup_stage=lambda host, registry, entry: backup._stage_settings(host, registry, entry, self.cluster),
             certificate_stage=certificates._stage_credentials)
         self.assertTrue(result["ok"])
+
+    def give_storage(self, entry, namespace):
+        credentials = runtime_config.initialize_bootstrap_secrets(self.host, entry, {"app_storage": storage_fixture(namespace)})
+        credentials["encryption"].pop("key_file")
+        environment = self.host.paths.instance_config(entry["name"]) / "app.env"
+        self.host.owned_write(environment, dump_env(runtime_config.runtime_environment(
+            entry, credentials, postgres_port=self.cluster["port"])), mode=0o640)
+        return environment
+
+    def test_a_replacement_backup_key_must_not_be_a_key_of_any_application_on_the_server(self):
+        settings, configuration = self.host.paths.p(backup.REPOSITORY), self.host.paths.p(backup.CONFIG)
+        replacement = {**self.repository, "access_key_id": "canary-access"}
+        for entry in (self.other, self.entry):
+            with self.subTest(application=entry["name"]):
+                self.give_storage(entry, entry["name"] + "/")
+                self.assertEqual([], backup.shared_access(self.host, self.registry, entry))
+                before = settings.read_bytes(), configuration.read_bytes(), self.intake(self.entry)
+                self.commands.clear()
+                with self.assertRaises(DeployError) as caught:
+                    backup.rotate_keys(self.host, self.registry, self.entry, replacement)
+                self.assertEqual("backup_key_shared", caught.exception.code)
+                self.assertTrue(caught.exception.detail.startswith(entry["name"] + ": "))
+                self.assertEqual(before, (settings.read_bytes(), configuration.read_bytes(), self.intake(self.entry)))
+                self.assertFalse(any("pgbackrest" in args for args in self.commands))
+        # An instance that has shared its key since an earlier version is named, and the key can still be replaced.
+        settings.write_text(json.dumps({**json.loads(before[0]), "access_key_id": "canary-access"}))
+        self.assertEqual(["backup_key_shared"], [code for code, _ in backup.shared_access(self.host, self.registry, self.entry)])
+        self.assertEqual([], backup.shared_access(self.host, self.registry, self.entry, repository=self.repository))
+
+    def test_a_replacement_backup_key_is_judged_without_the_uploads_and_not_by_the_shared_bucket(self):
+        self.give_storage(self.other, "other/")
+        repository = {**self.repository, "endpoint": "https://account.example.invalid", "bucket": "shared-bucket"}
+        installed = json.loads(self.host.paths.p(backup.REPOSITORY).read_text())
+        backup._write_private(self.host, self.host.paths.p(backup.REPOSITORY), {**installed, **repository})
+        with patch.object(runtime_config.uploads, "inspect", side_effect=DeployError("upload_mount_missing", "Not mounted.")), \
+                patch.object(backup, "archive_keys", return_value={}):
+            with self.assertRaises(DeployError) as caught:
+                backup.rotate_keys(self.host, self.registry, self.entry, {**repository, "access_key_id": "canary-access"})
+            self.assertEqual("backup_key_shared", caught.exception.code)
+            self.assertEqual(["backup_bucket_shared"], [code for code, _ in backup.shared_access(self.host, self.registry, self.other)])
+            self.assertTrue(backup.rotate_keys(self.host, self.registry, self.entry, {**repository, "access_key_id": "own-key"})["ok"])
+        self.assertEqual("own-key", backup._repository_settings(self.host)["access_key_id"])
+
+    def test_a_failed_recovery_archive_is_named_and_does_not_keep_the_others_from_theirs(self):
+        first, second = [item["name"] for item in self.registry["instances"].values()]
+        archived = []
+        def archive(host, entry):
+            archived.append(entry["name"])
+            if entry["name"] == first:
+                raise ValueError("invalid settings")
+            return {"status": "complete"}
+        with patch.object(backup, "archive_keys", side_effect=archive), self.assertRaises(DeployError) as caught:
+            backup.rotate_keys(self.host, self.registry, self.entry, {**self.repository, "access_key_id": "new-access"})
+        self.assertEqual([first, second], archived)
+        self.assertEqual("backup_keys_archive_failed", caught.exception.code)
+        self.assertIn(" for " + first + ". ", caught.exception.detail)
+        self.assertEqual("new-access", backup._repository_settings(self.host)["access_key_id"])
+        # The same for one instance, whose recipients are replaced.
+        with patch.object(backup, "archive_keys", side_effect=ValueError("invalid settings")), self.assertRaises(DeployError) as caught:
+            backup.rotate_recipients(self.host, self.registry, self.entry, ["age1" + "b" * 58])
+        self.assertEqual("backup_recipients_archive_failed", caught.exception.code)
+
+    def test_a_server_with_only_test_instances_accepts_any_key(self):
+        environment = self.give_storage(self.other, "other/")
+        backup._write_private(self.host, self.host.paths.p(backup.REPOSITORY), {
+            **json.loads(self.host.paths.p(backup.REPOSITORY).read_text()), "access_key_id": "canary-access"})
+        values = runtime_config.parse_env(environment.read_text())
+        self.assertEqual(["backup_key_shared"], [code for code, _ in backup.shared_access(self.host, self.registry, self.other)])
+        for entry in (self.entry, self.other):
+            entry["environment"], entry["profile"]["runtime_environment"] = "acceptance", "testing"
+        self.assertEqual([], backup.shared_access(self.host, self.registry, self.other))
+        self.assertEqual([], backup.shared_access(self.host, self.registry, self.other, repository={**self.repository, "access_key_id": "canary-access"}))
+        backup.refuse_shared_access(self.host, self.registry, self.other, {}, values)
+
+    def test_neither_uploads_nor_unreadable_settings_of_an_application_keep_an_old_backup_key_in_use(self):
+        self.give_storage(self.entry, "tenant/")
+        environment = self.give_storage(self.other, "other/")
+        with patch.object(runtime_config.uploads, "inspect", side_effect=DeployError("upload_mount_missing", "Not mounted.")), \
+                patch.object(backup, "archive_keys", return_value={}):
+            for name, damage in (("intact", lambda: None), ("no text", lambda: environment.write_bytes(b"X=\xff\n")),
+                                 ("missing", environment.unlink)):
+                with self.subTest(settings=name):
+                    damage()
+                    self.assertTrue(backup.rotate_keys(self.host, self.registry, self.entry, {**self.repository, "access_key_id": "new-" + name})["ok"])
+                    self.assertEqual("new-" + name, backup._repository_settings(self.host)["access_key_id"])
 
     def intake(self, entry):
         return read_json(self.host.paths.instance_config(entry["name"]) / "bootstrap-secrets.json")
@@ -247,7 +332,6 @@ class RotationTests(unittest.TestCase):
         self.assertNotIn(token, json.dumps(self.host.read_registry()))
 
     def test_intake_completion_routes_and_encryption_are_immutable(self):
-        from test_contracts import storage_fixture
         replacements = {"app_storage": storage_fixture("corrected/"),
                         "configuration": {"PROJECT__NAME": "corrected-private-canary"},
                         "backup_s3": {**self.repository, "secret_access_key": "corrected-private-canary"},

@@ -46,7 +46,7 @@ func openedArtifact(t *testing.T, manager *Manager, ctx context.Context) *Artifa
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.CreateTemp(manager.config.TempDir, "foundry-report-*")
+	file, err := createExportFile(manager.config.TempDir)
 	if err != nil {
 		release()
 		t.Fatal(err)

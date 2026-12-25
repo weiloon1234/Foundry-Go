@@ -5,6 +5,7 @@ import (
 	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -45,7 +46,7 @@ func ContributeAs[S, T any](r *Registrar, collection Collection[T], id string, c
 			if err != nil {
 				return nil, err
 			}
-			if nilValue(value) {
+			if nilvalue.Is(value) {
 				return nil, safeerror.NewFault(fault.Invalid, "nil feature contribution")
 			}
 			return value, nil
@@ -57,7 +58,7 @@ func ContributeAs[S, T any](r *Registrar, collection Collection[T], id string, c
 // and registration order. Results are independent slices; object ownership
 // follows the same rules as Resolve. Constructors must remain pure.
 func Contributions[T any](r Resolver, collection Collection[T]) ([]T, error) {
-	if nilValue(r) || !validName(collection.name) {
+	if nilvalue.Is(r) || !validName(collection.name) {
 		return nil, safeerror.NewFault(fault.Invalid, "invalid contribution collection")
 	}
 	values, err := r.resolveCollection(collectionRef{collection.name, reflect.TypeFor[T]()})

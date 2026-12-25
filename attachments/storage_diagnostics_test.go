@@ -46,3 +46,26 @@ func TestAttachmentStorageDiagnosticsSurviveCallbacks(t *testing.T) {
 		}
 	}
 }
+
+// A caller that knows the size copies exactly that many bytes and never asks for EOF.
+func TestVerifiedReaderHoldsBackTheLastBytesOfADamagedObject(t *testing.T) {
+	const content = "complete object"
+	for _, test := range []struct {
+		stored     string
+		copy, next error
+	}{
+		{content, nil, io.EOF},
+		{"complete objecT", storage.IntegrityFailed, storage.IntegrityFailed},
+		{"complete", storage.IntegrityFailed, storage.IntegrityFailed},
+		{content + "!", nil, storage.IntegrityFailed},
+	} {
+		reader := &verifiedReader{body: io.NopCloser(strings.NewReader(test.stored)), digest: sha256.New(), expected: sha256.Sum256([]byte(content)), remaining: int64(len(content))}
+		copied, err := io.CopyN(io.Discard, reader, int64(len(content)))
+		if !errors.Is(err, test.copy) || (copied == int64(len(content))) != (test.copy == nil) {
+			t.Errorf("%q: copied %d bytes: %v", test.stored, copied, err)
+		}
+		if n, err := reader.Read(make([]byte, 8)); n != 0 || !errors.Is(err, test.next) {
+			t.Errorf("%q: the next read returned %d bytes and %v", test.stored, n, err)
+		}
+	}
+}

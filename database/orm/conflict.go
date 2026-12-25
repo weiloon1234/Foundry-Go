@@ -123,14 +123,30 @@ func OnConflictConstraint[M any](name string) Conflict[M] {
 // Example: orm.OnConflict[User]().DoNothing().
 func (p Conflict[M]) DoNothing() Conflict[M] {
 	p.state.core.Action = querycore.ConflictNothing
-	p.state.core.Updates = nil
+	p.state.core.Updates, p.state.core.Assigned = nil, false
+	return p
+}
+
+// DoUpdateAssigned updates a conflicting row with the inserted value of every column that
+// the rows assign, so a column added to the rows needs no second change here. The
+// ConflictKey columns, the primary key and the creation time stay as they are, and a
+// managed update time is set as usual. A constraint name or an expression target protects
+// no column: with a target on lower(email), the inserted spelling replaces the stored one.
+// Every row of a batch must assign the same columns.
+// Use DoUpdate for a part of the columns or for a calculated value.
+// Example: orm.OnConflict(orm.ConflictKey(Users.Email)).DoUpdateAssigned().
+func (p Conflict[M]) DoUpdateAssigned() Conflict[M] {
+	p.state.core.Action = querycore.ConflictDoUpdate
+	p.state.core.Updates, p.state.core.Assigned = nil, true
 	return p
 }
 
 // DoUpdate replaces the policy's update assignments. Primary-key updates are rejected.
+// DoUpdateAssigned copies every assigned column instead of a list.
 // Example: policy.DoUpdate(orm.ConflictIncoming(Users.Name)).
 func (p Conflict[M]) DoUpdate(updates ...ConflictUpdate[M]) Conflict[M] {
 	p.state.core.Action = querycore.ConflictDoUpdate
+	p.state.core.Assigned = false
 	p.state.core.Updates = make([]querycore.ConflictUpdate, len(updates))
 	for i, u := range updates {
 		p.state = p.state.ownedBy(u.state.owner)
@@ -142,7 +158,8 @@ func (p Conflict[M]) DoUpdate(updates ...ConflictUpdate[M]) Conflict[M] {
 	return p
 }
 
-// Where adds stored-row conditions; false conditions skip RETURNING but keep row locks.
+// Where returns the policy with these stored-row conditions added; p itself does not change.
+// False conditions skip RETURNING but keep row locks.
 // Example: policy.Where(orm.Eq(Users.Active, true)).
 func (p Conflict[M]) Where(predicates ...Predicate[M]) Conflict[M] {
 	p.state.core.Condition = slices.Clone(p.state.core.Condition)

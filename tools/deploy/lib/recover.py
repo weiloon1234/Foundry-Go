@@ -22,6 +22,7 @@ import postgres
 import provision
 import redis_acl
 import release
+import reserved_ports
 import runtime_config
 import services
 from contracts import unit_selection_names, unit_selection_identities
@@ -154,7 +155,8 @@ def _dns_result(host, journal):
                       for o in observations) for item in binding.listeners)
     observed = replace(binding, observations=observations,
                        dns_cutover="managed_applied" if managed else "external_observed" if matched else "external_pending")
-    instructions = []
+    # A listener has a DNS name of its own. The site needs its step also when these are managed or already changed.
+    instructions = [f"Point DNS of {journal['intent']['effective_profile']['domain']} at the new server."]
     for item in binding.listeners:
         if item.dns_mode == "managed":
             continue
@@ -666,6 +668,7 @@ def apply(host, project, profile, tools_dir, *, plan_token, recovery_archive, to
                     validate_runtime_environment(host, entry)
                     provision._step(host, registry, entry, "configuration")
                     redis_acl.prepare(host, registry)
+                    reserved_ports.install(host, registry)
                     redis_acl.provision(host, registry, entry, read_credentials(host, entry))
                     if recovered.get("feature") is not None:
                         _feature_owner().prepare_recovery(host, registry, entry, journal,

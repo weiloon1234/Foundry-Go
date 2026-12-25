@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass, field
 import json
 from pathlib import Path
+import re
 import tomllib
 from typing import Literal
 
@@ -55,6 +56,16 @@ class ValidationResult:
     checks: list[DeclarationCheck]
 
 
+def _configuration(root):
+    path = "config/deploy.toml"
+    try:
+        return tomllib.loads(read_declaration(root, root / path, MAX_JSON).decode("utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        # The text before the position can quote a value of the file.
+        position = re.search(r"\(at (line \d+, column \d+|end of document)\)\Z", str(error))
+        raise DeployError("invalid_declaration", f"{path} is not valid TOML" + (f" at {position[1]}." if position else ".")) from None
+
+
 def _render(root, role, config):
     artifacts._safe_path(config.source)
     def argument_value(argument):
@@ -95,8 +106,7 @@ def validate_declarations(root: Path, environment: str | None = None, bindings: 
 
     project = check("project", "deploy/project.json").run(lambda: validate_project(read_declaration_json(root, root / "deploy/project.json")))
     topology = check("topology", "deploy/topology.json").run(read_topology)
-    config = check("configuration", "config/deploy.toml").run(
-        lambda: tomllib.loads(read_declaration(root, root / "config/deploy.toml", MAX_JSON).decode("utf-8")))
+    config = check("configuration", "config/deploy.toml").run(lambda: _configuration(root))
 
     def profiles():
         require(environment is None or slug(environment), "invalid_profile", "Select a valid ENVIRONMENT profile name.")
@@ -192,4 +202,6 @@ def validate_action(app_root, environment, format, bindings=None):
             for error in item.errors:
                 print(f"  {error.code}: {error.detail}")
         print("Declarations valid." if result.ok else "Declaration validation failed.")
+        print("Setting names and values of config/deploy.toml are not part of this check; the application checks them with "
+              "./artisan config:check --config config/deploy.toml.")
     return 0 if result.ok else 1

@@ -51,7 +51,7 @@ func decodeObject[T any](object map[string]any, schema *Schema[T], source string
 		}
 		for _, key := range objectKeys(table) {
 			if strings.ContainsRune(key, '.') {
-				return safeerror.NewFault(fault.Invalid, "configuration namespace segments cannot contain dots")
+				return schema.undeclared(prefix, key).report(source)
 			}
 			name, value := prefix+key, table[key]
 			if field, exists := schema.byName[name]; exists {
@@ -63,14 +63,17 @@ func decodeObject[T any](object map[string]any, schema *Schema[T], source string
 				}
 				text, err := objectText(value)
 				if err != nil {
-					return err
+					return decodeFailure(name, "", err).report(source)
 				}
 				result.Data[name] = text
 				continue
 			}
+			if !namespaces[name] {
+				return schema.undeclared(prefix, key).report(source)
+			}
 			nested, ok := value.(map[string]any)
-			if !namespaces[name] || !ok {
-				return safeerror.NewFault(fault.Invalid, "configuration contains an undeclared setting or invalid namespace")
+			if !ok {
+				return valueForSection(name).report(source)
 			}
 			if err := flatten(nested, name+".", depth+1); err != nil {
 				return err
@@ -142,23 +145,37 @@ func DecodeTable[K ~string, V any](raw string, schema *Schema[V], defaults func(
 	result := make(map[K]V, len(object))
 	for _, name := range objectKeys(object) {
 		if !identifier.Semantic(name) {
-			return nil, safeerror.NewFault(fault.Invalid, "invalid configured service name")
+			failure := refused(invalidValue, "?", "a name starts with a lowercase letter or a digit and has only lowercase letters, digits, _, . and -", nil)
+			if plainName(name) {
+				failure.name = name
+			}
+			return nil, failure.report(namedTableSource)
 		}
 		entry, ok := object[name].(map[string]any)
 		if !ok {
-			return nil, safeerror.NewFault(fault.Invalid, "named configuration entry must be an object")
+			return nil, valueForSection(name).report(namedTableSource)
 		}
-		layer, err := decodeObject(entry, schema, "named configuration", true)
+		layer, err := decodeObject(entry, schema, namedTableSource, true)
 		if err != nil {
-			return nil, err
+			return nil, locatedEntry(name, err)
 		}
 		value, _, err := schema.Load(defaults(K(name)), Inputs[V]{Files: []Values{layer}, Validate: validate})
 		if err != nil {
-			return nil, err
+			return nil, locatedEntry(name, err)
 		}
 		result[K(name)] = value
 	}
 	return result, nil
+}
+
+const namedTableSource = "named configuration"
+
+// locatedEntry puts the entry's name before the setting that failed inside it.
+func locatedEntry(name string, err error) error {
+	if nestedFailure(err) == nil {
+		return err
+	}
+	return decodeFailure(name, "", err).report(namedTableSource)
 }
 
 func invalidNamedTable() error {

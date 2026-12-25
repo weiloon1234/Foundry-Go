@@ -143,9 +143,9 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
         supported = {"hello", "inspect", "bootstrap-plan", "bootstrap-apply", "release-plan", "activate",
                      "reconcile", "rollback", "restart", "stop", "down", "up", "status", "logs", "migrate-status", "report", "sync",
                      "config-keys", "config-set", "backup-configure", "backup-run", "restore-drill",
+                     "backup-keys-rotate", "backup-recipients-rotate",
                      "recover-plan", "recover-apply", "tools-plan", "tools-apply", "upgrade-resume"}
-        refused = {"capacity-plan", "capacity-apply", "keys-rotate", "backup-keys-rotate",
-                   "backup-recipients-rotate", "dns-token-rotate"}
+        refused = {"capacity-plan", "capacity-apply", "keys-rotate", "dns-token-rotate"}
         self.assertEqual(set(manager.ACTIONS), supported | refused)
         for prepared in (False, True):
             if prepared:
@@ -156,8 +156,7 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
                         {**self.envelope, "profile": self.profile, "topology": self.topology.projection()}, action)
 
     def test_unsupported_actions_refuse_before_mutation_fresh_and_existing(self):
-        actions = ("capacity-plan", "capacity-apply", "keys-rotate", "backup-keys-rotate",
-                   "backup-recipients-rotate", "dns-token-rotate")
+        actions = ("capacity-plan", "capacity-apply", "keys-rotate", "dns-token-rotate")
         for prepared in (False, True):
             if prepared:
                 self.bootstrap("prepare")
@@ -174,6 +173,10 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
                     self.assertEqual(self.host.commands, [])
                     self.assertEqual(before, {str(p.relative_to(self.host.paths.root)): p.read_bytes()
                                              for p in self.host.paths.root.rglob("*") if p.is_file() and not p.is_symlink()})
+        # The sizes belong to the whole server, so a standard instance beside the feature instance is refused too.
+        with self.assertRaises(c.DeployError) as caught:
+            upgrades._check_feature_request(self.host.read_registry(), {"profile": {"schema": 2, "instance_id": str(uuid.uuid4())}}, "capacity-plan")
+        self.assertEqual(caught.exception.code, "capability_unavailable")
         for action in actions:
             with self.assertRaises(c.DeployError) as caught:
                 lifecycle.check_operation(action)

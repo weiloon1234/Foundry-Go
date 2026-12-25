@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	rand "math/rand/v2"
-
 	"strings"
 	"time"
 
@@ -15,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlcallback"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
+	"github.com/weiloon1234/Foundry-Go/internal/startretry"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -306,64 +305,15 @@ func openProbe(adapter Adapter, config PoolConfig) *sql.DB {
 	return raw
 }
 
-const (
-	startRetryInitial = 100 * time.Millisecond
-	startRetryMaximum = 2 * time.Second
-)
-
-// pingStartingPool retries transient connection failures within StartupTimeout
-// using jittered exponential backoff. Each attempt is bounded by ConnectTimeout,
-// what remains of StartupTimeout and the caller's context; authentication
-// failures fail immediately.
+// pingStartingPool retries transient connection failures within StartupTimeout;
+// authentication failures fail immediately.
 func pingStartingPool(ctx context.Context, role PoolRole, raw *sql.DB, config PoolConfig, classify classifier, logger *slog.Logger) error {
-	started := time.Now()
-	deadline := started.Add(config.StartupTimeout)
-	startupLog(ctx, logger, slog.LevelInfo, "database startup started", role, 0, started, 0, nil)
-	delay := startRetryInitial
-	for attempt := 1; ; attempt++ {
-		startupLog(ctx, logger, slog.LevelDebug, "database startup attempt", role, attempt, started, 0, nil)
-		connect, cancel := context.WithTimeout(ctx, startAttemptTimeout(config, deadline))
-		err := classify.wrap("start "+string(role), raw.PingContext(connect))
-		cancel()
-		if err == nil {
-			startupLog(ctx, logger, slog.LevelInfo, "database startup ready", role, attempt, started, 0, nil)
-			return nil
-		}
-		if ctx.Err() != nil || !transientStartFailure(err) {
-			startupLog(ctx, logger, slog.LevelError, "database startup failed", role, attempt, started, 0, err)
-			return err
-		}
-		wait := delay/2 + rand.N(delay/2+1)
-		if time.Now().Add(wait).After(deadline) {
-			startupLog(ctx, logger, slog.LevelError, "database startup failed", role, attempt, started, 0, err)
-			return err
-		}
-		startupLog(ctx, logger, slog.LevelWarn, "database startup retry", role, attempt, started, wait, err)
-		timer := time.NewTimer(wait)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			canceled := classify.wrap("start "+string(role), ctx.Err())
-			startupLog(ctx, logger, slog.LevelError, "database startup canceled", role, attempt, started, 0, canceled)
-			return safeerror.Join("operation failed", err, canceled)
-		}
-		// A late timer must not start an attempt whose expired context would
-		// replace this failure with its own deadline.
-		if !time.Now().Before(deadline) {
-			startupLog(ctx, logger, slog.LevelError, "database startup failed", role, attempt, started, 0, err)
-			return err
-		}
-		delay = min(delay*2, startRetryMaximum)
-	}
-}
-
-// A zero StartupTimeout makes one attempt, which keeps its full ConnectTimeout.
-func startAttemptTimeout(config PoolConfig, deadline time.Time) time.Duration {
-	if config.StartupTimeout == 0 {
-		return config.ConnectTimeout
-	}
-	return min(config.ConnectTimeout, time.Until(deadline))
+	return startretry.Check{
+		Budget: config.StartupTimeout, Timeout: config.ConnectTimeout, Connect: raw.PingContext,
+		Classify:  func(_ context.Context, err error) error { return classify.wrap("start "+string(role), err) },
+		Transient: transientStartFailure,
+		Record:    func(record startretry.Record) { startupLog(ctx, logger, role, record) },
+	}.Run(ctx)
 }
 
 // SQLSTATE class 28 is the standard invalid-authorization class.

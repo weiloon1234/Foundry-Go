@@ -26,8 +26,8 @@ import (
 var realtimeScenarios string
 
 // realtimeManifest declares "updates", a channel with history and an optional
-// room, and "chat", a channel without history. The dedup bound is 4 so the
-// scenarios can overflow the inbox with a handful of frames.
+// room, and "chat", a channel without history. The dedup and subscription bounds
+// are 4 so the scenarios reach them with a handful of frames, rooms and handlers.
 func realtimeManifest(t *testing.T) *manifest.Manifest {
 	t.Helper()
 	updates := websocket.Public[struct{}]("updates", websocket.DefineRooms(foundryhttp.StringPath[string]())).WithReplay(websocket.ReplayConfig{Messages: 8, Bytes: 8192, TTL: time.Minute})
@@ -40,7 +40,7 @@ func realtimeManifest(t *testing.T) *manifest.Manifest {
 		t.Fatal(err)
 	}
 	config := websocket.DefaultConfig()
-	config.DeduplicationEntries = 4
+	config.DeduplicationEntries, config.MaxSubscriptions = 4, 4
 	description, err := websocket.DescribeClient(registry, config)
 	if err != nil {
 		t.Fatal(err)
@@ -62,8 +62,9 @@ func renderedRealtime(t *testing.T, extra string) []byte {
 }
 
 // TestRealtimeHandleAndFollowerRunAgainstAFakeTransport runs the handle state
-// machine (positions, sync generation, token, inbox, routing) and followRealtime
-// under Node against a scripted transport; no server, no sockets. Skipped, not
+// machine (positions, sync generation, token, inbox, routing), followRealtime,
+// shareRealtime and openRealtimeSocket under Node against a scripted transport
+// and a fake WebSocket; no server, no sockets. Skipped, not
 // failed, when FOUNDRY_TEST_NODE and FOUNDRY_TEST_TYPESCRIPT are unset.
 func TestRealtimeHandleAndFollowerRunAgainstAFakeTransport(t *testing.T) {
 	node, compiler := os.Getenv("FOUNDRY_TEST_NODE"), os.Getenv("FOUNDRY_TEST_TYPESCRIPT")
@@ -84,6 +85,8 @@ declare const t_u: t_U;
 declare const t_c: t_C;
 declare const t_position: RealtimeResumePosition;
 declare const t_signal: AbortSignal;
+declare const t_live: RealtimeShare<Realtime>;
+declare const t_presence: t_C & { onPresence(handler: () => void): () => void };
 export async function t_controls(): Promise<void> {
   const a: RealtimeResumableSubscribeResult = await t_u.subscribe({ resume: t_position });
   const b: RealtimeResumableSubscribeResult = await t_u.subscribe({ replay: 0, signal: t_signal });
@@ -96,7 +99,8 @@ export async function t_controls(): Promise<void> {
   t_c.on.said((payload, info) => { const i: EventInfo = info; void i; void payload; });
   void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.on.updated(async () => {}); void handle.position; handle.onUnsynced(() => {}); }, load: async () => {}, signal: t_signal });
   const closed: Promise<RealtimeError> = t_rt.closed;
-  void [a, b, c, d, e, closed];
+  const stop: () => void = shareRealtime<Realtime>({ open: async () => t_rt }).follow({ channel: realtime => realtime.channels.chat("a"), attach: handle => { handle.on.said(payload => { const text: string = payload; void text; }); }, onSubscribed: () => {} });
+  void [a, b, c, d, e, closed, stop];
 }
 export async function t_wrong(): Promise<void> {
   await t_c.subscribe({ replay: 1 }); // @fail replay-on-a-channel-without-history
@@ -111,6 +115,9 @@ export async function t_wrong(): Promise<void> {
   void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { void handle.subscribe(); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-subscribe
   void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.unsubscribe(); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-unsubscribe
   void followRealtime<Realtime, t_U>({ open: async () => t_rt, channel: realtime => realtime.channels.updates(), attach: handle => { handle.synced(undefined as unknown as RealtimeSyncToken); }, load: async () => {}, signal: t_signal }); // @fail attach-offers-no-synced
+  t_live.follow({ channel: realtime => realtime.channels.updates(), attach: () => {}, onSubscribed: () => {} }); // @fail shareRealtime-needs-a-channel-without-history
+  t_live.follow({ channel: () => t_presence, attach: () => {}, onSubscribed: () => {} }); // @fail shareRealtime-refuses-a-presence-channel
+  t_live.follow({ channel: realtime => realtime.channels.chat(), attach: handle => { void handle.subscribe(); }, onSubscribed: () => {} }); // @fail a-follower-of-a-share-is-offered-no-subscribe
   t_u.on.updated(() => {}); // @fail a-void-handler-on-a-channel-with-history
   t_u.on.updated((payload) => { void payload; }); // @fail a-handler-returning-nothing-on-a-channel-with-history
   const wrongToken: RealtimeSyncToken = {}; // @fail a-sync-token-cannot-be-forged
@@ -131,6 +138,9 @@ var realtimeTypeErrors = map[string]string{
 	"attach-offers-no-subscribe":                            "TS2339",
 	"attach-offers-no-unsubscribe":                          "TS2339",
 	"attach-offers-no-synced":                               "TS2551",
+	"shareRealtime-needs-a-channel-without-history":         "TS2375",
+	"shareRealtime-refuses-a-presence-channel":              "TS2322",
+	"a-follower-of-a-share-is-offered-no-subscribe":         "TS2339",
 	"a-void-handler-on-a-channel-with-history":              "TS2345",
 	"a-handler-returning-nothing-on-a-channel-with-history": "TS2345",
 	"a-sync-token-cannot-be-forged":                         "TS2741",
@@ -140,8 +150,8 @@ var compilerError = regexp.MustCompile(`input\.ts\((\d+),\d+\): error (TS\d+)`)
 
 // TestRealtimeTypesRefuseWhatTheDesignForbids compiles the generated client
 // with wrong calls: history-only members on a channel without history, replay
-// together with resume, a forged position, a follower over a channel without
-// history and a handler of a channel with history that returns no promise.
+// together with resume, a forged position, a follower over the wrong kind of
+// channel and a handler of a channel with history that returns no promise.
 func TestRealtimeTypesRefuseWhatTheDesignForbids(t *testing.T) {
 	node, compiler := os.Getenv("FOUNDRY_TEST_NODE"), os.Getenv("FOUNDRY_TEST_TYPESCRIPT")
 	if node == "" || compiler == "" {

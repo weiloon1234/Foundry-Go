@@ -27,9 +27,9 @@ local function unsigned(text, maximum)
 end
 -- ARGV[5] is the history gate: '0' selects the layout without history (four
 -- metadata fields, no epoch, no scope keys); '1' selects layout 2 with per-scope
--- history, the epoch hash and publication. ARGV[6..10] are used by the history
--- operations only: topic, candidate epoch, envelope head, envelope tail and the
--- per-channel scope cap.
+-- history, the epoch hash and publication. ARGV[6] is the topic, for the check and
+-- the history operations. ARGV[7..10] are used by an append only: candidate epoch,
+-- envelope head, envelope tail and the per-channel scope cap.
 local history = ARGV[5] == '1'
 if not history and ARGV[5] ~= '0' then return {-1} end
 local epoch_key = base .. ':epoch'
@@ -44,12 +44,24 @@ if redis.call('HSTRLEN',metadata,'policy')>64 or redis.call('HSTRLEN',metadata,'
 local previous = redis.call('HGET', metadata, 'policy')
 if previous and history and redis.call('HGET', metadata, 'layout') ~= '2' then return {-9} end
 if previous and (redis.call('HLEN',metadata)~=fields or not redis.call('HGET',metadata,'time') or not redis.call('HGET',metadata,'revision')) then return {-1} end
-if previous and (previous ~= policy or redis.call('HGET', metadata, 'limits') ~= ARGV[3]) then return {-2} end
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+if previous and (previous ~= policy or redis.call('HGET', metadata, 'limits') ~= ARGV[3]) then
+    -- Without history, the state of another policy is unused when no connection holds a lease and no hub listens
+    -- to the topic: a check, by a starting hub or by a disconnect call of a publisher, then replaces it instead of
+    -- waiting for its expiry. PUBLISH answers the number of listeners, and a hub of another policy drops this
+    -- envelope. A missing permission keeps the wait.
+    local function may(...) return type(redis.acl_check_cmd) == 'function' and redis.acl_check_cmd(...) end
+    if history or request.op ~= 'check'
+        or not (may('ZCOUNT', connections, '0', '0') and may('PUBLISH', ARGV[6], 'x') and may('DEL', metadata, connections))
+        or redis.call('ZCOUNT', connections, '(' .. string.format('%.0f', now), '+inf') ~= 0
+        or redis.call('PUBLISH', ARGV[6], cjson.encode({policy = policy})) ~= 0 then return {-2} end
+    redis.call('DEL', metadata, connections)
+    previous = false
+end
 -- After the policy comparison: connections stored under a higher limit are a conflict, not corrupt state.
 if redis.call('ZCARD', connections) > limits.connections then return {-1} end
 if not previous and (redis.call('EXISTS', metadata) ~= 0 or redis.call('EXISTS', connections) ~= 0) then return {-1} end
-local clock = redis.call('TIME')
-local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local last = unsigned(redis.call('HGET', metadata, 'time') or '0', max_time)
 local revision = unsigned(redis.call('HGET', metadata, 'revision') or '0', max_revision)
 if bad then return {-1} end

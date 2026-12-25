@@ -5,7 +5,9 @@
 export const manifestVersion = 14 as const;
 const runtimePolicy: RuntimePolicy = { maxDepth: 64, decimalDigits: 4096, metadataBytes: 16777216, messageBytes: 65536, maxMessages: 10000, semanticBytes: 128, requestHeaderBytes: "\t !\"#$%\u0026'()*+,-./0123456789:;\u003c=\u003e?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" };
 const semanticPattern = /* @__PURE__ */ new RegExp("^[a-z0-9][a-z0-9_.-]*$");
+const blankPattern = /* @__PURE__ */ new RegExp("^[\\u{9}-\\u{d}\\u{20}-\\u{20}\\u{85}-\\u{85}\\u{a0}-\\u{a0}\\u{ad}-\\u{ad}\\u{34f}-\\u{34f}\\u{61c}-\\u{61c}\\u{115f}-\\u{1160}\\u{1680}-\\u{1680}\\u{17b4}-\\u{17b5}\\u{180b}-\\u{180f}\\u{2000}-\\u{200f}\\u{2028}-\\u{202f}\\u{205f}-\\u{206f}\\u{2800}-\\u{2800}\\u{3000}-\\u{3000}\\u{3164}-\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}-\\u{feff}\\u{ffa0}-\\u{ffa0}\\u{fff0}-\\u{fff8}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]*$", "u");
 const idempotencyKeyPattern = "^[A-Za-z0-9._:-]{16,256}$";
+const cursorTypes = "github.com/weiloon1234/Foundry-Go/database/orm.Cursor[";
 const defaultJSONLimits: JSONLimits = /* @__PURE__ */ Object.freeze({"Bytes":33554432,"Depth":32,"Nodes":1048576,"Steps":4194304,"Issues":16});
 /** Presentation kinds, emitted from the Go contract's closed set. */
 export type PresentationKind = "text" | "multiline" | "password" | "email" | "url" | "money" | "file";
@@ -170,11 +172,11 @@ interface WireType {
   readonly element?: string; readonly length?: number; readonly bits?: number; readonly signed?: boolean; readonly format?: string; readonly non_empty?: boolean;
   readonly cases?: readonly unknown[]; readonly key?: { readonly value: WireType; readonly syntax: string; readonly server_only: boolean; readonly non_zero: boolean };
 }
-/** Custom URL syntax must be provided explicitly. Payload schema validation still runs. */
+/** Custom URL syntax other than a cursor must be provided explicitly. Payload schema validation still runs. */
 export interface URLCodec { format(value: unknown): string }
 export interface CodecOptions { readonly urlCodecs?: Readonly<Record<string, URLCodec>> }
 interface RuntimePolicy { readonly maxDepth: number; readonly decimalDigits: number; readonly metadataBytes: number; readonly messageBytes: number; readonly maxMessages: number; readonly semanticBytes: number; readonly requestHeaderBytes: string }
-// runtimePolicy is emitted from Go-owned constants beside the manifest.
+// runtimePolicy and cursorTypes are emitted from Go-owned constants beside the manifest.
 
 class WireCodec {
   private readonly types = new Map<string, WireType>();
@@ -679,6 +681,8 @@ function validationEqual(value: unknown, candidate: unknown): boolean {
   if (candidate instanceof JSONNumber || typeof candidate === "number") return compareNumbers(value, candidate) === 0;
   return value === candidate;
 }
+function holdsNUL(value: unknown): boolean { return typeof value === "string" && value.includes("\0"); }
+// blankPattern is emitted from the Go table beside runtimePolicy.
 function validateRules(description: RuleDescription | undefined, input: unknown, limits: ValidationLimits, messages?: ValidationMessages): ValidationReport {
   if (!description) return { issues: [], complete: true, skipped: [] };
   const issues: Issue[] = [], skipped = new Set<string>(); let checks = 0, truncated = false;
@@ -687,19 +691,23 @@ function validateRules(description: RuleDescription | undefined, input: unknown,
     // A wire omission does not reveal the Go selector's zero-value behavior.
     // Presence-aware rules can decide; other leaves remain server checks.
     if (value === undefined && !["foundry.absent", "foundry.required", "foundry.prohibited", "foundry.not_nil"].includes(spec.id)) return undefined;
+    // Go refuses NUL in every rule that reads the text.
+    if (spec.id !== "foundry.not_nil" && holdsNUL(value)) return false;
     const parameters: Record<string, unknown> = Object.create(null);
     for (const p of spec.parameters ?? []) parameters[p.name] = p.value;
     if (typeof value === "string" && (textBytes(value) > limits.ValueBytes || !validUnicode(value))) reject("", "limit");
     const count = typeof value === "string" ? [...value].length : Array.isArray(value) ? value.length : value === null ? 0 : -1;
     const empty = (): boolean => parameters.empty_kind === "text" ? typeof value === "string" && trimGoSpace(value) === "" : parameters.empty_kind === "collection" ? value === null || typeof value === "object" && value !== null && Object.keys(value).length === 0 : false;
+    // Text of invisible characters alone is neither empty nor content.
+    const content = (): boolean => !empty() && !(parameters.empty_kind === "text" && typeof value === "string" && blankPattern.test(value));
     switch (spec.id) {
       case "foundry.absent": return value === undefined;
       case "foundry.not_nil": return value !== null && value !== undefined;
-      case "foundry.required": return value !== undefined && value !== null && !empty();
+      case "foundry.required": return value !== undefined && value !== null && content();
       case "foundry.prohibited": return value === undefined || value === null || empty();
-      case "foundry.non_empty": return !empty();
+      case "foundry.non_empty": return content();
       case "foundry.empty": return empty();
-      case "foundry.non_blank": return typeof value === "string" && trimGoSpace(value) !== "";
+      case "foundry.non_blank": return typeof value === "string" && !blankPattern.test(value);
       case "foundry.min_length": case "foundry.min_items": return count >= 0 && compareNumbers(count, parameters.min)! >= 0;
       case "foundry.max_bytes": return typeof value === "string" && compareNumbers(textBytes(value), parameters.max)! <= 0;
       case "foundry.max_length": case "foundry.max_items": return count >= 0 && compareNumbers(count, parameters.max)! <= 0;
@@ -710,7 +718,7 @@ function validateRules(description: RuleDescription | undefined, input: unknown,
         const match = parameters.values.some(candidate => validationEqual(value, candidate)); return spec.id === "foundry.not_one_of" ? !match : match;
       }
       case "foundry.same": case "foundry.different": {
-        if (!Array.isArray(value) || value.length !== 2) return false;
+        if (!Array.isArray(value) || value.length !== 2 || value.some(holdsNUL)) return false;
         const match = validationEqual(value[0], value[1]); return spec.id === "foundry.same" ? match : !match;
       }
       case "foundry.starts_with": return typeof value === "string" && typeof parameters.value === "string" && value.startsWith(parameters.value);
@@ -726,7 +734,7 @@ function validateRules(description: RuleDescription | undefined, input: unknown,
         if (value === null) return true;
         if (!Array.isArray(value)) return false;
         const seen = new Set<unknown>();
-        for (const item of value) { if (++checks > limits.Checks) reject("", "limit"); const key = item instanceof JSONNumber ? numericIdentity(item.text) : item; if (seen.has(key)) return false; seen.add(key); } return true;
+        for (const item of value) { if (++checks > limits.Checks) reject("", "limit"); const key = item instanceof JSONNumber ? numericIdentity(item.text) : item; if (seen.has(key) || holdsNUL(item)) return false; seen.add(key); } return true;
       }
       default: return undefined;
     }
@@ -990,7 +998,20 @@ export function idempotencyKey(value: string): IdempotencyKey {
   return value as IdempotencyKey;
 }
 export type IdempotencyErrorCode = "idempotency_bad_key" | "idempotency_mismatch" | "idempotency_in_progress" | "idempotency_capacity" | "idempotency_unavailable";
-export interface CallOptions { readonly signal?: AbortSignal; readonly headers?: Readonly<Record<string, string>> }
+export interface CallOptions {
+  readonly signal?: AbortSignal; readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * Called while fetchTransport sends a multipart request, a Blob or raw bytes.
+   * total is the size of the whole body in bytes, multipart framing included.
+   * sent goes from 0 to total, and starts at 0 again when the request is sent a
+   * second time after the access token was renewed. At total the server still has
+   * to answer. An error the callback throws is reported to the page, and the
+   * upload goes on. Show a bar without a value until the first call: none comes
+   * for another body, for an answer that is a file, an event stream or a
+   * redirect, with credentials "omit", or without XMLHttpRequest (Node.js).
+   */
+  readonly onUploadProgress?: (progress: { readonly sent: number; readonly total: number }) => void;
+}
 export interface Upload { readonly data: Blob; readonly filename: string }
 /** Raw request body data; a stream is bounded while it is sent. */
 export type RawData = Blob | ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array>;
@@ -1007,6 +1028,12 @@ export interface HTTPRequest {
   readonly maxBodyBytes: number;
   /** Maximum wait for response headers for absent/string bodies; 0 disables (default 30 seconds). */
   readonly requestTimeoutMs?: number;
+  /** The route declares no authentication, so the request needs no credential of a signed-in person. */
+  readonly anonymous?: boolean;
+  /** CallOptions.onUploadProgress, present only when the client reads the whole response into memory. */
+  readonly onUploadProgress?: NonNullable<CallOptions["onUploadProgress"]>;
+  /** Present with onUploadProgress: the most response bytes the client reads. */
+  readonly maxResponseBytes?: number;
 }
 export type ResponseBody = string | Uint8Array | AsyncIterable<Uint8Array>;
 export interface HTTPResponse { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: ResponseBody; close(): void | Promise<void> }
@@ -1030,6 +1057,11 @@ export interface ServerEvent<T> { readonly id?: string; readonly name: string; r
  * to resume after reconnecting.
  */
 export interface EventStreamResult<T> extends AsyncIterable<ServerEvent<T>> { readonly status: number; readonly headers: Readonly<Record<string, string>>; close(): Promise<void> }
+/**
+ * An error answer of the server. `instanceof APIError` leaves response as any;
+ * isOperationError types it by operation. retryAfterSeconds is the wait the
+ * server asks for: 1 to 86,400 seconds, undefined without one.
+ */
 export class APIError<T = unknown> extends Error {
   constructor(readonly status: number, readonly code: string, readonly response: T | undefined, readonly retryAfterSeconds?: number) { super("API request failed"); this.name = "APIError"; }
 }
@@ -1048,17 +1080,13 @@ function decodeErrorResponse(document: RuntimeDocument, codec: WireCodec, operat
   if (!errorStatus(record.status, status, received) || !definition) reject("", "error_envelope");
   return decoded;
 }
-function operationErrorResponse(document: RuntimeDocument, codec: WireCodec, name: string, error: unknown): Record<string, unknown> | undefined {
-  if (!(error instanceof APIError)) return undefined;
-  const operation = document.http.find(operation => operation.name === name);
-  if (!operation || operation.route.method === "HEAD") return undefined;
-  try {
-    const response = decodeErrorResponse(document, codec, operation, error.status, object(error.response), true);
-    return response.error_code === error.code ? response : undefined;
-  } catch { return undefined; }
-}
 function matchesOperationError(document: RuntimeDocument, codec: WireCodec, name: string, error: unknown): error is APIError<Record<string, unknown>> {
-  return operationErrorResponse(document, codec, name, error) !== undefined;
+  if (!(error instanceof APIError)) return false;
+  const operation = document.http.find(operation => operation.name === name);
+  if (!operation || operation.route.method === "HEAD") return false;
+  try {
+    return decodeErrorResponse(document, codec, operation, error.status, object(error.response), true).error_code === error.code;
+  } catch { return false; }
 }
 /**
  * The server answered, but its response broke this operation's contract: its
@@ -1089,6 +1117,12 @@ function mergeHeaders(...sources: readonly (Readonly<Record<string, string>> | u
   }
   return result;
 }
+// The framework never asks for a longer wait than a day: the limit of rate
+// limits, sign-in locks and maintenance.
+function retryAfter(headers: Readonly<Record<string, string>>): number | undefined {
+  const text = headers["retry-after"], seconds = text && /^[0-9]{1,5}$/.test(text) ? Number(text) : 0;
+  return seconds >= 1 && seconds <= 86_400 ? seconds : undefined;
+}
 function mediaType(value: string | undefined): string { return (value ?? "").split(";", 1)[0]!.trim().toLowerCase(); }
 function requireJSON(headers: Readonly<Record<string, string>>): void { if (mediaType(headers["content-type"]) !== "application/json") reject("", "content_type"); }
 async function* boundedBody(body: ResponseBody, max: number, signal?: AbortSignal): AsyncIterable<Uint8Array> {
@@ -1115,8 +1149,10 @@ function escapedPath(value: string): string {
 function urlValue(codec: WireCodec, parameter: URLParameter, value: unknown, limits: JSONLimits, options: CodecOptions): string {
   const wire = codec.encode(parameter.type, value, limits);
   if (parameter.syntax === "custom") {
-    const supplied = options.urlCodecs?.[parameter.type]; if (!supplied) reject("", "missing_url_codec");
-    const text = supplied.format(value); if (typeof text !== "string" || !validUnicode(text)) reject(); return text;
+    const supplied = options.urlCodecs?.[parameter.type];
+    // The server wrote a cursor as URL text, so it goes back as it is.
+    if (!supplied && !parameter.type.startsWith(cursorTypes)) reject("", "missing_url_codec");
+    const text = supplied ? supplied.format(value) : value; if (typeof text !== "string" || !validUnicode(text)) reject(); return text;
   }
   const decoded = parseWire(wire, limits); let text: string;
   if (typeof decoded === "string") text = decoded;
@@ -1349,7 +1385,9 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
     let target = base + url + (search ? "?" + search : "");
     if (operation.route.signed_url) target = signedTarget(input.signedURL, target, operation.route.signed_url, base);
     const maxBodyBytes = operation.body?.media_type === "application/x-www-form-urlencoded" ? operation.limits.Form.Bytes : operation.body?.parts ? operation.limits.Multipart.Bytes : operation.body?.raw ? operation.limits.Raw?.Bytes ?? 0 : operation.limits.Body.Bytes;
-    return { operation, validation, request: { method: operation.route.method, url: target, headers, ...(body === undefined ? {} : { body }), ...(streamed ? { duplex: "half" as const } : {}), ...(call.signal ? { signal: call.signal } : {}), credentials: options.credentials ?? "same-origin", redirect: operation.redirect ? "manual" as const : "follow" as const, maxBodyBytes, requestTimeoutMs } satisfies HTTPRequest };
+    const whole = !operation.redirect && !operation.response?.file && operation.response?.media_type !== "text/event-stream";
+    const progress = call.onUploadProgress && whole ? { onUploadProgress: call.onUploadProgress, maxResponseBytes: operation.limits.Response.Bytes } : {};
+    return { operation, validation, request: { method: operation.route.method, url: target, headers, ...(body === undefined ? {} : { body }), ...(streamed ? { duplex: "half" as const } : {}), ...(call.signal ? { signal: call.signal } : {}), credentials: options.credentials ?? "same-origin", redirect: operation.redirect ? "manual" as const : "follow" as const, maxBodyBytes, requestTimeoutMs, ...(operation.route.authentication ? {} : { anonymous: true }), ...progress } satisfies HTTPRequest };
   };
   return {
     validate(name: string, request: unknown): ValidationReport { return prepare(name, request, {}).validation; },
@@ -1377,8 +1415,7 @@ function createHTTPInvoker(document: RuntimeDocument, transport: HTTPTransport, 
         if (operation.route.method === "HEAD") { await collectBody(response.body, 0, call.signal); throw new APIError(response.status, "http_error", undefined); }
         requireJSON(headers); const bytes = await collectBody(response.body, operation.limits.Response.Bytes, call.signal);
         const decoded = decodeErrorResponse(document, codec, operation, response.status, bytes, tolerant);
-        const retryText = headers["retry-after"], retry = retryText && /^[0-9]{1,3}$/.test(retryText) ? Number(retryText) : undefined;
-        throw new APIError(response.status, String(decoded.error_code), decoded, retry !== undefined && retry >= 1 && retry <= 300 ? retry : undefined);
+        throw new APIError(response.status, String(decoded.error_code), decoded, retryAfter(headers));
       }
       const file = operation.response?.file;
       if (file) {
@@ -1450,11 +1487,67 @@ function signedTarget(input: unknown, expected: string, policy: SignedURLPolicy,
 export { checkAbort, createHTTPInvoker, matchesOperationError, ownInput, urlValue };
 export type { MultipartPart, Operation, Payload, RealtimeChannel, RealtimeEvent, RuntimeDocument, URLParameter };
 
+type receivedResponse = { readonly status: number; readonly headers: Headers; readonly body: ReadableStream<Uint8Array> | null };
+/**
+ * Sends a Blob as fetch does, and reports the bytes sent, which fetch cannot.
+ * The promise settles with the response headers, and cancelling the body stops
+ * the request. XMLHttpRequest hands over the response body only when it is
+ * complete, so its limit is checked here while it arrives.
+ */
+function sendWithProgress(request: HTTPRequest, body: Blob, maxResponseBytes: number, signal?: AbortSignal): Promise<receivedResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new globalThis.XMLHttpRequest(), total = body.size;
+    let finish = (): void => {}, fail: (error: unknown) => void = reject;
+    const abort = (): void => xhr.abort();
+    const report = (event: { readonly loaded: number }): void => request.onUploadProgress?.({ sent: event.loaded, total });
+    xhr.upload.addEventListener("loadstart", report);
+    xhr.upload.addEventListener("progress", report);
+    xhr.addEventListener("readystatechange", () => {
+      if (xhr.readyState !== 2) return; // the response headers are there
+      const headers = new Headers();
+      for (const line of xhr.getAllResponseHeaders().split("\r\n")) {
+        const colon = line.indexOf(":");
+        if (colon > 0) headers.append(line.slice(0, colon), line.slice(colon + 1));
+      }
+      resolve({ status: xhr.status, headers, body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          fail = error => controller.error(error);
+          finish = () => {
+            const bytes = new Uint8Array(xhr.response as ArrayBuffer);
+            if (bytes.byteLength) controller.enqueue(bytes);
+            controller.close();
+          };
+        },
+        cancel: abort,
+      }) });
+    });
+    xhr.addEventListener("progress", event => {
+      if (event.loaded <= maxResponseBytes) return;
+      fail(new ContractError([{ path: "", code: "limit" }]));
+      abort();
+    });
+    // Fires after a complete response, whose status is set, and after a failure or an abort, with status 0.
+    xhr.addEventListener("loadend", () => {
+      signal?.removeEventListener("abort", abort);
+      if (xhr.status === 0) fail(new TypeError("Upload ended without a complete response; outcome is unknown"));
+      else finish();
+    });
+    xhr.open(request.method, request.url);
+    xhr.responseType = "arraybuffer";
+    xhr.withCredentials = request.credentials === "include";
+    for (const [name, value] of Object.entries(request.headers)) xhr.setRequestHeader(name, value);
+    signal?.addEventListener("abort", abort, { once: true });
+    xhr.send(body);
+  });
+}
 /**
  * fetchTransport streams responses for createClient and createPortalSession.
  * the client owns decoding and byte limits; fetch owns networking and cancellation.
  * declared redirects are forwarded, with "error" as the fallback. requires fetch
  * and web streams support; no network resources are acquired until called.
+ * an upload with onUploadProgress uses XMLHttpRequest instead of fetch, unless it
+ * needs what only fetch offers: another redirect than "follow", or credentials "omit".
+ * its response arrives in one piece, up to maxResponseBytes.
  */
 export const fetchTransport: HTTPTransport = async request => {
   const timeoutMs = requestTimeout(request.requestTimeoutMs);
@@ -1474,15 +1567,18 @@ export const fetchTransport: HTTPTransport = async request => {
     "TimeoutError",
   )), timeoutMs) : undefined;
   const cleanup = () => request.signal?.removeEventListener("abort", abort);
-  let response: Response;
+  const { body, onUploadProgress, maxResponseBytes } = request;
+  let response: receivedResponse;
   try {
     checkAbort(signal);
-    response = await fetch(request.url, {
+    const progress = onUploadProgress && maxResponseBytes !== undefined && body instanceof Blob &&
+      request.redirect === "follow" && request.credentials !== "omit" && typeof globalThis.XMLHttpRequest === "function";
+    response = progress ? await sendWithProgress(request, body, maxResponseBytes, signal) : await fetch(request.url, {
       method: request.method,
       headers: request.headers,
-      ...(request.body === undefined ? {} : { body: request.body }),
+      ...(body === undefined ? {} : { body }),
       ...(signal === undefined ? {} : { signal }),
-      ...(request.body instanceof ReadableStream ? { duplex: "half" } : {}),
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
       credentials: request.credentials,
       redirect: request.redirect ?? "error",
     });

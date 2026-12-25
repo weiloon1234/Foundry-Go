@@ -42,21 +42,24 @@ func (*slowBody) Close() error { return nil }
 // was too slow (408). Deadlines after decoding are the server's budget (503).
 func TestRequestDeadlineClassificationFollowsLifecyclePhase(t *testing.T) {
 	t.Parallel()
-	router, err := NewRouter(patchEndpoint().Handle(func(context.Context, endpointRequest) (EndpointReply, error) {
-		t.Error("slow body reached the handler")
-		return EndpointReply{}, nil
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := httptest.NewRequest("PATCH", "/items/"+endpointUserID, nil)
-	request.Body, request.ContentLength = &slowBody{delay: 60 * time.Millisecond, data: strings.NewReader(`{"name":"ok"}`)}, -1
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	deadlineBoundary(newHandlerLifetime(), router, 20*time.Millisecond).ServeHTTP(response, request)
-	if response.Code != 408 || decodeFailure(t, response).Code != RequestTimeout {
-		t.Fatalf("slow request body: %d %s", response.Code, response.Body.String())
-	}
+	// Virtual time keeps the order: the deadline ends before the body arrives.
+	synctest.Test(t, func(t *testing.T) {
+		router, err := NewRouter(patchEndpoint().Handle(func(context.Context, endpointRequest) (EndpointReply, error) {
+			t.Error("slow body reached the handler")
+			return EndpointReply{}, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest("PATCH", "/items/"+endpointUserID, nil)
+		request.Body, request.ContentLength = &slowBody{delay: 60 * time.Millisecond, data: strings.NewReader(`{"name":"ok"}`)}, -1
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		deadlineBoundary(newHandlerLifetime(), router, 20*time.Millisecond).ServeHTTP(response, request)
+		if response.Code != 408 || decodeFailure(t, response).Code != RequestTimeout {
+			t.Fatalf("slow request body: %d %s", response.Code, response.Body.String())
+		}
+	})
 
 	locked := DefineError("item_locked", 409, "The item is locked.")
 	for _, test := range []struct {

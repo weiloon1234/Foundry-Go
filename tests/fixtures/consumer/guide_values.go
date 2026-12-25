@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/value"
 )
 
 // doc-example:begin model-id-user
@@ -21,3 +22,15 @@ func NewUser(now time.Time) (User, error) {
 }
 
 // doc-example:end allocate-model-id
+
+// doc-example:begin convert-optional-nullable
+// Contact leaves out an unknown phone number instead of sending null.
+type Contact struct {
+	Phone value.Optional[string] `json:"phone,omitzero"`
+}
+
+func NewContact(storedPhone value.Nullable[string]) Contact {
+	return Contact{Phone: value.ToOptional(storedPhone)}
+}
+
+// doc-example:end convert-optional-nullable

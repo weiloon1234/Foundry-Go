@@ -79,6 +79,7 @@ orm.ColumnRole
 orm.Conflict
   DoNothing func() github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
   DoUpdate func(updates ...github.com/weiloon1234/Foundry-Go/database/orm.ConflictUpdate[M]) github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
+  DoUpdateAssigned func() github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
   Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
@@ -87,6 +88,7 @@ orm.Conflict
 *orm.Conflict
   DoNothing func() github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
   DoUpdate func(updates ...github.com/weiloon1234/Foundry-Go/database/orm.ConflictUpdate[M]) github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
+  DoUpdateAssigned func() github.com/weiloon1234/Foundry-Go/database/orm.Conflict[M]
   Format func(state fmt.State, verb rune)
   GoString func() string
   String func() string
@@ -959,6 +961,7 @@ orm.operation ConflictSet func[M, I, V, P any, K github.com/weiloon1234/Foundry-
 orm.operation ContainedByDocument func[M, V, I, P any, K github.com/weiloon1234/Foundry-Go/database/orm.JSONColumnKind, R github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](c github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[M, V, I, P, K, R], v V) github.com/weiloon1234/Foundry-Go/database/orm.Predicate[M]
 orm.operation Contains func[M any, V ~string, I, P any, K github.com/weiloon1234/Foundry-Go/database/orm.TextColumnKind, R github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](c github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[M, V, I, P, K, R], v V) github.com/weiloon1234/Foundry-Go/database/orm.Predicate[M]
 orm.operation ContainsDocument func[M, V, I, P any, K github.com/weiloon1234/Foundry-Go/database/orm.JSONColumnKind, R github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](c github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[M, V, I, P, K, R], v V) github.com/weiloon1234/Foundry-Go/database/orm.Predicate[M]
+orm.operation ContainsElement func[M any, S ~[]E, E, I, P any, K github.com/weiloon1234/Foundry-Go/database/orm.JSONColumnKind, R github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole](c github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[M, github.com/weiloon1234/Foundry-Go/value.JSON[S], I, P, K, R], element E) github.com/weiloon1234/Foundry-Go/database/orm.Predicate[M]
 orm.operation Count func[M any](ctx context.Context, ex github.com/weiloon1234/Foundry-Go/database.Executor, q github.com/weiloon1234/Foundry-Go/database/orm.Query[M]) (int64, error)
 orm.operation CreateEach func[M any](ctx context.Context, writer github.com/weiloon1234/Foundry-Go/database.Transactor, q github.com/weiloon1234/Foundry-Go/database/orm.Query[M], drafts [][]github.com/weiloon1234/Foundry-Go/database/orm.Assignment[M]) ([]M, error)
 orm.operation CreateOrFirst func[M any](ctx context.Context, writer github.com/weiloon1234/Foundry-Go/database.Transactor, q github.com/weiloon1234/Foundry-Go/database/orm.Query[M], create ...github.com/weiloon1234/Foundry-Go/database/orm.Assignment[M]) (M, error)
@@ -981,6 +984,7 @@ orm.operation ExplainAnalyzeLocked func[M any](ctx context.Context, tx *github.c
 orm.operation ExplainLocked func[M any](ctx context.Context, tx *github.com/weiloon1234/Foundry-Go/database.Tx, q github.com/weiloon1234/Foundry-Go/database/orm.LockedQuery[M]) (github.com/weiloon1234/Foundry-Go/database/orm.Plan, error)
 orm.operation Find func[M any, K comparable](ctx context.Context, ex github.com/weiloon1234/Foundry-Go/database.Executor, t github.com/weiloon1234/Foundry-Go/database/orm.Table[M, K], key K) (github.com/weiloon1234/Foundry-Go/value.Optional[M], error)
 orm.operation FindMany func[M any, K comparable](ctx context.Context, ex github.com/weiloon1234/Foundry-Go/database.Executor, t github.com/weiloon1234/Foundry-Go/database/orm.Table[M, K], keys []K) (map[K]M, error)
+orm.operation FindManyFrom func[M any, K comparable](ctx context.Context, ex github.com/weiloon1234/Foundry-Go/database.Executor, q github.com/weiloon1234/Foundry-Go/database/orm.Query[M], key github.com/weiloon1234/Foundry-Go/database/orm.Key[M, K], keys []K) (map[K]M, error)
 orm.operation First func[M any](ctx context.Context, ex github.com/weiloon1234/Foundry-Go/database.Executor, q github.com/weiloon1234/Foundry-Go/database/orm.Query[M]) (github.com/weiloon1234/Foundry-Go/value.Optional[M], error)
 orm.operation FirstLocked func[M any](ctx context.Context, tx *github.com/weiloon1234/Foundry-Go/database.Tx, q github.com/weiloon1234/Foundry-Go/database/orm.LockedQuery[M]) (github.com/weiloon1234/Foundry-Go/value.Optional[M], error)
 orm.operation FirstOrCreate func[M any](ctx context.Context, writer github.com/weiloon1234/Foundry-Go/database.Transactor, q github.com/weiloon1234/Foundry-Go/database/orm.Query[M], create ...github.com/weiloon1234/Foundry-Go/database/orm.Assignment[M]) (M, error)
@@ -1143,6 +1147,8 @@ rows.CorrelatedSource
   Where func(ps ...github.com/weiloon1234/Foundry-Go/database/orm/expr.Predicate[github.com/weiloon1234/Foundry-Go/database/orm/rows.Correlation[O, I]]) github.com/weiloon1234/Foundry-Go/database/orm/rows.CorrelatedSource[O, I]
 rows.Correlation
 *rows.Correlation
+rows.Counter
+*rows.Counter
 rows.Cross
 *rows.Cross
 rows.CrossJoined

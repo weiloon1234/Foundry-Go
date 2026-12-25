@@ -89,9 +89,11 @@ type Config struct {
 	// DrainTimeout is the time a connection closed by shutdown, a lost fan-out stream or an
 	// unconfirmed leave has to write its queued frames: 1ms to 1m, default 1s.
 	DrainTimeout time.Duration
-	// MaxConnectionsPerIP is how many connections one client IP may have on this hub process: 1 to
-	// 65536, default 64. A further upgrade gets 503. Behind a proxy, resolve the client IP with
-	// trusted-proxy middleware.
+	// MaxConnectionsPerIP is how many connections one client address may have on this hub process: 1
+	// to 65536, default 64. IPv6 addresses count per /64 network, because one subscriber usually
+	// controls all of it. A further upgrade gets 503. Everybody behind one office address shares
+	// the number, and each browser tab needs a connection. Behind a proxy, resolve the client
+	// address with trusted-proxy middleware.
 	MaxConnectionsPerIP int
 	// MaxConnectionsPerSubject is how many connections of this hub process one subject may hold
 	// private subscriptions on: 1 to 65536, default 8. A subscribe on one more gets capacity_exceeded.

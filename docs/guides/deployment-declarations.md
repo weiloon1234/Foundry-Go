@@ -50,9 +50,13 @@ graph before activation.
 It parses `config/deploy.toml` and renders declared service configuration through
 the runtime renderer with synthetic secret and binding values. Artifact checks
 cover declarations, not payload existence, downloads, builds, checksums, or ABI
-compatibility with an installed service. Runtime secret contents, application
-configuration semantics, and live host/provider readiness still require release
-and deployment checks.
+compatibility with an installed service. Setting names and values of
+`config/deploy.toml` are checked by the application's
+`./artisan config:check --config config/deploy.toml`, not here. On a machine without the
+server's settings this command names a wrong setting name first, and can then report a
+service that only the server's settings declare. Each deployment runs the check with the
+server's settings. Runtime secret contents, application configuration semantics, and live
+host/provider readiness still require release and deployment checks.
 
 For each selected profile, validation checks `deploy/<environment>-bindings.json`
 when present, including rehearsal profile and network restrictions and storage
@@ -71,7 +75,8 @@ the default. `FORMAT=json` or `--format json` returns schema 1 with `action`, `o
 and `checks`. Each check contains `kind`, an application-relative
 `path`, nullable `profile` and `role`, `status` (`passed`, `failed`, or `skipped`),
 and `errors` containing `code` and `detail`.
-Existing validators retain their error codes. A skipped dependent check reports
+A `detail` names the missing or unknown field of a JSON declaration, and the line and
+column of a syntax error. Existing validators retain their error codes. A skipped dependent check reports
 `validation_dependency`. The result contains no rendered configuration or secret values.
 
 ## Application input and identity
@@ -202,7 +207,10 @@ a report still judges a port that another process opens as it did before. The
 
 Foundry never starts, stops, configures, updates or backs up the service, and opens no
 firewall port for it. The declaration changes what a report accepts. Foundry also does
-not choose a declared TCP `port` for a role of its own. A recovery to another server
+not choose a declared TCP `port` for a role of its own. Give the service a system
+account of its own and keep it updated: a program with the account of an instance can
+read the configuration of that instance, with its database password and storage keys.
+A recovery to another server
 keeps the declaration, but does not bring the service: install it there, and update
 `addresses` when they changed. Until then the report names a listener with a `port` as
 absent. One with a `port_range` is `verified` while nothing else uses those ports, also

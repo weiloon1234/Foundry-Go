@@ -6,6 +6,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -26,7 +27,7 @@ func ThroughRelation[P, A, B any, K comparable, R orm.DirectRelation[A, B], I, P
 // ThroughSelectedRelation extends a nested ORM binding while retaining earlier models.
 // Example: modelbinding.ThroughSelectedRelation(db,projects,func(p modelbinding.Models[Team,Project])Project{return p.Child},ProjectLinks.Tasks,Tasks.Slug,slugFromPath).
 func ThroughSelectedRelation[P, A, M, B any, K comparable, R orm.DirectRelation[M, B], I, Pr any, Kind orm.ColumnKind, Role orm.ColumnRole](executor database.Executor, parent Resolver[P, A], selectParent func(A) M, relation R, field orm.ColumnHandle[B, K, I, Pr, Kind, Role], key func(P) K) Resolver[P, Models[A, B]] {
-	if nilValue(executor) || selectParent == nil || key == nil {
+	if nilvalue.Is(executor) || selectParent == nil || key == nil {
 		return Resolver[P, Models[A, B]]{err: safeerror.NewFault(fault.Invalid, "nested binding requires an executor and typed selectors")}
 	}
 	lookup := orm.RelatedUnique(relation, field)

@@ -78,6 +78,56 @@ func TestPostgresEnsureInRollbackAndPreservation(t *testing.T) {
 	}
 }
 
+// The recipe "Change a part of a setting" in the guide relies on this: EnsureIn holds the
+// row until the caller's transaction ends, also when it changes nothing.
+func TestPostgresEnsureInHoldsTheSettingForAChange(t *testing.T) {
+	f := extensiontest.Open(t, Migrations())
+	key := Define("site.counter", 1, contract.IntegerJSON[int](), Presentation{Label: "Counter"})
+	open := func() *Manager {
+		m, err := New(f.Store, key.RegistrationWith(Options[int]{Cache: time.Hour}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	processes := []*Manager{open(), open()} // Each one has its own cache.
+	const writers = 8                       // Each one holds a connection, and GetOr uses one more.
+	change := func(total int) {
+		t.Helper()
+		start := make(chan struct{})
+		var workers sync.WaitGroup
+		for i := range writers {
+			m := processes[i%len(processes)]
+			workers.Go(func() {
+				<-start
+				if err := f.DB.Transaction(t.Context(), func(tx *database.Tx) error {
+					if err := key.EnsureIn(t.Context(), tx, m, 0); err != nil {
+						return err
+					}
+					count, err := key.GetOr(t.Context(), m, 0)
+					if err != nil {
+						return err
+					}
+					return key.SetIn(t.Context(), tx, m, count+1)
+				}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		close(start)
+		workers.Wait()
+		if got, err := key.GetOr(t.Context(), open(), -1); err != nil || got != total {
+			t.Fatalf("%d of %d concurrent changes remain: %v", got, total, err)
+		}
+	}
+	change(writers) // The first writer creates the row.
+	// EnsureIn updates no column of a configured setting, and still holds its row.
+	if err := key.Configure(t.Context(), processes[0], Presentation{Label: "Visitors"}); err != nil {
+		t.Fatal(err)
+	}
+	change(2 * writers)
+}
+
 func TestPostgresEnsureInConcurrentInitialization(t *testing.T) {
 	f := extensiontest.Open(t, Migrations())
 	key := Define("site.concurrent_seed", 1, contract.StringJSON[string](), Presentation{})

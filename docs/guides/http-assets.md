@@ -74,7 +74,9 @@ Declare `DirectoryAssets(path)` or `FilesystemAssets(fsys)` in
 HTTP routes, and register `assets.Mount(routeID, prefix).Register()`.
 `AssetMount.URL(AssetPath)` uses that same prefix for escaped file/directory URLs.
 
-`AssetsModule` first opens the local `os.Root` during provider boot. Directory
+`AssetsModule` first opens the local `os.Root` during provider boot, so the folder
+must exist then. When files are published into it later, create it before Build with
+`os.MkdirAll`; an empty folder answers 404. Directory
 sources check the configured path's identity on demand, at most once per second,
 and reopen the root when a build replaces that directory. New requests observe
 the replacement on the next successful check. If checking or reopening the
@@ -104,9 +106,14 @@ ranges, modification-time conditions, bounded transfer and safe error responses.
 No directory listing is exposed. A configured index serves directories, with
 relative redirects preserving query strings and never trusting an incoming host.
 Hidden path components are denied by default, except the first `.well-known`
-component; `AllowHidden` is an explicit source policy. Invalid structural paths
-and backslashes are rejected. Unknown extensions use application/octet-stream.
-Media mappings are typed, bounded and snapshotted; host MIME files and global
+component; `AllowHidden` is an explicit source policy. A folder inside a source that
+must not be served: start its name with a dot, such as `public/.build`. No spelling of
+its path is served: the request ends with 404, or with 400 when the path is not valid.
+A symbolic link with another name can still lead into the folder. A SPA or a mount can
+serve such a folder as a source of its own. Files with a content hash in their name get
+a long cache time from a more specific mount with its own `CacheControl`, as described
+below. Invalid structural paths and backslashes are rejected. Unknown extensions use
+application/octet-stream. Media mappings are typed, bounded and snapshotted; host MIME files and global
 MIME registration do not alter the declaration.
 
 Use `router.WithSPA(routeID, assets, config)` with `DefaultSPAConfig()` for a

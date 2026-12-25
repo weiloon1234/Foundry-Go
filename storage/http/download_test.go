@@ -1,7 +1,11 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	stdhttp "net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -14,11 +18,21 @@ import (
 
 func testDisk(t *testing.T) (*storage.Disk, storage.ObjectKey, storage.StoredObject) {
 	t.Helper()
+	disk, key := diskOn(t, func(inner storage.Backend) storage.Backend { return inner })
+	stored, err := disk.PutBytes(t.Context(), key, []byte("abcdefghij"), storage.PutOptions{ContentType: "text/plain; charset=utf-8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return disk, key, stored
+}
+
+func diskOn(t *testing.T, wrap func(storage.Backend) storage.Backend) (*storage.Disk, storage.ObjectKey) {
+	t.Helper()
 	backend, err := local.Open(t.Context(), local.DefaultConfig(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	disk, err := storage.NewDisk("files", backend, storage.DefaultConfig())
+	disk, err := storage.NewDisk("files", wrap(backend), storage.DefaultConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,12 +48,9 @@ func testDisk(t *testing.T) (*storage.Disk, storage.ObjectKey, storage.StoredObj
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := disk.PutBytes(t.Context(), key, []byte("abcdefghij"), storage.PutOptions{ContentType: "text/plain; charset=utf-8"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return disk, key, stored
+	return disk, key
 }
+
 func TestStorageDownloadUsesNativeRangesValidatorsAndCleanup(t *testing.T) {
 	disk, key, stored := testDisk(t)
 	endpoint := foundryhttp.DefineEndpoint(foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "files.show", Method: foundryhttp.GET, Access: foundryhttp.Public}, foundryhttp.StaticPath("/file")), foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.DownloadResponse("text/plain; charset=utf-8"))
@@ -72,6 +83,58 @@ func TestStorageDownloadUsesNativeRangesValidatorsAndCleanup(t *testing.T) {
 		})
 	}
 }
+
+// damagedBackend changes the last byte of a complete read.
+type damagedBackend struct{ storage.Backend }
+
+func (b damagedBackend) Open(ctx context.Context, key storage.ObjectKey, options storage.ReadOptions) (io.ReadCloser, storage.ReadInfo, error) {
+	body, info, err := b.Backend.Open(ctx, key, options)
+	if err != nil {
+		return body, info, err
+	}
+	data, err := io.ReadAll(body)
+	if err := errors.Join(err, body.Close()); err != nil {
+		return nil, info, err
+	}
+	data[len(data)-1] ^= 1
+	return io.NopCloser(bytes.NewReader(data)), info, nil
+}
+
+func TestStorageDownloadOfADamagedObjectBreaksOff(t *testing.T) {
+	disk, key := diskOn(t, func(inner storage.Backend) storage.Backend { return damagedBackend{inner} })
+	body := bytes.Repeat([]byte("0123456789"), 20_000)
+	if _, err := disk.PutBytes(t.Context(), key, body, storage.PutOptions{ContentType: "text/plain; charset=utf-8"}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := foundryhttp.DefineEndpoint(foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "files.show", Method: foundryhttp.GET, Access: foundryhttp.Public}, foundryhttp.StaticPath("/file")), foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.DownloadResponse("text/plain; charset=utf-8"))
+	router, err := foundryhttp.NewRouter(endpoint.Handle(func(context.Context, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (foundryhttp.Download, error) {
+		return storagehttp.Download(disk, key, storage.ReadOptions{}), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(router)
+	defer server.Close()
+	for name, header := range map[string]string{"whole file": "", "range over the whole file": "bytes=0-"} {
+		request, err := stdhttp.NewRequestWithContext(t.Context(), "GET", server.URL+"/file", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header != "" {
+			request.Header.Set("Range", header)
+		}
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		received, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err == nil || len(received) >= len(body) {
+			t.Fatalf("%s: status %d, %d of %d bytes and no error", name, response.StatusCode, len(received), len(body))
+		}
+	}
+}
+
 func TestStorageStreamAndMissingObject(t *testing.T) {
 	disk, key, _ := testDisk(t)
 	endpoint := foundryhttp.DefineEndpoint(foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "files.stream", Method: foundryhttp.GET, Access: foundryhttp.Public}, foundryhttp.StaticPath("/file")), foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.StreamResponse("text/plain; charset=utf-8"))

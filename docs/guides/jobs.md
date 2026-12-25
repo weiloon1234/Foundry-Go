@@ -5,7 +5,11 @@
 
 - [Declare and dispatch a job](#recipe-declare-job)
 - [Enqueue within a transaction](#recipe-enqueue-job)
+- [Keep runs of one job apart](#recipe-job-overlap)
+- [Run a follow-up job](#recipe-follow-up-job)
 - [Schedule a typed job](scheduler.md#recipe-schedule-job)
+- [Mark a row when a job failed for good](#recipe-job-failed-for-good)
+- [Wait for a job in a test](isolated-http-tests.md#recipe-wait)
 - [Publish durable events](events.md#recipe-durable-events)
 
 ## Overview
@@ -82,9 +86,11 @@ connection's default queue. Prefer one path, `On`, and name the queue the worker
 consumes through the connection's default queue or `Options.Queue`; see the
 [configured connection example](supporting-services.md#typed-jobs-and-domain-dependencies).
 A process whose settings enable a worker logs a warning at start for each registered job of the
-worker's connection whose policy queue that worker does not consume, and for an
-unconsumed queue of queued event listeners on that connection. Ignore it for
-a queue that another worker of the deployment consumes.
+worker's connection whose policy queue that worker does not consume, for an
+unconsumed queue of queued event listeners on that connection, and once if that
+connection has a job or an event outbox and the worker does not consume its default
+queue, where `On` and the framework's own jobs send their work. Ignore it for a queue that another worker of
+the deployment consumes.
 The warning changes no routing.
 
 Handle every returned error. Different payloads, options, IDs, middleware and
@@ -112,7 +118,9 @@ failures with long backoff does not retry in lockstep. Zero `Jitter` disables it
 256) is busy and then fails with `fault.Overloaded`, which HTTP maps to a
 retryable 503. Jobs are at least once:
 a process may crash after applying a side effect and before acknowledgement.
-Use `WelcomeJob.CurrentID(ctx)` or `jobs.Current(ctx)` for stable idempotency.
+Use `WelcomeJob.CurrentID(ctx)` or `jobs.Current(ctx)` for stable idempotency of
+the handler's own effects, not as the ID of another job: see
+[follow-up jobs](#recipe-follow-up-job).
 `Current` is valid only during an actual handler attempt, not admission/preparation.
 
 `definition.Encrypted(keyring)` opts one job into payload encryption with an
@@ -289,11 +297,15 @@ these bounds do not limit arbitrary work inside an extension method.
 `HandlerOptions.Overlap = jobs.WithoutOverlapping(leases, keyFunc, options)`
 holds a typed lease named by the decoded payload from before the attempt starts
 until the handler and its middleware actually exit, renewing it at a third of
-`OverlapOptions.TTL`; losing it cancels the handler. Ownership is
+`OverlapOptions.TTL`. A renewal that fails is tried again while the last confirmed
+TTL lasts; losing the lease cancels the handler. Ownership is
 owner-token conditional through the shared lease layer, so bind the leases to a
 backend every worker shares (Redis in production). A job whose key is held is
 released for `Delay` without consuming an attempt (`ReleaseOnOverlap`, the
-default) or completed without running (`SkipOnOverlap`).
+default) or completed without running (`SkipOnOverlap`). See
+[the recipe](#recipe-job-overlap).
+
+### Limits on failures and time
 
 `HandlerOptions.Throttle = jobs.ThrottleExceptions(limiter, keyFunc, backoff)`
 uses an ordinary typed rate limiter as an exception budget: its `Limit` is the
@@ -350,6 +362,45 @@ roughly 83 hours; a row still refused at its last attempt ends as `attempt_limit
 and runs only if it is requeued. To skip a duplicate instead, decide it inside
 the business transaction before `Enqueue`, or make the handler do nothing the
 second time.
+
+<a id="recipe-job-overlap"></a>
+### Keep runs of one job apart
+
+In a configured application, declare the job with `application.JobWith` and set
+`HandlerOptions.Overlap`. `Leases()` needs `services.coordination.enabled`. Set
+`services.coordination.driver = "redis"` too when more than one process runs these jobs:
+the default driver, `memory`, keeps jobs apart only within one worker process.
+`WelcomeLock` names the leases, and the payload's user ID is the key:
+
+<!-- compiled-source: tests/fixtures/consumer/background/guide.go#overlap-job -->
+```go
+var WelcomeLock = lease.Define("members.welcome", keyspace.TextKeys[model.ID[models.User]]())
+
+func ConfigureWelcomeWithoutOverlap(builder *application.Builder, connection jobs.ConnectionName, sender WelcomeSender) *application.Builder {
+	return builder.Jobs(application.JobWith(WelcomeJob, func(services application.Services) (jobs.Handler[Welcome], jobs.HandlerOptions[Welcome], error) {
+		manager, err := services.Leases()
+		if err != nil {
+			return nil, jobs.HandlerOptions[Welcome]{}, err
+		}
+		locks, err := WelcomeLock.Bind(manager)
+		if err != nil {
+			return nil, jobs.HandlerOptions[Welcome]{}, err
+		}
+		send := func(ctx context.Context, payload Welcome) error { return sender.SendWelcome(ctx, payload.UserID) }
+		member := func(payload Welcome) model.ID[models.User] { return payload.UserID }
+		overlap := jobs.OverlapOptions{TTL: 30 * time.Second, Delay: 10 * time.Second}
+		return send, jobs.HandlerOptions[Welcome]{Overlap: jobs.WithoutOverlapping(locks, member, overlap)}, nil
+	}).On(connection))
+}
+```
+
+Two jobs for one user run one after the other, and jobs for different users run
+side by side. Choose `SkipOnOverlap` for work that a running job already covers,
+such as a cleanup that a schedule starts every five minutes: with
+`ReleaseOnOverlap` such jobs wait and then run one by one.
+`schedule.Options.WithoutOverlap` does not replace this for a
+[job target](scheduler.md#recipe-schedule-job), because it ends when the job is
+queued.
 
 ## Chains, batches and operational history
 
@@ -419,6 +470,83 @@ recorded `Failed` with `AttemptLimit` or `DeliveryLimit` once to the reservation
 whose lease expired at that limit. The worker calls failure sinks only after
 the backend confirms `Failed`. A cancellation that wins finalization
 returns `Cancelled` and `CancelRequested`.
+
+<a id="recipe-follow-up-job"></a>
+### Run a follow-up job
+
+When a second job must run after another one has succeeded, dispatch both as a chain.
+The queue accepts both or none and starts the second when the first has succeeded, and
+a retry of the first does not dispatch the second again. Both payloads are fixed when
+the chain is dispatched, so a chain fits only when the second job needs nothing from the
+first except its success. `first` and `second` come from `Capture`, and `WelcomeChain`
+is `jobs.NewChain(first.Step(), second.Step())`:
+
+<!-- compiled-source: tests/fixtures/consumer/background/guide.go#follow-up-job -->
+```go
+func DispatchInOrder(ctx context.Context, dispatcher *jobs.Dispatcher, first, second jobs.Pending[Welcome]) (jobs.WorkflowReceipt, error) {
+	chain, err := WelcomeChain(first, second)
+	if err != nil {
+		return jobs.WorkflowReceipt{}, err
+	}
+	return chain.Dispatch(ctx, dispatcher)
+}
+```
+
+When the second job needs a result of the first, such as the ID of the member that an
+import created, dispatch it from the first handler and make it unique for that run. An
+attempt that fails after the dispatch is repeated, and `jobs.ErrNotUnique` then tells
+that an earlier attempt has dispatched the second job already:
+
+<!-- compiled-source: tests/fixtures/consumer/background/guide.go#follow-up-job-once -->
+```go
+// Import creates the member that Welcome needs.
+type Import struct {
+	Email string `json:"email"`
+}
+
+var ImportJob = jobs.Define[Import]("members.import", 1, jobs.DefaultPolicy("communications"))
+
+type MemberImporter interface {
+	ImportMember(context.Context, string) (model.ID[models.User], error)
+}
+
+func ImportThenWelcome(members MemberImporter, connection *jobs.Connection) (jobs.Handler[Import], error) {
+	welcome, err := WelcomeJob.On(connection)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, payload Import) error {
+		id, err := members.ImportMember(ctx, payload.Email)
+		if err != nil {
+			return err
+		}
+		run, ok := ImportJob.CurrentID(ctx)
+		if !ok {
+			return errors.New("import runs only as a job")
+		}
+		key, err := jobs.NewUniqueKey[Welcome](run.String())
+		if err != nil {
+			return err
+		}
+		once := jobs.Unique[Welcome]{Key: key, For: 24 * time.Hour}
+		_, err = welcome.Dispatch(ctx, Welcome{UserID: id}, jobs.Options[Welcome]{Unique: once})
+		if errors.Is(err, jobs.ErrNotUnique) {
+			return nil // An earlier attempt of this job has dispatched it.
+		}
+		return err
+	}, nil
+}
+```
+
+`For` must be longer than the first job can be retried, manual retries included. When
+the first handler writes its result to the database, enqueue the second job through the
+[outbox](#recipe-enqueue-job) in the same transaction instead, and skip both when the
+result exists already: an outbox checks uniqueness only when it publishes.
+
+Do not give the second job the ID of the first. On the same queue that ID already
+belongs to the running job, so every attempt fails with a conflict and the second job
+never runs. The same conflict comes from a stable ID whose payload differs between
+attempts.
 
 <a id="recipe-enqueue-job"></a>
 ## Transactional publication
@@ -550,3 +678,76 @@ A later timeout, middleware failure or abnormal error classifier becomes termina
 failure; successful jobs still succeed. It returns false for unowned/saved
 contexts. This in-memory marker does not survive process/lease loss before the
 backend records the result. Email handlers mark known provider acceptance here.
+
+<a id="recipe-job-failed-for-good"></a>
+### Mark a row when a job failed for good
+
+A page that shows "pending" has to learn that the job gave up. The handler cannot
+report this in every case: a panic or a killed worker ends it early, after a passed
+`RetryUntil` it does not start again, and a handler that only compares its attempt
+number with the policy misses an error marked with `Permanent`. So put the job into a
+chain of one and give the chain a catch job. The queue releases the catch job when the
+job has failed for good, whatever the cause:
+
+<!-- compiled-source: tests/fixtures/consumer/background/job_failed.go#job-failed-for-good -->
+```go
+var WelcomeFailedJob = jobs.Define[Welcome]("members.welcome-failed", 1, jobs.DefaultPolicy("communications"))
+
+type WelcomeMails interface {
+	WelcomeSender
+	// MarkFailed updates only a mail whose status is still pending.
+	MarkFailed(context.Context, model.ID[models.User]) error
+}
+
+func ConfigureTrackedWelcome(builder *application.Builder, connection jobs.ConnectionName, mails WelcomeMails) *application.Builder {
+	return ConfigureWelcome(builder, connection, mails).Jobs(application.Job(WelcomeFailedJob, func(application.Services) (jobs.Handler[Welcome], error) {
+		return func(ctx context.Context, payload Welcome) error {
+			return mails.MarkFailed(ctx, payload.UserID)
+		}, nil
+	}).On(connection))
+}
+
+func TrackedWelcome(ctx context.Context, id model.ID[models.User]) (jobs.Workflow, error) {
+	send, err := WelcomeJob.Capture(ctx, Welcome{UserID: id}, jobs.Options[Welcome]{})
+	if err != nil {
+		return jobs.Workflow{}, err
+	}
+	failed, err := WelcomeFailedJob.Capture(ctx, Welcome{UserID: id}, jobs.Options[Welcome]{})
+	if err != nil {
+		return jobs.Workflow{}, err
+	}
+	chain, err := jobs.NewChain(send.Step())
+	if err != nil {
+		return jobs.Workflow{}, err
+	}
+	return chain.WithCatch(failed.Step())
+}
+
+func (p *WelcomeProducer) EnqueueTracked(ctx context.Context, tx *database.Tx, id model.ID[models.User]) error {
+	welcome, err := TrackedWelcome(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = welcome.Enqueue(ctx, tx, p.outbox)
+	return err
+}
+```
+
+Call `EnqueueTracked` in the transaction that saves the row, so that the row and both
+jobs exist together or not at all. When the worker process dies during the last
+attempt, the catch job runs after the lease of that attempt has expired.
+
+- The catch job has attempts of its own, so it also survives a short outage of the
+  database. Its payload is captured together with the first job and cannot name the
+  cause; the worker's failure log and the job's history do.
+- It also runs when the job is cancelled on its own. Cancelling the whole workflow
+  cancels the catch job too.
+- A handler whose lease expired can still finish its work after the queue failed the
+  job, and a catch job can run twice like every job. So change only a row that is
+  still unfinished.
+- Both jobs need the same queue. In this example it is the queue of their policies. A job
+  that you capture through `Definition.On(connection)` goes to the default queue of that
+  connection, so then capture both that way.
+- Neither job can have a uniqueness window (`Options.Unique`).
+- `jobs retry` refuses a job of a workflow, and `failed-jobs retry` sends the job
+  without its catch job. To try again, set the row back and enqueue a new workflow.

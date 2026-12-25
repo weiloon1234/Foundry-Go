@@ -166,8 +166,9 @@ func ManagedProfile(endpoint ProfileDeclaration, binding foundryhttp.GuardBindin
 
 `Holds` expands to exactly `Scopes` of that scope and `Permissions` of that
 permission: the same names, client metadata, check order and refusals. Name several
-capabilities in one `Holds` when a route needs all of them, such as a table export
-that needs read and export. Register
+capabilities in one `Holds` when a route needs all of them. A datatable takes its
+capabilities in [`datatable.Restrict`](datatable.md#recipe-restricted-table) instead,
+which also asks for them again when the export file is generated. Register
 `capability.Permission()` like any permission, and add `capability.Scope()` to the
 scopes the guard issues. A capability of another model does not compile.
 

@@ -53,9 +53,10 @@ native HTTP listener and exposes readiness through `Hub.Ready(ctx)`.
 
 Use `websocket.DefaultClusterConfig(namespace)` with the same application/environment
 namespace, channel declarations, DTO metadata and authority limits in every process.
-A namespace fingerprint rejects incompatible rolling configurations while leases or
-history remain live. Plan compatible deployments or use an explicitly separate
-namespace; the framework never clears stored state to accept new policy. The
+A namespace fingerprint rejects incompatible rolling configurations while a hub is
+subscribed or leases or history remain live. Plan compatible deployments or use an
+explicitly separate namespace; the framework never clears state that is in use to
+accept a new policy. The
 default cluster `MaxConnections` is 65,536 (bounded to 1,048,576); changing it
 changes the fingerprint, so pin the previous value during a rolling upgrade or
 deploy with a new namespace.
@@ -289,17 +290,23 @@ before starting the updated processes. Its metadata expires after the larger of
 twice the connection TTL (60 seconds at the default) and the longest replay TTL.
 Operations can refresh it while the old processes are running.
 
-A starting hub that meets the metadata of another policy or layout logs a warning
-and checks again for up to twice its connection TTL. A release that replaces the
-only server therefore starts by itself. During the wait a realtime server with its
-own listener accepts no upgrades, while HTTP requests are served. With
+A starting hub that meets the metadata of another policy looks whether it is still in
+use. Without history, it replaces the metadata when no connection holds a lease and the
+fan-out topic has no subscriber, so a release that replaces the only server starts at
+once after a clean stop. In every other case, and for another layout, it logs a warning
+and checks again for up to twice its connection TTL. Without history, and when no
+connection holds a lease, each check sends an envelope to the topic, which a hub that
+still runs drops and counts in `DroppedEnvelopes`. During the wait a realtime server with
+its own listener accepts no upgrades, while HTTP requests are served. With
 `Realtime.Shared` the HTTP server starts after the wait, which then counts toward
 `startup_timeout` and the 90 seconds in which a deploy waits for readiness. `Start`
 fails with `websocket.PolicyConflict` when the metadata outlasts the wait: an old
 process keeps refreshing it, a channel of the old release keeps history longer, or
-the new release has a shorter connection TTL. A new namespace avoids the wait. A
-publisher does not wait: it checks the namespace when it publishes to a channel
-with history.
+the new release has a shorter connection TTL. A new namespace avoids the wait. An
+empty `Cluster.Namespace` becomes `<application>.realtime.<connection>`, so a realtime
+connection with a new name has one. A publisher does not wait: it checks the namespace
+when it publishes to a channel with history. `DisconnectSubject` and
+`DisconnectConnection` check it too, and replace unused metadata as a starting hub does.
 Changing only `MaxHistoryScopes` or `MaxHistoryBytes` leaves the fingerprint intact.
 
 ## History settings and counters

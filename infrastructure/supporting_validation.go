@@ -5,6 +5,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/cloud/credentials"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/redis"
@@ -18,24 +19,30 @@ func (p *Plan) namespace(configured keyspace.Namespace, name string) keyspace.Na
 	configured.Application += "." + name
 	return configured
 }
-func (p *Plan) redisReference(name redis.ConnectionName) (redis.ConnectionName, error) {
+
+// redisReference resolves the Redis connection that setting selects; an empty
+// name selects the default connection.
+func (p *Plan) redisReference(setting string, name redis.ConnectionName) (redis.ConnectionName, error) {
 	if name == "" {
 		name = p.settings.Redis.Default
 	}
 	if _, ok := p.settings.Redis.Connections[name]; !ok {
-		return name, safeerror.NewFault(fault.Missing, "dependent Redis connection is not configured")
+		return name, namedservice.Unknown(setting, name, settingPath(SettingsConfigKeys().Redis.Connections))
 	}
 	return name, nil
 }
-func (p *Plan) validateSupporting() error {
+func (p *Plan) validateSupporting() (err error) {
 	s := &p.settings
+	// place is the setting that the current check looks at.
+	var place string
+	defer func() { err = located(place, err) }()
 	fields := SettingsConfigKeys()
 	for _, err := range []error{
-		selection(fields.Mail.Default, s.Mail.Default, s.Mail.Mailers),
-		selection(fields.Jobs.Default, s.Jobs.Default, s.Jobs.Connections),
-		selection(fields.HTTPClients.Default, s.HTTPClients.Default, s.HTTPClients.Clients),
-		selection(fields.PubSub.Default, s.PubSub.Default, s.PubSub.Connections),
-		selection(fields.Realtime.Default, s.Realtime.Default, s.Realtime.Connections),
+		selection(fields.Mail.Default, fields.Mail.Mailers, s.Mail.Default, s.Mail.Mailers),
+		selection(fields.Jobs.Default, fields.Jobs.Connections, s.Jobs.Default, s.Jobs.Connections),
+		selection(fields.HTTPClients.Default, fields.HTTPClients.Clients, s.HTTPClients.Default, s.HTTPClients.Clients),
+		selection(fields.PubSub.Default, fields.PubSub.Connections, s.PubSub.Default, s.PubSub.Connections),
+		selection(fields.Realtime.Default, fields.Realtime.Connections, s.Realtime.Default, s.Realtime.Connections),
 	} {
 		if err != nil {
 			return err
@@ -43,6 +50,7 @@ func (p *Plan) validateSupporting() error {
 	}
 	for _, name := range keys(s.Mail.Mailers) {
 		c := s.Mail.Mailers[name]
+		place = settingPath(fields.Mail.Mailers) + "." + string(name)
 		if err := c.Config.Validate(); err != nil {
 			return err
 		}
@@ -55,7 +63,7 @@ func (p *Plan) validateSupporting() error {
 		adapter, err := p.mailAdapter(c, func(name credentials.Name) (credentials.Provider, error) {
 			_, configured := s.Credentials[name]
 			if !configured && p.options.credentials[name] == nil {
-				return nil, safeerror.NewFault(fault.Missing, "mail credential source is not configured")
+				return nil, namedservice.Unknown(place+".api.credentials", name, settingPath(fields.Credentials))
 			}
 			return credentials.ProviderFunc(func(context.Context) (credentials.Value, error) {
 				return credentials.Value{}, safeerror.NewFault(fault.Internal, "validation-only credentials")
@@ -73,6 +81,7 @@ func (p *Plan) validateSupporting() error {
 	}
 	for _, name := range keys(s.HTTPClients.Clients) {
 		c := s.HTTPClients.Clients[name]
+		place = settingPath(fields.HTTPClients.Clients) + "." + string(name)
 		if c.Config.Name != name {
 			return safeerror.NewFault(fault.Invalid, "HTTP client name differs from its configured selector")
 		}
@@ -82,6 +91,7 @@ func (p *Plan) validateSupporting() error {
 	}
 	for _, name := range keys(s.Jobs.Connections) {
 		c := s.Jobs.Connections[name]
+		place = settingPath(fields.Jobs.Connections) + "." + string(name)
 		c.Dispatch.Namespace = p.namespace(c.Dispatch.Namespace, "jobs."+string(name))
 		for _, err := range []error{c.DefaultQueue.Validate(), c.Dispatch.Validate(), c.Queue.Validate()} {
 			if err != nil {
@@ -95,17 +105,18 @@ func (p *Plan) validateSupporting() error {
 			}
 		case RedisJobs:
 			var err error
-			c.Redis, err = p.redisReference(c.Redis)
+			c.Redis, err = p.redisReference(place+".redis", c.Redis)
 			if err != nil {
 				return err
 			}
 		default:
-			return safeerror.NewFault(fault.Invalid, "unsupported jobs driver")
+			return safeerror.NewFault(fault.Invalid, "driver must be memory, redis or sync")
 		}
 		s.Jobs.Connections[name] = c
 	}
 	for _, name := range keys(s.PubSub.Connections) {
 		c := s.PubSub.Connections[name]
+		place = settingPath(fields.PubSub.Connections) + "." + string(name)
 		c.Config.Namespace = p.namespace(c.Config.Namespace, "pubsub."+string(name))
 		if err := c.Config.Validate(); err != nil {
 			return err
@@ -114,17 +125,18 @@ func (p *Plan) validateSupporting() error {
 		case MemoryBroker:
 		case RedisBroker:
 			var err error
-			c.Redis, err = p.redisReference(c.Redis)
+			c.Redis, err = p.redisReference(place+".redis", c.Redis)
 			if err != nil {
 				return err
 			}
 		default:
-			return safeerror.NewFault(fault.Invalid, "unsupported pub/sub driver")
+			return safeerror.NewFault(fault.Invalid, "driver must be memory or redis")
 		}
 		s.PubSub.Connections[name] = c
 	}
 	for _, name := range keys(s.Realtime.Connections) {
 		c := s.Realtime.Connections[name]
+		place = settingPath(fields.Realtime.Connections) + "." + string(name)
 		c.Cluster.Namespace = p.namespace(c.Cluster.Namespace, "realtime."+string(name))
 		switch c.Driver {
 		case LocalRealtime:
@@ -133,17 +145,19 @@ func (p *Plan) validateSupporting() error {
 				return err
 			}
 			var err error
-			c.Redis, err = p.redisReference(c.Redis)
+			c.Redis, err = p.redisReference(place+".redis", c.Redis)
 			if err != nil {
 				return err
 			}
 		default:
-			return safeerror.NewFault(fault.Invalid, "unsupported realtime driver")
+			return safeerror.NewFault(fault.Invalid, "driver must be local or redis")
 		}
 		s.Realtime.Connections[name] = c
 	}
+	place = ""
 	if s.Coordination.Enabled {
 		c := s.Coordination
+		place = "services.coordination"
 		c.Config.Namespace = p.namespace(c.Config.Namespace, "coordination")
 		if err := c.Config.Validate(); err != nil {
 			return err
@@ -155,14 +169,15 @@ func (p *Plan) validateSupporting() error {
 			}
 		case RedisCoordination:
 			var err error
-			c.Redis, err = p.redisReference(c.Redis)
+			c.Redis, err = p.redisReference(place+".redis", c.Redis)
 			if err != nil {
 				return err
 			}
 		default:
-			return safeerror.NewFault(fault.Invalid, "unsupported coordination driver")
+			return safeerror.NewFault(fault.Invalid, "driver must be memory or redis")
 		}
 		s.Coordination = c
+		place = ""
 	}
 	if err := p.validateProtection("rate_limits", s.RateLimits); err != nil {
 		return err

@@ -60,7 +60,7 @@ func TestNamedTableRejectsNullTextFields(t *testing.T) {
 			t.Errorf("expected an invalid named configuration table for %s, got %v", raw, err)
 		}
 	}
-	if values, err := config.DecodeTable(`{"a":{"port":null}}`, schema, defaults, nil); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "cannot decode configuration field port") || values != nil {
+	if values, err := config.DecodeTable(`{"a":{"port":null}}`, schema, defaults, nil); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "cannot decode configuration field a.port from named configuration: expected a whole number from 0 to 65535") || values != nil {
 		t.Fatalf("expected the port decoder to reject JSON null, got %v", err)
 	}
 	values, err := config.DecodeTable(`{"a":{"password":"null","name":"null"}}`, schema, defaults, nil)

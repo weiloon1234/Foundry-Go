@@ -3,7 +3,8 @@
 `upsertqueries` uses the shared `models.Users` and `models.WriteRecords`
 declarations for inserts and typed `orm.Upsert`/`orm.UpsertMany` policies.
 `ExcludedRecords` declares the physical table `excluded` and exercises its
-stored/proposed alias disambiguation through `rows.ConflictRowsOf`.
+stored/proposed alias disambiguation through `rows.ConflictRowsOf`. `SaveAmounts`
+updates every assigned column with `DoUpdateAssigned`.
 
 The PostgreSQL cases cover defaults, explicit zero/null values, composite and
 named conflict targets, partial/expression indexes, trigger-modified proposed

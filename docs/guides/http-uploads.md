@@ -4,10 +4,12 @@
 ## Agent entry
 
 - [Declare upload inputs](#recipe-multipart-input)
+- [Show upload progress in the browser](client-contracts.md#recipe-upload-progress)
 - [Compose an upload endpoint](#recipe-multipart-endpoint)
 - [Match extension and content](#recipe-file-kinds)
 - [Validate image kinds and dimensions](#recipe-image-kinds)
 - [Keep separate image messages](#recipe-image-messages)
+- [Accept large files](#recipe-large-uploads)
 
 <a id="recipe-multipart-input"></a>
 ## Declare multipart input
@@ -155,7 +157,13 @@ retained for a job after the request ends. A domain operation must stream it to
 persistent storage before returning. Use the [storage upload adapter](storage.md) to persist the request-owned file through an explicitly selected disk.
 
 The generated multipart body helper accepts an absolute server-owned directory; an empty value
-uses the operating system's temporary directory. Declaration/route assembly
+uses the operating system's temporary directory. A process that is killed leaves its
+request directories there. The next start of `Server.Run` removes those whose process
+is gone. It removes the directory of a release without this cleanup only when nothing
+changed it for 24 hours. Several processes may share the directory on a local file
+system, because each one locks its request directories while it lives. A failure is
+logged and does not stop the start. An application that serves the router with its own
+`net/http.Server` cleans the directory itself. Declaration/route assembly
 performs no filesystem I/O. Foundry creates a private per-request directory
 lazily when the first file arrives. Cleanup removes owned entries and reports
 unexpected filesystem failures without recursively deleting unrelated entries.
@@ -188,6 +196,21 @@ FileBytes, Files and Readers bound captured files and open readers. FieldBytes
 and FieldsBytes bound buffered text/JSON parts individually and together. Parts
 and Issues bound parsing work and diagnostics. JSON parts additionally honor the
 ordinary body JSON complexity limits.
+
+A single file above FileBytes or a single text/JSON part above FieldBytes answers
+413 with one issue: code `length` at the path of that part, such as `/body/avatar`
+or `/body/photos/1`. A form can show it beside the field. This holds while the whole
+request fits into Bytes and the route's body limit and, for a text or JSON part, while
+the text and JSON parts before it leave at least FieldBytes of FieldsBytes. A request
+above Bytes or the body limit that declares its length, as browsers do, is refused
+before its parts are read, and that 413 names no part. FileBytes equals Bytes by
+default, so a file above it also makes the request too large: keep Bytes and
+`BodyLimit` well above FileBytes when the form should name the file. The other limits
+name no part.
+
+A file above FileBytes never reaches the validation rules, so set FileBytes above the
+size a `FileMaxSize` rule accepts, for example 64 KiB above it: a file between the
+two then answers 422 with the message of the rule.
 
 HeaderBytes bounds accepted normalized part headers after native MIME parsing.
 The standard parser owns its separate pre-allocation header limits; HeaderBytes
@@ -247,6 +270,9 @@ parameters. Attachment publication additionally specializes Office/ODF/EPUB
 containers and SVG, and may use a compatible textual client hint when its policy
 accepts that type. Those specializations do not change multipart `FileKinds`:
 Office uploads still use `ZIPContainerKind`, and CSV uploads still use `CSVKind`.
+A file that `FileKinds` accepts can therefore be one that an attachment policy
+refuses. For a file that becomes an attachment, use the
+[`Accepts` check of its collection](attachments.md).
 
 <a id="recipe-image-kinds"></a>
 ## Check image kinds and dimensions with one inspection
@@ -347,6 +373,7 @@ Compose the rules with `validation.Optional` for omitted uploads,
 present zero-byte upload remains distinct from an omitted value. Use
 `validation.FileMinSize(1)` when empty uploads must reject.
 
+<a id="recipe-large-uploads"></a>
 ## Admit large multipart requests before capture
 
 Use `NewUploadPool` and `MultipartAdmission` for a route that accepts large files.

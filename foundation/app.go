@@ -13,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecycle"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/maintenance"
 	"github.com/weiloon1234/Foundry-Go/observability"
@@ -499,7 +500,7 @@ func (r *runtimeState) runKernel(lifetime, caller context.Context, kind KernelKi
 		return callback.Isolated("construct kernel "+string(kind), func() error {
 			var err error
 			kernel, err = definition.factory(&Runtime{r, definition.owner})
-			if err == nil && nilValue(kernel) {
+			if err == nil && nilvalue.Is(kernel) {
 				return safeerror.NewFault(fault.Invalid, "kernel factory returned nil")
 			}
 			return err

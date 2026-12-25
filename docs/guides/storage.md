@@ -63,8 +63,9 @@ regular file, delegates to `Put`, and closes it; it never removes or modifies th
 file. A directory, FIFO or other special file fails with `Invalid`. Never pass a
 client filename as its filesystem path. `ReadBytes` requires an explicit maximum
 and returns no partial data. Use `Open` for large bodies and always close its
-reader. Full-object SHA-256 verification, when metadata provides it, completes at
-EOF. A partial read or range is not a full checksum verification.
+reader. Full-object SHA-256 verification, when metadata provides it, completes with the
+last bytes, which a damaged object does not return. A partial read or range is not a full
+checksum verification.
 
 `Size` and `Checksum` are typed optional declarations. Missing size means unknown
 input length; `value.Set[int64](0)` means exactly empty. Streaming size/checksum
@@ -80,6 +81,32 @@ filenames); custom names are lowercase letters, digits and `-`, bounded to
 `Capabilities.ObjectMetadata` (S3 profiles); the local store rejects it as
 `Unsupported`, and R2 rejects `EncryptionKey`. Metadata is written with the
 object; listings and `Stat` do not echo it back.
+
+## Save an object into a local file
+
+`disk.SaveFile(ctx, key, path, storage.ReadOptions{})` is the reverse of `PutFile`. Use
+it when a program such as ffmpeg needs a file, or to fill a local cache:
+
+<!-- compiled-source: tests/fixtures/consumer/storing/guide.go#save-local-file -->
+```go
+// LocalVideo saves an object for a program that reads files, such as ffmpeg.
+func LocalVideo(ctx context.Context, disk *storage.Disk, key storage.ObjectKey, folder string) (string, error) {
+	path := filepath.Join(folder, "intro.mp4")
+	_, err := disk.SaveFile(ctx, key, path, storage.ReadOptions{})
+	return path, err
+}
+```
+
+The object is written to a hidden file in the same folder and renamed to `path` only
+after its length and stored checksum were checked and the file was synced. Other
+readers of `path` therefore see the complete old file or the complete new one, and a
+failed or canceled call leaves the old file as it was. The folder must exist. `path`
+must name a new or an existing regular file; a directory or a symbolic link fails with
+`fault.Invalid`. The new file has mode `0600`. Never build `path` from a client filename.
+A process that is killed during the copy can leave a `.foundry-save-*` file in the folder.
+A range, and an object whose metadata has no checksum, are checked for their length only.
+Attachments know their SHA-256, so [`Collection.SaveFile`](attachments.md#recipe-read-files) checks
+it on every disk.
 
 ## Conditions, listing and copies
 
@@ -636,7 +663,8 @@ Set `features.attachments.config.cleanup_grace = "72h"` or longer when object
 backups run daily. In Go, set `CleanupGrace` on `attachments.Config`. The default
 is `0` for development. The grace must exceed the object-copy interval plus margin so a database snapshot can still find objects retired during
 the copy. It covers replacement, variant cleanup, reconciliation and stale-writer
-cleanup. Schedule attachment reconciliation to finish deletion after the grace.
+cleanup. Files waiting for the grace do not delay the cleanup of others. Turn on the
+[attachments task](production-operations.md#housekeeping-schedule) to finish deletion after the grace.
 
 Use `rclone copy`, never a deleting mirror, for the backup object copy. Treat a backup bundle as complete only when both
 its database recovery point and the last successful object copy are newer than the

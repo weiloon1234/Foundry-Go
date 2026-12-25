@@ -3,7 +3,7 @@ package websocket
 import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -20,7 +20,7 @@ func NewLocalConnection() *BackendConnection { return &BackendConnection{local: 
 
 // NewClusterConnection validates and borrows a cluster adapter with its configuration.
 func NewClusterConnection(backend ClusterBackend, cluster ClusterConfig) (*BackendConnection, error) {
-	if credential.IsNil(backend) {
+	if nilvalue.Is(backend) {
 		return nil, safeerror.NewFault(fault.Invalid, "realtime connection requires a cluster adapter")
 	}
 	if err := cluster.Validate(); err != nil {

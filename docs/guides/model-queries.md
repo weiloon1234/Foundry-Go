@@ -26,17 +26,19 @@ show reads using public APIs.
 <a id="recipe-read-models"></a>
 ## Query construction and execution
 
-`Where`, `OrderBy`, `Limit` and `Offset` derive queries without I/O. Conditions
-retain model and value ownership. Execution takes an explicit context and executor;
-a pool, transaction or session stays owned by its caller. Keep work on a single
-transaction/session sequential.
+`Where`, `OrderBy`, `Limit` and `Offset` derive queries without I/O. A query never
+changes: each call returns a new one, so assign it, as in `q = q.Where(filter)`.
+A statement that drops the result has no effect, and `foundry models check` reports it
+as `[query-discarded]`. Conditions retain model and value ownership. Execution takes an
+explicit context and executor; a pool, transaction or session stays owned by its caller.
+Keep work on a single transaction/session sequential.
 
 | Terminal | Result and behavior |
 | --- | --- |
 | `orm.All(ctx, executor, query)` | Complete `[]M`; no partial collected result on failure |
 | `orm.First(ctx, executor, query)` | `value.Optional[M]`; no match is absence, not a zero model |
 | `orm.Require(ctx, executor, query)` | Complete `M`, or `database.NotFound` |
-| `orm.Count(ctx, executor, query)` | Selected-window count without model hydration |
+| `orm.Count(ctx, executor, query)` | Selected-window count without model hydration; [several counts](query-recipes.md#recipe-several-counts) need one statement |
 | `orm.Exists(ctx, executor, query)` | Whether the selected window has a row |
 | `orm.Each(ctx, executor, query, callback)` | Bounded iteration with cleanup on all exits |
 | `orm.Compile(query)` | Redacted `orm.Statement`, no I/O |

@@ -235,6 +235,11 @@ func (m *Manager) markVariantWriting(id model.ID[store.Variant]) func() {
 		m.mu.Unlock()
 	}
 }
+func (m *Manager) isVariantWriting(id model.ID[store.Variant]) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.variantWriting[id]
+}
 
 // GenerateVariants derives every declared variant still missing for one ready
 // attachment. It is idempotent and is the handler of the variant job; an
@@ -705,40 +710,34 @@ func variantAwaitingDeletion(row store.Variant) bool {
 // writer and provider request are bounded by the settlement cutoff. Variants
 // are derived and never ready while unresolved, so a present object of an
 // aged intent is deleted instead of published.
-func (m *Manager) sweepVariants(ctx context.Context, cutoff temporal.DateTime, limit int) error {
-	m.mu.Lock()
-	active := make(map[model.ID[store.Variant]]bool, len(m.variantWriting))
-	for id := range m.variantWriting {
-		active[id] = true
-	}
-	m.mu.Unlock()
-	var rows []store.Variant
-	err := m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
+func (m *Manager) sweepVariants(ctx context.Context, cutoff, cleanupCutoff temporal.DateTime, limit int) error {
+	return sweepRows(ctx, m, &m.variantSweep, limit, func(after sweepPosition[store.Variant], limit int) ([]store.Variant, error) {
 		v := store.Variants
-		found, err := orm.All(ctx, tx, store.Variants.Query().Where(orm.Or(orm.Eq(v.State, string(VariantCleanup)), orm.And(orm.Eq(v.State, string(VariantUncertain)), orm.Eq(v.LastFailure, variantCleanupWithoutETag)), orm.And(orm.In(v.State, string(VariantWriting), string(VariantUncertain)), orm.Lte(v.UpdatedAt, cutoff)))).OrderBy(orm.Asc(v.UpdatedAt), orm.Asc(v.ID)).Limit(limit+len(active)))
-		for _, row := range found {
-			if !active[row.ID] && len(rows) < limit {
-				rows = append(rows, row)
-			}
+		awaitingDeletion := orm.Or(orm.Eq(v.State, string(VariantCleanup)), orm.And(orm.Eq(v.State, string(VariantUncertain)), orm.Eq(v.LastFailure, variantCleanupWithoutETag)))
+		q := store.Variants.Query().Where(orm.Or(orm.And(awaitingDeletion, orm.Lte(v.UpdatedAt, cleanupCutoff)), orm.And(orm.In(v.State, string(VariantWriting), string(VariantUncertain)), orm.Ne(v.LastFailure, variantCleanupWithoutETag), orm.Lte(v.UpdatedAt, cutoff)))).OrderBy(orm.Asc(v.UpdatedAt), orm.Asc(v.ID)).Limit(limit)
+		if !after.id.IsZero() {
+			q = q.Where(orm.Or(orm.Gt(v.UpdatedAt, after.updatedAt), orm.And(orm.Eq(v.UpdatedAt, after.updatedAt), orm.UUIDGreater(v.ID, after.id))))
 		}
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	var failures error
-	for _, row := range rows {
-		if err := ctx.Err(); err != nil {
-			return joinFailures(failures, err)
+		var found []store.Variant
+		err := m.store.Read(ctx, func(ctx context.Context, tx *database.Tx) error {
+			var err error
+			found, err = orm.All(ctx, tx, q)
+			return err
+		})
+		return found, err
+	}, func(row store.Variant) sweepPosition[store.Variant] {
+		return sweepPosition[store.Variant]{updatedAt: row.UpdatedAt, id: row.ID}
+	}, func(row store.Variant) (bool, error) {
+		if m.isVariantWriting(row.ID) {
+			return false, nil
 		}
 		if variantAwaitingDeletion(row) {
-			_, cleanupErr := m.cleanupVariant(ctx, row.ID)
-			failures = joinFailures(failures, cleanupErr)
-		} else {
-			failures = joinFailures(failures, m.settleVariant(ctx, row.ID, cutoff))
+			waiting, err := m.cleanupVariant(ctx, row.ID)
+			return !waiting, err
 		}
-	}
-	return failures
+		err := m.settleVariant(ctx, row.ID, cutoff)
+		return err == nil, err
+	})
 }
 
 func (m *Manager) settleVariant(ctx context.Context, id model.ID[store.Variant], cutoff temporal.DateTime) error {

@@ -82,6 +82,8 @@ Retry inspects the entire bounded error graph inside callback isolation. A joine
 committed, unknown or unconfirmed outcome vetoes replay even when another branch
 reports a retryable rollback. Failed or incomplete inspection also vetoes replay.
 
+Only statements given `tx` belong to the transaction. A statement or `Transaction` given the pool inside the callback takes another connection and commits on its own, also when this transaction rolls back. It can also wait until a deadline ends it: for a row that this transaction has locked, or for a free connection.
+
 Use the supplied `*database.Tx` sequentially. Its operations also observe the begin context even if a caller passes a separate background context. Close query rows before returning. Overlapping operations fail with `Busy`; returning with an unfinished operation or unclosed rows cancels and aborts the outer transaction. Escaped transaction handles reject later use. The callback cannot independently commit and then accidentally continue using its transaction.
 
 Callback failure triggers rollback. After a confirmed rollback, a callback error that contains no database failure is returned unchanged: its identity and message are the application's, not `database transaction: query_failed`. Failures containing a `*database.Error`, or whose error graph cannot be inspected completely, are returned as `*database.Error` carrying the transaction outcome. When rollback cannot be confirmed, an application error is joined with a `NoCommit` database error. A rollback error retains its cause without claiming confirmed rollback. `Tx.State` is terminal after completion; an unknown state can describe failed cleanup as well as an uncertain commit. Begin-context auto-rollback is owned by `database/sql`; when its result is unavailable, Foundry reports no commit attempt rather than asserting server-confirmed rollback.
@@ -116,13 +118,13 @@ The callback and all cleanup must exit before the connection is released. Escape
 
 Use `errors.Is` with database codes, and `errors.As` for `*database.Error` metadata. Context errors remain discoverable. Structured classification includes SQL state and constraint identity when the adapter supplies them. Normal formatting omits SQL, bindings, driver messages, and panic payloads. Unwrapped causes may contain secrets and must not be logged. Adapter classifier panic/Goexit is isolated so it cannot strand startup or cleanup. Initial wrapped/joined error inspection is bounded: a cyclic or excessively large/deep callback graph reports `QueryFailed` before invoking the adapter, while the actual transaction still determines rollback/commit outcome. Custom matching and unwrap methods must return and keep a stable graph during inspection. Private causes are retained; the bound does not make arbitrary traversal of those causes safe.
 
-Transaction outcomes distinguish `Committed`, confirmed `RolledBack`, `NoCommit` (no commit was attempted), and `Unknown`. `Unspecified` is the default for ordinary raw operation errors; it makes no persistence claim. Commit transport failures are conservative `CommitUnknown` failures unless the adapter has explicit server rejection evidence. Reconcile uncertain outcomes using application idempotency information.
+Transaction outcomes distinguish `Committed`, confirmed `RolledBack`, `NoCommit` (no commit was attempted), and `Unknown`. An operation that did not start is `NoCommit` too: the pool was full or closed, the server refused the connection, the context ended during the wait, or the connection of a transaction broke at `BEGIN`. `Unspecified` is the default for errors of an ordinary raw operation that had a connection; it makes no persistence claim. Commit transport failures are conservative `CommitUnknown` failures unless the adapter has explicit server rejection evidence. Reconcile uncertain outcomes using application idempotency information.
 
 Adapters classify server-side cancellation (`QueryCanceled`, including `statement_timeout`), lock waits (`LockNotAvailable` for `NOWAIT`/`lock_timeout`), `ExclusionViolation`, `RestrictViolation`, `ReadOnlyTransaction`, `IdleInTransactionTimeout`, `ObjectInUse`, `InsufficientResources`, and data errors (`StringDataRightTruncation`, `InvalidTextRepresentation`, `NumericValueOutOfRange`, `InvalidDatetimeFormat`, `DatetimeFieldOverflow`, `DivisionByZero`, and `DataException` for the rest of class 22). Caller context cancellation remains `Canceled`. Typed query results such as a missing required row are also `*database.Error` values (`NotFound`, `TooManyRows`) built with `database.NewError`. `*database.Error` contributes its code and, unless it is `Unspecified`, its outcome to redacted `errordiag` diagnostics, and also the operation for failures the database runtime classified (not for `database.NewError`). SQLSTATE, constraint, schema and table stay on the error and are not part of those diagnostics.
 
 ## Statement instrumentation
 
-`database.WithQueryObserver(func(ctx, database.QueryEvent))` receives every completed `Exec` and `Query` statement on pools, transactions and sessions: endpoint role, operation, SQL text as sent, duration (a query includes the caller's iteration until the stream closes), connection-acquisition wait, affected or returned row count, and code/SQLSTATE on failure. Argument values are never exposed. The observer runs synchronously; a panic is contained and never changes the statement result. `database.WithSlowQueryLog(logger, threshold)` logs statements at least that slow at Warn level with the same metadata and a statement fingerprint instead of SQL text. Its `sqlstate` is empty for a code that PostgreSQL does not publish. `database.WithSlowQueryThreshold(threshold)` does the same through the owning application's logger, bound by a database Module during boot; `postgres.RoutingConfig.SlowQueryThreshold` and the configured connection's `slow_query_threshold` key use it. Without instrumentation the funnel reads no clock.
+`database.WithQueryObserver(func(ctx, database.QueryEvent))` receives every completed `Exec` and `Query` statement on pools, transactions and sessions: endpoint role, operation, SQL text as sent, duration (a query includes the caller's iteration until the stream closes), connection-acquisition wait, affected or returned row count, and code/SQLSTATE on failure. Argument values are never exposed. The observer runs synchronously; a panic is contained and never changes the statement result. `database.WithSlowQueryLog(logger, threshold)` logs statements at least that slow at Warn level with the same metadata, a statement fingerprint instead of SQL text (the 64-bit FNV-1a hash of the text that the [development statement log](#development-statement-log) shows), and `call_site`, the application file and line that started the statement. The field is absent when no application code called, for example in a framework worker. The line is looked up only for a slow statement. A slow statement inside a transaction or savepoint that the framework opened itself, such as the savepoint of an ORM write in your transaction, is logged when that transaction or savepoint ends. Its `sqlstate` is empty for a code that PostgreSQL does not publish. `database.WithSlowQueryThreshold(threshold)` does the same through the owning application's logger, bound by a database Module during boot; `postgres.RoutingConfig.SlowQueryThreshold` uses it, and so do the configured keys `services.database.slow_query_threshold`, for every connection, and `slow_query_threshold` of one connection, which goes first. Without instrumentation the funnel reads no clock.
 
 Standard-library driver protocol fixtures cover ownership, exhaustion, cancellation, row errors, callback rollback, after-commit failures, savepoint order/cleanup, commit ambiguity, session disposal, and application lifecycle integration. `make verify` and `make race` include them. `make test-postgres` additionally requires real PostgreSQL acceptance in the framework, consumer and Go-way fixture modules, and in the two plugin fixture modules because it runs with the race detector. See the [adapter guide](postgresql.md) for concrete coverage and limits. There is no database reset command.
 
@@ -172,8 +174,8 @@ Job attempts and scheduled runs have their own settings with the same limits and
 environment rule: `settings.Worker.StatementDetector`
 (`worker.statement_detector.*`) and `settings.Scheduler.StatementDetector`
 (`scheduler.statement_detector.*`). Each requires its worker or scheduler to be
-enabled. One scope covers one job attempt, or one scheduled run including its
-hooks and, once the scheduler has started, `RunNow`. The warnings have the request record's shape plus
+enabled; a process without HTTP ignores the setting of `http`. One scope covers one
+job attempt, or one scheduled run including its hooks and, once the scheduler has started, `RunNow`. The warnings have the request record's shape plus
 `job`, `job_id`, `queue` and `attempt`, or `schedule` and `occurrence_id`, so
 `dbassert.RepeatedStatements` fails a test on them too. Jobs of the worker
 connection are covered; jobs of other inline connections are not. Outside
@@ -266,19 +268,22 @@ expose literal or identifier-form values through reports, warnings or assertions
 ### Fail every HTTP test on repeated statements
 
 Put this setup in the shared HTTP test builder before building the application.
-Inputs are `t *testing.T`, `settings application.Settings`, and `next slog.Handler`
-(the test logger's handler, or nil to discard output). Import `application`,
+Inputs are `t *testing.T` and `settings application.Settings`. Import `application`,
 `testkit/dbassert`, and the standard library's `log/slog`.
 The detector then fails the owning test when one request repeats a shape past the
 threshold, or uses more shapes than it can count. It names the call sites, at most four.
 Register application shutdown after creating the wrapper so shutdown finishes before
 the wrapper's cleanup; later records are forwarded without reporting test failures.
+With `nil` the application's log goes to
+[the test's output](isolated-http-tests.md#recipe-failure-cause), which Go shows for a
+failing test. Pass another `slog.Handler` to send it elsewhere, or
+`slog.DiscardHandler` for no log.
 
 <!-- compiled-source: tests/fixtures/consumer/tooling/guide_repeated_statements_test.go#fail-on-repeated-statements -->
 ```go
 settings.HTTP.StatementDetector.Enabled = true
 settings.HTTP.StatementDetector.AllowNonDevelopment = true
-logger := slog.New(dbassert.RepeatedStatements(t, next))
+logger := slog.New(dbassert.RepeatedStatements(t, nil))
 builder := application.New(settings, application.WithLogger(logger))
 ```
 

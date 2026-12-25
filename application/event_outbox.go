@@ -8,6 +8,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/outbox"
@@ -105,7 +106,7 @@ func prepareEventOutboxes(s Settings, declarations []EventDeclaration) ([]eventO
 		}
 		connection, exists := s.Services.Jobs.Connections[name]
 		if !exists {
-			return nil, safeerror.NewFault(fault.Missing, "event outbox job connection is not configured")
+			return nil, namedservice.Unknown("features.outbox.events", name, "services.jobs.connections")
 		}
 		if connection.Driver != infrastructure.RedisJobs {
 			return nil, safeerror.NewFault(fault.Invalid, "event outbox requires a durable Redis job connection")

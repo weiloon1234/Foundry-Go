@@ -74,7 +74,8 @@ type ConnectionSettings struct {
 	// against DatabaseSettings.MaxConnections, also without a read endpoint.
 	MaxConnections int
 	// SlowQueryThreshold logs statements at least this slow through the
-	// application logger, without SQL text or arguments; zero disables it.
+	// application logger, without SQL text or arguments; zero takes
+	// DatabaseSettings.SlowQueryThreshold.
 	SlowQueryThreshold time.Duration
 	// StickyReadWindow routes reads to the primary for this long after a write
 	// in a database.StickyReads request scope; zero disables it.
@@ -128,6 +129,9 @@ type DatabaseSettings struct {
 	// MaxConnections is the budget for the MaxConnections of all connections together, from 1 to 65536 (default
 	// 128); assembly refuses to exceed it.
 	MaxConnections int
+	// SlowQueryThreshold is the ConnectionSettings.SlowQueryThreshold of every connection that sets none; zero,
+	// the default, logs no slow statement of those connections.
+	SlowQueryThreshold time.Duration
 	// Connections holds the named PostgreSQL connections; an empty map disables the database and leaves
 	// Services.Databases nil.
 	Connections DatabaseConnections `config:",secret"`
@@ -137,4 +141,13 @@ type DatabaseSettings struct {
 // budget.
 func DefaultDatabaseSettings() DatabaseSettings {
 	return DatabaseSettings{Default: "default", MaxConnections: 128}
+}
+
+// routing builds the routing configuration of one named connection.
+func (s DatabaseSettings) routing(name database.ConnectionName) postgres.RoutingConfig {
+	c := s.Connections[name].Config()
+	if c.SlowQueryThreshold == 0 {
+		c.SlowQueryThreshold = s.SlowQueryThreshold
+	}
+	return c
 }

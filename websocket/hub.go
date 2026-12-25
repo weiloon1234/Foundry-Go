@@ -51,7 +51,7 @@ type Hub struct {
 	// routing visits only the subscribers of its key; subject and presence-scope
 	// checks use counts instead of scanning every connection.
 	connections        map[ConnectionID]*connectionState
-	ipConnections      map[netip.Addr]int
+	ipConnections      map[netip.Addr]int // Keyed by clientnetwork.Of.
 	subscribers        map[subscriptionKey]map[*connectionState]struct{}
 	channelKeys        map[ChannelID]map[subscriptionKey]struct{}
 	pendingSubscribers map[subscriptionKey]map[*connectionState]*pendingSubscription
@@ -76,6 +76,7 @@ type hubCounters struct {
 	accepted, rejected, publications, slowConsumers, failures              atomic.Uint64
 	heartbeatFailures, rateRejected, revocations, forcedDisconnects, gaps  atomic.Uint64
 	resubscriptions, droppedEnvelopes, cleanupFailures, operationOverloads atomic.Uint64
+	connectionLimit, ipLimit, subjectLimit                                 limitRefusals
 	historyCounters
 }
 
@@ -93,8 +94,8 @@ type options struct {
 	tickets []auth.TicketRedeemer
 }
 
-// WithLogger reports cluster degradation, stream loss/recovery and terminal
-// faults with safe structured diagnostics. Without it the hub does not log.
+// WithLogger reports cluster degradation, stream loss/recovery, terminal faults and
+// reached connection limits with safe structured diagnostics. Without it the hub does not log.
 func WithLogger(logger *slog.Logger) Option {
 	return func(o *options) error {
 		if logger == nil {
@@ -311,6 +312,10 @@ type Snapshot struct {
 	QueuedBytes                                                 int64
 	Accepted, Rejected, Publications, SlowConsumers, Failures   uint64
 	Gaps, Resubscriptions, DroppedEnvelopes, OperationOverloads uint64
+	// RefusedByConnectionLimit counts upgrades refused at MaxConnections of the hub or its cluster, and
+	// RefusedByIPLimit those refused at MaxConnectionsPerIP; Rejected contains both. RefusedBySubjectLimit
+	// counts subscriptions refused at the hub's MaxConnectionsPerSubject.
+	RefusedByConnectionLimit, RefusedByIPLimit, RefusedBySubjectLimit uint64
 	// Resumed counts subscriptions answered resumed; ResumeReplayed the events
 	// those answers replayed. Resyncs counts resync answers by reason.
 	Resumed, ResumeReplayed uint64
@@ -337,6 +342,7 @@ func (h *Hub) snapshotLocked() Snapshot {
 	result := Snapshot{Distributed: h.cluster != nil, Degraded: h.degraded, BackgroundTasks: h.background, Stopping: h.closing, Connections: len(h.connections), Subscriptions: subscriptions, ActiveOperations: h.operations, QueuedBytes: h.queuedBytes.Load(),
 		Accepted: h.counters.accepted.Load(), Rejected: h.counters.rejected.Load(), Publications: h.counters.publications.Load(), SlowConsumers: h.counters.slowConsumers.Load(), Failures: h.counters.failures.Load(),
 		Gaps: h.counters.gaps.Load(), Resubscriptions: h.counters.resubscriptions.Load(), DroppedEnvelopes: h.counters.droppedEnvelopes.Load(), OperationOverloads: h.counters.operationOverloads.Load(),
+		RefusedByConnectionLimit: h.counters.connectionLimit.count.Load(), RefusedByIPLimit: h.counters.ipLimit.count.Load(), RefusedBySubjectLimit: h.counters.subjectLimit.count.Load(),
 		Resumed: h.counters.resumed.Load(), ResumeReplayed: h.counters.resumeReplayed.Load(), Resyncs: h.counters.resyncs.load(), HistoryEvictions: h.counters.historyEvictions.Load(), ScopeRepairs: h.counters.scopeRepairs.Load()}
 	result.Streaming = h.cluster == nil || h.cluster.streaming
 	return result

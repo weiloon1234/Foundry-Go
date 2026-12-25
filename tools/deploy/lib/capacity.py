@@ -11,6 +11,11 @@ from contracts import DeployError, check_path, now, require
 MINIMUM_MEMORY_MIB = 1536
 MIB = 1024 * 1024
 MAX_CONNECTIONS = 200
+# One process of a built-in role opens at most the default pool and one connection for its readiness check.
+ROLE_CONNECTIONS = 17
+RESERVED_CONNECTIONS = 3  # PostgreSQL keeps these for its administrator.
+# http, worker and scheduler of two instances, such as staging and production.
+MIN_CONNECTIONS = 2 * 3 * ROLE_CONNECTIONS + RESERVED_CONNECTIONS
 
 
 def memory_mib(host):
@@ -49,7 +54,7 @@ def _memory(value):
 
 def postgres(memory):
     shared = min(memory // 256 * 64, 8192)
-    connections = max(40, min(memory // 40, MAX_CONNECTIONS))
+    connections = max(MIN_CONNECTIONS, min(memory // 40, MAX_CONNECTIONS))
     work = max(4, min(memory // (8 * connections), 16))
     maintenance = max(64, min(memory // 256 * 16, 1024))
     return {'shared_buffers': _memory(shared), 'effective_cache_size': _memory(memory // 128 * 64),
@@ -61,6 +66,30 @@ def postgres(memory):
 def redis(memory):
     maximum = max(128, min(memory // 512 * 64, 4096)) * MIB
     return {'maxmemory_bytes': maximum, 'budget_bytes': 2 * maximum, 'maxclients': 256}
+
+
+def http(memory):
+    """Return the soft Go memory limit of one HTTP process in MiB.
+
+    It is an eighth of the host memory, like the Redis limit, because PostgreSQL, Redis, workers and other instances
+    share the host. The least value has room for the four password checks of 64 MiB that run at the same time by
+    default, and 128 MiB for everything else.
+    """
+    return max(384, memory // 512 * 64)
+
+
+def connections(registry):
+    """Compare the connections that PostgreSQL accepts with those that the built-in roles open at most by default.
+
+    Roles with an executable of their own and a configured pool size are not known here.
+    """
+    from topology import BUILTIN_COMMANDS, instance_units
+    allocated = ((registry.get('shared') or {}).get('postgresql') or {}).get('capacity')
+    if not allocated:
+        return None
+    roles = [identity.role for entry in registry['instances'].values() for identity in instance_units(entry)]
+    return {'accepted': allocated['max_connections'] - RESERVED_CONNECTIONS,
+            'possible': ROLE_CONNECTIONS * sum(role in BUILTIN_COMMANDS for role in roles)}
 
 
 def _mib(value):

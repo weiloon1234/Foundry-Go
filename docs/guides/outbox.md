@@ -137,6 +137,25 @@ It uses `CREATE INDEX IF NOT EXISTS`, so operators of a very large existing tabl
 can build both indexes with `CREATE INDEX CONCURRENTLY` beforehand instead of
 holding a write lock while the migration runs.
 
+Migration `000004_index_failed_messages` adds a partial index on `(created_at, id)`
+for failed rows, serving `outbox failed` and `outbox requeue`. It also drops
+`foundry_outbox_order`, the index of the first migration on
+`(kind, destination, created_at, id)`. Only the list and the requeue of failed
+messages of one kind could use it, and the new index serves them now. An SQL
+statement of your own on `foundry_outbox` that filters by `kind` needs its own index.
+Producers and the publisher wait while the table is read once, 0.1 seconds with 300,000
+rows. On a very large table, build the index beforehand. The migration then keeps it, and
+builds it again when your build failed and left it invalid:
+
+```sql
+CREATE INDEX CONCURRENTLY foundry_outbox_failed ON foundry_outbox (created_at, id) WHERE publish_state = 'failed';
+```
+
+The migration also waits for each open transaction that has used the table, and producers
+and the publisher wait with it. After the runner's `StatementLockTimeout` (10 seconds by
+default) the migration fails. Nothing of it stays, so end that transaction and run the
+migration again.
+
 ## Publisher throughput, backoff and deployment
 
 Each poll locks up to `MaxInFlight` (default 16) due rows across every route in
@@ -158,7 +177,9 @@ base retry delays total roughly 83 hours before `attempt_limit`, plus jitter
 and time spent polling and publishing. On transient SQL, transaction or
 publication errors, `Run` logs `outbox publication batch failed` (or a per-message
 attempt failure) with a redacted diagnostic through the application logger,
-backs off with jitter and continues. It returns only when its context ends or on
+backs off with jitter and continues. After a batch that failed as a whole, such as
+during a database outage, the next one follows after at most 5 seconds, or
+`RetryDelay`, `PollInterval` or `MaxPollInterval` when one of them is longer. It returns only when its context ends or on
 invalid use. Observer failures are logged and never stop `Run`.
 
 `features.outbox.kernels` selects which running kernels also run the publisher

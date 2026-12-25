@@ -17,6 +17,7 @@ func finite[N Number](input N) bool {
 
 // Min and Max compare in N itself; integers never pass through a floating-point
 // comparison. Floating-point bounds and input values must be finite.
+// Use MinLength and MaxLength for text, MinItems and MaxItems for a list.
 func Min[N Number](minimum N) Rule[N] {
 	if !finite(minimum) {
 		return failed[N](invalid("numeric bound must be finite"))
@@ -25,6 +26,7 @@ func Min[N Number](minimum N) Rule[N] {
 }
 
 // Max creates an inclusive maximum rule, rejecting nonfinite bounds and inputs.
+// Use MaxLength for text and MaxItems for a list.
 func Max[N Number](maximum N) Rule[N] {
 	if !finite(maximum) {
 		return failed[N](invalid("numeric bound must be finite"))

@@ -1,6 +1,7 @@
 package jobtest
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -128,6 +129,65 @@ func callbacks(t *testing.T, makeFixture func(*testing.T) Fixture) {
 				if err != nil || record.State != jobs.Cancelled || record.History[len(record.History)-1].Reason != jobs.NotTriggered {
 					t.Fatal("untriggered catch was not cancelled", err)
 				}
+			}
+		})
+	}
+}
+
+// catchOfOneJob covers the ends of a job that no handler and no finish reports: the
+// catch job of its chain is the application's only news of them.
+func catchOfOneJob(t *testing.T, makeFixture func(*testing.T) Fixture) {
+	for name, test := range map[string]struct {
+		end    func(*testing.T, Fixture, jobs.Envelope)
+		state  jobs.State
+		reason jobs.Reason
+	}{
+		"worker-lost-in-last-attempt": {func(t *testing.T, f Fixture, _ jobs.Envelope) {
+			claim := reserveOne(t, f)
+			if _, err := f.Backend.JobStart(t.Context(), f.Key, claim.Ownership); err != nil {
+				t.Fatal(err)
+			}
+			f.Expire(claim)
+		}, jobs.Failed, jobs.AttemptLimit},
+		"cancelled-on-its-own": {func(t *testing.T, f Fixture, envelope jobs.Envelope) {
+			if changed, err := f.Backend.JobCancel(t.Context(), f.Key, envelope.Target()); err != nil || !changed {
+				t.Fatal(changed, err)
+			}
+		}, jobs.Cancelled, jobs.CancelRequested},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := makeFixture(t)
+			policy := jobs.DefaultPolicy(f.Key.Queue())
+			policy.Attempts = 1
+			d := jobs.Define[Payload]("workflow.catch-one", 1, policy)
+			capture := func() jobs.Pending[Payload] {
+				pending, err := d.Capture(t.Context(), Payload{}, jobs.Options[Payload]{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pending
+			}
+			member, catch := capture(), capture()
+			group, err := jobs.NewChain(member.Step())
+			if err == nil {
+				group, err = group.WithCatch(catch.Step())
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inserted, err := f.Backend.JobWorkflow(t.Context(), f.Key, group.Envelope()); err != nil || !inserted {
+				t.Fatal(inserted, err)
+			}
+			test.end(t, f, member.Envelope())
+			if claim := reserveOne(t, f); claim.Envelope.ID() != catch.Envelope().ID() {
+				t.Fatal("the catch job was not released")
+			}
+			record := inspectOne(t, f, member.Envelope().ID())
+			if record.State != test.state || record.History[len(record.History)-1].Reason != test.reason {
+				t.Fatal("the job ended in another way", record.State, record.History)
+			}
+			if _, err := record.RetryToken(); !errors.Is(err, jobs.ErrNotRetryable) {
+				t.Fatal("a job of a workflow can be retried on its own", err)
 			}
 		})
 	}

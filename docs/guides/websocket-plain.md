@@ -13,6 +13,8 @@
 
 Use a static public GET on the main HTTP listener. Declare the two message directions with generated DTO or union descriptors. Prepare the router with the HTTP kernel. Each serving instance owns its connections.
 
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `http` as `h`, `testkit/websocket/plain` as `hostkit`, `websocket/plain`.
+
 <!-- compiled-source: tests/fixtures/consumer/devicesocket/router.go#plain-route -->
 ```go
 route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers/connect"), options...)
@@ -119,9 +121,24 @@ Give business handlers the published generation and the originating connection�
 
 A session owns one timer and one outstanding renewal challenge. It issues `auth.renew` thirty seconds before expiry when the licence allows an extension. A valid `auth.prove` binds the same credential, connection and challenge. Publish the longer authority only after `ExpireAfter` accepts it. Replacement, revocation and handler exit cancel and join the timer callback. A quiet peer may remain connected while it responds to pings and its application deadline permits.
 
-A registry can retain a typed connection. Any goroutine can use `Send`, `CloseWith`, `Close` and `ExpireAfter`. Only one `Read` can be active. One `Send` encodes at a time: a `Send` made while another is encoding returns `fault.Overloaded`, so serialize concurrent senders. Send commits to the local queue. When the handler returns nil, the socket flushes committed output and attempts 1000. An error, panic or `runtime.Goexit` while open discards queued output and attempts 1011. Use a peer acknowledgement to confirm delivery.
+A registry can retain a typed connection. Any goroutine can use `Send`, `CloseWith`, `Close` and `ExpireAfter`. Only one `Read` can be active. One `Send` encodes at a time: a `Send` made while another is encoding returns `fault.Overloaded`, unless [`SendBackpressure`](#operate-the-listener) lets it wait. Send commits to the local queue. When the handler returns nil, the socket flushes committed output and attempts 1000. An error, panic or `runtime.Goexit` while open discards queued output and attempts 1011. Use a peer acknowledgement to confirm delivery.
 
 When the peer closes with a close frame, `Read` still returns the messages that arrived whole before it, until the installed expiry or the server's shutdown, and then `fault.Closed`. The handler context is already cancelled, so give work for those messages its own context. Unread input is discarded when the handler returns, when the application calls `Close` or `CloseWith`, when the descriptor refuses a message, when the server ends the connection, and when the transport is lost before the server has read a close frame.
+
+After the end of a connection, `Read`, `Send`, `CloseWith` and `ExpireAfter` return `fault.Closed` with a `*plain.ClosedError`. Its `Cause` says what ended the connection first, for a connection history or a presence record:
+
+<!-- compiled-source: tests/fixtures/consumer/devicesocket/workers.go#plain-close-cause -->
+```go
+func (w *Workers) noteEnd(worker WorkerID, err error) {
+	var closed *plain.ClosedError
+	if !errors.As(err, &closed) {
+		return // A message that the descriptor refused.
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.rows[worker].lastEnd = closed.Cause
+}
+```
 
 ## Operate the listener
 
@@ -129,7 +146,7 @@ A prepared server with a recorder registers one aggregate collector for all its 
 
 The manifest lists the endpoint as a raw GET with its access and middleware. Its declared admission errors and details schemas enter the full manifest catalogue. The raw route has no per-operation response table. TypeScript embeds the raw route inventory in its manifest. Callers use their protocol’s WebSocket client for message exchange. OpenAPI operations and generated HTTP methods describe the neighboring typed HTTP endpoints.
 
-Apply trusted-proxy middleware before the host allowlist and IP rate limit. Configure the forwarded address and public scheme/authority sources for the actual proxy. The per-IP connection ceiling applies to the resolved client address. Size it for workers behind one shared address. Reserve headroom for reconnections while older sessions drain, and include ordinary HTTP requests and co-mounted hub connections in the listener’s TCP and request limits.
+Apply trusted-proxy middleware before the host allowlist and IP rate limit. Configure the forwarded address and public scheme/authority sources for the actual proxy. The per-IP connection ceiling applies to the resolved client address, or to its /64 network for IPv6. Size it for workers behind one shared address. Reserve headroom for reconnections while older sessions drain, and include ordinary HTTP requests and co-mounted hub connections in the listener’s TCP and request limits.
 
 Middleware must join the handler through actual return. A blocked admission keeps its HTTP permit and dependencies until the verifier exits, including after timeout or disconnect. It holds zero socket capacity. An ordinary late denial keeps its status, a late success selects 503, and a panic or Goexit selects 500. A disconnected peer or expired write deadline may prevent delivery. Previously committed responses remain with their writer. A valid upgrade through a writer without hijacking support receives 501 before any application admission code runs. For a successful upgrade, response middleware must forward the 101 status line immediately and support hijacking. If middleware buffers the 101, the binder closes the connection before the middleware can publish that response or substitute another status. Ordinary refusals before the binder writes 101 remain with HTTP. A writer panic during a reserved handshake also closes the connection, even before 101. In that case the peer receives EOF even if outer recovery middleware writes a 500.
 
@@ -150,9 +167,11 @@ builder.HTTP(func(application.Services) ([]h.RouteRegistration, error) {
 return builder.Build(ctx)
 ```
 
-Every admitted peer reserves one maximum-size message for a terminal reply. Ordinary messages, encodes in progress and deadline preparations also consume credit. The socket, endpoint and 256 MiB listener limits all apply. An exhausted ordinary send returns overload immediately. Rate exhaustion and assembly timeout attempt close 1008. An oversized message gets 1009 and exhausted inbound capacity gets 1013. Assembly starts when the complete initial frame header arrives. Continuations share the same cutoff. Heartbeat bounds a stall before the header completes. Set `PingInterval` and `PongTimeout` for the deployment. The default `PongTimeoutCode` of 1006 closes the transport without a close frame. A private-use code requests a close frame when the transport remains writable.
+Every admitted peer reserves one maximum-size message for a terminal reply. Ordinary messages, encodes in progress and deadline preparations also consume credit. The socket, endpoint and 256 MiB listener limits all apply. An ordinary send that finds one of them exhausted returns overload immediately. With `SendBackpressure` it waits for the socket limit, but not for the two shared ones. Rate exhaustion and assembly timeout attempt close 1008. An oversized message gets 1009 and exhausted inbound capacity gets 1013. Assembly starts when the complete initial frame header arrives. Continuations share the same cutoff. Heartbeat bounds a stall before the header completes. Set `PingInterval` and `PongTimeout` for the deployment. The default `PongTimeoutCode` of 1006 closes the transport without a close frame. A private-use code requests a close frame when the transport remains writable.
 
-Set `Backpressure` in the limits for a trusted peer that streams in bulk, such as a device that sends command output. Input beyond `MessagesPerSecond`, `InboundQueue` or `MaxQueuedBytes` then waits: the server stops reading, the transport slows the peer down, and nothing is lost or closed. `MaxQueuedBytes` must be at least `InboundQueue` + 2 messages of `MaxMessageBytes`, so one outgoing message fits however much input waits; `Send` still returns `fault.Overloaded` when earlier answers have not been written yet. `MessagesPerSecond` (at most 10,000) becomes a speed limit, so set it to the throughput you want divided by the message size. `AssemblyTimeout` starts when the message is admitted. The heartbeat treats paused or arriving input as a live peer and pings only when input is idle, so a handler that never reads keeps a dead connection until it reads again. `MaxTotalQueuedBytes` is shared by every connection of the endpoint: size it for `MaxConnections` times one terminal reservation plus the input in progress, because exhausting it still closes 1013.
+Set `Backpressure` in the limits for a trusted peer that streams in bulk, such as a device that sends command output. Input beyond `MessagesPerSecond`, `InboundQueue` or `MaxQueuedBytes` then waits: the server stops reading, the transport slows the peer down, and nothing is lost or closed. `MaxQueuedBytes` must be at least `InboundQueue` + 2 messages of `MaxMessageBytes`, so one outgoing message fits however much input waits; without `SendBackpressure`, `Send` still returns `fault.Overloaded` when earlier answers have not been written yet. `MessagesPerSecond` (at most 10,000) becomes a speed limit, so set it to the throughput you want divided by the message size. `AssemblyTimeout` starts when the message is admitted. The heartbeat treats paused or arriving input as a live peer and pings only when input is idle, so a handler that never reads keeps a dead connection until it reads again. `MaxTotalQueuedBytes` is shared by every connection of the endpoint: size it for `MaxConnections` times one terminal reservation plus the input in progress, because exhausting it still closes 1013.
+
+Set `SendBackpressure` when several goroutines send, or when a sender produces faster than the peer reads. `Send` then waits for its turn, for a slot of `OutboundQueue` and for credit of `MaxQueuedBytes`, and returns the error of its context or `fault.Closed` when one of them ends first. Waiting calls are served in the order they came. A peer that stops reading ends the connection after `WriteTimeout`, which also ends every waiting `Send`. `MaxQueuedBytes` must be at least `InboundQueue` + 2 messages of `MaxMessageBytes`. `Send` leaves room for `InboundQueue` of them, because input that finds no credit closes the connection with 1013, or waits with `Backpressure`. At the smallest size one message is sent at a time, so give a sender in bulk more. Without `Backpressure`, input still gets 1013 when the handler does not read and `InboundQueue` is full. An exhausted `MaxTotalQueuedBytes` or listener limit still returns `fault.Overloaded`. Do not hold a lock during such a `Send` that the reader of the same connection needs.
 
 Use `CloseWith` to flush committed output and one terminal reply. Use `Close` to discard queued output. Applications may use 1000, 1008 and private-use codes 4000 through 4999. The socket validates the close code first and returns `fault.Invalid` for an invalid code, even on a closed socket.
 

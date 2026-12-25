@@ -533,7 +533,7 @@ def main():
         return
     from acceptance_capacity import verify_settings
     import capacity
-    verify_settings(host, capacity.memory_mib(host))
+    verify_settings(host, None if args.after_upgrade else capacity.memory_mib(host))
     for entry in host.read_registry()["instances"].values():
         assert psql(postgres_settings(host, entry), "SHOW archive_timeout;").stdout.strip() == "1min"
     print("PASS bootstrap effective PostgreSQL and Redis values match available RAM", flush=True)

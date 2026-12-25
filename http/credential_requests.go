@@ -33,6 +33,7 @@ func checkCredentialRequest(w stdhttp.ResponseWriter, r *stdhttp.Request) bool {
 		return false
 	}
 	if !IsSecure(r) {
+		recordRefusal(r.Context(), httpsRequired)
 		writeRoutingError(w, r, BadRequest)
 		return false
 	}

@@ -192,6 +192,9 @@ def _run(action, pin, launch):
                 environment[key] = services.resolve_argument(value, role, spec, inventory.resolution, paths, views, secrets)
             environment.update({key: secrets[key] for key, _ in role.secret_files})
             environment.update(services.config_environment(role, paths))
+        elif "GOMEMLIMIT" in os.environ:
+            # The unit of the HTTP role sets it, and the workload sees only this closed environment.
+            environment["GOMEMLIMIT"] = os.environ["GOMEMLIMIT"]
         from contracts import atomic_json
         atomic_json(dispatch, {"invocation": record_document(invocation), "argv": [spec.executable, *spec.arguments],
                                "environment": environment}, mode=0o644)

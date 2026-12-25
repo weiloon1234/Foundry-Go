@@ -113,10 +113,19 @@ func runMake(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	message := "Implement its domain work, then register its definition explicitly."
+	if _, err := fmt.Fprintf(stdout, "Created %s. %s\n", path, nextStep(options)); err != nil {
+		return fmt.Errorf("scaffold was created at %s but its output could not be written: %w", path, err)
+	}
+	return nil
+}
+
+// nextStep tells what the scaffold leaves to its author. The file itself carries
+// no such advice, so that it passes a project's comment rule as it is.
+func nextStep(options generate.ScaffoldOptions) string {
+	name := options.Name
 	switch options.Kind {
 	case generate.ModelScaffold:
-		message = "Add domain fields, then run foundry generate for this package. Include the model's table helper in your package Tables registration."
+		message := "Add domain fields, then run foundry generate for this package. Include the model's table helper in your package Tables registration, and declare relations below the tables they reference."
 		if len(options.Attachment)+len(options.Attachments) != 0 {
 			message += " List accepted media types, configure the disk, and register the model's ExtensionDeclaration with application.Builder.Models."
 		} else if len(options.Translated)+len(options.Metadata) != 0 {
@@ -125,20 +134,37 @@ func runMake(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		if len(options.Metadata) != 0 {
 			message += " Run foundry generate after changing metadata DTO fields."
 		}
+		return message
 	case generate.DTOScaffold:
-		message = "Add domain fields, then run foundry generate for this package."
+		return "Add domain fields, then run foundry generate for this package."
 	case generate.EnumScaffold:
-		message = "Run foundry generate for this package to create its codecs."
-	case generate.EndpointScaffold, generate.NotificationScaffold:
-		message = "Its DTOs and generated codecs were created too; add their fields, run foundry generate, then register it."
+		return "Run foundry generate for this package to create its codecs."
+	case generate.EndpointScaffold:
+		message := "Its DTOs and generated codecs were created too; add their fields, run foundry generate and implement Handle" + name + ", then register "
 		if options.Actor != "" {
-			message += " Pass its guard binding and access rule when registering."
+			return message + name + "Endpoint(binding, access).Handle(Handle" + name + ") with the application router. binding comes from http.BindGuard, access states who may call it."
 		}
+		return message + name + "Endpoint().Handle(Handle" + name + ") with the application router."
+	case generate.NotificationScaffold:
+		return "Its payload DTO and generated codec were created too; add the fields, run foundry generate, then bind " + name + "Notification() to recipients and channels."
+	case generate.JobScaffold:
+		return "Add exported JSON fields to " + name + " and implement Handle" + name + ", then register " + name + "Job().Declare(Handle" + name + ")."
+	case generate.CommandScaffold:
+		return "Bind its flags and implement New" + name + ", then register " + name + "Command().Declare(New" + name + ")."
+	case generate.EventScaffold:
+		return "Add exported JSON fields to " + name + ", then declare its listeners with " + name + "Topic().Declare."
+	case generate.ListenerScaffold:
+		return "Implement Handle" + name + ", then declare " + name + "Listener() with the topic of " + options.Event + "."
+	case generate.MiddlewareScaffold:
+		return "Implement it, then list " + name + "Middleware() on the routes or scopes that it wraps."
+	case generate.RuleScaffold:
+		return "Return false for an invalid value and an error only when the check itself fails, then add " + name + "Rule() to the validation of the fields that need it."
+	case generate.PolicyScaffold:
+		return "It denies until you implement it; then name " + name + "Policy() where access is decided."
+	case generate.MigrationScaffold:
+		return "Complete SQL (an empty list is refused); Down may stay empty and lists the SQL of an explicit rollback. Then register the definition."
 	}
-	if _, err := fmt.Fprintf(stdout, "Created %s. %s\n", path, message); err != nil {
-		return fmt.Errorf("scaffold was created at %s but its output could not be written: %w", path, err)
-	}
-	return nil
+	return "Implement its domain work, then register its definition explicitly."
 }
 
 const relationUsage = "foundry make relation <Model.Field> --belongs-to|--has-many <Model> --key <Field> --dir package"

@@ -5,6 +5,7 @@
 
 - [Declare timing](#recipe-declare-schedule)
 - [Schedule a typed job](#recipe-schedule-job)
+- [Test a schedule at a chosen time](#recipe-test-schedule)
 
 ## Overview
 
@@ -86,7 +87,12 @@ schedule while the application's maintenance gate is paused. Use `After` and
 when calling `With`, so helper-set options such as `LastDayOfMonth` are kept.
 
 `Spec.Next` returns a strictly later UTC instant. DST gaps skip nonexistent local
-times; repeated wall times produce distinct UTC occurrences and IDs. Intervals
+times; repeated wall times produce distinct UTC occurrences and IDs. Some zones
+change the clock at midnight, the time at which `Daily`, `Weekly` and `Monthly` run.
+Where the clock skips midnight, as when summer time starts in Cairo, Beirut or
+Santiago, they do not run on that day. Where midnight occurs twice, as when summer
+time ends in the Azores or Havana, they run twice. For such a zone use `DailyAt` or
+`Cron` with a time that every day has once, for example `"03:00"`. Intervals
 measure elapsed time independently of DST. Restricted day-of-month/day-of-week
 use cron OR semantics; a wildcard leaves the other restriction active. Unreachable
 dates are rejected. Future calendar search is bounded to five years and returns
@@ -121,10 +127,27 @@ Self-wait from an active callback returns `fault.Cycle`.
 
 `Config.Logger` (the application logger under `schedule.Module` when nil)
 receives `schedule occurrence skipped` at WARN for `missed`, `capacity_reached`,
-`backlog_limited` and `overlap_busy` decisions and `schedule invocation failed`
-at ERROR, with schedule ID, occurrence ID, intended time, reason and a redacted
-diagnostic (type names, framework fault codes and panic frames, never error
-text). Invocation observations end with the same diagnostic.
+`backlog_limited` and `overlap_busy` decisions, `schedule invocation failed`
+at ERROR and `schedule invocation cancelled` at WARN, with schedule ID, occurrence
+ID, intended time, reason and a redacted diagnostic (type names, fault codes and
+panic frames, never error text). `catch_up=false` on a cancelled invocation means
+that nothing runs that occurrence again. Invocation observations end with the same
+diagnostic. In a `development` or `testing` environment `http.failure_text.enabled`
+adds the error's text to the record as `error_text`; see
+[local failure text](production-diagnostics.md#local-failure-text).
+
+It also receives the scheduler's own trouble, with the group and a redacted
+diagnostic. While no schedule can run, the log says so:
+
+| Record | Meaning |
+| --- | --- |
+| ERROR `scheduler leadership lost` | The leadership lease ended while this process led. |
+| ERROR `scheduler coordination failed` | The lease backend refused or did not answer an election. At most one record a minute while that lasts. |
+| INFO `scheduler leadership restored` | This process leads again after one of the two. |
+| WARN `scheduler clock moved back` | The clock was corrected back by a minute or more; see below. |
+| WARN `schedule cursor is ahead of the clock` | A schedule with catch-up waits for the time in `cursor`; see below. |
+
+A standby that finds another leader logs nothing.
 
 `Scheduler.RunNow(ctx, id)` invokes one registered schedule immediately, outside
 leadership and timing, and returns its classified record: the `When` predicate,
@@ -152,6 +175,15 @@ Startup and leadership acquisition skip missed occurrences by default, including
 one exactly at the initial cursor. During operation, `Config.Grace` bounds lateness;
 older occurrences are skipped with history. Match polling/grace to required precision.
 
+Without catch-up, an occurrence that a deploy, a restart or a change of leader meets
+does not run later. For a schedule that runs once an hour or less often, that is the
+work of an hour or a day. Declare
+`CatchUp: schedule.CatchUp{Window: time.Hour, Max: 1}` on one that must not lose a
+run, with a window that covers the longest interruption. The first start with it runs
+the latest occurrence inside the window. The position survives a restart only with the
+Redis coordination backend; with the memory backend each restart runs the latest
+occurrence in the window again.
+
 Opt into `Options.CatchUp` with a `Window` of at most seven days and a
 `Max` of at most 1,000 occurrences per schedule per tick. When more eligible
 occurrences are due, the scheduler selects the most recent ones that pass the
@@ -159,7 +191,9 @@ calendar filters. Older eligible occurrences are recorded as one
 `backlog_limited` skip. Catch-up resumes after a per-schedule cursor of the last
 completed or deliberately skipped occurrence. When the lease backend implements
 `schedule.CursorBackend` (the Redis coordination client does), the scheduler
-also saves the cursor to the coordination store for restart or failover.
+also saves the cursor to the coordination store for restart or failover. The stored
+cursor expires when no occurrence has completed or been skipped for `Window` plus one
+day: with a window of an hour, a weekly schedule has none for most of the week.
 Cursor reads and writes are best effort. A cancelled occurrence (shutdown,
 leadership loss) does not advance the cursor, so catch-up may replay it. The
 cursor is one timestamp per schedule: once a later occurrence of the same
@@ -169,10 +203,14 @@ catch-up window.
 
 An occurrence of a schedule with catch-up and `WithoutOverlap` that finds its
 overlap lease held waits for it, because the holder may be a cancelled or dead
-run of the same occurrence. It waits up to `OverlapTTL` plus one lease poll
+run of the same occurrence. It waits as well while the lease backend does not
+answer. It waits up to `OverlapTTL` plus one lease poll
 interval, and no longer than `Timeout`; if the lease is still held then, it is
-skipped as `overlap_busy`. The wait keeps its execution slot, so allow for it in
-`Concurrency`: when all slots are taken, other due schedules are skipped as
+skipped as `overlap_busy`. If the backend still does not answer then, the occurrence
+fails as `coordination_failed` and is not repeated. When the backend gives no answer
+at all, the first and the last attempt come on top, each up to twice the lease
+operation timeout (5 seconds by default). The wait keeps its execution slot,
+so allow for it in `Concurrency`: when all slots are taken, other due schedules are skipped as
 `capacity_reached`. A shutdown, drain or leadership loss ends the wait as
 `cancelled`, so catch-up may replay it. Once
 this scheduler has admitted an occurrence of the schedule in its current
@@ -188,11 +226,44 @@ skipped as `capacity_reached`, advancing its cursor. Scheduling is best effort,
 not durable replay; use a domain ledger if every occurrence must eventually
 complete.
 
-`Config.Clock` injects application time. Optional `Wake` replaces the polling ticker
-for deterministic tests; callers own the channel and closing it terminates Run
-with an error. Leases, timeouts and shutdown use real safety time independently
+`Config.Clock` injects application time. Optional `Wake` replaces the polling ticker;
+callers own the channel and closing it terminates Run with an error. In a test
+use [`testkit/schedule`](#recipe-test-schedule), which sets both.
+Leases, timeouts and shutdown use real safety time independently
 of a frozen application clock. Clock reads must be concurrent-safe and nonblocking.
-Backward readings are clamped within one scheduler lifetime to prevent local replay.
+
+A clock that goes back by less than a minute holds the scheduler's time still until
+it has caught up. One that goes back further was wrong before, for example on a
+server that started hours ahead, and the scheduler follows it back, also when nobody
+led at the moment of the correction. The occurrences that ran early do not run again,
+and the others run at their time: after a clock that was eight hours ahead for ten
+minutes, only the ten minutes at the wrong time are left out later. The record
+`scheduler clock moved back` names that span in `passed_from` and `passed_until`. The
+occurrences in it that are still ahead do not run. It is longer, and leaves out
+occurrences that never ran, when
+
+- the clock was already ahead when this process began to lead, because the process does
+  not know what ran before;
+- the clock goes wrong again before `passed_until`: one span then covers both and the
+  time between them;
+- the clock returns to a time before the jump, for example because it was some seconds
+  fast before: the span then begins at that time.
+
+Restart the scheduler to continue at once instead; an occurrence that already ran early
+then runs again at its right time.
+
+A schedule with catch-up goes by its cursor instead of that span. When its cursor is
+ahead of the corrected clock, the schedule waits for that time, because the cursor does
+not tell which occurrences before it ran, and `schedule cursor is ahead of the clock`
+names it. It waits after a restart too, for as long as the cursor is stored. A cursor
+that is not ahead stops nothing: a daily schedule whose time the wrong clock passed
+without a run still runs that day.
+
+When no cursor was stored for the schedule at the moment this process began to lead, the
+process does not know what ran before. After a correction `Window` then does not reach
+back to a time before this process led, and when the clock returns to such a time, a
+schedule with catch-up leaves it out as well. That is so with a backend that stores no
+cursors, before the first run, after a failed read, and when the cursor has expired.
 
 ## Overlap, failure and inspection
 
@@ -201,8 +272,9 @@ Local active executions are also checked, except that catch-up can wait for a
 run left from an earlier leadership term, as described above. Leadership loss
 stops new admissions and cancels that epoch's callbacks. Overlap leases continue
 renewing until actual
-callback exit, including after timeout/cancellation. Unknown renewal outcomes or
-lease loss cancel work. Stale-process effects still require idempotency or resource
+callback exit, including after timeout/cancellation. A lost lease cancels work; a
+renewal that fails is first [tried again](leases.md#validity-and-failure) while the
+last confirmed TTL lasts. Stale-process effects still require idempotency or resource
 fencing; leadership cannot promise exactly-once effects.
 
 `Before`, handler and `After` run in order; failure prevents later success stages.
@@ -253,11 +325,63 @@ schedule handler while preserving the job payload type. Derive the same payload
 for each occurrence. Its ID becomes the queue execution ID for deduplication across
 unknown acceptance/failover while retained. Repeated DST UTC instants stay distinct.
 
+`WithoutOverlap` and `Timeout` of a job target cover only the dispatch, which ends
+when the queue has accepted the job. A second occurrence, `schedule test` or a
+backlog can start the job while an earlier one still runs. Give the job itself
+[an overlap policy](jobs.md#recipe-job-overlap) when that must not happen.
+
 Accepted jobs use normal queue retries/timeouts. Publication failure is a schedule
 failure, not proof of queue rejection. Queue retention must exceed catch-up and
 publication recovery windows. Changing payload/definition for a retained occurrence
 can conflict; version schedule IDs deliberately. The handler context carries
 system attribution into captured job envelopes.
+
+<a id="recipe-test-schedule"></a>
+## Test a schedule at a chosen time
+
+`testkit/schedule`, imported as `scheduletest`, runs declarations through this
+scheduler with a clock that moves only when the test says so. It needs no
+application, no Redis and no waiting for real time. `reportService` stands for the
+application's own service:
+
+<!-- compiled-source: tests/fixtures/consumer/scheduling/reports_test.go#test-schedule -->
+```go
+func TestDailyReportIsBuiltAtThreeInKualaLumpur(t *testing.T) {
+	reports := reportService{calls: make(chan time.Time, 1)}
+	declaration, err := scheduling.ReportSchedule(reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2026, 9, 15, 19, 0, 0, 0, time.UTC) // 03:00 in Kuala Lumpur
+	run := scheduletest.Start(t, due.Add(-time.Hour), declaration)
+	run.AdvanceTo(due)
+	run.AwaitState(scheduling.DailyReport, due, schedule.Succeeded)
+	if at := <-reports.calls; !at.Equal(due) {
+		t.Fatal("the report was built for the wrong day", at)
+	}
+}
+```
+
+- `AdvanceTo` moves the clock and returns when the scheduler has decided on every
+  occurrence up to that time. The occurrence at the new time gets its turn after a
+  step of any length, for example Monday 09:00 after Friday 09:00 with
+  `schedule.Weekdays()`. Of the occurrences before it, only the first can leave a
+  record: it is skipped as `missed` when it is more than a second old. A time that
+  `Days`, `Between` or `LastDayOfMonth` leaves out counts as the first one too, and
+  leaves no record. So advance to each occurrence that has to run, one after the
+  other.
+- A schedule with `CatchUp` catches up in the step, as after an outage. Test it in a
+  `Start` of its own: beside a schedule without `CatchUp` it catches up just before
+  the new time, and the occurrence at the new time comes on top.
+- `AwaitState` waits for the end of one occurrence and returns its record. For a run
+  that must not happen, wait for `schedule.Skipped` and compare `Record.Reason`, for
+  example with `schedule.OverlapBusy`. An occurrence that the test clock has not
+  reached, that a longer jump passed, or that an option such as `Days` leaves out, has
+  no record and fails at once with the list of the schedule's records.
+- `Scheduler` is the scheduler itself, for `RunNow` and `Snapshot`.
+
+Its log is part of the test's output. `Options.Timeout` measures real time; wrap the
+test in `synctest.Test` to try a timeout without waiting for it.
 
 ## Verification contract
 

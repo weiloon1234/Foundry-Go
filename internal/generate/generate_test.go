@@ -1,14 +1,15 @@
 package generate
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 const sampleSource = `package sample
@@ -34,14 +35,20 @@ func write(t *testing.T, dir, name, data string) {
 	}
 }
 
-func snapshotFile(t *testing.T, dir, name string) oldFile {
+func snapshotFile(t *testing.T, dir, name string) publication.File {
 	t.Helper()
-	file, err := readFile(filepath.Join(dir, name))
-	if err != nil || !file.exists {
+	file, err := publication.ReadFile(filepath.Join(dir, name))
+	if err != nil || !file.Exists {
 		t.Fatalf("read fixture snapshot %s: %v", name, err)
 	}
 	return file
 }
+
+// generatedOutput reports a file that the generator owns: its output or the ownership manifest.
+func generatedOutput(name string) bool {
+	return strings.HasSuffix(name, "_foundry.gen.go") || name == frameworkinfo.GenerationManifest
+}
+
 func generatedSnapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -50,7 +57,7 @@ func generatedSnapshot(t *testing.T, dir string) map[string]string {
 	}
 	result := make(map[string]string)
 	for _, entry := range entries {
-		if outputName.MatchString(entry.Name()) || entry.Name() == manifestName {
+		if generatedOutput(entry.Name()) {
 			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 			if err != nil {
 				t.Fatal(err)
@@ -93,7 +100,7 @@ func TestFreshGenerationStaleCheckAndRegeneration(t *testing.T) {
 	if !reflect.DeepEqual(first, generatedSnapshot(t, dir)) || !after.ModTime().Equal(info.ModTime()) {
 		t.Fatal("unchanged output was rewritten")
 	}
-	if _, err := os.Stat(filepath.Join(dir, lockName)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dir, publication.LockName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("generation leaked its lock")
 	}
 	updated := strings.Replace(sampleSource, "Name string;", "Name string; Age int;", 1)
@@ -252,63 +259,9 @@ func TestGenerationOwnershipAndEmptyPackages(t *testing.T) {
 	t.Run("unsafe manifest", func(t *testing.T) {
 		t.Parallel()
 		dir := fixture(t, sampleSource)
-		write(t, dir, manifestName, `{"version":1,"files":{"../outside.go":"`+strings.Repeat("0", 64)+`"}}`)
+		write(t, dir, frameworkinfo.GenerationManifest, `{"version":1,"files":{"../outside.go":"`+strings.Repeat("0", 64)+`"}}`)
 		if _, err := generateFixture(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), "invalid owned-file") {
 			t.Fatalf("unsafe manifest accepted: %v", err)
 		}
 	})
-}
-
-func TestPublicationRollsBackFailuresAndCancellation(t *testing.T) {
-	t.Parallel()
-	for _, cancelMidway := range []bool{false, true} {
-		t.Run(fmt.Sprint(cancelMidway), func(t *testing.T) {
-			dir := t.TempDir()
-			p := &packageInput{dir: dir}
-			original := []byte(generatedHeader + "\npackage sample\n")
-			write(t, dir, "user_foundry.gen.go", string(original))
-			before := snapshotFile(t, dir, "user_foundry.gen.go")
-			plan := writePlan{changes: map[string][]byte{"user_foundry.gen.go": append(append([]byte{}, original...), []byte("// updated\n")...), manifestName: []byte("new manifest")}, before: map[string]oldFile{"user_foundry.gen.go": before, manifestName: {}}}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			calls := 0
-			failure := errors.New("injected rename failure")
-			rename := func(from, to string) error {
-				calls++
-				if calls == 2 && !cancelMidway {
-					return failure
-				}
-				err := os.Rename(from, to)
-				if calls == 1 && cancelMidway {
-					cancel()
-				}
-				return err
-			}
-			err := publishWithRename(ctx, p, plan, rename)
-			if cancelMidway {
-				if !errors.Is(err, context.Canceled) {
-					t.Fatal(err)
-				}
-			} else if !errors.Is(err, failure) {
-				t.Fatal(err)
-			}
-			data, readErr := os.ReadFile(filepath.Join(dir, "user_foundry.gen.go"))
-			if readErr != nil || string(data) != string(original) {
-				t.Fatal("rollback did not restore original")
-			}
-			if state(snapshotFile(t, dir, "user_foundry.gen.go")) != state(before) {
-				t.Fatal("rollback did not restore original file permissions")
-			}
-			if _, err := os.Stat(filepath.Join(dir, manifestName)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("failed publication left manifest")
-			}
-			if _, err := os.Stat(filepath.Join(dir, lockName)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("successful rollback retained staging")
-			}
-		})
-	}
-}
-
-func publishWithRename(ctx context.Context, p *packageInput, plan writePlan, rename func(string, string) error) (result error) {
-	return publishBatch(ctx, p.dir, []packageWrite{{p, plan}}, nil, rename)
 }

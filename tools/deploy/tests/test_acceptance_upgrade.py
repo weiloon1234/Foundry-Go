@@ -10,6 +10,11 @@ from unittest.mock import Mock, patch
 import acceptance_upgrade as upgrade
 
 
+def shared(*, unit=None, connections=105, maxmemory=64):
+    return {'postgresql': {'unit': unit, 'capacity': {'max_connections': connections}},
+            'redis': {'capacity': {'maxmemory_mib': maxmemory}}}
+
+
 class UpgradeHarnessTests(unittest.TestCase):
     def test_invoke_keeps_published_and_candidate_entrypoints_separate(self):
         success = subprocess.CompletedProcess([], 0, '{"plan_token":"reviewed"}', '')
@@ -34,6 +39,7 @@ class UpgradeHarnessTests(unittest.TestCase):
                 old_digest = 'a' * 64 if changed else active.name
                 baseline = {'tools': {'generation': 20, 'bundle_sha256': old_digest,
                                       'active_path': str(active)},
+                            'shared': shared(),
                             'instances': {'instance': {'client_generation': 1}}}
                 installed = {**baseline, 'tools': {**baseline['tools'], 'generation': 20, 'bundle_sha256': active.name}}
                 host = Mock()
@@ -92,8 +98,9 @@ class UpgradeHarnessTests(unittest.TestCase):
     def test_upgrade_checks_postgres_dpkg_hook_and_unchanged_invocation(self):
         import postgres
         from host import Paths
-        for restart_pg in (False, True):
-            with self.subTest(restart_pg=restart_pg), tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+        for restart_pg, resized, refusal in ((False, None, None), (True, None, 'must not restart PostgreSQL'),
+                                             (False, {'connections': 130}, 'must keep the sizes'), (False, {'maxmemory': 96}, 'must keep the sizes')):
+            with self.subTest(restart_pg=restart_pg, resized=resized), tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
                 root = Path(temporary)
                 paths = Paths(root)
                 active = paths.tools / 'tools' / ('b' * 64)
@@ -103,15 +110,18 @@ class UpgradeHarnessTests(unittest.TestCase):
                 pg_unit = 'postgresql@16-foundry.service'
                 baseline = {
                     'tools': {'generation': 20, 'bundle_sha256': old_digest, 'active_path': '/usr/local/lib/foundry/tools/' + old_digest},
-                    'shared': {'postgresql': {'unit': pg_unit}},
+                    'shared': shared(unit=pg_unit),
                     'instances': {'instance': {'client_generation': 1}},
                 }
                 installed = {**baseline, 'tools': {**baseline['tools'], 'bundle_sha256': active.name,
-                                                   'active_path': '/usr/local/lib/foundry/tools/' + active.name}}
+                                                   'active_path': '/usr/local/lib/foundry/tools/' + active.name},
+                             'shared': shared(unit=pg_unit, **(resized or {}))}
                 inv_counter = [1]
                 def host_run(args, **kwargs):
                     if args[:3] == ['systemctl', 'show', pg_unit]:
                         return subprocess.CompletedProcess(args, 0, f'ActiveState=active\nInvocationID=inv-{inv_counter[0]}\nMainPID=500\n', '')
+                    if args == ['systemctl', 'is-enabled', 'foundry-ports.service']:
+                        return subprocess.CompletedProcess(args, 0, 'enabled\n', '')
                     if args == ['apt-config', 'dump']:
                         return subprocess.CompletedProcess(args, 0,
                             f'DPkg::Pre-Invoke:: "{postgres.DPKG_HOOK_PATH} pre || true";\n'
@@ -165,8 +175,8 @@ class UpgradeHarnessTests(unittest.TestCase):
                         return {'removed_bundles': [leftover.name]}
                     return {}
                 stack.enter_context(patch.object(upgrade, 'invoke', side_effect=invoke))
-                if restart_pg:
-                    with self.assertRaisesRegex(AssertionError, 'must not restart PostgreSQL'):
+                if refusal:
+                    with self.assertRaisesRegex(AssertionError, refusal):
                         upgrade.upgrade(Path('/archive'), old_tools)
                 else:
                     upgrade.upgrade(Path('/archive'), old_tools)

@@ -2,6 +2,7 @@ package plainsocket
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	ws "github.com/coder/websocket"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
 
@@ -56,6 +58,26 @@ func TestZeroByteCreditRefusesBeforeReadingPayload(t *testing.T) {
 	})
 }
 
+// A Send that waited for the shared credit could wait for another connection that waits as well.
+func TestSendBackpressureDoesNotWaitForSharedCredit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := plain.DefaultLimits()
+		limits.SendBackpressure = true
+		e := NewListener().Endpoint(limits)
+		c := &connection[string, string]{peer: startPeer(t, e)}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		for name, used := range map[string]*int{"endpoint": &e.bytes, "listener": &e.listener.bytes} {
+			before := *used
+			*used = 256 << 20
+			if err := c.Send(ctx, "message"); !errors.Is(err, fault.Overloaded) {
+				t.Errorf("Send with the byte limit of the %s used up: %v", name, err)
+			}
+			*used = before
+		}
+	})
+}
+
 type pastDeadline struct{ context.Context }
 
 func (pastDeadline) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
@@ -68,5 +90,34 @@ func TestReserveChecksAbsoluteDeadlineBeforeAcquisition(t *testing.T) {
 	defer client.Close()
 	if p := e.Reserve(pastDeadline{t.Context()}, netip.MustParseAddr("192.0.2.8"), server); p != nil || len(e.ips) != 0 || e.total.Active() != 0 || l.bytes != 0 || len(l.peers) != 0 {
 		t.Fatal("expired request acquired socket resources")
+	}
+}
+
+// A subscriber usually owns a whole /64 and could take every slot with one address after the other.
+func TestReserveCountsAnIPv6SubscriberOnce(t *testing.T) {
+	limits := plain.DefaultLimits()
+	limits.MaxConnectionsPerIP = 1
+	e := NewListener().Endpoint(limits)
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	var admitted []*Peer
+	for _, step := range []struct {
+		address string
+		want    bool
+	}{{"2001:db8:1:2::1", true}, {"2001:db8:1:2::2", false}, {"2001:db8:1:3::1", true}, {"192.0.2.8", true}, {"192.0.2.9", true}, {"::ffff:192.0.2.9", false}} {
+		p := e.Reserve(t.Context(), netip.MustParseAddr(step.address), server)
+		if (p != nil) != step.want {
+			t.Errorf("%s admitted: %t", step.address, p != nil)
+		}
+		if p != nil {
+			admitted = append(admitted, p)
+		}
+	}
+	for _, p := range admitted {
+		p.Release()
+	}
+	if len(e.ips) != 0 {
+		t.Fatal("a released connection still counts")
 	}
 }

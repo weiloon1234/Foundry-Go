@@ -32,6 +32,12 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 			return Response{}, err
 		}
 	}
+	subjectFull := false
+	defer func() {
+		if subjectFull {
+			c.hub.limitReached(&c.hub.counters.subjectLimit, "max_connections_per_subject", c.hub.config.MaxConnectionsPerSubject)
+		}
+	}()
 	check := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -46,6 +52,7 @@ func (c *connectionState) subscribe(ctx context.Context, request Request, key su
 			return codeFailure(CapacityExceeded)
 		}
 		if subscription.subjectID != "" && !c.subjectAllowedLocked(subscription.subjectID) {
+			subjectFull = true
 			return codeFailure(CapacityExceeded)
 		}
 		if subscription.member != "" {

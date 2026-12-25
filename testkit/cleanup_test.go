@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -19,18 +18,13 @@ import (
 // A failing child test proves Cleanup runs after Fatal/Goexit without marking
 // the parent suite failed. The marker is written only after actual app shutdown.
 func TestOwnedApplicationCleanupAfterFatalAndPartialBoot(t *testing.T) {
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, mode := range []string{"fatal", "partial"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "closed")
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, binary, "-test.run=^TestOwnedCleanupChild$")
+			command := testkit.HelperProcess(t, ctx, TestOwnedCleanupChild, "FOUNDRY_CLEANUP_TEST_MODE="+mode, "FOUNDRY_CLEANUP_TEST_MARKER="+marker)
 			command.WaitDelay = time.Second
-			command.Env = append(os.Environ(), "FOUNDRY_CLEANUP_TEST_MODE="+mode, "FOUNDRY_CLEANUP_TEST_MARKER="+marker, "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0")
 			output, err := command.CombinedOutput()
 			if err == nil || ctx.Err() != nil || !strings.Contains(string(output), "FAIL") {
 				t.Fatal("cleanup child did not exercise a failing test", err)

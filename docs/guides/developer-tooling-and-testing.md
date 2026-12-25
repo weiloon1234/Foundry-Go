@@ -13,6 +13,8 @@ This guide explains the public APIs and their executable consumer recipes.
 - [Individual artifact scaffolds](#recipe-scaffold-artifacts)
 - [Doctor and declaration inspection](#recipe-inspect-declarations)
 - [Test-owned application and transports](#recipe-test-transports)
+- [Test a guarded endpoint without a database](#recipe-test-guarded-endpoint)
+- [Call an endpoint with its own types](#recipe-typed-endpoint-calls)
 - [Find common query shapes](query-recipes.md#agent-entry)
 - [Register model tables](model-declarations.md#recipe-register-tables)
 - [Isolate service tests](isolated-http-tests.md#agent-entry)
@@ -25,7 +27,13 @@ source in the guide that owns the explanation. Add a literal anchor immediately
 before the recipe heading and a navigation-only Agent entry near the guide's top.
 Agent entries contain only task labels and local guide links to explicit
 `agent-entry` or `recipe-*` anchors. Put background links in the owning section
-outside Agent entry. Entries contain no code or API summaries.
+outside Agent entry. Entries contain no code or API summaries. The Agent entry links
+every `recipe-*` anchor of its guide: a reader looks for the task there and opens only
+that section, so the check refuses a recipe that is missing from it.
+
+A code excerpt shows no import list. A guide whose Go excerpts use a framework package
+therefore names the module path once, for example "Framework imports from
+`github.com/weiloon1234/Foundry-Go`: `auth`, `http` as `foundryhttp`."
 
 An anchor is a literal `<a id="anchor-id"></a>` on its own line, immediately
 before its heading. IDs must be unique within the guide; heading text does not
@@ -326,6 +334,18 @@ when the reference includes a fragment. Read prerequisites when the task needs
 them. For GitHub, append `<guide-name>.md#<anchor-id>` to the application's pinned
 `tree/<version>/docs/guides` base, using its commit for a pseudo-version. Do not
 store module-cache paths in instructions or use sibling checkouts as authority.
+
+The files under `tests/fixtures` that a guide links are not part of the downloaded
+module, because the fixtures are modules of their own. Open them at
+`https://github.com/weiloon1234/Foundry-Go/blob/<version>/tests/fixtures/` (the commit for
+a pseudo-version), followed by the rest of the link's path.
+
+`go tool foundry docs check` refuses a link in `AGENTS.md` or `.claude/skills` to the
+framework's documentation on GitHub (`tree/<name>/docs` or `blob/<name>/docs`) that
+names another version or commit than the selected one: its reader would follow the
+rules of another release. A branch, and a commit that cannot be compared, are not
+judged. [`foundry upgrade`](team-adoption.md#recipe-upgrade-framework) corrects the
+links that the check refuses.
 
 <a id="document-limits"></a>
 ## Document limits and comments
@@ -744,7 +764,15 @@ or `--json`, without building the application.
 
 `cli.Report` writes an error and returns a status for the application's main:
 0 for success/clean help, 1 for execution/reporting failure, 2 for invalid usage,
-124 for deadline expiry and 130 for cancellation. The framework library never
+124 for deadline expiry and 130 for cancellation. Below a rejected input it writes one
+line for each issue, with the path, the rule and the message but never the value:
+
+```text
+validation failed
+  /password: foundry.min_length - password must contain at least 12 characters.
+```
+
+The framework library never
 calls `os.Exit`. The development binary owns signal cancellation and its exit.
 Status inspection bounds cyclic or excessively large/deep error graphs and
 reports them as execution failures. Custom error methods must return and make
@@ -840,7 +868,9 @@ matched by a glob is skipped when it is a symlink or has an ignored name. A rela
 `Binary` also resolves under `Root`.
 On Unix, every child process runs in an isolated process group;
 terminal disconnect (`SIGHUP`) and context cancellation terminate all child groups with
-`SIGTERM`, a 5-second drain window, and `SIGKILL` process reaping. A caller-owned
+`SIGTERM`, a 5-second drain window, and `SIGKILL` process reaping. The same happens
+when the reader of the output pipe exits: after `./artisan dev 2>&1 | head -20` the next
+line stops every child, and `Run` returns a `fault.Closed` error. A caller-owned
 input reader can outlive the child if its read blocks. A blocked output writer
 delays cleanup of the helper's process group. Pass writers that do not block.
 On Unix a helper cannot read the terminal: when `Streams.In` is a terminal or
@@ -1058,6 +1088,7 @@ mismatch:
 | `route-helper` | `flat-routes#generated-helpers` |  |
 | `route-helper-missing` | `flat-routes#generated-helpers` |  |
 | `model-table` | `model-declarations#recipe-declare-table` |  |
+| `query-discarded` | `model-queries#recipe-read-models` |  |
 | `label-untranslated` | `developer-tooling-and-testing#contract-labels` |  |
 | `enum-list` | `migrations-and-seeding#recipe-enum-lists` |  |
 | `migration-unregistered` | `migrations-and-seeding#recipe-register-migration` |  |
@@ -1070,6 +1101,7 @@ mismatch:
 | `anchor-missing` | `developer-tooling-and-testing#recipe-reference-guides` |  |
 | `guide-name` | `developer-tooling-and-testing#recipe-reference-guides` |  |
 | `guide-missing` | `developer-tooling-and-testing#recipe-reference-guides` |  |
+| `guide-release` | `developer-tooling-and-testing#recipe-read-pinned-guides` |  |
 | `retired-command` | `developer-tooling-and-testing#pinned-documentation-checks` |  |
 | `retired-api` | `developer-tooling-and-testing#pinned-documentation-checks` |  |
 | `ambiguous-api` | `developer-tooling-and-testing#pinned-documentation-checks` |  |
@@ -1098,14 +1130,17 @@ mismatch:
 | `doc-model-example` | `model-declarations#recipe-declare-table` |  |
 | `fixture-go-version` | `developer-tooling-and-testing#documentation-gate` |  |
 | `blueprint-numbered` | `developer-tooling-and-testing#documentation-gate` |  |
+| `changelog-shape` | `developer-tooling-and-testing#documentation-gate` |  |
 | `rule-catalogue` | `developer-tooling-and-testing#diagnostic-rules` |  |
 
 <a id="documentation-gate"></a>
 ### Framework-only documentation rules
 
-The `fixture-go-version` and `blueprint-numbered` rules belong to the framework's own
-`make docs-check`: a fixture module's `go` directive must equal the root `go.mod`, and
-`blueprint/` files are numbered `NN-name.md` without gaps or repeats.
+The `fixture-go-version`, `blueprint-numbered` and `changelog-shape` rules belong to the
+framework's own `make docs-check`: a fixture module's `go` directive must equal the root
+`go.mod`, `blueprint/` files are numbered `NN-name.md` without gaps or repeats, and a
+release section of `CHANGELOG.md` lists what needs a look in the
+[shape that `foundry upgrade` reads](../release-checklist.md#changelog-section).
 
 <a id="recipe-test-transports"></a>
 ## Test-owned application and transports
@@ -1425,10 +1460,14 @@ uses explicit helpers with production contracts:
 | Helper | Behavior |
 | --- | --- |
 | `testkit.NewClock` | Independent controllable application time; context deadlines still use real time. |
+| `testkit.LogHandler` | Writes the application's redacted log to the test's output, which Go shows for a failing test; see [the recipe](isolated-http-tests.md#recipe-failure-cause). |
+| `testkit.Eventually` | Repeats a check until it returns nil, and fails with its last error; see [waiting](isolated-http-tests.md#recipe-wait). |
+| `testkit.HelperProcess` | Prepares a second process of the test program that runs one top-level test, for a console command, a signal or a crash. |
+| `testkit/schedule.Start` | Runs schedules through the production scheduler at times the test chooses; see [the recipe](scheduler.md#recipe-test-schedule). |
 | `testkit/telemetry.Flush` | Captures and persists pending telemetry synchronously without starting a kernel loop. Uses normal receipts, limits and incident evaluation; see [persisted telemetry testing](persisted-telemetry.md#testing). |
 | `testkit/storage.Local` | Real local disk in a test-owned temporary directory, closed by cleanup. |
 | `testkit/email.New` | Bounded memory driver used by the normal mailer; `AssertSent`, `AssertNotSent` and `AssertSentCount` take typed message predicates; assertions omit private message content. |
-| `testkit/jobs.New` | Independent memory backend and namespace, real declarations, typed capture/dispatch and deduplication. Workers run only when explicitly started. `AssertPushed`, `AssertNotPushed` and `AssertPushedCount` decode retained payloads of a typed definition and apply a typed predicate without printing payloads. |
+| `testkit/jobs.New` | Independent memory backend and namespace, real declarations, typed capture/dispatch and deduplication. Workers run only when explicitly started. `AssertPushed`, `AssertNotPushed` and `AssertPushedCount` decode retained payloads of a typed definition and apply a typed predicate without printing payloads. `AwaitState` waits for a job of any connection; see [waiting](isolated-http-tests.md#recipe-wait). |
 | `testkit/events.New[E]` | Bounded immutable listener snapshots, normal bus dispatch and caller-owned transaction/after-commit semantics. |
 | `testkit/events.NewFake` | Intercepts a production bus so listeners do not run; `AssertDispatched`, `AssertNotDispatched` and `AssertDispatchedCount` take typed topics and payload predicates. |
 | `testkit/notifications.New[D]` | Recording `notifications.Custom` transport with a configurable outcome (`Respond`), so tests exercise the production manager and claim protocol; `AssertDelivered`, `AssertNotDelivered` and `AssertDeliveredCount` take typed output predicates. |

@@ -9445,6 +9445,8 @@
             "schema": {
               "$ref": "#/components/schemas/Int",
               "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
               "x-foundry-presentation": {
                 "label_key": "http.pagination.page"
               }
@@ -9460,6 +9462,8 @@
             "schema": {
               "$ref": "#/components/schemas/Int",
               "default": 20,
+              "maximum": 100,
+              "minimum": 1,
               "x-foundry-presentation": {
                 "label_key": "http.pagination.size"
               }
@@ -11258,6 +11262,8 @@
             "schema": {
               "$ref": "#/components/schemas/Int",
               "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
               "x-foundry-presentation": {
                 "label_key": "http.pagination.page"
               }
@@ -11273,6 +11279,8 @@
             "schema": {
               "$ref": "#/components/schemas/Int",
               "default": 20,
+              "maximum": 100,
+              "minimum": 1,
               "x-foundry-presentation": {
                 "label_key": "http.pagination.size"
               }
@@ -12080,6 +12088,8 @@
             "schema": {
               "$ref": "#/components/schemas/Int",
               "default": 20,
+              "maximum": 100,
+              "minimum": 1,
               "x-foundry-presentation": {
                 "label_key": "http.pagination.size"
               }
@@ -12758,6 +12768,8 @@
             "schema": {
               "$ref": "#/components/schemas/Int",
               "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
               "x-foundry-presentation": {
                 "label_key": "http.pagination.page"
               }
@@ -12773,6 +12785,8 @@
             "schema": {
               "$ref": "#/components/schemas/Int",
               "default": 20,
+              "maximum": 100,
+              "minimum": 1,
               "x-foundry-presentation": {
                 "label_key": "http.pagination.size"
               }
@@ -14573,7 +14587,8 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/String"
+                "$ref": "#/components/schemas/String",
+                "minLength": 1
               }
             }
           },
@@ -15133,7 +15148,8 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/String"
+                "$ref": "#/components/schemas/String",
+                "minLength": 1
               }
             }
           },
@@ -15693,7 +15709,8 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/String"
+                "$ref": "#/components/schemas/String",
+                "minLength": 1
               }
             }
           },

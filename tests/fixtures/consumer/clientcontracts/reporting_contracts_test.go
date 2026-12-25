@@ -121,6 +121,8 @@ func reportingContracts(t *testing.T) (*manifest.Manifest, *foundryhttp.Router) 
 		Tables:  manager.Registry(),
 		Enums:   []enum.Definition{stateEnum, levelEnum, wideEnum},
 		Catalog: catalog,
+		// The routes of a table belong to the framework, so an application cannot add a label to their fields.
+		RequireFieldLabels: true,
 	})
 	if err != nil {
 		t.Fatal(err)

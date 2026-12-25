@@ -209,6 +209,13 @@ go tool foundry routes check --dir .
 
 The command loads Go packages, including tests, using their build configuration.
 Optional package patterns follow the flags; the default is `./...`.
+It type-checks the packages of the module from source and compiles only what they
+import from outside the module, so it needs no build first. When the project has type
+errors, it prints them with their files and lines and exits with status 1. A package
+that imports a broken one is checked only after you correct that one. The check does
+not replace a build: a mistake that only the compiler finds, such as a function
+without a body, does not fail it, and `go build ./...` reports it.
+`foundry models check` loads the project in the same way.
 `--timeout 5m` bounds how long the CLI waits for loading and analysis. It returns
 exit status 124 at the deadline. Go parsing and type checking cannot be cancelled;
 those operations may continue in the analysis goroutine until the CLI process

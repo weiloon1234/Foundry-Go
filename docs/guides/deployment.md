@@ -300,6 +300,26 @@ when the app has no frontend. It builds `cmd/artisan`, packages
 `config/deploy.toml`, and includes public assets and private source maps when
 present. Existing `client` and `web` packages use their declared build scripts.
 The module's build tools are mounted read-only separately from the app source.
+
+A frontend build runs the code of its npm packages, so it has a container of its own. On
+your computer the same packages run with your account, for example under `npm install`.
+That container gets a copy of the source snapshot, the npm cache and a directory to hand
+its output over. The Go build then starts from the snapshot again and takes from that output:
+
+- `public/` and `storage/private-source-maps/<version>/`;
+- the new files below `client/` and `web/`, so that Go code can embed a folder such as
+  `web/dist`. The installed packages (`node_modules`) are not among them. A new file that a
+  `//go:embed` line covers becomes part of the program, so keep such a line as narrow as the
+  output that it needs.
+
+Every other file is the one of the snapshot. The build is refused with
+`frontend_changed_sources` and the name of the file when the frontend build
+
+- writes outside `client/`, `web/`, `public/` and `storage/`;
+- changes a file in `client/` or `web/` that Go code embeds and that is in the snapshot. Remove
+  the output of a build from Git (`git rm --cached`) and let Git ignore it;
+- changes a Go package below one of these folders, or adds a source file to it.
+
 The builder compiles `cmd/artisan` and the declared application executables with as many
 Go packages at once as the Docker engine has CPUs, but no more than one for each 2 GiB of
 its memory. A release artifact's own build command sets its own limit. No compiler runs on
@@ -330,7 +350,10 @@ builder image. Both started with an empty Go build cache and compiled one packag
 time. Expect roughly five times the native build time. Acceptance and rehearsal host runs still require native
 platforms; this support applies to compiling and packaging releases.
 
-Caches are named `foundry-cache-<project-id>-<architecture>`. A volume without the
+Caches are named `foundry-go-cache-<project-id>-<architecture>` for Go and
+`foundry-npm-cache-<project-id>-<architecture>` for npm. Earlier versions kept both in
+`foundry-cache-<project-id>-<architecture>`, to which npm packages could write. The tool
+does not read that volume again and removes it after a completed build. A volume without the
 architecture suffix is never touched by the tool; after confirming no builder uses it,
 an operator can remove it with `docker volume rm foundry-cache-<project-id>`.
 
@@ -458,15 +481,19 @@ values are `null`, never zero or false.
 | `host.network.http_ports` | Root only. Active UFW input policy for TCP 80 and 443 under `ipv4` and `ipv6`. Each port is `open`, `closed` or `null` when unknown. The field is `null` when UFW is inactive or unavailable. | `firewall_https_closed` when 443 is closed on both families for an instance with a current release or feature selection, outside rehearsal, whose recorded status is other than `stopped`. See [Prepare a new server](#prepare-a-new-server). |
 | `host.ssh` | `sshd -T`, root only: password login and root login settings | `ssh_password_login` |
 | `host.resources` | Memory and disk | `memory_low` under 10% available; `disk_low` under 10% or 2 GiB available |
+| `host.database_connections` | `possible`: what the `http`, `worker` and `scheduler` roles of all instances can open with the default pool. `accepted`: what PostgreSQL accepts from them. `null` before PostgreSQL is prepared. See [database connections](deployment-host-services.md#database-connections-of-all-instances). | None: a larger `possible` hurts only under load. `database_connections_unavailable` when an instance cannot be read |
 | root report, selected instance `boot_admission.boot`, `boot_admission.open` | Exact units’ `active_state`, `result`, `invocation_id` and `exec_main_start_timestamp_monotonic` (microseconds as a decimal string). Each phase’s `last_failure` is null or contains `error_code`, UTC `failed_at` and `boot_id`. | `boot_coordinator_failed`, `boot_opener_failed` while that unit is failed |
 | root report, selected instance `boot_admission.closure` | Private closure’s `state`, `recorded_boot_id` and UTC `observed_at`. An unavailable observer can return only `boot_admission.state=unknown`. | `boot_closure_missing`, `boot_closure_stale` when the coordinator has a recorded start this boot and a role is enabled |
 | instance `certificate` | TLS handshake on 443 | `certificate_expiring` under 14 days; `certificate_invalid`, `certificate_check_unavailable`, `certificate_renewal_unverified`, `certificate_effective_renewal_unverified` |
 | instance `backup` | Backup receipts | `backup_missing`, `backup_stale`, `backup_failed`, `backup_state_invalid` |
+| None | Root only: the storage settings of the application and of the backups | `backup_bucket_shared`, `backup_key_shared` when the application has the bucket or the access key of the [backup repository](deployment-storage.md#separate-storage-for-backups); `backup_access_unavailable` when the settings cannot be read |
 | instance `migrations` | Live application `migrate:status`, root only (5-second limit, capped by remaining report budget) | `migration_status_unavailable` (detail: `The probe exceeded its 5-second limit. Run ACTION=migrate-status to see how long the command takes.` on probe timeout; `Run ACTION=migrate-status to see why.` for every other failure) |
 | instance `maintenance` | Live application `maintenance:status`, root only (5-second limit, capped by remaining report budget) | `maintenance_probe_unavailable`; `maintenance_still_admitting` while a role that maintenance stops still runs under a down record |
 
-The root-only fields are `null` for a nonroot reader. Only maintenance adds a
-problem, and only when readiness is false, asking the operator to run the report
+The report runs as the SSH user of the operator. For the root-only rows run
+`sudo foundry-host-report --pretty` on the server: a nonroot report leaves out their
+problems, and their fields are `null`. Only maintenance adds a
+problem there, and only when readiness is false, asking the operator to run the report
 as root to distinguish maintenance from an outage. Both application console probes
 (`migrate:status` and `maintenance:status`) use a 5-second per-probe limit capped by
 the remaining report budget, while local host checks stay at 1 second. The report

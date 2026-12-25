@@ -180,8 +180,23 @@ def slug(value):
     return isinstance(value, str) and len(value) <= 20 and SLUG_PATTERN.fullmatch(value) is not None
 
 
+def plain(name):
+    """A name of a document, unless it could be a value or could control the terminal."""
+    return name if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) else "?"
+
+
+def exact_object(value, required, optional, label, code="invalid_contract"):
+    """An object with its declared fields and no other one; the refusal names the fields that differ."""
+    require(isinstance(value, dict), code, f"Invalid {label}: expected an object.")
+    missing = [name for name in required if name not in value]
+    unknown = sorted({plain(name) for name in value if name not in required and name not in optional})
+    differences = [text + " " + ", ".join(found) for text, found in (("missing", missing), ("unknown", unknown)) if found]
+    require(not differences, code, f"Invalid {label} fields: " + "; ".join(differences) + ".")
+    return value
+
+
 def fields(value, names, label):
-    require(isinstance(value, dict) and set(value) == set(names.split()), "invalid_contract", f"Invalid {label} fields; use the current deployment profile format.")
+    exact_object(value, names.split(), (), label)
 
 
 def validate_project(value):
@@ -196,10 +211,13 @@ def validate_profile(value, project=None):
         from topology import validate_feature_profile
         validate_feature_profile(value, project)
         return value
+    schema = value.get("schema", PROFILE_SCHEMA)  # A missing one is reported with the other fields.
+    require(type(schema) is int and schema == PROFILE_SCHEMA, "invalid_profile",
+            f"The schema of an environment profile must be {PROFILE_SCHEMA} or {FEATURE_PROFILE_SCHEMA}.")
     optional = {"backup_policy", "external_listeners", "uploads"}
     fields({k: v for k, v in value.items() if k not in optional}, "schema environment instance_id host runtime_environment domain certbot_email architecture public_env retention edge_origin_lockdown", "environment")
     require(type(value["edge_origin_lockdown"]) is bool, "invalid_profile", "edge_origin_lockdown must be a boolean; Cloudflare is mandatory.")
-    require(type(value["schema"]) is int and value["schema"] == PROFILE_SCHEMA and slug(value["environment"]) and valid_uuid(value["instance_id"]), "invalid_profile", "Invalid environment identity.")
+    require(slug(value["environment"]) and valid_uuid(value["instance_id"]), "invalid_profile", "Invalid environment identity.")
     if "uploads" in value:
         from uploads import validate as validate_uploads
         validate_uploads(value["uploads"])
@@ -340,7 +358,7 @@ def _physical_storage_binding(cloud):
     try:
         url = urlsplit(endpoint)
         valid_endpoint = (url.scheme in ("https", "http") and url.hostname and not url.username and not url.password
-                          and url.path in ("", "/") and not url.query and not url.fragment)
+                          and url.path in ("", "/") and not url.query and not url.fragment and url.port != 0)
     except ValueError:
         valid_endpoint = False
     require(valid_endpoint, "storage_binding_invalid", "Storage requires an explicit credential-free endpoint.")
@@ -351,6 +369,32 @@ def _physical_storage_binding(cloud):
             and all(32 <= ord(c) < 127 for c in namespace) and "\\" not in namespace,
             "storage_binding_invalid", "Use a valid bucket and an empty or slash-terminated namespace prefix.")
     return {"endpoint": endpoint.rstrip("/").lower(), "bucket": bucket, "namespace": namespace}
+
+
+def keeps_real_data(registry, entry):
+    """Whether this instance, or another one whose backups are in the same repository of this server, has data to protect."""
+    return any(item["profile"]["runtime_environment"] not in ("testing", "development") or item["environment"] == "production"
+               for item in [entry, *(registry or {"instances": {}})["instances"].values()])
+
+
+def _bucket(binding):
+    """A bucket, whichever way its endpoint is written. All endpoints of AWS share one set of bucket names."""
+    url = urlsplit(binding["endpoint"])
+    service = "amazonaws.com" if url.hostname.endswith(".amazonaws.com") else (url.hostname, None if url.port in (80, 443) else url.port)
+    return service, binding["bucket"]
+
+
+def shared_backup_access(repository, storage):
+    """Name each way from the application to the backups; never a value of the credentials."""
+    reason = " A compromised application could delete the backups: the application and the backups need a bucket and a key each."
+    destination = _bucket(_physical_storage_binding(repository))
+    credentials = parse_json(storage["credentials"]) if isinstance(storage["credentials"], str) else storage["credentials"]
+    result = [("backup_bucket_shared", f"Disk {name} uses the bucket of the backup repository." + reason)
+              for name, binding in sorted(storage_bindings(storage).items()) if _bucket(binding) == destination]
+    # The application can read each of its credentials, also one that no disk uses.
+    return result + [("backup_key_shared", f"Storage credentials {name} have the access key of the backup repository." + reason)
+                     for name, credential in sorted(credentials.items())
+                     if isinstance(credential, dict) and credential.get("access_key") == repository["access_key_id"]]
 
 
 def storage_overlaps(left, right):
@@ -541,7 +585,7 @@ def open_directory(path, *, dir_fd=None):
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
-        require(key not in result, "invalid_json", "Duplicate JSON object key.")
+        require(key not in result, "invalid_json", f"Duplicate JSON object key {plain(key)}.")
         result[key] = value
     return result
 
@@ -551,6 +595,9 @@ def parse_json(data):
     try:
         return json.loads(data, object_pairs_hook=_unique_object,
                           parse_constant=lambda _: require(False, "invalid_json", "Nonfinite JSON numbers are invalid."))
+    except json.JSONDecodeError as error:
+        # Only the position: the message and the document can hold a value.
+        raise DeployError("invalid_json", f"Deployment JSON is invalid at line {error.lineno}, column {error.colno}.") from None
     except (ValueError, UnicodeError, RecursionError):
         raise DeployError("invalid_json", "Deployment JSON is invalid.") from None
 
@@ -659,10 +706,7 @@ MAX_ENDPOINTS = MAX_LISTENERS * MAX_ROLE_COPIES + 1  # Expanded custom listeners
 
 
 def contract_object(value, required, optional=()):
-    require(isinstance(value, dict) and set(required) <= value.keys()
-            and value.keys() <= set(required) | set(optional),
-            "invalid_contract", "Unknown or missing deployment contract fields.")
-    return value
+    return exact_object(value, required, optional, "deployment contract")
 
 
 def contract_text(value, *, limit=1024):

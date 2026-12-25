@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -15,32 +14,6 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/internal/failuretext"
 )
-
-type panickingText struct{ exit bool }
-
-func (e panickingText) Error() string {
-	if e.exit {
-		runtime.Goexit()
-	}
-	panic("private panic")
-}
-
-func TestFailureTextJoinsDistinctMessagesWithinBounds(t *testing.T) {
-	cause := errors.New("connection refused")
-	text := failureText(InternalError.WithCause(fmt.Errorf("load page: %w", cause)))
-	if !strings.Contains(text, "load page: connection refused") || strings.Count(text, "connection refused") != 1 {
-		t.Fatal("unexpected text", text)
-	}
-	if long := failureText(errors.New(strings.Repeat("é", maxFailureTextBytes))); len(long) > maxFailureTextBytes {
-		t.Fatal("text is unbounded", len(long))
-	}
-	for _, hostile := range []error{panickingText{}, panickingText{exit: true}, errors.Join(errors.New("kept"), panickingText{})} {
-		text := failureText(hostile)
-		if !strings.Contains(text, "(error text unavailable)") || strings.Contains(text, "private panic") {
-			t.Fatal("failing Error method was not contained", text)
-		}
-	}
-}
 
 func TestFailureTextReachesOnlyTheRequestLog(t *testing.T) {
 	route := DefineRoute(RouteSpec{ID: "members.fail", Method: GET, Access: Public}, DefinePath[NoPath]("/fail"))

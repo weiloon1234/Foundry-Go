@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlowner"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -227,7 +228,7 @@ type nullComparisons[P any] interface {
 func makeFilter[S, V, P any](codec foundryhttp.QueryCodec[V], source comparisons[V, P], phase FilterPhase, nullable bool, wrap func(P) condition[S]) FilterSource[S, V] {
 	result := FilterSource[S, V]{info: FilterInfo{Phase: phase, Nullable: nullable}}
 	scalar, err := foundryhttp.DescribePathCodec(codec)
-	if err != nil || nilValue(source) {
+	if err != nil || nilvalue.Is(source) {
 		result.err = invalid("filter requires a described scalar codec and typed comparisons")
 		return result
 	}

@@ -16,35 +16,36 @@ import (
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
-func existingKeys[M any, K comparable](ctx context.Context, tx *database.Tx, table orm.Table[M, K], keys []K) (map[K]bool, error) {
+// existingKeys tells which keys are stored. When one of them is new, it also returns the
+// number of stored rows for the limit. That count reads the whole table under the storage
+// lock, so a flush without a new key does without it.
+func existingKeys[M any, K comparable](ctx context.Context, tx *database.Tx, table orm.Table[M, K], keys []K) (map[K]bool, int64, error) {
 	result := make(map[K]bool, len(keys))
-	for len(keys) > 0 {
-		n := min(len(keys), orm.MaxMembershipValues)
-		selected, err := rows.Read(rows.SelectValue(table.Query().Where(orm.In(table.Key(), keys[:n]...)), table.Key())).All(ctx, tx)
+	for chunk := range slices.Chunk(keys, orm.MaxMembershipValues) {
+		selected, err := rows.Read(rows.SelectValue(table.Query().Where(orm.In(table.Key(), chunk...)), table.Key())).All(ctx, tx)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, key := range selected {
 			result[key] = true
 		}
-		keys = keys[n:]
 	}
-	return result, nil
+	if !slices.ContainsFunc(keys, func(key K) bool { return !result[key] }) {
+		return result, 0, nil
+	}
+	count, err := orm.Count(ctx, tx, table.Query())
+	return result, count, err
 }
 
 func (s *storage) writeMetrics(ctx context.Context, tx *database.Tx, b batch) (uint64, error) {
 	if len(b.buckets) == 0 {
 		return 0, nil
 	}
-	count, err := orm.Count(ctx, tx, metrics.Query())
-	if err != nil {
-		return 0, err
-	}
 	keys := make([]store.MetricKey, len(b.buckets))
 	for i, entry := range b.buckets {
 		keys[i] = store.MetricKey(entry.Key)
 	}
-	existing, err := existingKeys(ctx, tx, metrics.Table, keys)
+	existing, count, err := existingKeys(ctx, tx, metrics.Table, keys)
 	if err != nil {
 		return 0, err
 	}
@@ -91,10 +92,6 @@ func (s *storage) writeIssues(ctx context.Context, tx *database.Tx, b batch) (ui
 	if len(b.issues) == 0 {
 		return 0, nil
 	}
-	issueCount, err := orm.Count(ctx, tx, issues.Query())
-	if err != nil {
-		return 0, err
-	}
 	eventCount, err := orm.Count(ctx, tx, events.Query())
 	if err != nil {
 		return 0, err
@@ -105,7 +102,7 @@ func (s *storage) writeIssues(ctx context.Context, tx *database.Tx, b batch) (ui
 		keys[i] = fingerprint(issue)
 		ordered[i] = orderedIssue{issue: issue, index: i}
 	}
-	existing, err := existingKeys(ctx, tx, issues.Table, keys)
+	existing, issueCount, err := existingKeys(ctx, tx, issues.Table, keys)
 	if err != nil {
 		return 0, err
 	}

@@ -3,6 +3,7 @@ package jsonqueries_test
 import orm "github.com/weiloon1234/Foundry-Go/database/orm"
 
 import (
+	"strings"
 	"testing"
 
 	"foundry.test/consumer/jsonqueries"
@@ -18,8 +19,18 @@ func TestPostgresJSONInvalidStoredShapeDiscardsCollectedRows(t *testing.T) {
 			return err
 		}
 		q, f := jsonqueries.Documents.Query(), jsonqueries.Documents
-		if rows, err := orm.All(t.Context(), tx, q.OrderBy(orm.Asc(f.Key()))); err == nil || rows != nil {
+		rows, err := orm.All(t.Context(), tx, q.OrderBy(orm.Asc(f.Key())))
+		if err == nil || rows != nil {
 			t.Fatal("bad shape returned partial models", rows, err)
+		}
+		message := err.Error()
+		for _, text := range []string{"column json_documents.settings: ", "invalid typed JSON value or schema: $: the object has a member that the Go type does not declare"} {
+			if strings.Count(message, text) != 1 {
+				t.Fatalf("%q is not in the error once: %s", text, message)
+			}
+		}
+		if strings.Contains(message, "unknown") || strings.Contains(message, "\n") {
+			t.Fatal("the error must name the column and the mismatch once, without the stored key", message)
 		}
 		if rows, err := rowset.ReadScalar(rowset.SelectScalar(rowset.From(q.OrderBy(orm.Asc(f.Key()))), expr.AsSelected(expr.Row(expr.Value(f.Settings))))).All(t.Context(), tx); err == nil || rows != nil {
 			t.Fatal("bad shape returned partial JSON values", rows, err)

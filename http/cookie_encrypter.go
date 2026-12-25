@@ -9,6 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/secret"
 )
@@ -60,7 +61,7 @@ func (e CookieEncrypter) Validate() error {
 	if err := e.keyring.Validate(); err != nil {
 		return err
 	}
-	if nilCookieValue(e.clock) {
+	if nilvalue.Is(e.clock) {
 		return safeerror.NewFault(fault.Invalid, "cookie encrypter requires an application clock")
 	}
 	return nil

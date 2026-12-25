@@ -272,6 +272,11 @@ reverse order, and the limiter never reinterprets untrusted forwarded headers it
 Handlers that call a limiter directly return `foundryhttp.RateLimitExceeded(decision)`
 to send the same 429 headers.
 
+Everyone in an office can have one address, so an address limit is a shared quota. Put
+[`http.CSRF`](http-middleware.md) before it on browser routes: otherwise any web page
+that one of them opens uses the quota up with requests that are refused anyway. Limit
+signed-in routes per actor with `RateLimitByActor`.
+
 Every admitted or denied response gets `X-RateLimit-Limit`,
 `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. Reset is seconds until the window
 ends, rounded up. These X headers are

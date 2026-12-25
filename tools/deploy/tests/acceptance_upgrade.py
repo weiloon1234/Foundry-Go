@@ -10,6 +10,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from contracts import digest
 import postgres
+import reserved_ports
 from topology import instance_units
 from upgrades import protocol, tool_bundle
 from acceptance_host import check_failed_units
@@ -87,8 +88,11 @@ def upgrade(archive, old_tools):
     assert applied['removed_upgrade_journals'] == plan['prune_upgrade_journals']
     if pg_unit:
         check_postgres_dpkg_hook(host, pg_unit)
+        assert host.run(['systemctl', 'is-enabled', reserved_ports.UNIT]).stdout.strip() == 'enabled'
         assert postgres_invocation(host, pg_unit) == pg_before, 'tools-apply must not restart PostgreSQL'
     installed = host.read_registry()
+    for name in ('postgresql', 'redis'):
+        assert installed['shared'][name]['capacity'] == baseline['shared'][name]['capacity'], 'tools-apply must keep the sizes'
     assert installed['tools']['bundle_sha256'] == tool_bundle(TOOLS)[2]
     assert installed['instances'][profile['instance_id']]['client_generation'] == registration
     active = host.paths.p(installed['tools']['active_path'])

@@ -67,8 +67,7 @@ manager or offline custody, never on the production host.
 
 ## Credential replacement
 
-A feature instance refuses all three replacement actions with
-`capability_unavailable`.
+A feature instance refuses `dns-token-rotate` with `capability_unavailable`.
 
 All replacement actions require confirmation (`CONFIRM=yes` for reviewed
 automation). Use the private input files above; never pass a credential value in
@@ -95,7 +94,8 @@ Backup key replacement accepts only the existing endpoint, region and bucket.
 It preserves the repository cipher passphrase and host/cluster identity. A failed
 check restores the previous settings and pgBackRest configuration. Success writes
 a fresh recovery archive for every configured instance because those archives
-contain repository credentials. If archive refresh fails after replacement, the
+contain repository credentials. A feature instance without a release has nothing to
+archive yet. If archive refresh fails after replacement, the
 command reports that the keys were replaced and archives remain incomplete;
 inspect `ACTION=status` before explicitly retrying the same values.
 
@@ -120,6 +120,9 @@ The CLI reuses one SSH master per invocation, with a 120-second persistence wind
 and a private per-user control directory under `/tmp`. It closes the master when
 the invocation finishes. Connection establishment gets three attempts with a
 30-second timeout; keepalives tolerate eight missed replies. Commands are never
-automatically replayed. SSH exit 255 means the connection failed or dropped, and
+automatically replayed. When no connection was made (the address does not resolve, or
+the connection is refused or times out), the tool says so, and this request was not
+sent. Any other SSH exit 255 means the connection failed or dropped, and
 a mutating command's outcome is unknown. Run `ACTION=status` before retrying;
-follow the existing reconciliation procedure for an unresolved operation.
+follow the existing reconciliation procedure for an unresolved operation. A profile
+without a `host_id` has no status yet: run the same command again.

@@ -47,7 +47,7 @@ provider credentials out of tracked files and command output.
 | `make generate-check` | Type-check generated output and fail on stale files without rewriting them |
 | `make gopls-install` | Explicitly install the pinned development tool into `bin/` |
 | `make agent-smoke` | Verify real gopls against the consumer, requiring `FOUNDRY_TEST_GOPLS` to select an existing approved executable |
-| `make docs-check` | Check local Markdown link targets and heading fragments, compiled-source bindings of guide code blocks, retirement rules, document references, explicit future-work claims against completed milestones, contiguous blueprint numbering, fixture Go requirements, the guide index, and (through `apicomments`) the doc comments of exported declarations |
+| `make docs-check` | Check local Markdown link targets and heading fragments, compiled-source bindings of guide code blocks, retirement rules, document references, explicit future-work claims against completed milestones, contiguous blueprint numbering, fixture Go requirements, the guide index, the recipes each Agent entry links, the framework import path of a guide with Go excerpts, and (through `apicomments`) the doc comments of exported declarations |
 | `make release-tools-check` | Verify the independent module packager and native measurement harness |
 | `make deploy-tools-check` | Run the deployment tools' unit tests, several test files at once |
 | `make verify` | Run the full repository gate: `make verify-source`, then `make deploy-tools-check` |

@@ -22,7 +22,8 @@ func websocketAuthority(t *testing.T) (*Client, *WebSocketBackend, ws.ClusterKey
 	if err != nil {
 		t.Fatal(err)
 	}
-	limits := ws.ClusterLimits{Connections: 3, ConnectionsPerSubject: 2, Subscriptions: 4, PresenceMembers: 4, MemberBytes: 128, FrameBytes: 8192, ConnectionTTL: 200 * time.Millisecond, Retention: 2 * time.Second}
+	// A lease of one minute does not end by itself while a test runs.
+	limits := ws.ClusterLimits{Connections: 3, ConnectionsPerSubject: 2, Subscriptions: 4, PresenceMembers: 4, MemberBytes: 128, FrameBytes: 8192, ConnectionTTL: time.Minute, Retention: 2 * time.Minute}
 	key, err := ws.NewClusterKey(namespace, strings.Repeat("a", 64), limits, false)
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +40,17 @@ func websocketID[T any](t *testing.T) model.ID[T] {
 	}
 	return id
 }
+
+// websocketAdvance moves the time of the authority forward. The authority takes
+// the later of Redis TIME and the time that it stored last, within its retention.
+func websocketAdvance(t *testing.T, client *Client, key ws.ClusterKey, step time.Duration) time.Time {
+	t.Helper()
+	current, err := client.raw.Time(t.Context()).Result()
+	websocketOK(t, err)
+	ahead := current.Add(step)
+	websocketOK(t, client.raw.HSet(t.Context(), key.String()+":metadata", "time", strconv.FormatInt(ahead.UnixMilli(), 10)).Err())
+	return ahead
+}
 func websocketOK(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -47,7 +59,7 @@ func websocketOK(t *testing.T, err error) {
 }
 
 func TestRedisWebSocketLeaseExpiryDoesNotResurrectOrDeleteForeignOwner(t *testing.T) {
-	_, backend, key, track := websocketAuthority(t)
+	client, backend, key, track := websocketAuthority(t)
 	ctx := t.Context()
 	instance, foreign := websocketID[ws.Instance](t), websocketID[ws.Instance](t)
 	one, two, three := websocketID[ws.Connection](t), websocketID[ws.Connection](t), websocketID[ws.Connection](t)
@@ -82,7 +94,7 @@ func TestRedisWebSocketLeaseExpiryDoesNotResurrectOrDeleteForeignOwner(t *testin
 		t.Fatal("first tab removed subject")
 	}
 	// Simulated process loss: no Close or Touch for the remaining lease.
-	time.Sleep(250 * time.Millisecond)
+	websocketAdvance(t, client, key, time.Minute)
 	expired, err := backend.WebSocketMembers(ctx, key, scope)
 	websocketOK(t, err)
 	if len(expired.Members) != 0 || expired.Revision <= remaining.Revision {
@@ -90,6 +102,11 @@ func TestRedisWebSocketLeaseExpiryDoesNotResurrectOrDeleteForeignOwner(t *testin
 	}
 	if err := backend.WebSocketTouch(ctx, key, instance, two); !errors.Is(err, ws.Stopping) {
 		t.Fatal("expired connection resurrected", err)
+	}
+	// Redis drops the record of the connection at the end of the same lease.
+	websocketOK(t, client.raw.Del(ctx, key.String()+":connection:"+two.String()).Err())
+	if err := backend.WebSocketTouch(ctx, key, instance, two); !errors.Is(err, ws.Stopping) {
+		t.Fatal("connection without a record resurrected", err)
 	}
 	websocketOK(t, backend.WebSocketClose(ctx, key, instance, two))
 	websocketOK(t, backend.WebSocketClose(ctx, key, instance, two))
@@ -105,8 +122,10 @@ func TestRedisWebSocketRejectsCorruptMetadataAndPolicyWithoutResettingIt(t *test
 		{"oversized", "limits", strings.Repeat("x", 2049), fault.Invalid},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client, backend, key, _ := websocketAuthority(t)
-			websocketOK(t, backend.WebSocketCheck(t.Context(), key))
+			f := newHistoryFixture(t, false)
+			client, backend, key := f.client, f.backend, f.key
+			// The connection keeps the state of its policy.
+			websocketOK(t, backend.WebSocketOpen(t.Context(), key, websocketID[ws.Instance](t), websocketID[ws.Connection](t)))
 			address := key.String() + ":metadata"
 			websocketOK(t, client.raw.HSet(t.Context(), address, test.field, test.value).Err())
 			err := backend.WebSocketCheck(t.Context(), key)
@@ -123,20 +142,16 @@ func TestRedisWebSocketClampsABackwardClockStepWithinRetention(t *testing.T) {
 	client, backend, key, _ := websocketAuthority(t)
 	ctx := t.Context()
 	websocketOK(t, backend.WebSocketCheck(ctx, key))
-	current, err := client.raw.Time(ctx).Result()
-	websocketOK(t, err)
-	// The authority last committed one second ahead of Redis TIME: a server
-	// clock stepped back within the two-second retention window.
-	ahead := strconv.FormatInt(current.Add(time.Second).UnixMilli(), 10)
-	address := key.String() + ":metadata"
-	websocketOK(t, client.raw.HSet(ctx, address, "time", ahead).Err())
+	// The authority last committed one minute ahead of Redis TIME: a server
+	// clock stepped back within the retention window.
+	ahead := websocketAdvance(t, client, key, time.Minute).UnixMilli()
 	websocketOK(t, backend.WebSocketCheck(ctx, key))
 	connection := websocketID[ws.Connection](t)
 	websocketOK(t, backend.WebSocketOpen(ctx, key, websocketID[ws.Instance](t), connection))
-	stored, err := strconv.ParseInt(client.raw.HGet(ctx, address, "time").Val(), 10, 64)
+	stored, err := strconv.ParseInt(client.raw.HGet(ctx, key.String()+":metadata", "time").Val(), 10, 64)
 	websocketOK(t, err)
-	if want, _ := strconv.ParseInt(ahead, 10, 64); stored < want {
-		t.Fatal("authority time moved backwards", stored, want)
+	if stored < ahead {
+		t.Fatal("authority time moved backwards", stored, ahead)
 	}
 }
 

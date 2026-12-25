@@ -59,9 +59,13 @@ type Config struct {
 	MaxOperations int
 	// MaxSubscriptions bounds live pub/sub subscriptions, which share one connection.
 	MaxSubscriptions int
-	// ConnectTimeout bounds the connectivity check of Start and each dial, including the TLS handshake.
+	// ConnectTimeout bounds each connectivity check of Start and each dial, including the TLS handshake.
 	// It must be positive (DefaultConfig: 5s).
 	ConnectTimeout time.Duration
+	// StartupTimeout is how long Start repeats its connectivity check while Redis is not reachable, closes
+	// the connection or still loads its data. Refused credentials, a refused certificate and a missing
+	// permission fail at once. Zero makes one attempt; a negative value is refused (DefaultConfig: 15s).
+	StartupTimeout time.Duration
 	// OperationTimeout bounds each admitted command and each socket read or write of a command; it is
 	// also the pub/sub heartbeat interval. It must be positive (DefaultConfig: 5s).
 	OperationTimeout time.Duration
@@ -90,13 +94,16 @@ type Config struct {
 // queues briefly and then reports fault.Overloaded.
 func DefaultConfig() Config {
 	return Config{Port: 6379, TLS: VerifyTLS, MaxConnections: 64, MaxOperations: 1024, MaxSubscriptions: 64,
-		ConnectTimeout: 5 * time.Second, OperationTimeout: 5 * time.Second, PoolTimeout: 5 * time.Second,
+		ConnectTimeout: 5 * time.Second, StartupTimeout: 15 * time.Second, OperationTimeout: 5 * time.Second, PoolTimeout: 5 * time.Second,
 		MaxIdleTime: 5 * time.Minute, MaxLifetime: 30 * time.Minute, MaxValueBytes: 1 << 20}
 }
 
 // Validate checks the explicit endpoint, credentials, capacity, timeouts, and TLS policy without connecting.
 func (c Config) Validate() error {
-	if c.Host == "" || strings.ContainsAny(c.Host, ",/\\ \t\r\n") || !validText(c.Host) || c.Port == 0 || c.Database < 0 || c.Database > int(^uint32(0)>>1) || !validText(c.User) || !validText(c.Password.Reveal()) {
+	if c.Host == "" {
+		return safeerror.NewFault(fault.Invalid, "Redis needs a value for host")
+	}
+	if strings.ContainsAny(c.Host, ",/\\ \t\r\n") || !validText(c.Host) || c.Port == 0 || c.Database < 0 || c.Database > int(^uint32(0)>>1) || !validText(c.User) || !validText(c.Password.Reveal()) {
 		return safeerror.NewFault(fault.Invalid, "Redis needs an explicit TCP endpoint and valid credentials/database")
 	}
 	if strings.Contains(c.Host, ":") {
@@ -108,7 +115,7 @@ func (c Config) Validate() error {
 	if c.User != "" && c.User != "default" && c.Password.Reveal() == "" {
 		return safeerror.NewFault(fault.Invalid, "a Redis user requires a password")
 	}
-	if c.MaxConnections <= 0 || c.MaxConnections > 65536 || c.MaxOperations < c.MaxConnections || c.MaxOperations > 1<<20 || c.MaxSubscriptions <= 0 || c.MaxSubscriptions > 65536 || c.ConnectTimeout <= 0 || c.OperationTimeout <= 0 || c.PoolTimeout <= 0 || c.MaxIdleTime <= 0 || c.MaxLifetime <= 0 || c.MaxValueBytes <= 0 || c.MaxValueBytes > 512<<20 {
+	if c.MaxConnections <= 0 || c.MaxConnections > 65536 || c.MaxOperations < c.MaxConnections || c.MaxOperations > 1<<20 || c.MaxSubscriptions <= 0 || c.MaxSubscriptions > 65536 || c.ConnectTimeout <= 0 || c.StartupTimeout < 0 || c.OperationTimeout <= 0 || c.PoolTimeout <= 0 || c.MaxIdleTime <= 0 || c.MaxLifetime <= 0 || c.MaxValueBytes <= 0 || c.MaxValueBytes > 512<<20 {
 		return safeerror.NewFault(fault.Invalid, "invalid Redis connection, operation or payload bounds")
 	}
 	switch c.TLS {
@@ -124,7 +131,7 @@ func (c Config) Validate() error {
 			return safeerror.NewFault(fault.Invalid, "disabled Redis TLS cannot configure TLS")
 		}
 	default:
-		return safeerror.NewFault(fault.Invalid, "unsupported Redis TLS mode")
+		return safeerror.NewFault(fault.Invalid, "Redis tls must be verify-full or disable")
 	}
 	return nil
 }

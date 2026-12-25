@@ -19,6 +19,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/temporal"
+	"github.com/weiloon1234/Foundry-Go/validation"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -44,8 +45,8 @@ func TokenTickets[M model.Identifiable, K any](tokens *token.Tokens[M, K]) Ticke
 }
 
 // RoutesConfig supplies borrowed services and typed application authority.
-// Manager, Guard and Authority are required for every table. Exportable tables
-// also require Tickets, Clock and Quota. WithLocale optionally localizes redeemed
+// Manager and Guard are required for every table, and Authority unless A is the
+// guard itself. Exportable tables also require Tickets, Clock and Quota. WithLocale optionally localizes redeemed
 // authority before Download captures it for deferred execution.
 //
 // Example: datatable.RoutesConfig[Actor, Authority]{Manager: manager, Guard: guard, Authority: authority}
@@ -54,7 +55,8 @@ type RoutesConfig[M, A any] struct {
 	Manager *Manager
 	// Guard is the authentication guard of every route the table registers.
 	Guard foundryhttp.GuardBinding[M]
-	// Authority converts the authenticated actor into the trusted context A that Authorize and Source receive; it is required.
+	// Authority converts the authenticated actor into the trusted context A that Authorize and Source receive.
+	// It is required, except when A is auth.Guard[M]: nil then passes Guard.
 	Authority func(context.Context, M) (A, error)
 	// Tickets issues and redeems the single-use export tickets; exportable tables require it.
 	Tickets Tickets[M]
@@ -132,7 +134,13 @@ func Routes[S, R, M, A any](group foundryhttp.Scope, table Table[S, R, A], confi
 		return nil, err
 	}
 	if config.Authority == nil {
-		return nil, invalid("datatable routes require authority")
+		// Authority has this type exactly when A is auth.Guard[M]; an interface that the guard implements is not enough.
+		authority, ok := any(&config.Authority).(*func(context.Context, M) (auth.Guard[M], error))
+		if !ok {
+			return nil, invalid("datatable routes require authority")
+		}
+		guard := config.Guard.Guard()
+		*authority = func(context.Context, M) (auth.Guard[M], error) { return guard, nil }
 	}
 	id := string(table.ID())
 	if len(export) > 1 {
@@ -201,6 +209,11 @@ func tablePage[S, R, M, A any](table Table[S, R, A], config RoutesConfig[M, A]) 
 }
 
 func tableTicket[S, R, M, A any](table Table[S, R, A], config RoutesConfig[M, A], download foundryhttp.TicketEndpoint[foundryhttp.NoPath, DownloadQuery, foundryhttp.NoBody, M, foundryhttp.Download]) func(context.Context, M, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, ExportRequest]) (ExportTicket, error) {
+	// The route does not declare this rule. No person fills the zone in, so an application
+	// has no label for it, and the contract export refuses a declared rule without a label
+	// when manifest.Sources.RequireFieldLabels is set.
+	zone := validation.Rules(validation.DefineField("body", func(body ExportRequest) ExportRequest { return body }),
+		validation.Rules(ExportRequestValidationFields().TimeZone, validation.Optional(validation.Timezone[temporal.ZoneName]())))
 	return func(ctx context.Context, actor M, in foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, ExportRequest]) (ExportTicket, error) {
 		authority, err := config.Authority(ctx, actor)
 		if err != nil {
@@ -209,14 +222,17 @@ func tableTicket[S, R, M, A any](table Table[S, R, A], config RoutesConfig[M, A]
 		if err := config.Manager.calls.Run(ctx, "authorize datatable export ticket", func(ctx context.Context) error { return table.definition.authorize(ctx, authority, ExportAction) }); err != nil {
 			return ExportTicket{}, err
 		}
-		if _, err := table.Download(ctx, config.Manager, authority, in.Body.Request, routeExportOptions(ctx, config.Clock, table.ID(), in.Body.Format)); err != nil {
+		if err := validation.Check(zone, ctx, in.Body, validation.DefaultLimits()); err != nil {
+			return ExportTicket{}, err
+		}
+		if _, err := table.Download(ctx, config.Manager, authority, in.Body.Request, routeExportOptions(ctx, config.Clock, table.ID(), in.Body.Format, in.Body.TimeZone)); err != nil {
 			return ExportTicket{}, err
 		}
 		request, err := json.Marshal(in.Body.Request)
 		if err != nil {
 			return ExportTicket{}, err
 		}
-		query := DownloadQuery{Format: in.Body.Format, Request: string(request)}
+		query := DownloadQuery{Format: in.Body.Format, Request: string(request), TimeZone: in.Body.TimeZone}
 		if locale, present := i18n.RequestLocale(ctx); present {
 			query.Locale = value.Set(locale)
 		}
@@ -245,7 +261,7 @@ func tableDownload[S, R, M, A any](table Table[S, R, A], config RoutesConfig[M, 
 		if err != nil {
 			return foundryhttp.Download{}, err
 		}
-		options := routeExportOptions(ctx, config.Clock, table.ID(), in.Query.Format)
+		options := routeExportOptions(ctx, config.Clock, table.ID(), in.Query.Format, in.Query.TimeZone)
 		if locale, present := in.Query.Locale.Get(); present {
 			options.Presentation.Locale = locale
 		}
@@ -256,9 +272,10 @@ func tableDownload[S, R, M, A any](table Table[S, R, A], config RoutesConfig[M, 
 	}
 }
 
-func routeExportOptions(ctx context.Context, applicationClock clock.Clock, id contract.TableID, format ExportFormat) ExportOptions {
+func routeExportOptions(ctx context.Context, applicationClock clock.Clock, id contract.TableID, format ExportFormat, timeZone value.Optional[temporal.ZoneName]) ExportOptions {
 	locale, _ := i18n.RequestLocale(ctx)
-	return ExportOptions{Format: format, Name: string(id) + "-" + applicationClock.Now().UTC().Format("20060102-150405"), Presentation: Presentation{Locale: locale}}
+	zone, _ := timeZone.Get()
+	return ExportOptions{Format: format, Name: string(id) + "-" + applicationClock.Now().UTC().Format("20060102-150405"), Presentation: Presentation{Locale: locale, TimeZone: string(zone)}}
 }
 
 func exportQueryError(err error) error {

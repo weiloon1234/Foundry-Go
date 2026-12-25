@@ -2,6 +2,7 @@ package docrefs
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -66,6 +67,9 @@ func IndexAnchors(cache *markdown.Cache, name string, data []byte) (Anchors, err
 	})
 	return index, safeerror.Join("documentation references failed", failures...)
 }
+
+// Lines returns the line of each explicit anchor by its ID, as a copy.
+func (a Anchors) Lines() map[string]int { return maps.Clone(a.lines) }
 
 // CheckFragment validates a raw fragment without its leading #. Framework
 // checkdocs can use this for guide navigation links as well as app references.

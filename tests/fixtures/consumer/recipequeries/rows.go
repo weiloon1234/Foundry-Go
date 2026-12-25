@@ -6,31 +6,21 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
+// doc-example:begin ranked-rows
 type rankedRow struct {
-	// ID holds the employee key.
-	// Example: row.ID
-	ID model.ID[office.Employee]
-	// OfficeID holds the group key.
-	// Example: row.OfficeID
+	ID       model.ID[office.Employee]
 	OfficeID model.ID[office.Office]
-	// Number holds the position within the group.
-	// Example: row.Number
-	Number int64
+	Number   int64
 }
 
 type rankedRowColumns struct {
 	rows.Row[rankedRow]
-	// ID selects the employee key.
-	// Example: rankedRows.ID
-	ID rows.Field[rankedRow, model.ID[office.Employee]]
-	// OfficeID selects the group key.
-	// Example: rankedRows.OfficeID
+	ID       rows.Field[rankedRow, model.ID[office.Employee]]
 	OfficeID rows.Field[rankedRow, model.ID[office.Office]]
-	// Number selects the position within the group.
-	// Example: rankedRows.Number
-	Number rows.Field[rankedRow, int64]
+	Number   rows.Field[rankedRow, int64]
 }
 
 var rankedRows = rows.Define(func(b rows.Builder[rankedRow], r *rankedRow) rankedRowColumns {
@@ -40,6 +30,11 @@ var rankedRows = rows.Define(func(b rows.Builder[rankedRow], r *rankedRow) ranke
 		Number:   rows.NumberOf(b, &r.Number),
 	}
 })
+
+// rankedAlias names the derived table of the ranked rows in Go types.
+type rankedAlias struct{}
+
+// doc-example:end ranked-rows
 
 type officeCount struct {
 	// ID holds the parent key.
@@ -90,5 +85,31 @@ var statusCounts = rows.Define(func(b rows.Builder[statusCount], r *statusCount)
 	return statusCountColumns{Row: b.Row(),
 		Status: rows.FieldOf(b, &r.Status, orm.Codec(models.StatusCodec())),
 		Count:  rows.NumberOf(b, &r.Count),
+	}
+})
+
+type dayCount struct {
+	// Day holds the calendar day in the application's time zone.
+	// Example: row.Day
+	Day temporal.Date
+	// Count holds the rows of that day.
+	// Example: row.Count
+	Count int64
+}
+
+type dayCountColumns struct {
+	rows.Row[dayCount]
+	// Day selects the calendar day.
+	// Example: dayCounts.Day
+	Day rows.Field[dayCount, temporal.Date]
+	// Count selects the rows of that day.
+	// Example: dayCounts.Count
+	Count rows.Field[dayCount, int64]
+}
+
+var dayCounts = rows.Define(func(b rows.Builder[dayCount], r *dayCount) dayCountColumns {
+	return dayCountColumns{Row: b.Row(),
+		Day:   rows.TimeOf(b, &r.Day),
+		Count: rows.NumberOf(b, &r.Count),
 	}
 })

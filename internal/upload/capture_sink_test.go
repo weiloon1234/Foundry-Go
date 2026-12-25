@@ -64,7 +64,7 @@ func TestCaptureFromDoesNotFinalizeFailedProducers(t *testing.T) {
 				}
 				return "text/plain", nil
 			})
-			if err == nil || !file.IsZero() || len(batch.names) != 0 {
+			if err == nil || !file.IsZero() || len(partsOf(t, batch)) != 0 {
 				t.Fatal("failed producer published a file or retained partial bytes")
 			}
 		})
@@ -139,7 +139,7 @@ func TestCaptureReportsAFailedWriteOfWaitingBytes(t *testing.T) {
 			_, _ = w.Write(make([]byte, size))
 			return "", nil
 		})
-		if !errors.Is(err, full) || !file.IsZero() || len(batch.names) != 0 {
+		if !errors.Is(err, full) || !file.IsZero() || len(partsOf(t, batch)) != 0 {
 			t.Fatal(size, err)
 		}
 	}

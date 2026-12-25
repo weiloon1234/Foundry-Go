@@ -133,8 +133,8 @@ func (h *Hub) configureCluster(backend ClusterBackend, config ClusterConfig) err
 // Start confirms the distributed subscription before upgrades may be accepted.
 // A local Hub needs no separate startup. The wait context bounds waiting; Stop
 // owns any setup still in progress. When the namespace still holds the state of
-// another policy, as after a release that changes the channels, Start waits up
-// to twice the connection TTL for it to expire and then fails with
+// another policy that may be in use, as after a release that changes the channels, Start
+// waits up to twice the connection TTL for it to expire and then fails with
 // [PolicyConflict]. Any other failure of the initial subscription is terminal
 // at once; later stream loss is recovered by resubscribing without stopping the hub.
 func (h *Hub) Start(ctx context.Context) error {
@@ -432,9 +432,10 @@ func (h *Hub) resubscribeCluster(ctx context.Context) (pubsub.Stream, <-chan str
 
 // firstSubscription makes the initial subscription. A release that changes the
 // channels or the cluster limits starts while the state of the processes it
-// replaces is still stored. Without a live process that renews it, that state
-// expires within two connection leases of that release (later when a channel keeps
-// history longer), so the hub checks again for two of its own before the conflict is final.
+// replaces is still stored. An adapter may replace unused state at once. Otherwise, without
+// a live process that renews it, that state expires within two connection leases of that
+// release (later when a channel keeps history longer), so the hub checks again for two of
+// its own before the conflict is final.
 func (h *Hub) firstSubscription(ctx context.Context) (pubsub.Stream, <-chan struct{}, error) {
 	wait := 2 * h.cluster.config.ConnectionTTL
 	poll := min(policyPoll, wait/8)
@@ -460,21 +461,21 @@ func (h *Hub) firstSubscription(ctx context.Context) (pubsub.Stream, <-chan stru
 }
 
 // subscribeCluster checks the namespace and opens the fan-out stream. With a
-// conflict destination, a policy conflict is stored there and neither fails the
-// call nor stops the hub.
+// conflict destination, it checks once more with the stream open, and a policy
+// conflict is stored there and neither fails the call nor stops the hub.
 func (h *Hub) subscribeCluster(ctx context.Context, conflict *error) (pubsub.Stream, <-chan struct{}, error) {
 	state := h.cluster
 	var stream pubsub.Stream
 	var rawDone <-chan struct{}
-	err := h.clusterCall(ctx, func(ctx context.Context) error {
-		if err := state.backend.WebSocketCheck(ctx, state.key); err != nil {
+	err := h.clusterCall(ctx, func(ctx context.Context) (err error) {
+		defer func() {
 			if conflict != nil && errorgraph.Is(err, PolicyConflict) {
-				*conflict = err
-				return nil
+				*conflict, err = err, nil
 			}
+		}()
+		if err := state.backend.WebSocketCheck(ctx, state.key); err != nil {
 			return err
 		}
-		var err error
 		stream, err = state.backend.Subscribe(ctx, []pubsub.Channel{state.key.Topic()}, state.config.Buffer)
 		if err != nil {
 			return err
@@ -486,9 +487,13 @@ func (h *Hub) subscribeCluster(ctx context.Context, conflict *error) (pubsub.Str
 		if rawDone == nil {
 			return safeerror.NewFault(fault.Invalid, "cluster subscription has no ownership completion")
 		}
-		return nil
+		if conflict == nil {
+			return nil
+		}
+		// Until this hub listened, a process of another policy could replace the policy again.
+		return state.backend.WebSocketCheck(ctx, state.key)
 	})
-	if err != nil && stream != nil {
+	if stream != nil && (err != nil || conflict != nil && *conflict != nil) {
 		if cleanup := h.closeStream(stream, rawDone); cleanup != nil {
 			h.counters.cleanupFailures.Add(1)
 		}

@@ -3,11 +3,11 @@ package database
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/startretry"
 )
 
 // WithStartupLog supplies diagnostics for direct Open/Prepare callers. Modules
@@ -24,7 +24,7 @@ func WithStartupLog(logger *slog.Logger) Option {
 	}
 }
 
-func startupLog(ctx context.Context, logger *slog.Logger, level slog.Level, message string, role PoolRole, attempt int, started time.Time, wait time.Duration, err error) {
+func startupLog(ctx context.Context, logger *slog.Logger, role PoolRole, record startretry.Record) {
 	if logger == nil {
 		return
 	}
@@ -33,13 +33,13 @@ func startupLog(ctx context.Context, logger *slog.Logger, level slog.Level, mess
 	// logging work or recursive fallback logger is created.
 	_ = callback.Isolated("database startup logger", func() error {
 		attributes := []slog.Attr{
-			slog.String("role", string(role)), slog.Int("attempt", attempt),
-			slog.Duration("elapsed", time.Since(started)), slog.Duration("retry_delay", wait),
+			slog.String("role", string(role)), slog.Int("attempt", record.Attempt),
+			slog.Duration("elapsed", record.Elapsed), slog.Duration("retry_delay", record.Wait),
 		}
-		if classified, ok := safeerror.UnwrapOwned(err).(*Error); ok && classified != nil {
+		if classified, ok := safeerror.UnwrapOwned(record.Err).(*Error); ok && classified != nil {
 			attributes = append(attributes, slog.String("code", diagnosticCode(classified.Code())), slog.String("sqlstate", diagnosticState(classified.SQLState())))
 		}
-		logger.LogAttrs(context.WithoutCancel(ctx), level, message, attributes...)
+		logger.LogAttrs(context.WithoutCancel(ctx), record.Level, "database startup "+string(record.State), attributes...)
 		return nil
 	})
 }

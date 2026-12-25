@@ -1,6 +1,7 @@
 package attachments
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -169,6 +170,38 @@ func TestPostgresLargeAttachmentHTTPPinnedRanges(t *testing.T) {
 	if reader, _, err := collection.OpenSeek(t.Context(), f.manager, member(t, 1), file.ID()); err == nil {
 		reader.Close()
 		t.Fatal("stale persisted pin accepted")
+	}
+}
+
+// damagingBackend changes one bit of a complete read on its way from the disk.
+type damagingBackend struct{ storage.Backend }
+
+func (b damagingBackend) Open(ctx context.Context, key storage.ObjectKey, options storage.ReadOptions) (io.ReadCloser, storage.ReadInfo, error) {
+	body, info, err := b.Backend.Open(ctx, key, options)
+	if err != nil {
+		return body, info, err
+	}
+	data, err := io.ReadAll(body)
+	if err := errors.Join(err, body.Close()); err != nil {
+		return nil, info, err
+	}
+	data[len(data)/2] ^= 1
+	return io.NopCloser(bytes.NewReader(data)), info, nil
+}
+
+// A program that copies a whole attachment through OpenSeek must notice damaged bytes.
+func TestPostgresCompleteSeekReadNoticesDamagedBytes(t *testing.T) {
+	f := openAttachmentsOn(t, nil, func(inner storage.Backend) storage.Backend { return damagingBackend{inner} })
+	owner := member(t, 1)
+	const size = 100_000
+	file := attachmentOf(t, addText(t, f, testSingle, owner, strings.Repeat("a", size)))
+	reader, _, err := testSingle.OpenSeek(t.Context(), f.manager, owner, file.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if read, err := io.CopyN(io.Discard, reader, size); !errors.Is(err, storage.IntegrityFailed) || read == size {
+		t.Fatal("damaged attachment was read without an error", read, err)
 	}
 }
 

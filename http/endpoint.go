@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"fmt"
 	stdhttp "net/http"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
@@ -88,6 +87,10 @@ func EndpointPattern[P, Q, B, R any](e Endpoint[P, Q, B, R]) string { return Rou
 // ValidateEndpoint checks declarations, lifecycle callbacks, limits, error and header
 // contracts, and method-specific body and credential restrictions.
 func ValidateEndpoint[P, Q, B, R any](e Endpoint[P, Q, B, R]) error {
+	return refusedRoute(e.route.spec, e.route.path.pattern, endpointValidate(e))
+}
+
+func endpointValidate[P, Q, B, R any](e Endpoint[P, Q, B, R]) error {
 	if e.body.uploadPool != nil && (e.route.budget.bodyBytes != e.limits.Multipart.Bytes || e.limits.Multipart.Bytes > e.body.uploadPool.pool.MaxBytes()) {
 		return safeerror.NewFault(fault.Invalid, "admitted multipart endpoint requires matching route/body limits within its pool budget")
 	}
@@ -125,7 +128,7 @@ func ValidateEndpoint[P, Q, B, R any](e Endpoint[P, Q, B, R]) error {
 		}
 	}
 	if err := validateErrorTranslations(e.translations); err != nil {
-		return safeerror.Prefix(fmt.Sprintf("endpoint %q", e.route.spec.ID), err)
+		return err
 	}
 	if _, err := endpointErrorDefinitions(e); err != nil {
 		return err
@@ -185,7 +188,7 @@ func (e Endpoint[P, Q, B, R]) URL(ctx context.Context, path P, query Q) (string,
 // context, so a handler that returns after it ended gets 503 instead.
 func (e Endpoint[P, Q, B, R]) Handle(handler Handler[P, Q, B, R]) RouteRegistration {
 	if handler == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "endpoint requires a handler"))
+		return InvalidRouteRegistration(refusedRoute(e.route.spec, e.route.path.pattern, safeerror.NewFault(fault.Invalid, "endpoint requires a handler")))
 	}
 	return endpointHandlePrepared(e, endpointComplete(e, handler))
 }
@@ -196,7 +199,7 @@ func (e Endpoint[P, Q, B, R]) Handle(handler Handler[P, Q, B, R]) RouteRegistrat
 // validation, handler.
 func HandleBound[P, Q, B, R any](e Endpoint[P, Q, B, R], bind Binding[P, Q, B, R]) RouteRegistration {
 	if bind == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "endpoint requires a binding"))
+		return InvalidRouteRegistration(refusedRoute(e.route.spec, e.route.path.pattern, safeerror.NewFault(fault.Invalid, "endpoint requires a binding")))
 	}
 	return endpointHandleStaged(e, func(ctx context.Context, input Input[P, Q, B]) (preparedHandler[P, Q, B], error) {
 		handler, err := bind(ctx, input)
@@ -224,7 +227,7 @@ func endpointComplete[P, Q, B, R any](e Endpoint[P, Q, B, R], handler Handler[P,
 		}
 		prepared, err := e.response.prepare(e.response, ctx, result, e.limits, strict)
 		prepared.headers = headers
-		return prepared, err
+		return prepared, translateError(e.translations, err)
 	}
 }
 
@@ -248,7 +251,7 @@ func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStag
 		return InvalidRouteRegistration(err)
 	}
 	if err := responseOutputPresentation(e.response); err != nil {
-		return InvalidRouteRegistration(err)
+		return InvalidRouteRegistration(refusedRoute(e.route.spec, e.route.path.pattern, err))
 	}
 	transport := endpointTransport{
 		strict:              e.route.policy != nil,
@@ -273,6 +276,7 @@ func endpointRegister[P, Q, B, R any](e Endpoint[P, Q, B, R], stage preparedStag
 		endpointServe(request, w, r, path, stage, handler, transport)
 	}, false)
 	registration.upload = uploadRoute{pool: e.body.uploadPool, bytes: e.limits.Multipart.Bytes}
+	registration.directory = e.body.uploadDirectory
 	registration.info.uploadAdmission = e.body.uploadPool != nil
 	registration.contract = endpointContributionContract(e)
 	info := registration.info.clone()

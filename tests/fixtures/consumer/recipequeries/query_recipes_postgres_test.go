@@ -14,6 +14,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/temporal"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 )
 
 // TestPostgresQueryRecipes checks the guide queries against isolated fixture data.
@@ -141,6 +143,26 @@ func TestPostgresQueryRecipes(t *testing.T) {
 		if !reflect.DeepEqual(statuses, map[models.Status]int64{models.StatusActive: 3, models.StatusDisabled: 0}) {
 			t.Fatal("zero enum count", statuses)
 		}
+		// Four of the five were hired at midnight UTC on 2 January, which is the evening of
+		// 1 January in New York, and the fifth a day earlier.
+		for _, zone := range []struct {
+			name temporal.ZoneName
+			want []int64
+		}{{temporal.UTC, []int64{0, 1, 4, 0}}, {"America/New_York", []int64{1, 4, 0, 0}}} {
+			dates, err := temporal.NewService(testkit.NewClock(time.Date(2026, 1, 3, 12, 0, 0, 0, time.UTC)), zone.name)
+			if err != nil {
+				return err
+			}
+			days, err := hiresPerDay(ctx, tx, dates, 4)
+			if err != nil {
+				return err
+			}
+			for i, day := range days {
+				if want := fmt.Sprintf("2026-01-%02d", i); i > 0 && day.Day.String() != want || day.Count != zone.want[i] {
+					t.Fatal("rows per day", zone.name, i, day)
+				}
+			}
+		}
 		if _, err := orm.Delete(ctx, tx, office.Offices.Query(), office.Offices.ID, parents[3].ID); err != nil {
 			return err
 		}
@@ -159,6 +181,29 @@ func TestPostgresQueryRecipes(t *testing.T) {
 			if indexed[id].ID != id {
 				t.Fatal("batch lookup key mismatch")
 			}
+		}
+		withDeleted, err := batchLookupWithDeleted(ctx, tx, []model.ID[office.Office]{parents[0].ID, parents[3].ID})
+		if err != nil {
+			return err
+		}
+		if len(withDeleted) != 2 || withDeleted[parents[3].ID].ID != parents[3].ID {
+			t.Fatal("deleted parent missing from the lookup of a query with deleted rows", withDeleted)
+		}
+		counter.Queries.Store(0)
+		counts, err := countPayroll(ctx, counter)
+		if err != nil {
+			return err
+		}
+		if counter.Queries.Load() != 1 || counts != (payroll{Employees: 5, WellPaid: 4}) {
+			t.Fatal("several counts of one table", counts, counter.Queries.Load())
+		}
+		counter.Queries.Store(0)
+		paid, err := countPaidAtLeast(ctx, counter, []int64{0, 5, 6, 21})
+		if err != nil {
+			return err
+		}
+		if counter.Queries.Load() != 1 || !reflect.DeepEqual(paid, []int64{5, 5, 4, 0}) {
+			t.Fatal("counts from a list", paid, counter.Queries.Load())
 		}
 		historical, err := history(ctx, tx)
 		if err != nil {

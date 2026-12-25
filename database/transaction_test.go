@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/sqloutcome"
 )
 
 func TestTransactionCommitsAndReleasesBeforeAfterCommit(t *testing.T) {
@@ -506,6 +509,125 @@ func TestAfterCommitWrapsErrorsBeforeIsolationFormatsThem(t *testing.T) {
 			}
 			if application.calls != 0 || formatter.formatCalls != 0 || !continued || state.committed.Load() != 1 || state.rolledBack.Load() != 0 || db.Stats().Owners != 0 {
 				t.Fatal("formatting executed or callback lifetime changed", application.calls, formatter.formatCalls)
+			}
+		})
+	}
+}
+
+// An operation without a connection did not start, whether it would have written or not.
+func TestOperationWithoutAConnectionReportsNoCommit(t *testing.T) {
+	state := &driverState{}
+	db := open(t, state, func(c *database.PoolConfig) { c.MaxIdle = 0 })
+	state.connect = func(context.Context) error { return errors.New("connection refused") }
+	for name, use := range map[string]func() error{
+		"Exec":      func() error { _, err := db.Exec(t.Context(), "statement"); return err },
+		"Query":     func() error { _, err := db.Query(t.Context(), "statement"); return err },
+		"QueryRead": func() error { _, err := db.QueryRead(t.Context(), "statement"); return err },
+		"Session":   func() error { return db.Session(t.Context(), func(*database.Session) error { return nil }) },
+	} {
+		var failure *database.Error
+		if err := use(); !errors.As(err, &failure) || failure.Outcome() != database.NoCommit {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestTransactionThatNeverBeganReportsNoCommit(t *testing.T) {
+	refused := errors.New("connection refused")
+	for name, prepare := range map[string]struct {
+		code database.Code
+		run  func(*testing.T, func(*database.Tx) error) error
+	}{
+		"pool exhausted": {database.DeadlineExceeded, func(t *testing.T, callback func(*database.Tx) error) error {
+			db := open(t, &driverState{}, func(c *database.PoolConfig) { c.MaxOpen, c.MaxIdle, c.AcquireTimeout = 1, 1, time.Millisecond })
+			var err error
+			if held := db.Session(t.Context(), func(*database.Session) error {
+				err = db.Transaction(t.Context(), callback)
+				return nil
+			}); held != nil {
+				t.Fatal(held)
+			}
+			if !errors.Is(err, fault.Overloaded) {
+				t.Fatal("exhausted pool lost its retryable classification", err)
+			}
+			return err
+		}},
+		"canceled": {database.Canceled, func(t *testing.T, callback func(*database.Tx) error) error {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return open(t, &driverState{}, nil).Transaction(ctx, callback)
+		}},
+		"closed pool": {database.Closed, func(t *testing.T, callback func(*database.Tx) error) error {
+			db := open(t, &driverState{}, nil)
+			if err := db.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			return db.Transaction(t.Context(), callback)
+		}},
+		"connection refused": {database.QueryFailed, func(t *testing.T, callback func(*database.Tx) error) error {
+			state := &driverState{}
+			db := open(t, state, func(c *database.PoolConfig) { c.MaxIdle = 0 })
+			state.connect = func(context.Context) error { return refused }
+			return db.Transaction(t.Context(), callback)
+		}},
+		"begin lost": {database.QueryFailed, func(t *testing.T, callback func(*database.Tx) error) error {
+			return open(t, &driverState{begin: func(context.Context, driver.TxOptions) (driver.Tx, error) { return nil, refused }}, nil).Transaction(t.Context(), callback)
+		}},
+		"begin lost on a session": {database.QueryFailed, func(t *testing.T, callback func(*database.Tx) error) (err error) {
+			db := open(t, &driverState{begin: func(context.Context, driver.TxOptions) (driver.Tx, error) { return nil, refused }}, nil)
+			return db.Session(t.Context(), func(session *database.Session) error { return session.Transaction(t.Context(), callback) })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			err := prepare.run(t, func(*database.Tx) error { called = true; return nil })
+			var failure *database.Error
+			if called || !errors.Is(err, prepare.code) || !errors.As(err, &failure) || failure.Outcome() != database.NoCommit {
+				t.Fatal("transaction that never began has no NoCommit outcome", called, err)
+			}
+			if attributes := safeerror.Attributes(err); !slices.Contains(attributes, fault.Attribute{Key: "database_outcome", Value: "no_commit"}) {
+				t.Fatal("diagnostic lost the outcome", attributes)
+			}
+		})
+	}
+}
+
+// An after-commit callback that starts its own transaction works with a full pool or
+// after the database went away. Its failure must not make the first commit uncertain.
+func TestAfterCommitTransactionThatNeverBeganKeepsTheOuterCommitConfirmed(t *testing.T) {
+	state := &driverState{}
+	db := open(t, state, nil)
+	for name, tc := range map[string]struct {
+		nested    func(context.Context) error
+		confirmed bool
+	}{
+		"never began": {func(ctx context.Context) error {
+			state.begin = func(context.Context, driver.TxOptions) (driver.Tx, error) { return nil, errors.New("begin lost") }
+			defer func() { state.begin = nil }()
+			return db.Transaction(ctx, func(*database.Tx) error { return nil })
+		}, true},
+		"rolled back": {func(ctx context.Context) error {
+			return db.Transaction(ctx, func(*database.Tx) error { return database.NewError("write", database.UniqueViolation) })
+		}, false},
+		"unknown commit": {func(ctx context.Context) error {
+			state.commitError = errors.New("lost reply")
+			defer func() { state.commitError = nil }()
+			return db.Transaction(ctx, func(*database.Tx) error { return nil })
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := db.Transaction(t.Context(), func(tx *database.Tx) error { return tx.AfterCommit(tc.nested) })
+			var failure *database.Error
+			if !errors.As(err, &failure) || failure.Outcome() != database.Committed {
+				t.Fatal("the outer commit was lost", err)
+			}
+			if confirmed := sqloutcome.ConfirmedOuterCommit(err); confirmed != tc.confirmed {
+				t.Fatal("wrong confirmation of the outer commit", confirmed, err)
+			}
+			// Beside the commit, every other outcome counts against it.
+			sibling := tc.nested(t.Context())
+			if sqloutcome.ConfirmedOuterCommit(errors.Join(err, sibling)) || sqloutcome.ConfirmedOuterCommit(errors.Join(sibling, err)) {
+				t.Fatal("a second outcome beside the commit was ignored", sibling)
 			}
 		})
 	}

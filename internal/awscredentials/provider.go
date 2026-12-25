@@ -9,7 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/weiloon1234/Foundry-Go/cloud/credentials"
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -25,7 +25,7 @@ const refreshSource = "FoundryRefresh"
 type Adapter struct{ Provider credentials.Provider }
 
 func (a Adapter) Retrieve(ctx context.Context) (aws.Credentials, error) {
-	if credential.IsNil(a.Provider) || ctx == nil {
+	if nilvalue.Is(a.Provider) || ctx == nil {
 		return aws.Credentials{}, safeerror.NewFault(fault.Invalid, "cloud credential provider is missing")
 	}
 	if err := ctx.Err(); err != nil {

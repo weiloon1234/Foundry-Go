@@ -204,10 +204,21 @@ func TestSyncDriverHoldsReservationsWhileMaintenanceIsPaused(t *testing.T) {
 		cancelled := dispatch(ctx, "ada")
 		synctest.Wait()
 		checkLogs(1, 0)
+		otherCtx, cancelOther := context.WithCancel(t.Context())
+		defer cancelOther()
+		other := dispatch(otherCtx, "alan")
+		synctest.Wait()
 		cancel()
 		if result := <-cancelled; result.err != nil || !result.receipt.Inserted {
 			t.Fatalf("cancelled waiter lost its accepted job: %+v", result)
 		}
+		// One waiter is left, so the log still says that this pause holds reservations.
+		third := dispatch(otherCtx, "alonzo")
+		synctest.Wait()
+		checkLogs(1, 0)
+		cancelOther()
+		<-other
+		<-third
 		if err := gate.Set(false); err != nil {
 			t.Fatal(err)
 		}
@@ -228,8 +239,8 @@ func TestSyncDriverHoldsReservationsWhileMaintenanceIsPaused(t *testing.T) {
 		if result.err != nil {
 			t.Fatal(result.err)
 		}
-		if ranWhilePaused != 0 || calls.Load() != 2 {
-			t.Fatalf("inline handler ran %d time(s) before resume; %d total (want 0 and 2)", ranWhilePaused, calls.Load())
+		if ranWhilePaused != 0 || calls.Load() != 4 {
+			t.Fatalf("inline handler ran %d time(s) before resume; %d total (want 0 and 4)", ranWhilePaused, calls.Load())
 		}
 		checkLogs(2, 1)
 	})

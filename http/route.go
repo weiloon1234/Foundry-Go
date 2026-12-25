@@ -121,7 +121,11 @@ func routeValidateIdentity[P any](r Route[P]) error {
 }
 
 // ValidateRoute checks the declaration without starting I/O or running a handler.
-func ValidateRoute[P any](r Route[P]) error { _, err := routeValidate(r); return err }
+// A failure names the route.
+func ValidateRoute[P any](r Route[P]) error {
+	_, err := routeValidate(r)
+	return refusedRoute(r.spec, r.path.pattern, err)
+}
 
 // RouteURL generates this route's relative URL from its concrete path type. It
 // validates the route identity and reuses the path grammar parsed once by
@@ -150,13 +154,13 @@ func HandleRaw[P any](r Route[P], handler RawHandler[P]) RouteRegistration {
 func routeHandle[P any](r Route[P], handler RawHandler[P], raw bool) RouteRegistration {
 	segments, err := routeValidate(r)
 	if err != nil {
-		return RouteRegistration{err: err}
+		return RouteRegistration{err: refusedRoute(r.spec, r.path.pattern, err)}
 	}
 	if handler == nil {
-		return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "route requires a handler")}
+		return RouteRegistration{err: refusedRoute(r.spec, r.path.pattern, safeerror.NewFault(fault.Invalid, "route requires a handler"))}
 	}
 	if r.spec.Access == Guarded && (r.authentication == nil || r.authentication.Optional) {
-		return RouteRegistration{err: safeerror.NewFault(fault.Invalid, "guarded route requires a typed authentication adapter")}
+		return RouteRegistration{err: refusedRoute(r.spec, r.path.pattern, safeerror.NewFault(fault.Invalid, "guarded route requires a typed authentication adapter"))}
 	}
 	info := routeInfo(r, segments, raw)
 	return RouteRegistration{policy: r.policy, noStore: r.noStore, contract: routeContributionContract(r), info: info, middlewares: slices.Clone(r.middlewares), pattern: string(r.spec.Method) + " " + nativePath(segments), handler: stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, request *stdhttp.Request) {
@@ -271,6 +275,7 @@ type RouteRegistration struct {
 	policy         *ErrorPolicy
 	noStore        bool
 	upload         uploadRoute
+	directory      *string // see Body.uploadDirectory
 	contract       contributionContract
 	info           RouteInfo
 	middlewares    []Middleware

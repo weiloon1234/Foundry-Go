@@ -127,11 +127,78 @@ class OfflineValidationTests(unittest.TestCase):
         self.assertFalse((self.root / ".deploy").exists())
         self.assertEqual(result, self.invoke()[1])
 
+    def test_mistakes_are_named_with_their_field_or_position(self):
+        path = "deploy/environments/acceptance.json"
+        profile = self.read(path)
+        text = (self.root / path).read_text()
+
+        def details(kind, code="invalid_contract"):
+            result = self.failed(kind, code, environment="acceptance")
+            return [error["detail"] for item in result["checks"] if item["kind"] == kind for error in item["errors"]]
+
+        retention = {**profile["retention"]}
+        retention["server_release"] = retention.pop("server_releases")
+        self.write(path, {**profile, "retention": retention})
+        self.assertEqual(["Invalid retention fields: missing server_releases; unknown server_release."], details("profile"))
+        self.write(path, {**profile, "domian": "x.invalid", "secret canary\u001b[2J": 1})
+        self.assertEqual(["Invalid environment fields: unknown ?, domian."], details("profile"))
+        self.write(path, {**profile, "host": "secret-canary"})
+        self.assertEqual(["Invalid host: expected an object."], details("profile"))
+
+        (self.root / path).write_text(text.replace(",\n", ",,\n", 1))
+        line = text[:text.index(",\n")].count("\n") + 1
+        result = self.failed("profile", "invalid_json", environment="acceptance")
+        column = len(text.splitlines()[line - 1]) + 1
+        self.assertIn(f"Deployment JSON is invalid at line {line}, column {column}.", json.dumps(result))
+        (self.root / path).write_text(text)
+
+        def renamed(value, old, new):
+            value[new] = value.pop(old)
+
+        raw = self.feature()
+        renamed(raw["roles"][1], "maintenance", "maintenence")
+        self.write("deploy/topology.json", raw)
+        self.assertEqual(["Invalid deployment contract fields: unknown maintenence."], details("topology"))
+        raw = self.feature()
+        del raw["roles"][1]["restart"]
+        self.write("deploy/topology.json", raw)
+        self.assertEqual(["Invalid deployment contract fields: missing restart."], details("topology"))
+        raw = self.feature()
+        renamed(raw["roles"][1]["arguments"][1], "config", "configg")
+        self.write("deploy/topology.json", raw)
+        self.assertEqual(["Unknown argument reference configg."], details("topology", "invalid_topology"))
+        self.feature()
+        profile = self.read(path)
+        for change, named in ((lambda listener: renamed(listener, "source_cidrs", "source_cidr"), "missing source_cidrs; unknown source_cidr"),
+                              (lambda listener: renamed(listener["dns"], "hostname", "secret canary"), "missing hostname; unknown ?")):
+            wrong = json.loads(json.dumps(profile))
+            change(wrong["listeners"]["relay.ingress"])
+            self.write(path, wrong)
+            self.assertEqual([f"Invalid deployment contract fields: {named}."], details("profile"))
+        for schema in (4, "3", None):
+            self.write(path, {**profile, "schema": schema})
+            self.assertEqual(["The schema of an environment profile must be 2 or 3."], details("profile", "invalid_profile"))
+        self.write(path, profile)
+
+        bindings = "deploy/acceptance-lab-bindings.json"
+        value = self.read(bindings)
+        renamed(value, "storage_disks", "storage_disk")
+        self.write(bindings, value)
+        result = self.failed("rehearsal", "rehearsal_bindings", environment="acceptance-lab")
+        self.assertIn("Invalid test bindings fields: missing storage_disks; unknown storage_disk.", json.dumps(result))
+
+        config = self.root / "config/deploy.toml"
+        lines = config.read_text().count("\n")
+        with config.open("a") as stream:
+            stream.write("password = secret-canary\n")
+        self.assertEqual([f"config/deploy.toml is not valid TOML at line {lines + 1}, column 12."], details("configuration", "invalid_declaration"))
+
     def test_text_default_and_flags_select_one_profile(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(sys, "argv", ["cli.py", "--app-root", str(self.root),
                 "deploy", "--action", "validate", "--environment", "acceptance"]), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(cli.main(), 0)
         self.assertIn("Declarations valid.", output.getvalue())
+        self.assertIn("./artisan config:check --config config/deploy.toml", output.getvalue())
         self.assertNotIn("generation", output.getvalue().lower())
         self.assertNotIn("acceptance-lab", output.getvalue())
         self.assertEqual(self.invoke(flags=("--format", "json", "--environment", "acceptance"))[0], 0)

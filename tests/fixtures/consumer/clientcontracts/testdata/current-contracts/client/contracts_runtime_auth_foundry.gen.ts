@@ -29,6 +29,8 @@ export interface SessionTransition {
   readonly revision: number;
   readonly identity: number;
   readonly status: "active" | "signed-out" | "uncertain";
+  /** Set on an uncertain transition while a renewal has no answer: a later call may ask the server again. Without it, uncertain is final. */
+  readonly renewal?: true;
 }
 
 /** Synchronous shared storage. Writes must be visible before releasing the lock. */
@@ -67,8 +69,10 @@ export interface TokenSessionOptions {
   readonly name: string;
   /**
    * Resolves "signed-out" when the server rejects the refresh credential and
-   * throws when the outcome is unknown (no response). Honor the signal to let
-   * queued credential operations proceed after timeout or disposal.
+   * throws when there is no such answer (offline, refused by a limit, server
+   * error). A thrown error reaches the caller of accessToken and keeps the
+   * session; the next call asks again. Honor the signal to let queued
+   * credential operations proceed after timeout or disposal.
    */
   readonly refresh: (signal: AbortSignal) => Promise<RefreshOutcome>;
   /** Maximum renewal wait, including lock acquisition (default 30 seconds). */
@@ -91,7 +95,10 @@ export interface TokenSession {
   subscribe(listener: (status: SessionStatus) => void): () => void;
   /**
    * A fresh access token, renewing it when needed (one renewal at a time across
-   * tabs), or null when signed out.
+   * tabs), or null when signed out. Rejects when the renewal got no answer or
+   * timed out; the session stays and the next call tries again. Also rejects
+   * with the reason of signal, and with a SessionCoordinationError, which ends
+   * the session in this tab.
    */
   accessToken(signal?: AbortSignal): Promise<string | null>;
   /**
@@ -130,6 +137,9 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
       ? broadcastChannel(`foundry.${options.name}.session`)
       : options.channel;
   const lockName = `foundry.${options.name}.refresh`;
+  // Only a lock across tabs proves that no other tab's credential request is still out.
+  const acrossTabs = options.lock !== undefined || globalThis.navigator?.locks !== undefined;
+  const unanswered = (transition: SessionTransition | null) => transition?.status === "uncertain" && transition.renewal === true;
   const listeners = new Set<(status: SessionStatus) => void>();
   let token: AccessToken | null = null;
   let current: SessionStatus = "unknown";
@@ -189,7 +199,7 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
       // An uncertain record outside the lock may be a transition in progress;
       // renewal decides it under the lock.
       setStatus(transition.status === "signed-out" ? "signed-out" : "unknown");
-    } else if (transition?.status === "active" && current === "signed-out") {
+    } else if ((transition?.status === "active" || unanswered(transition)) && current === "signed-out") {
       setStatus("unknown");
     }
     return transition;
@@ -209,13 +219,15 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
       setStatus("signed-in", changedIdentity || message.type === "signed-in");
     }
   };
-  const advance = (status: SessionTransition["status"], changeIdentity: boolean) => {
+  const advance = (status: SessionTransition["status"], changeIdentity: boolean, renewal = false) => {
     const previous = coordination.read();
     const revision = (previous?.revision ?? 0) + 1;
     const nextIdentity = (previous?.identity ?? 0) + (changeIdentity ? 1 : 0);
     if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(nextIdentity))
       throw new TypeError("session transition overflow");
-    const transition: SessionTransition = { revision, identity: nextIdentity, status };
+    const transition: SessionTransition = {
+      revision, identity: nextIdentity, status, ...(renewal ? { renewal } : {}),
+    };
     // Only metadata is persisted, before releasing the credential lock.
     coordination.write(transition);
     return transition;
@@ -259,30 +271,33 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
       const startedTransition = synchronize();
       if (disposed || controller.signal.aborted) return null;
       // Under the lock no transition is in progress, so a record that is not
-      // active is final, whichever identity this renewal started with.
-      if (startedTransition !== null && startedTransition.status !== "active") {
+      // active is final, whichever identity this renewal started with. The
+      // exception is a renewal without an answer, which the server settles below.
+      // Without Web Locks another tab's request may still be out; a renewal of
+      // it leaves the mark only when it ended without an answer.
+      if (startedTransition !== null && startedTransition.status !== "active" && !unanswered(startedTransition)) {
         token = null;
         setStatus("signed-out");
         return null;
       }
       if (startedVersion !== version || current === "signed-out") return null;
       if (fresh(token)) return token.value;
-      // Persist uncertainty before sending a rotating credential. A crashed tab
-      // or failed completion write must never make the old cookie retryable.
-      const pending = advance("uncertain", false);
-      const invalidate = () => {
-        if (coordination.read()?.revision === pending.revision)
-          publish({ type: "signed-out" }, true);
-      };
+      // Record that a renewal is out before sending the rotating credential, so
+      // that it also shows after a crash. An "active" record would claim that
+      // the cookie is known to be unused.
+      const pending = advance("uncertain", false, acrossTabs);
       let outcome: RefreshOutcome;
       try {
         outcome = await options.refresh(controller.signal);
         controller.signal.throwIfAborted();
-      } catch {
-        // Cancellation also leaves the cookie rotation outcome unknown. Record
-        // it even after disposal, while still owning the credential lock.
-        invalidate();
-        return null;
+      } catch (error) {
+        // The server used the cookie or it did not. A later call asks again: an
+        // unused cookie renews, and a used one is refused, which ends the session
+        // in every tab. The credential is single-use, so nothing happens twice.
+        if (!acrossTabs && coordination.read()?.revision === pending.revision) advance("uncertain", false, true);
+        synchronize();
+        if (disposed || startedVersion !== version) return null;
+        throw error;
       }
       // A newer credential transition owns the tab now.
       synchronize();
@@ -311,10 +326,11 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
       return () => listeners.delete(listener);
     },
     accessToken(signal) {
-      if (signal?.aborted) return Promise.reject(signal.reason);
       if (disposed) return Promise.resolve(null);
       try { synchronize(); }
       catch (error) { return Promise.reject(error); }
+      // After synchronize(), whose listeners may abort this very signal.
+      if (signal?.aborted) return Promise.reject(signal.reason);
       if (fresh(token)) return Promise.resolve(token.value);
       if (current === "signed-out") return Promise.resolve(null);
       if (renewing === null) {
@@ -324,19 +340,16 @@ export function createTokenSession(options: TokenSessionOptions): TokenSession {
           () => controller.abort(new DOMException("Refresh timed out", "TimeoutError")),
           refreshTimeoutMs,
         );
-        const clearTimer = () => clearTimeout(timer);
-        controller.signal.addEventListener("abort", clearTimer, { once: true });
-        const work = renew(version, controller).finally(() => {
-          clearTimer();
-          controller.signal.removeEventListener("abort", clearTimer);
+        // Ending the wait cancels a request that is still queued for the lock.
+        // Granted work keeps the lock until it exits; the next renewal queues
+        // behind it.
+        renewing = waitForToken(renew(version, controller), controller.signal).catch(error => {
+          if (disposed) return null;
+          throw error;
+        }).finally(() => {
+          clearTimeout(timer);
           renewing = null;
           refreshController = null;
-        });
-        // Ending a queued wait cancels acquisition; granted work keeps the
-        // lock and blocks renewal until it exits, even after our caller leaves.
-        renewing = waitForToken(work, controller.signal).catch(error => {
-          if (controller.signal.aborted) return null;
-          throw error;
         });
       }
       return waitForToken(renewing, signal);
@@ -508,7 +521,7 @@ export function accessTokenFrom(
 /**
  * Runs a refresh-cookie call for a token session. A 401 means the server holds
  * no valid refresh credential for this browser (signed out). Any other failure
- * is an unknown outcome, which the session never resends.
+ * is no answer: it is thrown, and the session asks again when it next needs a token.
  */
 export async function cookieRefresh(
   call: () => Promise<IssuedAccess>,
@@ -536,7 +549,14 @@ export function authenticatedTransport(
   return async (request) => {
     if (hasAuthorization(request)) return base(request);
     const version = session.version();
-    const token = await session.accessToken(request.signal);
+    let token: string | null;
+    try {
+      token = await session.accessToken(request.signal);
+    } catch (error) {
+      // A page that needs no sign-in also loads while the session cannot renew.
+      if (!request.anonymous || request.signal?.aborted) throw error;
+      token = null;
+    }
     const response = await base(withBearer(request, token));
     if (
       response.status !== 401 ||

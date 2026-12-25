@@ -59,6 +59,7 @@ var (
 	RouteHelper        = Rule{"route-helper", "flat-routes", "generated-helpers", ""}
 	RouteHelperMissing = Rule{"route-helper-missing", "flat-routes", "generated-helpers", ""}
 	ModelTable         = Rule{"model-table", "model-declarations", "recipe-declare-table", ""}
+	QueryDiscarded     = Rule{"query-discarded", "model-queries", "recipe-read-models", ""}
 	RawSQL             = Rule{"raw-sql", "database-runtime", "no-raw-policy", ""}
 	GeneratedStale     = Rule{"generated-stale", "model-declarations", "recipe-stale-declarations", ""}
 	GenerateDecl       = Rule{"generate-declaration", "model-declarations", "diagnose-declarations", ""}
@@ -74,6 +75,7 @@ var (
 	AnchorMissing               = Rule{"anchor-missing", tooling, guides, ""}
 	GuideName                   = Rule{"guide-name", tooling, guides, ""}
 	GuideMissing                = Rule{"guide-missing", tooling, guides, ""}
+	GuideRelease                = Rule{"guide-release", tooling, "recipe-read-pinned-guides", ""}
 	RetiredCommand              = Rule{"retired-command", tooling, pinned, ""}
 	RetiredAPI                  = Rule{"retired-api", tooling, pinned, ""}
 	AmbiguousAPI                = Rule{"ambiguous-api", tooling, pinned, ""}
@@ -103,6 +105,7 @@ var (
 	DocModelExample   = Rule{"doc-model-example", "model-declarations", "recipe-declare-table", ""}
 	FixtureGoVersion  = Rule{"fixture-go-version", tooling, "documentation-gate", ""}
 	BlueprintNumbered = Rule{"blueprint-numbered", tooling, "documentation-gate", ""}
+	ChangelogShape    = Rule{"changelog-shape", tooling, "documentation-gate", ""}
 	RuleCatalogue     = Rule{"rule-catalogue", tooling, "diagnostic-rules", ""}
 )
 
@@ -110,11 +113,11 @@ var (
 // guide and anchor exists and that the tooling guide lists each ID.
 func Rules() []Rule {
 	return []Rule{
-		RouteNesting, RouteHelper, RouteHelperMissing, ModelTable, RawSQL, GeneratedStale, GenerateDecl,
+		RouteNesting, RouteHelper, RouteHelperMissing, ModelTable, QueryDiscarded, RawSQL, GeneratedStale, GenerateDecl,
 		EnumList, MigrationUnregistered, LabelUntranslated,
-		GuidesDeclaration, AnchorInvalid, AnchorDuplicate, AnchorMissing, GuideName, GuideMissing,
+		GuidesDeclaration, AnchorInvalid, AnchorDuplicate, AnchorMissing, GuideName, GuideMissing, GuideRelease,
 		RetiredCommand, RetiredAPI, AmbiguousAPI, LedgerShape, RemovalUnledgered, RemovalOnStableLine, SignatureChangeOnStableLine, LedgerEntryLost, SurfaceStale, DocLimit, DocFile, DocComment, APIComment,
 		DocRendered, DocMarker, DocRegion, DocBinding, DocSectionAnchor, DocAgentEntry, DocInputs, DocWorkedExample, DocPresentState, DocExampleUnbound,
-		DocLink, DocMilestone, DocModelExample, FixtureGoVersion, BlueprintNumbered, RuleCatalogue,
+		DocLink, DocMilestone, DocModelExample, FixtureGoVersion, BlueprintNumbered, ChangelogShape, RuleCatalogue,
 	}
 }

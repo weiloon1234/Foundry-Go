@@ -7,6 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
@@ -68,7 +69,7 @@ func encodeCredentialResponse[T, W any](d credentialResponseJSON[T, W], ctx cont
 	return d.wire.Encode(ctx, payload, limits)
 }
 func credentialClockValid(source clock.Clock) error {
-	if nilCookieValue(source) {
+	if nilvalue.Is(source) {
 		return safeerror.NewFault(fault.Invalid, "credential response requires a clock")
 	}
 	return nil

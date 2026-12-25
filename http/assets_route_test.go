@@ -144,6 +144,94 @@ func TestAssetPathsAndConfigSnapshots(t *testing.T) {
 	}
 }
 
+// A folder whose name starts with a dot has no spelling that a public mount or its SPA serves.
+// The rule reads the name in the path, so a link with another name still leads into it.
+func TestDotFolderHasNoServedSpelling(t *testing.T) {
+	directory := t.TempDir()
+	build := filepath.Join(directory, ".build", "admin")
+	if err := os.MkdirAll(build, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{filepath.Join(directory, "index.html"): "public", filepath.Join(build, "index.html"): "portal"} {
+		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	public := assetsForTest(t, DefaultAssetsConfig(DirectoryAssets(directory)))
+	portal := assetsForTest(t, DefaultAssetsConfig(DirectoryAssets(build)))
+	router, err := NewRouter(public.Mount("public", "/").Register(), portal.Mount("portal", "/admin").Register())
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err = router.WithSPA("web", public, DefaultSPAConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(path string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("GET", path, nil)
+		request.Header.Set("Accept", "text/html")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		return recorder
+	}
+	for path, body := range map[string]string{"/": "public", "/orders": "public", "/admin/": "portal"} {
+		if recorder := answer(path); recorder.Code != 200 || recorder.Body.String() != body {
+			t.Fatal(path, recorder.Code, recorder.Body)
+		}
+	}
+	for _, path := range []string{
+		"/.build", "/.build/", "/.build/admin", "/.build/admin/", "/.build/admin/index.html", "/.build/missing",
+		"/.Build/admin/index.html", "/.BUILD/ADMIN/INDEX.HTML", "/%2ebuild/admin/index.html", "/%2Ebuild/admin/", "/.%62uild/admin/index.html",
+		"/.build%2Fadmin%2Findex.html", "/.build%2fadmin/index.html", "/%2ebuild%2fadmin/index.html",
+		"//.build/admin/index.html", "/./.build/admin/index.html", "/x/../.build/admin/index.html", "/.build//admin/index.html",
+	} {
+		recorder := answer(path)
+		if recorder.Code == 307 {
+			recorder = answer(recorder.Header().Get("Location"))
+		}
+		if recorder.Code != 404 {
+			t.Error("served", path, recorder.Code, recorder.Body)
+		}
+	}
+	for _, path := range []string{"/%2e/.build/admin/index.html", "/x/%2e%2e/.build/admin/index.html", "/%2f.build/admin/index.html", "/.build%5cadmin%5cindex.html", "/.build%00/admin/index.html"} {
+		if recorder := answer(path); recorder.Code != 400 {
+			t.Error("not refused", path, recorder.Code, recorder.Body)
+		}
+	}
+	if err := os.Symlink(filepath.Join(".build", "admin"), filepath.Join(directory, "link")); err != nil {
+		t.Skip(err)
+	}
+	if recorder := answer("/link/index.html"); recorder.Code != 200 || recorder.Body.String() != "portal" {
+		t.Error("link", recorder.Code, recorder.Body)
+	}
+}
+
+func TestDirectoryAssetsNeedTheirFolderFromTheStart(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "public", "updates")
+	config := DefaultAssetsConfig(DirectoryAssets(directory))
+	if assets, err := OpenAssets(t.Context(), config); err == nil {
+		_ = assets.Close(context.Background())
+		t.Fatal("opened a missing folder")
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	router, err := NewRouter(assetsForTest(t, config).Mount("updates", "/updates").Register())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{404, 200} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest("GET", "/updates/app.zip", nil))
+		if recorder.Code != status {
+			t.Fatal(recorder.Code, recorder.Body)
+		}
+		if err := os.WriteFile(filepath.Join(directory, "app.zip"), []byte("published"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestDirectoryAssetsConfineSymlinksAndRegularFiles(t *testing.T) {
 	directory := t.TempDir()
 	outside := t.TempDir()

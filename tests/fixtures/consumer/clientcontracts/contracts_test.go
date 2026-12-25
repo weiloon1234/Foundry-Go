@@ -60,7 +60,7 @@ func TestConsumerClientManifestKeepsRealFeatureBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Version != manifest.Version || len(document.HTTP) != 29 || document.Realtime == nil || len(document.Realtime.Channels) != 2 || document.Locales == nil || len(document.Enums) != 1 || len(document.Permissions) != 1 {
+	if document.Version != manifest.Version || len(document.HTTP) != 29 || document.Realtime == nil || len(document.Realtime.Channels) != 3 || document.Locales == nil || len(document.Enums) != 1 || len(document.Permissions) != 1 {
 		t.Fatal("registered metadata missing")
 	}
 	if len(document.Tables) != 2 || document.Tables[0].ID != "reports.members" || !document.Tables[0].Exports || document.Tables[1].ID != "reports.numeric_levels" || !document.Tables[1].Exports || len(document.Notifications) != 1 || len(document.Notifications[0].Channels) != 1 || document.Notifications[0].Channels[0].Payload != "foundry.test/consumer/clientcontracts.Member" {
@@ -273,7 +273,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 			t.Fatalf("invalid TypeScript compiler input %q", name)
 		}
 	}
-	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "error-shape.mjs", "runtime.mjs", "quoted-number-cases.json", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs", "audit4-claims.mjs") {
+	for _, name := range append(compilerInputs, "request-headers.mjs", "error-details.mjs", "error-shape.mjs", "runtime.mjs", "quoted-number-cases.json", "surfaces.mjs", "messages.mjs", "portal-session.mjs", "token-session.mjs", "browser-storage.mjs", "cookie-refresh.mjs", "authenticated-transport.mjs", "fetch-transport.mjs", "upload-progress.mjs", "audit4-claims.mjs") {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
 			t.Fatal(err)
@@ -312,7 +312,7 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 			t.Parallel()
 			run(t, "Fetch transport runtime behavior", filepath.Join(dir, "fetch-transport.mjs"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), filepath.Join(dir, "dist", "legacy.js"), filepath.Join(dir, "dist", "contracts_browser_foundry.gen.js"))
 		})
-		for _, name := range []string{"token-session", "cookie-refresh", "authenticated-transport", "portal-session"} {
+		for _, name := range []string{"token-session", "cookie-refresh", "authenticated-transport", "portal-session", "upload-progress"} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				run(t, name+" runtime behavior", filepath.Join(dir, name+".mjs"), filepath.Join(dir, "dist", "contracts_runtime_auth_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_foundry.gen.js"), filepath.Join(dir, "dist", "contracts_browser_foundry.gen.js"))
@@ -350,6 +350,11 @@ func TestTypeScriptClientAgainstRealHTTPAndWebSocket(t *testing.T) {
 	mux.Handle("/strict/", http.StripPrefix("/strict", strictRouter))
 	mux.Handle("/details-budget/", http.StripPrefix("/details-budget", budgetHandler))
 	mux.Handle("/ws", hub)
+	mux.HandleFunc("/notice", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := websocket.Publish(r.Context(), hub, clientcontracts.Notices, 7, clientcontracts.NoticesChanged, "changed"); err != nil {
+			http.Error(w, "not published", http.StatusInternalServerError)
+		}
+	})
 	// Native Node WebSocket has no browser cookie jar. This loopback-only test
 	// endpoint supplies a fixed fixture credential before the real auth adapter.
 	mux.Handle("/ws-auth", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -403,8 +408,10 @@ func bundles(t *testing.T, node, compiler, dir string) {
 		"members_http":  `import { createClient } from "../contracts_members_foundry.gen.js"; console.log(createClient);`,
 		"members_forms": `import { createClient, fieldBinder, operation } from "../contracts_members_foundry.gen.js"; console.log(createClient, fieldBinder, operation);`,
 		"live_realtime": `import { createClient, createRealtime } from "../contracts_live_foundry.gen.js"; console.log(createClient, createRealtime);`,
+		"live_page":     `import { createRealtime, openRealtimeSocket, shareRealtime } from "../contracts_live_foundry.gen.js"; console.log(createRealtime, openRealtimeSocket, shareRealtime);`,
 		"full_all":      `import { createClient, createRealtime, fieldBinder, operation } from "../contracts_foundry.gen.js"; console.log(createClient, createRealtime, fieldBinder, operation);`,
 		"locales_only":  `import { catalogLocales } from "../contracts_members_foundry.gen.js"; console.log(catalogLocales);`,
+		"metadata":      `import { contractMetadata } from "../contracts_members_foundry.gen.js"; console.log(contractMetadata());`,
 	}
 	if err := os.Mkdir(filepath.Join(dir, "apps"), 0700); err != nil {
 		t.Fatal(err)
@@ -444,8 +451,8 @@ func bundles(t *testing.T, node, compiler, dir string) {
 		t.Logf("bundle %s: %d bytes minified, %d bytes gzip", name, len(data), compressed.Len())
 	}
 	// String literals survive minification: each marks one runtime feature.
-	markers := map[string]string{"realtime": `"RealtimeError"`, "forms": `"form_binding"`, "descriptors": `"unknown_operation"`}
-	for name, included := range map[string][]string{"members_http": nil, "members_forms": {"forms", "descriptors"}, "live_realtime": {"realtime"}, "full_all": {"realtime", "forms", "descriptors"}} {
+	markers := map[string]string{"realtime": `"RealtimeError"`, "browser_socket": `"connect_failed"`, "shared_connection": `"connect_timeout"`, "forms": `"form_binding"`, "descriptors": `"unknown_operation"`}
+	for name, included := range map[string][]string{"members_http": nil, "members_forms": {"forms", "descriptors"}, "live_realtime": {"realtime"}, "live_page": {"realtime", "browser_socket", "shared_connection"}, "full_all": {"realtime", "forms", "descriptors"}} {
 		for feature, marker := range markers {
 			if present, want := strings.Contains(contents[name], marker), slices.Contains(included, feature); present != want {
 				t.Fatalf("bundle %s: %s included=%v, want %v", name, feature, present, want)
@@ -459,6 +466,12 @@ func bundles(t *testing.T, node, compiler, dir string) {
 	const manifest = `"error_type":`
 	if !strings.Contains(contents["members_http"], manifest) || strings.Contains(contents["locales_only"], manifest) || !strings.Contains(contents["locales_only"], `"ms"`) || sizes["locales_only"][0] > 512 {
 		t.Fatal("catalogLocales pulled in the manifest or runtime", sizes["locales_only"])
+	}
+	// The runtime needs only the plural messages. The definitions of the others come with contractMetadata.
+	for name, described := range map[string]bool{"members_http": false, "full_all": false, "metadata": true} {
+		if !strings.Contains(contents[name], `"key":"cart.items"`) || strings.Contains(contents[name], `"key":"welcome"`) != described {
+			t.Fatalf("bundle %s: definition of a message without a plural, want %v", name, described)
+		}
 	}
 }
 

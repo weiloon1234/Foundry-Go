@@ -73,7 +73,7 @@ text, err := dates.Format(when) // 2026-09-26T09:00:00+08:00
 if err != nil {
 	return err
 }
-start, err := dates.StartOfDay(when) // local midnight as a UTC instant
+start, err := dates.StartOfDay(when) // first instant of the local day, in UTC
 if err != nil {
 	return err
 }
@@ -93,7 +93,10 @@ Parsing honors an explicit RFC3339 offset before using the default zone. Local
 times in DST gaps fail with `fault.Invalid`; repeated local times fail with
 `fault.Conflict`. Supply an offset to disambiguate. `AddDays` preserves wall time,
 so a day may be 23 or 25 elapsed hours; it also rejects resulting gaps/overlaps.
-`StartOfDay` uses the same policy for historical midnight transitions. Use
+`StartOfDay` always has an answer, because every local day has a first instant. In
+a zone whose clock skips midnight, such as Cairo or Santiago on the day summer time
+starts, it is the end of the skipped time, 01:00; where midnight occurs twice it is
+the earlier one. Use
 `DateTime.Add(duration)` for elapsed arithmetic. Helpers return immutable values.
 
 ## Framework defaults and explicit overrides
@@ -103,7 +106,7 @@ so a day may be 23 or 25 elapsed hours; it also rejects resulting gaps/overlaps.
 | Date helpers | `s.Time()` uses `Settings.TimeZone`; `In(zone)` overrides |
 | Calendar schedules | `s.Calendar()` uses `Settings.TimeZone`; `In(zone)` overrides |
 | JSON logging and daily file rollover | Each sink inherits the application zone; `Sink.TimeZone` overrides |
-| Datatable export presentation | Report `Config.TimeZone` inherits the application zone; per-export `Presentation.TimeZone` overrides |
+| Datatable export presentation | Report `Config.TimeZone` inherits the application zone; per-export `Presentation.TimeZone` overrides, which the generated routes take from the optional `time_zone` of the request |
 
 Inputs: `s application.Services`, `handler schedule.Handler`.
 
@@ -124,6 +127,8 @@ schedules, TTLs, timeouts and retention ages measure elapsed time.
 Log timestamps include the selected offset and daily files roll on the first
 write after the local date changes. Archive filenames retain UTC timestamps.
 Borrowed/custom loggers keep their own behavior. See [logging](logging.md).
+Records written to stderr before the configured channels open and after they close,
+and the records of the framework's console commands, use the application zone too.
 Direct `logging.JSON` defaults to UTC unless `Options.Location` is supplied;
 direct prepared sinks use `SinkConfig.TimeZone`, with empty selecting UTC.
 Export formatting receives the chosen presentation zone; scalar/JSON codecs keep

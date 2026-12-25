@@ -3,10 +3,13 @@ package security
 import (
 	"context"
 
+	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/encryption"
+	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
+	"github.com/weiloon1234/Foundry-Go/infrastructure"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/webhook/outbound"
@@ -43,6 +46,54 @@ func deliveryFailureSink(service *outbound.Service) (jobs.FailureSink, error) {
 	return deliverWebhooks.FailureSink(service)
 	// doc-example:end webhooks-sink
 }
+
+// doc-example:begin webhooks-application
+// WebhooksKey resolves the service in the application's constructors.
+var WebhooksKey = foundation.NewKey[*outbound.Service]("billing.webhooks")
+
+func ConfigureWebhooks(builder *application.Builder, connection jobs.ConnectionName, config outbound.Config) *application.Builder {
+	service := outbound.Module("billing.webhooks", WebhooksKey, []foundation.ProviderID{application.Provider}, func(resolver foundation.Resolver) (*outbound.Service, error) {
+		services, err := application.FromResolver(resolver)
+		if err != nil {
+			return nil, err
+		}
+		db, err := services.Database()
+		if err != nil {
+			return nil, err
+		}
+		keyring, err := services.Encryption()
+		if err != nil {
+			return nil, err
+		}
+		restrictedClient, err := services.HTTPClients.Client("webhooks")
+		if err != nil {
+			return nil, err
+		}
+		return outbound.New(outbound.Dependencies{DB: db, Keys: keyring, Client: restrictedClient, Clock: clock.System{}}, config)
+	})
+	failures := foundation.Module{Name: "billing.webhook-failures", OnRegister: func(r *foundation.Registrar) error {
+		return jobs.RegisterFailureSink(r, infrastructure.JobDispatcherKey(connection), "billing.webhooks", func(resolver foundation.Resolver) (jobs.FailureSink, error) {
+			service, err := foundation.Resolve(resolver, WebhooksKey)
+			if err != nil {
+				return nil, err
+			}
+			return deliverWebhooks.FailureSink(service)
+		})
+	}}
+	deliver := application.Job(deliverWebhooks.Definition(), func(services application.Services) (jobs.Handler[outbound.DeliveryRequest], error) {
+		service, err := application.Resolve(services, WebhooksKey)
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, request outbound.DeliveryRequest) error {
+			return service.Deliver(ctx, request.Delivery)
+		}, nil
+	})
+	return builder.Register(service, failures).Jobs(deliver.On(connection)).
+		Migrations(infrastructure.MigrationTarget{Schema: config.Schema, Definitions: outbound.Migrations()})
+}
+
+// doc-example:end webhooks-application
 
 func invoiceDeliveryQueue(service *outbound.Service, producer *jobs.Outbox) (outbound.Queue, error) {
 	// doc-example:begin webhooks-queue

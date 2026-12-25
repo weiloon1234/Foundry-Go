@@ -29,8 +29,8 @@ func TestEventOutboxValidationPrecedesResourceConstruction(t *testing.T) {
 	}{
 		{"events disabled", func(s *application.Settings) { s.Features.Events.Enabled = false }, nil, fault.Invalid, "features.events"},
 		{"outbox disabled", func(s *application.Settings) { s.Features.Outbox.Enabled = false }, nil, fault.Invalid, "features.outbox"},
-		{"unknown connection", func(s *application.Settings) { s.Features.Outbox.Events["publications"] = "unknown" }, nil, fault.Missing, "connection is not configured"},
-		{"no connection", func(s *application.Settings) { s.Services.Jobs.Connections = nil }, nil, fault.Missing, "connection is not configured"},
+		{"unknown connection", func(s *application.Settings) { s.Features.Outbox.Events["publications"] = "unknown" }, nil, fault.Missing, `features.outbox.events selects "unknown", which is not in services.jobs.connections`},
+		{"no connection", func(s *application.Settings) { s.Services.Jobs.Connections = nil }, nil, fault.Missing, "which is not in services.jobs.connections"},
 		{"memory connection", func(s *application.Settings) {
 			c := s.Services.Jobs.Connections["default"]
 			c.Driver = infrastructure.MemoryJobs

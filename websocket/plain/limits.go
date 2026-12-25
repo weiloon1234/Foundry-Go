@@ -17,10 +17,10 @@ type Limits struct {
 	// A new text message arriving while all slots are occupied triggers close 1013, or waits with Backpressure.
 	InboundQueue int
 	// OutboundQueue caps ordinary messages from encoding through writing (default 16, zero invalid).
-	// Send returns fault.Overloaded when all slots are occupied.
+	// Send returns fault.Overloaded when all slots are occupied, or waits with SendBackpressure.
 	OutboundQueue int
 	// MaxQueuedBytes caps reserved and retained bytes per connection (default 1 MiB, zero invalid).
-	// Insufficient credit for inbound data triggers close 1013, or waits with Backpressure. Send returns fault.Overloaded if it cannot reserve credit.
+	// Insufficient credit for inbound data triggers close 1013, or waits with Backpressure. Send returns fault.Overloaded if it cannot reserve credit, or waits with SendBackpressure.
 	MaxQueuedBytes int
 	// MaxTotalQueuedBytes caps reserved and retained bytes across the endpoint (default 32 MiB, zero invalid).
 	// Insufficient credit causes HTTP 503 at reservation, close 1013 during assembly, or fault.Overloaded from Send.
@@ -28,8 +28,9 @@ type Limits struct {
 	// MaxConnections caps simultaneous connections reserved by the endpoint (default 128, zero invalid).
 	// An otherwise admissible upgrade receives HTTP 503 while all slots are occupied.
 	MaxConnections int
-	// MaxConnectionsPerIP caps simultaneous connections per client IP on this endpoint (default 64, zero invalid).
-	// An otherwise admissible upgrade from that IP receives HTTP 503 while its slots are occupied.
+	// MaxConnectionsPerIP caps simultaneous connections per client address on this endpoint (default 64, zero invalid).
+	// IPv6 addresses count per /64 network, because one subscriber usually controls all of it.
+	// An otherwise admissible upgrade from that client receives HTTP 503 while its slots are occupied.
 	MaxConnectionsPerIP int
 	// MessagesPerSecond sets the inbound rate per connection in messages per second (default 32, zero invalid, at most 10,000).
 	// The bucket holds one second of burst capacity. A message arriving without a token triggers close 1008, or waits with Backpressure.
@@ -41,6 +42,14 @@ type Limits struct {
 	// Paused or arriving input counts as a live peer and is not pinged, so a peer that dies while reading is paused is
 	// found only after the handler reads again.
 	Backpressure bool
+	// SendBackpressure lets Send wait instead of returning fault.Overloaded while another Send encodes or while
+	// OutboundQueue or MaxQueuedBytes is full (default false). Waiting calls are served in the order they came, until
+	// their context or the connection ends. MaxQueuedBytes must be at least InboundQueue+2 messages of
+	// MaxMessageBytes, so a handler that sends never waits for input that only it can read. Send leaves room for
+	// InboundQueue messages of MaxMessageBytes, so waiting output neither closes the connection at the next input
+	// nor, with Backpressure, holds that input back. When MaxTotalQueuedBytes, which all connections of the endpoint
+	// share, is used up, Send still returns fault.Overloaded.
+	SendBackpressure bool
 	// AssemblyTimeout bounds the duration from the initial frame header, or from admission with Backpressure, through message assembly.
 	// The default is 10 seconds. Zero is invalid. Expiry triggers close 1008.
 	AssemblyTimeout time.Duration
@@ -85,7 +94,7 @@ func (l Limits) Validate() error {
 	}
 	// The terminal reservation, every inbound slot and one outgoing message must fit
 	// together: queued input is released only by a handler that may be waiting to send.
-	if l.Backpressure && l.MaxQueuedBytes < (l.InboundQueue+2)*l.MaxMessageBytes {
+	if (l.Backpressure || l.SendBackpressure) && l.MaxQueuedBytes < (l.InboundQueue+2)*l.MaxMessageBytes {
 		return safeerror.NewFault(fault.Invalid, "plain WebSocket backpressure needs MaxQueuedBytes of at least InboundQueue+2 messages")
 	}
 	if l.MaxConnections < 1 || l.MaxConnections > 65536 ||

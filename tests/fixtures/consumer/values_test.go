@@ -15,6 +15,14 @@ type ProfilePatch struct {
 	Birthday value.Optional[value.Nullable[temporal.Date]] `json:"birthday,omitzero"`
 }
 
+func TestStoredNullIsLeftOutOfTheResponse(t *testing.T) {
+	for want, stored := range map[string]value.Nullable[string]{`{}`: value.Null[string](), `{"phone":""}`: value.Of(""), `{"phone":"123"}`: value.Of("123")} {
+		if data, err := json.Marshal(consumer.NewContact(stored)); err != nil || string(data) != want {
+			t.Fatalf("contact: %s, %v; want %s", data, err, want)
+		}
+	}
+}
+
 func TestPublicValuesPreserveOwnershipAndPatchMeaning(t *testing.T) {
 	user, err := consumer.NewUser(time.Now())
 	if err != nil {

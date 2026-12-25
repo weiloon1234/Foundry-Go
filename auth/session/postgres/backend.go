@@ -6,7 +6,6 @@ package postgres
 import (
 	"context"
 	"net/netip"
-	"reflect"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/auth"
@@ -15,6 +14,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sessionstore"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
@@ -44,12 +44,8 @@ func (c Config) Validate() error {
 	if !sqlname.Valid(c.Schema) || c.Clock == nil {
 		return safeerror.NewFault(fault.Invalid, "session PostgreSQL adapter requires a schema and clock")
 	}
-	v := reflect.ValueOf(c.Clock)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
-		if v.IsNil() {
-			return safeerror.NewFault(fault.Invalid, "session PostgreSQL clock is nil")
-		}
+	if nilvalue.Is(c.Clock) {
+		return safeerror.NewFault(fault.Invalid, "session PostgreSQL clock is nil")
 	}
 	return nil
 }

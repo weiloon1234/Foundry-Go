@@ -3,6 +3,8 @@
 `expr.Filter(aggregate, predicates...)` restricts one aggregate's contributing rows. Source WHERE filters
 all calculations; `rows.Having` filters completed groups. Adapt model predicates
 with `expr.ModelPredicate`; aliased operands already produce expression predicates.
+Several plain counts of one model query need no result struct:
+[`rows.CountEach`](query-recipes.md#recipe-several-counts) counts them in one statement.
 
 Framework imports from `github.com/weiloon1234/Foundry-Go`: `database/orm`, `database/orm/expr`, `database/orm/rows`, `decimal`.
 

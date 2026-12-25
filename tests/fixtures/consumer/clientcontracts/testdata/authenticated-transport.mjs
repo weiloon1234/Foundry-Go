@@ -257,6 +257,31 @@ describe("authenticatedTransport", () => {
     assert.deepEqual(api.closed, []);
   });
 
+  for (const refused of [false, true]) it(`reports a renewal without an answer and keeps the request unsent (after a 401=${refused})`, async () => {
+    const offline = new TypeError("network");
+    const api = backend(401);
+    const answers = refused ? [async () => "a1", async () => { throw offline; }] : [async () => { throw offline; }];
+    const tokens = session("a1");
+    tokens.value.accessToken = mock.fn(() => answers.shift()());
+    await assert.rejects(authenticatedTransport(api.transport, tokens.value)(request()), error => error === offline);
+    assert.equal(api.sent.length, refused ? 1 : 0);
+    assert.deepEqual(api.closed, refused ? [0] : []);
+  });
+
+  it("sends a request of a route without authentication although the renewal fails", async () => {
+    const offline = new TypeError("network");
+    const api = backend(200);
+    const tokens = session("a1");
+    tokens.value.accessToken = mock.fn(async () => { throw offline; });
+    const call = authenticatedTransport(api.transport, tokens.value);
+    assert.equal((await call(request({ anonymous: true }))).status, 200);
+    assert.deepEqual(api.sent.map(authorization), [undefined]);
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(call(request({ anonymous: true, signal: controller.signal })), error => error === offline);
+    assert.equal(api.sent.length, 1, "a call that its caller gave up is not sent");
+  });
+
   it("never resends a streamed body", async () => {
     const api = backend(401);
     const tokens = session("a1", "a2");

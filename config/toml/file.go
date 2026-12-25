@@ -5,6 +5,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/config"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/regularfile"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -16,7 +17,11 @@ import (
 // (inputs.EnvFile still applies) and does not alter os.Environ.
 func LoadFile[T any](path string, schema *config.Schema[T], defaults T, inputs config.Inputs[T], options Options) (T, config.Report, error) {
 	fail := func(cause error) (T, config.Report, error) {
-		return *new(T), config.Report{}, safeerror.Retain(cause, safeerror.WrapFault(fault.Invalid, "cannot load TOML configuration file", cause))
+		message := "cannot load TOML configuration file"
+		if _, owned := safeerror.OwnedMessage(cause); !owned {
+			message += ": " + regularfile.Reason(cause)
+		}
+		return *new(T), config.Report{}, safeerror.Retain(cause, safeerror.WrapFault(fault.Invalid, message, cause))
 	}
 	if schema == nil || path == "" {
 		return fail(safeerror.NewFault(fault.Invalid, "configuration file requires a path and schema"))

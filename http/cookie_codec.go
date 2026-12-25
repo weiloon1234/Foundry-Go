@@ -5,6 +5,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkadapter"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 )
@@ -33,7 +34,7 @@ func TextCookie[V any, P PathTextPointer[V]]() CookieCodec[V] { return TextPath[
 // octets. It does not sign or encrypt the value. Signed cookies already encode
 // their payload, so they do not require this adapter.
 func Base64Cookie[V any](codec CookieCodec[V]) CookieCodec[V] {
-	if nilCookieValue(codec) {
+	if nilvalue.Is(codec) {
 		return nil
 	}
 	return base64CookieCodec[V]{codec}
@@ -45,7 +46,7 @@ type base64CookieCodec[V any] struct{ inner CookieCodec[V] }
 // with the inner codec.
 func (c base64CookieCodec[V]) Parse(text string) (V, error) {
 	var zero V
-	if nilCookieValue(c.inner) || len(text) > MaxCookieBytes {
+	if nilvalue.Is(c.inner) || len(text) > MaxCookieBytes {
 		return zero, safeerror.NewFault(fault.Invalid, "invalid base64 cookie codec or value")
 	}
 	data, err := base64.RawURLEncoding.Strict().DecodeString(text)
@@ -57,7 +58,7 @@ func (c base64CookieCodec[V]) Parse(text string) (V, error) {
 
 // Format encodes the inner codec's bounded text as unpadded URL-safe base64.
 func (c base64CookieCodec[V]) Format(v V) (string, error) {
-	if nilCookieValue(c.inner) {
+	if nilvalue.Is(c.inner) {
 		return "", safeerror.NewFault(fault.Invalid, "cookie codec is missing")
 	}
 	text, err := c.inner.Format(v)

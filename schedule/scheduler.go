@@ -57,6 +57,8 @@ type Scheduler struct {
 	lastTime                                    time.Time
 	cursor                                      int
 	acquisitions, losses, coordinationFailures  uint64
+	troubled                                    time.Time // last record of reportElection without a restored one after it
+	passage                                     passage
 	tasks                                       sync.WaitGroup
 }
 
@@ -108,8 +110,8 @@ func (s *Scheduler) bindLogger(logger *slog.Logger) {
 
 // Run drops caller context values except the observability recorder and the
 // maintenance gate; cancellation is inherited. Tasks receive explicit system
-// attribution. Leadership uncertainty cancels that epoch's tasks and retries
-// election after a bounded polling interval, never executing unfenced.
+// attribution. Losing leadership cancels that epoch's tasks and is logged; the
+// election is retried after a bounded polling interval, never executing unfenced.
 // Parent cancellation starts a graceful drain.
 func (s *Scheduler) Run(ctx context.Context) error {
 	if s == nil || s.done == nil || ctx == nil {
@@ -136,7 +138,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	var result error
 	for admit.Err() == nil {
 		var fatal error
-		_, err := s.leadership.WithProof(run, s.config.Group, s.config.LeadershipTTL, 0, func(leader context.Context, proof lease.Proof) error {
+		led, err := s.leadership.WithProof(run, s.config.Group, s.config.LeadershipTTL, 0, func(leader context.Context, proof lease.Proof) error {
 			fatal = s.epoch(leader, admit, proof)
 			if errorgraph.Is(fatal, context.Canceled) || errorgraph.Is(fatal, lease.ErrLost) {
 				fatal = nil
@@ -158,6 +160,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			s.coordinationFailures++
 			s.mu.Unlock()
 		}
+		s.reportElection(run, led, err)
 		timer := time.NewTimer(s.config.PollInterval)
 		select {
 		case <-admit.Done():
@@ -188,6 +191,8 @@ func admissionGate(ctx context.Context) *maintenance.Gate {
 	return observability.FromContext(ctx).Gate()
 }
 
+// readClock holds the time still while the clock is less than clockStep behind an
+// earlier reading. A clock further behind was wrong before and is followed back.
 func (s *Scheduler) readClock() (time.Time, error) {
 	var now time.Time
 	err := callback.Isolated("scheduler clock", func() error { now = s.config.Clock.Now().UTC(); return nil })
@@ -199,7 +204,7 @@ func (s *Scheduler) readClock() (time.Time, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if now.Before(s.lastTime) {
+	if back := s.lastTime.Sub(now); back > 0 && back < clockStep {
 		now = s.lastTime
 	}
 	s.lastTime = now
@@ -225,30 +230,20 @@ func (s *Scheduler) epoch(ctx, admit context.Context, proof lease.Proof) error {
 		return err
 	}
 	s.mu.Lock()
-	for i, d := range s.registry.entries {
-		if !s.status[i].Enabled {
-			continue
-		}
-		start := now
-		if d.options.CatchUp.Window != 0 {
-			start = catchUpStart(now, d.options.CatchUp.Window)
-			for _, handled := range []time.Time{s.progress[i].completed, cursors[i]} {
-				if handled.After(start) {
-					start = handled
-				}
-			}
-		}
-		next, err := d.spec.Next(start)
-		if err != nil && !callback.ErrorIs(err, fault.Missing) {
+	back := s.passage.begin(now, s.config.Grace)
+	for i := range s.status {
+		s.progress[i].reached, s.progress[i].stored = cursors[i]
+		if err := s.resume(i, now, back != 0); err != nil {
 			s.mu.Unlock()
 			return err
 		}
-		s.status[i].Next = next
-		s.progress[i].deferred = time.Time{}
 	}
 	s.leader = true
 	s.acquisitions++
 	s.mu.Unlock()
+	s.reportLeading(ctx)
+	s.reportClock(ctx, back)
+	s.reportCursors(ctx, now)
 	defer func() {
 		s.mu.Lock()
 		s.leader = false
@@ -290,7 +285,81 @@ func (s *Scheduler) epoch(ctx, admit context.Context, proof lease.Proof) error {
 		if err != nil {
 			return err
 		}
+		if err := s.followClock(ctx, now); err != nil {
+			return err
+		}
 	}
+}
+
+// followClock moves the term to now. When the clock was corrected back, each
+// schedule continues with its next occurrence from now on.
+func (s *Scheduler) followClock(ctx context.Context, now time.Time) error {
+	s.mu.Lock()
+	back := s.passage.advance(now, s.config.Grace)
+	if back == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	for i := range s.status {
+		status, pending := &s.status[i], &s.progress[i]
+		if !status.Next.IsZero() && !status.Next.After(now) {
+			// It is still due and waits for its execution slot from now on.
+			if !pending.deferred.IsZero() {
+				pending.deferred = now
+			}
+			continue
+		}
+		if err := s.resume(i, now, true); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
+	s.mu.Unlock()
+	s.reportClock(ctx, back)
+	s.reportCursors(ctx, now)
+	return nil
+}
+
+// resume finds the next occurrence of an enabled schedule from now on or, with
+// catch-up, after its cursor and inside its window. Without a stored cursor nothing
+// tells what ran before this term, and a corrected clock can return to that time. The
+// window then reaches back only to the start of the term.
+func (s *Scheduler) resume(index int, now time.Time, corrected bool) error {
+	status, pending, d := &s.status[index], &s.progress[index], s.registry.entries[index]
+	if !status.Enabled {
+		return nil
+	}
+	after := now
+	if d.options.CatchUp.Window != 0 {
+		start := catchUpStart(now, d.options.CatchUp.Window)
+		if corrected && !pending.stored {
+			start = later(start, s.passage.term)
+		}
+		after = later(start, pending.cursor())
+	}
+	pending.deferred = time.Time{}
+	var err error
+	status.Next, err = s.next(index, after)
+	return err
+}
+
+// next returns the first occurrence after a time, or zero when there is none. It
+// leaves out the time that had its turn before the clock was corrected back, unless
+// a cursor tells what ran: a stored one, or in a term of this process its own.
+func (s *Scheduler) next(index int, after time.Time) (time.Time, error) {
+	d := s.registry.entries[index]
+	next, err := d.spec.Next(after)
+	until := s.passage.to
+	if d.options.CatchUp.Window != 0 {
+		until = s.passage.unknown
+	}
+	if err == nil && !s.progress[index].stored && s.passage.passed(next, until) {
+		next, err = d.spec.Next(until)
+	}
+	if callback.ErrorIs(err, fault.Missing) {
+		err = nil
+	}
+	return next, err
 }
 
 // drainTasks keeps leadership (and each task's overlap lease) while admitted
@@ -351,7 +420,7 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 			if len(due) == 0 {
 				if d.options.EvenInMaintenanceMode || gate.Admit() == nil {
 					pending.deferred = time.Time{}
-					status.Next, _ = d.spec.Next(now)
+					status.Next, _ = s.next(i, now)
 				}
 				continue
 			}
@@ -383,8 +452,8 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 				// A filtered occurrence behaves like a time the spec never
 				// produced: no history, no log and no execution slot.
 				pending.deferred = time.Time{}
-				next, err := d.spec.Next(now)
-				if err != nil && !callback.ErrorIs(err, fault.Missing) {
+				next, err := s.next(i, now)
+				if err != nil {
 					return skipped, handled, err
 				}
 				status.Next = next
@@ -414,6 +483,7 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 				reason = OverlapBusy
 			}
 			pending.deferred = time.Time{}
+			pending.reached = last
 			budget--
 			if reason != NoReason {
 				record := Record{Invocation: invocation, State: Skipped, Reason: reason, FinishedAt: now}
@@ -437,8 +507,8 @@ func (s *Scheduler) tick(ctx, admit context.Context, proof lease.Proof, now time
 			if !catchUp || last == due[len(due)-1] {
 				cursor = now
 			}
-			next, err := d.spec.Next(cursor)
-			if err != nil && !callback.ErrorIs(err, fault.Missing) {
+			next, err := s.next(i, cursor)
+			if err != nil {
 				return skipped, handled, err
 			}
 			status.Next = next

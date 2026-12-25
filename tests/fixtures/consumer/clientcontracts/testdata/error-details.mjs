@@ -9,6 +9,13 @@ const transport = async request => {
 };
 const fullClient=full.createClient(transport,{baseURL});
 const expectedID="0193fd8c-2075-7000-8000-000000000002";
+for (const [hint,expected] of [["1",1],["300",300],["301",301],["900",900],["86400",86400],["86401",undefined],["0",undefined],["-5",undefined],["1.5",undefined],["Wed, 21 Oct 2026 07:28:00 GMT",undefined]]) {
+  const limited=full.createClient(async()=>({status:429,headers:{"content-type":"application/json","retry-after":hint},body:'{"status":429,"error_code":"rate_limited","message":"Too many requests."}',close(){}}),{baseURL});
+  await assert.rejects(limited.membersIndex({}),error=>{
+    assert(full.isOperationError("membersIndex",error)); assert.equal(error.retryAfterSeconds,expected,hint);
+    return true;
+  });
+}
 for (const sdk of [full,members,older]) for (const strictResponses of sdk===older?[false]:[false,true]) {
   const api=sdk.createClient(transport,{baseURL,strictResponses});
   await assert.rejects(api.membersCreate({body:{name:"existing"}}),error=>{

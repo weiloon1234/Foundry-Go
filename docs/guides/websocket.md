@@ -263,7 +263,12 @@ WebSocket. `websocket.WithTickets(tokens...)` (in a configured application,
 HTTPS endpoint returns one from `tokens.IssueTicket(ctx)` through
 `http.TicketResponse` (see [tokens](tokens.md#websocket-handshake-tickets)); the
 browser offers `foundry.ticket.<ticket>` (`websocket.TicketSubprotocolPrefix`)
-beside `foundry.v2`, for example with the generated `realtimeProtocols(ticket)`.
+beside `foundry.v2`. The generated `openRealtimeSocket(url, ticket, signal)` does this.
+
+`MaxConnectionsPerSubject` limits the connections with private subscriptions of one
+account (8 by default), `MaxConnectionsPerIP` all connections of one address. Both count
+every tab, so a page opens one connection for its channels without history: the generated
+[`shareRealtime`](client-contracts.md#recipe-realtime-share) owns it.
 
 The hub checks the origin first, then redeems the ticket, trying each listed guard
 in order until one knows it. An unknown, expired or replayed ticket gets 401; when
@@ -558,7 +563,7 @@ increments operational failure counts.
 ## Bounds and ownership
 
 Start with `DefaultConfig`. It bounds connections (10,000 per process, 64 per
-client IP, and 8 per verified subject holding private subscriptions),
+client address, and 8 per verified subject holding private subscriptions),
 subscriptions, inbound (64 frames) and outbound (256 frames) queues, frame/payload
 parsing, callback/write timeouts, presence members and member DTO bytes. Queued
 bytes are enforced when they are queued: `MaxQueuedBytes` (default 1 MiB) bounds
@@ -573,6 +578,15 @@ must fit a single subscription response. One reader, serialized writer, sequenti
 operation worker and one maintenance timer (pings, authorization refresh, cluster
 lease renewal) own each connection. Frame overflow closes the socket even while
 an application callback is still exiting.
+
+A connection limit is easy to reach without noticing: each browser tab holds a
+connection, everybody in an office shares one address, and IPv6 counts per /64
+network. The answer is 503, but a browser reports only a failed connection; the limit
+per subject answers `capacity_exceeded`. The hub logs `WebSocket connection limit reached` with the
+setting (`max_connections`, `max_connections_per_ip`, `max_connections_per_subject` or
+`cluster.max_connections`), its value and the number of refusals so far, for the first
+refusal of each minute. `Snapshot` and the metric `foundry_realtime_refused_total`
+count them; a refusal of the whole cluster counts as `max_connections`. Plain sockets count theirs in `foundry_plain_socket_refusals_total`.
 
 `MessageRate` (default 128 frames per second) is a per-connection token bucket
 with a burst of `Requests`, refilled continuously and measured on the monotonic

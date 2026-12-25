@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"slices"
 	"unsafe"
@@ -44,7 +45,8 @@ func rootRelationLimits(plans []*relationPlan) RelationLimits {
 	return DefaultRelationLimits()
 }
 
-// With adds batched eager loading. Example: Orders.Query().With(OrderLinks.Buyer).
+// With returns the query with these relations loaded in batches; q itself does not change.
+// Example: Orders.Query().With(OrderLinks.Buyer).
 func (q Query[M]) With(rels ...Relation[M]) Query[M] {
 	q.state = withRelations(q.state, rels)
 	return q
@@ -53,7 +55,7 @@ func withRelations[M any](q queryState, rels []Relation[M]) queryState {
 	q.relations = slices.Clone(q.relations)
 	for _, r := range rels {
 		var p *relationPlan
-		if !nilInterface(r) {
+		if !ormcore.NilDescriptor(r) {
 			p = r.relationPlan(nil)
 		}
 		q.relations = append(q.relations, relationWithLimits(p, q.relationLimits))

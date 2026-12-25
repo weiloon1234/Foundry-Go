@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	stdhttp "net/http"
+	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
@@ -58,6 +59,7 @@ func TestRouteFactoriesCannotSubstituteDeclaredTransport(t *testing.T) {
 		}), false},
 		{"method", registerRaw, HandleRaw(DefineRoute(RouteSpec{ID: "contract", Method: GET, Access: Public}, StaticPath("/contract")), raw), false},
 		{"path", registerRaw, HandleRaw(DefineRoute(RouteSpec{ID: "contract", Method: POST, Access: Public}, StaticPath("/elsewhere")), raw), false},
+		{"identity", registerRaw, HandleRaw(DefineRoute(RouteSpec{ID: "other", Method: POST, Access: Public}, StaticPath("/contract")), raw), false},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -70,6 +72,9 @@ func TestRouteFactoriesCannotSubstituteDeclaredTransport(t *testing.T) {
 			}}).Build(t.Context())
 			if test.valid && err != nil || !test.valid && !errors.Is(err, fault.Invalid) {
 				t.Fatal("incorrect contribution result", err)
+			}
+			if !test.valid && !strings.Contains(err.Error(), ": POST /contract (contract): invalid: route contribution returned a different ") {
+				t.Fatal("the refusal does not name the declared route", err)
 			}
 		})
 	}

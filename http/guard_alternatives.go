@@ -101,27 +101,21 @@ func (a GuardAlternative[M]) applyAccess(binding authenticationBinding[M]) authe
 }
 
 func (b authenticationBinding[M]) admitAlternative(ctx context.Context) (context.Context, error) {
-	if _, err := b.guard.Require(ctx); err != nil {
+	attributed, err := b.guard.WithAttribution(ctx)
+	if err != nil {
 		return nil, err
 	}
-	var attributed context.Context
+	recordActor(attributed)
 alternatives:
 	for _, alternative := range b.alternatives {
 		r := alternative.requirements
 		if r.requiredScopes != nil {
-			allowed, err := b.guard.AllowsScopes(ctx, *r.requiredScopes)
+			allowed, err := b.guard.AllowsScopes(attributed, *r.requiredScopes)
 			if err != nil {
 				return nil, err
 			}
 			if !allowed {
 				continue
-			}
-		}
-		if attributed == nil {
-			var err error
-			attributed, err = b.guard.WithAttribution(ctx)
-			if err != nil {
-				return nil, err
 			}
 		}
 		for _, permission := range r.requiredPermissions {

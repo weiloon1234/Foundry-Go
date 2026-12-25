@@ -6,13 +6,12 @@ import (
 	"go/ast"
 	"go/format"
 	"go/token"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 )
@@ -98,10 +97,6 @@ func (o ScaffoldOptions) generation() Options {
 	return Options{Dir: o.Dir, Framework: o.Framework, listExports: o.listExports}
 }
 
-// scaffoldName also admits the dots and hyphens of a migration ID, which leads
-// its file name; a leading letter or digit keeps the file visible to go build.
-var scaffoldName = regexp.MustCompile(`^[\pL\pN][\pL\pN_.-]*_(migration|seeder|model|dto|job|command|endpoint|enum|middleware|rule|event|listener|policy|notification)\.go$`)
-
 // Scaffold checks the consumer package with the proposed declaration in memory,
 // then creates one new file through the shared guarded publication/recovery path.
 // Endpoint and notification scaffolds first create their DTO files and generate
@@ -154,7 +149,7 @@ func scaffoldFile(ctx context.Context, options ScaffoldOptions, imports []string
 		return "", fmt.Errorf("scaffolding requires one existing Go package")
 	}
 	input := writes[0].input
-	if len(writes[0].plan.changes) != 0 {
+	if len(writes[0].plan.Changes) != 0 {
 		return "", fmt.Errorf("generated output is stale; run foundry generate for the consumer before scaffolding")
 	}
 	name := snake(options.Name) + "_" + string(options.Kind) + ".go"
@@ -163,11 +158,11 @@ func scaffoldFile(ctx context.Context, options ScaffoldOptions, imports []string
 		// order. The fixed suffix keeps it an unconstrained, non-test Go file.
 		name = options.ID + "_migration.go"
 	}
-	old, err := readFile(filepath.Join(input.dir, name))
+	old, err := publication.ReadFile(filepath.Join(input.dir, name))
 	if err != nil {
 		return "", err
 	}
-	if old.exists {
+	if old.Exists {
 		return "", fmt.Errorf("scaffold target %s already exists; existing files are never overwritten", name)
 	}
 	data, err := renderScaffold(input.name, options)
@@ -188,13 +183,13 @@ func scaffoldFile(ctx context.Context, options ScaffoldOptions, imports []string
 	} else if err := input.check(overlay, nil); err != nil {
 		return "", err
 	}
-	plan := writePlan{changes: map[string][]byte{name: data}, before: map[string]oldFile{name: {}}, scaffold: true}
+	plan := publication.Plan{Changes: map[string][]byte{name: data}, Before: map[string]publication.File{name: {}}, Scaffold: true}
 	// Existing generated declarations participated in the overlay too. Their
 	// bytes/modes and manifest must remain current until the scaffold publishes.
-	for target, before := range writes[0].plan.before {
-		plan.before[target] = before
+	for target, before := range writes[0].plan.Before {
+		plan.Before[target] = before
 	}
-	if err := publishBatch(ctx, input.dir, []packageWrite{{input, plan}}, graph.checkSourceTree, nil); err != nil {
+	if err := publication.Publish(ctx, input.dir, publicationWrites([]packageWrite{{input, plan}}), graph.checkSourceTree, nil); err != nil {
 		return "", err
 	}
 	return filepath.Join(input.dir, name), nil
@@ -283,24 +278,18 @@ func renderScaffold(pkg string, options ScaffoldOptions) ([]byte, error) {
 
 import %q
 
-// %sID is the immutable identity of this historical schema change.
 const %sID migrate.ID = %q
 
-// %s declares one migration. Register the returned definition explicitly.
 func %s() migrate.Definition {
 	return migrate.Definition{
 		Key: migrate.Key{Origin: %q, ID: %sID},
 		Version: %q,
-		// Add typed migration prerequisites when this change depends on them.
 		Requires: []migrate.Key{},
-		// Add reviewed, transaction-compatible SQL. An empty list fails registry validation.
 		SQL: []string{%s},
-		// Optionally add reviewed SQL that undoes SQL, for an explicit migrate rollback.
-		// Empty keeps this migration irreversible; Down never changes its checksum.
 		Down: []string{},
 	}
 }
-`, pkg, framework+"/database/migrate", options.Name, options.Name, options.ID, options.Name, options.Name, options.Origin, options.Name, options.Version, createTableSQL(options.Create))
+`, pkg, framework+"/database/migrate", options.Name, options.ID, options.Name, options.Origin, options.Name, options.Version, createTableSQL(options.Create))
 	} else if options.Kind == SeederScaffold {
 		source = fmt.Sprintf(`package %s
 
@@ -311,21 +300,18 @@ import (
 	%q
 )
 
-// %sID names this explicitly invoked seeder.
 const %sID seed.ID = %q
 
-// %s declares transactional domain work. Register the returned definition explicitly.
 func %s() seed.Definition {
 	return seed.Definition{
 		ID: %sID,
 		Requires: []seed.ID{},
 		Run: func(ctx context.Context, tx *database.Tx) error {
-			// Implement repeat-safe domain work using tx and ctx.
 			return fault.New(fault.Invalid, %q)
 		},
 	}
 }
-`, pkg, framework+"/database", framework+"/database/seed", framework+"/fault", options.Name, options.Name, options.ID, options.Name, options.Name, options.Name, "seeder "+options.ID+" has not been implemented")
+`, pkg, framework+"/database", framework+"/database/seed", framework+"/fault", options.Name, options.ID, options.Name, options.Name, "seeder "+options.ID+" has not been implemented")
 	} else if slices.Contains([]ScaffoldKind{ModelScaffold, DTOScaffold, JobScaffold, CommandScaffold}, options.Kind) {
 		var err error
 		source, err = renderDeveloperScaffold(pkg, options)
@@ -340,25 +326,4 @@ func %s() seed.Definition {
 		}
 	}
 	return format.Source([]byte(source))
-}
-
-// confinedCreate returns a publisher that hard-links a fully synced staged file,
-// so it never replaces a target created concurrently. Staging cleanup removes
-// only the other link, leaving the new file.
-func confinedCreate(dir string) (func(string, string) error, func() error, error) {
-	tree, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	return func(from, to string) error {
-		a, err := filepath.Rel(dir, from)
-		if err != nil {
-			return err
-		}
-		b, err := filepath.Rel(dir, to)
-		if err != nil {
-			return err
-		}
-		return tree.Link(a, b)
-	}, tree.Close, nil
 }

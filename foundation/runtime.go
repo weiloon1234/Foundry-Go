@@ -101,7 +101,7 @@ func (r *Runtime) SelectedKernels() []KernelKind { return r.core.app.selectedKer
 // Use jobs for durable work, not unmanaged goroutines.
 func (r *Runtime) Go(name TaskID, run func(context.Context) error) error {
 	if !validName(string(name)) {
-		return safeerror.NewFault(fault.Invalid, "invalid task ID")
+		return safeerror.NewFault(fault.Invalid, invalidName("task", string(name), r.owner))
 	}
 	if run == nil {
 		return safeerror.NewFault(fault.Invalid, "managed task requires a callback")
@@ -115,8 +115,11 @@ func (r *Runtime) Go(name TaskID, run func(context.Context) error) error {
 // startup. Cleanups run once in reverse acquisition order, after all managed
 // work exits. Callers retain ownership if registration returns an error.
 func (r *Runtime) OnShutdown(name ResourceID, close func(context.Context) error) error {
-	if !validName(string(name)) || close == nil {
-		return safeerror.NewFault(fault.Invalid, "invalid resource cleanup")
+	if !validName(string(name)) {
+		return safeerror.NewFault(fault.Invalid, invalidName("resource", string(name), r.owner))
+	}
+	if close == nil {
+		return safeerror.NewFault(fault.Invalid, "resource cleanup requires a callback")
 	}
 	key := resourceName{r.owner, name}
 	label := fmt.Sprintf("provider[%s]:%s", r.owner, name)

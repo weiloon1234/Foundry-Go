@@ -85,6 +85,9 @@ func inspect(data []byte, limits Limits) (inspection, error) {
 	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
 		info.Format = JPEG
 		cfg, err = jpeg.DecodeConfig(r)
+		if err == nil && jpegScans(data) > maxJPEGScans {
+			return inspection{}, limited()
+		}
 		if err == nil {
 			info.Orientation, err = jpegOrientation(data)
 		}

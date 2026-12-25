@@ -5,12 +5,14 @@
 
 - Declare: [Public rows and columns](#recipe-declare-table)
 - Authorize: [Current server authority](#recipe-authorize-table)
+- Authorize by permission and scope: [Tables behind capabilities](#recipe-restricted-table)
 - Register: [Standard routes and tickets](#recipe-table-routes)
 - Select: [Joined and grouped tables](#recipe-join-group-tables)
 - Filter by a Go rule: [Request filters](#recipe-request-filter)
 - Filter: [Typed adapters](#recipe-table-filter-adapters), [Outer-joined text](#recipe-filter-outer-joined-text)
 - Bind custom endpoints: [HTTP operation bindings](#recipe-table-operation-bindings)
 - Export: [Bounded artifacts](#recipe-export-table)
+- Test: [The SQL of a table](#recipe-compile-table-sql)
 - Consume: [Generated table bindings](client-contracts.md#recipe-table-bindings)
 - Declare SQL rows that are not tables: [Typed row schemas](model-projections.md#recipe-declare-rows)
 
@@ -236,6 +238,12 @@ select arbitrary SQL names. Invalid names, operators and scalar values fail
 before execution. Authorization runs before source construction, locale/heading
 callbacks, temporary files and database work.
 
+When a table needs [capabilities](access-scopes.md#recipe-capabilities), declare it with
+[`datatable.Restrict`](#recipe-restricted-table), which derives the authorization callback
+and the route rules from them. You then need no `Authorize`, `ReadAccess` or
+`ExportAccess`; what this section says about the source and about registration holds for
+both.
+
 An interactive service can pass an `auth.Guard[M]` and invoke a registered typed
 policy in its authorization callback. The application's private `Authority`
 supports both authenticated requests and freshly resolved job actors. It shares the domain
@@ -344,7 +352,8 @@ the actor through the current request scope when authorization or loading runs.
 
 Supply `RoutesConfig[M, A]` with the manager, concrete `GuardBinding[M]` and an
 `Authority(context.Context, M) (A, error)` callback. Route guards use `M`; queries
-and exports use `A`. Build the read and export access rules from your application's
+and exports use `A`. When `A` is `auth.Guard[M]` itself, leave `Authority` out: the
+table receives the guard of the binding. Build the read and export access rules from your application's
 permission and credential-scope declarations. `ReadAccess` is required and
 `ExportAccess` may appear once; each rule is an immutable snapshot. Table
 authorization still runs for every query and export.
@@ -392,11 +401,74 @@ Open the issued URL directly. Never append a bearer token or copy the ticket
 into an application query DTO. The single-use ticket is bound to the sign-in and
 uses the token service's ticket lifetime.
 
-`DownloadQuery` contains format, request and optional locale. The ticket is a
+A page shows date-times in the browser's time zone, and its date filters use that
+zone too. Send the same zone as the optional `time_zone` of `ExportRequest`, an
+IANA name or an offset, so that the date-time cells of the XLSX file show the same
+times as the page. A CSV file keeps the codec text, whatever the zone. The route
+refuses an unknown zone with a 422 at `/body/time_zone`. Omitted, the file uses
+`Config.TimeZone`.
+
+`DownloadQuery` contains format, request, optional locale and optional time zone. The ticket is a
 server-issued credential consumed before typed decoding. Follow the
 [ticket-route security notes](authentication.md#ticket-authenticated-routes): use
 HTTPS, redact query credentials and obtain a fresh ticket for retries and ranges.
 
+
+<a id="recipe-restricted-table"></a>
+## Put a table behind capabilities
+
+`datatable.Restrict(spec, read, export...)` declares a table together with the
+[capabilities](access-scopes.md#recipe-capabilities) it needs. `LevelsRead` and
+`LevelsExport` are capabilities of the application, and `restrictedLevelSpec()` returns
+the table's `datatable.Spec`:
+
+<!-- compiled-source: tests/fixtures/consumer/reporting/restricted_levels.go#restricted-table -->
+```go
+var RestrictedLevels = datatable.Restrict(restrictedLevelSpec(), LevelsRead, LevelsExport)
+
+func RestrictedLevelRoutes(group foundryhttp.Scope, config datatable.RoutesConfig[Operator, auth.Guard[Operator]]) ([]foundryhttp.RouteRegistration, error) {
+	return RestrictedLevels.Routes(group, config)
+}
+```
+
+Reading needs the first capability. Exporting needs the first and every later one. Each
+step asks for the permission and the scope of the same capabilities: the rules of the
+query, export and download routes, the query itself, the export ticket, and the generation
+of the file. An actor who loses a capability after the ticket was issued gets a 403 and no
+file.
+
+The authority of the table is `auth.Guard[M]`, the guard of the current request. The
+source reads the actor from it:
+
+<!-- compiled-source: tests/fixtures/consumer/reporting/restricted_levels.go#restricted-source -->
+```go
+Source: func(ctx context.Context, guard auth.Guard[Operator]) (rows.SelectionSource[Member], error) {
+	operator, err := guard.Require(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return rows.From(MemberModels.Query().Where(orm.Eq(MemberModels.TenantID, operator.TenantID))), nil
+},
+```
+
+Leave `Authorize` and `RoutesConfig.Authority` out. Set `Authorize` only for a rule beyond
+the capabilities; it runs after them and can only refuse more. `Restricted.Routes`
+registers the routes that `datatable.Routes` registers with the equal rules, so clients and
+documents name the same scopes and permissions. A `Restricted` embeds its `Table`:
+`Registration`, `Query` and `Export` are called on it directly, and a function that takes a
+`datatable.Table` receives the `Table` field.
+
+A table with `Exports` and no export capability is refused, and so is an export capability
+on a table without `Exports`. The error names the table and is returned by
+`datatable.New`. When everyone who may read may also export, name the read capability twice:
+`datatable.Restrict(spec, policies.UsersRead, policies.UsersRead)`.
+
+Use `datatable.Define` with `datatable.Routes` for everything else: a table that every
+signed-in actor may read (`ReadAccess(config.Guard.AnyActor())`), a table behind a session
+guard, whose credentials carry no scopes, alternatives with `http.AnyOf`, an authority that
+carries more than the guard, such as a locale for `WithLocale`, and a table that an
+[export job](#http-jobs-and-lifecycle) reads, because a job has no credential whose scopes
+could be checked.
 
 <a id="recipe-request-filter"></a>
 ## Filter by a rule SQL cannot express
@@ -984,7 +1056,7 @@ or replacing that field changes the DTO's JSON and column metadata. Locale
 defaults to the catalog default; time zone defaults to `Config.TimeZone`,
 inherited from the [application timezone](application-timezone.md) in configured
 assembly or UTC for a direct manager. Explicit per-export `Presentation.TimeZone`
-wins. The locale selects the headings. The time zone changes only XLSX date-time
+wins; the generated routes take it from the request's `time_zone`. The locale selects the headings. The time zone changes only XLSX date-time
 cells; CSV keeps the codec text.
 
 `manager` is the application's `*datatable.Manager`, and `authority` the current subject's authority:
@@ -1050,8 +1122,10 @@ manager shutdown. Failed file removals remain manager-owned, prevent new exports
 and are retried by Close, the next export and manager shutdown. A failed export
 never publishes a partial artifact. Retain the manager if shutdown reports a
 cleanup failure so removal can be retried after the underlying filesystem issue
-is repaired. Applications should use a private, application-owned temporary
-directory and normal operational cleanup for process-crash leftovers.
+is repaired. A process that is killed leaves its export files in `TempDir`; the next
+start of a datatable module with that directory removes those whose process is gone.
+An export of a living process stays complete, because it reads through its open file,
+also when a release without this cleanup created the file.
 
 Defaults include 32 query operations, 2 concurrent export generations, 16
 retained artifacts, one-minute query and ten-minute export timeouts, page size
@@ -1272,9 +1346,10 @@ OOXML escape sequences. Clipping the stored text produces a `length` issue. Ever
 decompressed byte counts against the XML budget, and every XML token (text,
 tag, attribute value, comment, CDATA section or processing instruction) is
 bounded to eight times the cell limit plus 4 KiB whatever `<` or `>` it
-contains, so compression bombs and oversized tokens fail with `fault.Invalid`
-instead of exhausting memory. Document type declarations are rejected. Only the shared-string
-table is held in memory; rows are never buffered beyond one chunk.
+contains, and elements may be nested 64 deep, so compression bombs, oversized tokens
+and endless nesting fail with `fault.Invalid` instead of exhausting memory. Document
+type declarations are rejected. Only the shared-string table is held in memory; rows
+are never buffered beyond one chunk.
 
 ## Contract migration acceptance
 

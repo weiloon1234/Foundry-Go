@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
-	"log/slog"
 
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/cli"
@@ -118,7 +117,7 @@ func (s *session[S]) runJobs(ctx context.Context, args configArgs, invocation cl
 	if err != nil {
 		return err
 	}
-	builder, err := s.console.app.Compose(settings, application.WithLogger(slog.New(slog.NewJSONHandler(streams.Err, nil))))
+	builder, err := s.console.app.Compose(settings, s.console.logged(settings, streams))
 	if err != nil {
 		return err
 	}

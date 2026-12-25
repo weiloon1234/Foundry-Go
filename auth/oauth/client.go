@@ -15,7 +15,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -55,7 +55,7 @@ func NewClient(provider Provider, outbound *httpclient.Client, source clock.Cloc
 	if outbound == nil || !outbound.RestrictsDestinations() {
 		return nil, safeerror.NewFault(fault.Invalid, "OAuth requires an httpclient with restricted destinations")
 	}
-	if credential.IsNil(source) {
+	if nilvalue.Is(source) {
 		return nil, safeerror.NewFault(fault.Invalid, "OAuth requires a clock")
 	}
 	return &Client{provider: provider, http: outbound, clock: source, lifetime: DefaultPendingLifetime, keys: newKeySet()}, nil

@@ -52,6 +52,7 @@ func TestLoadFileRetainsSourceDiagnosticThroughConstruction(t *testing.T) {
 			switch stage {
 			case "parse":
 				contents = "port = [private-configuration-value\n"
+				want += " at line 1, column 9"
 			case "limit":
 				options.MaxBytes = 1
 				want = "construct service settings: invalid: TOML configuration exceeds byte limit in settings"

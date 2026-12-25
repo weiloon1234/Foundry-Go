@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import tarfile
+import time
 from unittest.mock import patch
 import uuid
 
@@ -51,12 +52,20 @@ def table_snapshot(pg):
     return result
 
 
+def wait_for_archive(host):
+    """Wait as long as the guide says, without forcing PostgreSQL to send its present segment."""
+    cluster, started = host.read_registry()["shared"]["postgresql"], time.monotonic()
+    written = admin(cluster, "SELECT pg_walfile_name(pg_current_wal_lsn());")
+    while admin(cluster, f"SELECT coalesce(left(last_archived_wal, 24) >= '{written}', false) FROM pg_stat_archiver;") != "t":
+        assert time.monotonic() - started < 120, "The last changes did not reach the backup storage within two minutes"
+        time.sleep(2)
+    return round(time.monotonic() - started)
+
+
 def source():
     host, project, profile, entry = fixture()
-    # Keep PostgreSQL and the source host alive for rehearsal, but quiesce writers
-    # and scheduled backups so an unrelated source upload cannot hide a target write.
-    for item in host.read_registry()["instances"].values():
-        release.stop(host, item)
+    # Keep PostgreSQL and the source host alive for rehearsal, but quiesce scheduled
+    # backups so an unrelated source upload cannot hide a target write.
     run(["systemctl", "disable", "--now", "foundry-backup-full-cluster.timer", "foundry-backup-diff-cluster.timer"])
     for unit in ("foundry-backup-full-cluster.service", "foundry-backup-diff-cluster.service"):
         observed = run(["systemctl", "show", unit, "--property=ActiveState", "--value"]).stdout.strip()
@@ -64,10 +73,17 @@ def source():
     pg = postgres_settings(host, entry)
     table = "acceptance_recover_" + uuid.uuid4().hex
     psql(pg, f"CREATE TABLE {table} (id integer PRIMARY KEY, value text NOT NULL); "
-             f"INSERT INTO {table} SELECT n, 'recovery-row-' || n FROM generate_series(1,25) n;")
-    snapshot = table_snapshot(pg)
+             f"INSERT INTO {table} SELECT n, 'recovery-row-' || n FROM generate_series(1,20) n;")
     receipt = action("backup-run", request(project, profile, kind="full"), timeout=3600)
-    backup._backrest(host, ["check"], timeout=300)
+    # The order of "Plan a move" in docs/guides/deployment-recovery.md: the site serves during the backup, then no
+    # new work arrives, then everything stops. The last rows reach the target through the archive alone.
+    for role in ("scheduler", "http"):
+        action("stop", request(project, profile, role=role))
+    psql(pg, f"INSERT INTO {table} SELECT n, 'recovery-row-' || n FROM generate_series(21,25) n;")
+    action("stop", request(project, profile))
+    for item in host.read_registry()["instances"].values():
+        release.stop(host, item)
+    snapshot, waited = table_snapshot(pg), wait_for_archive(host)
     assert table_snapshot(pg) == snapshot, "Source changed while capturing its recovery baseline"
     EXPORT.mkdir(mode=0o700)
     settings = s3_settings()
@@ -91,7 +107,8 @@ def source():
     atomic_json(EXPORT / "source.json", {"project": project, "profile": profile, "topology": entry["topology"],
                 "snapshot": snapshot, "table": table, "repository": listing()}, mode=0o600)
     assert not any("identity" in path.name for path in EXPORT.iterdir()), "An age identity must never leave the source fixture"
-    print("PASS source A: quiesced application, 25 rows, full backup, decrypted archive, per-table counts and hashes")
+    print(f"PASS source A: 20 rows before and 5 after the full backup, stopped role by role, archived after {waited} s, "
+          "decrypted archive, per-table counts and hashes")
 
 
 def repository_unchanged():

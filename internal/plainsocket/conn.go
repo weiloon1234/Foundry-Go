@@ -42,7 +42,10 @@ func Serve[In, Out any](p *Peer, in contract.JSON[In], out contract.JSON[Out], i
 	p.work.Wait()
 }
 
-func closed() error { return safeerror.NewFault(fault.Closed, "plain WebSocket is closed") }
+// closed reports the end of a sealed connection. The caller holds the listener lock.
+func (p *Peer) closed() error {
+	return safeerror.WrapFault(fault.Closed, "plain WebSocket is closed", &plain.ClosedError{Cause: closeCauses[p.class]})
+}
 func busy() error {
 	return safeerror.NewFault(fault.Overloaded, "plain WebSocket capacity is exhausted")
 }
@@ -54,8 +57,8 @@ func (c *connection[In, Out]) Read() (In, error) {
 	l.mu.Lock()
 	p.checkDeadline()
 	if p.inputEnded() || p.sealed && len(p.input) == 0 {
-		l.mu.Unlock()
-		return zero, closed()
+		defer l.mu.Unlock()
+		return zero, p.closed()
 	}
 	if p.reading {
 		l.mu.Unlock()
@@ -75,7 +78,7 @@ func (c *connection[In, Out]) Read() (In, error) {
 		p.checkDeadline()
 	}
 	if p.inputEnded() || len(p.input) == 0 {
-		return zero, closed()
+		return zero, p.closed()
 	}
 	data := pop(&p.input)
 	// A peer's close cancels the handler context but not the decoding of what
@@ -91,7 +94,7 @@ func (c *connection[In, Out]) Read() (In, error) {
 	p.releaseData(data)
 	p.checkDeadline()
 	if p.inputEnded() {
-		return zero, closed()
+		return zero, p.closed()
 	}
 	if err != nil {
 		// A rejected message ends the input, also after the peer closed.
@@ -122,20 +125,27 @@ func (c *connection[In, Out]) Send(ctx context.Context, value Out) error {
 	l.mu.Lock()
 	p.checkDeadline()
 	if p.sealed {
-		l.mu.Unlock()
-		return closed()
+		defer l.mu.Unlock()
+		return p.closed()
 	}
 	if err := ctx.Err(); err != nil {
 		l.mu.Unlock()
 		return err
+	}
+	p.work.Add(1)
+	defer p.work.Done()
+	if p.limits.SendBackpressure {
+		if err := p.awaitSend(ctx); err != nil {
+			l.mu.Unlock()
+			return err
+		}
+		defer func() { <-p.sending }()
 	}
 	credit := p.limits.MaxMessageBytes
 	if p.encoding || p.outCount >= p.limits.OutboundQueue || !p.take(credit) {
 		l.mu.Unlock()
 		return busy()
 	}
-	p.work.Add(1)
-	defer p.work.Done()
 	p.encoding = true
 	p.outCount++
 	l.mu.Unlock()
@@ -146,7 +156,7 @@ func (c *connection[In, Out]) Send(ctx context.Context, value Out) error {
 	p.checkDeadline()
 	switch {
 	case p.sealed:
-		err = closed()
+		err = p.closed()
 	case ctx.Err() != nil:
 		err = ctx.Err()
 	case err != nil:
@@ -166,6 +176,51 @@ func (c *connection[In, Out]) Send(ctx context.Context, value Out) error {
 	p.output = append(p.output, data)
 	notify(p.writable)
 	return nil
+}
+
+// awaitSend waits for the turn of this Send and then for a queue slot and credit of its connection.
+// After success the caller gives the turn back by receiving from p.sending. The caller holds the
+// listener lock, which is free while awaitSend waits.
+func (p *Peer) awaitSend(ctx context.Context) error {
+	l, ended := p.listener, p.domain.Done()
+	wait := func(wake <-chan struct{}, turn chan<- struct{}) (woken bool) {
+		l.mu.Unlock()
+		defer l.mu.Lock()
+		select {
+		case turn <- struct{}{}:
+			return true
+		case <-wake:
+		case <-ctx.Done():
+		case <-ended:
+		}
+		return false
+	}
+	turn := wait(nil, p.sending)
+	for {
+		p.checkDeadline()
+		err := ctx.Err()
+		if p.sealed {
+			err = p.closed()
+		}
+		if err != nil {
+			if turn {
+				<-p.sending
+			}
+			return err
+		}
+		// Output leaves room for the terminal message and a full InboundQueue: input that finds no credit
+		// closes the connection, or with Backpressure waits and gets no turn while Send takes what becomes
+		// free. A message that is being written counts in full.
+		output := (p.outCount - len(p.output) + p.limits.InboundQueue + 1) * p.limits.MaxMessageBytes
+		for _, data := range p.output {
+			output += len(data)
+		}
+		held := max(p.charge, output)
+		if p.outCount < p.limits.OutboundQueue && p.limits.MaxQueuedBytes-held >= p.limits.MaxMessageBytes {
+			return nil
+		}
+		wait(p.room, nil)
+	}
 }
 
 func (c *connection[In, Out]) Close(code plain.CloseCode, reason string) error {
@@ -194,9 +249,9 @@ func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 	l.mu.Lock()
 	p.checkDeadline()
 	if !p.seal(applicationClose, ws.StatusCode(code), "", true) {
+		defer l.mu.Unlock()
 		p.discardInput()
-		l.mu.Unlock()
-		return closed()
+		return p.closed()
 	}
 	p.preparingFinal = true
 	p.work.Add(1)
@@ -231,8 +286,8 @@ func (c *connection[In, Out]) ExpireAfter(after time.Duration, final Out, code p
 	l.mu.Lock()
 	p.checkDeadline()
 	if p.sealed {
-		l.mu.Unlock()
-		return closed()
+		defer l.mu.Unlock()
+		return p.closed()
 	}
 	if at.Equal(p.expires) {
 		installed := p.expiryFinal != nil
@@ -247,8 +302,8 @@ func (c *connection[In, Out]) ExpireAfter(after time.Duration, final Out, code p
 		p.installDeadline(at, nil, ws.StatusCode(code))
 		p.checkDeadline()
 		if p.sealed {
-			l.mu.Unlock()
-			return closed()
+			defer l.mu.Unlock()
+			return p.closed()
 		}
 	}
 	generation := p.deadlineGeneration
@@ -271,7 +326,7 @@ func (c *connection[In, Out]) ExpireAfter(after time.Duration, final Out, code p
 	p.preparingExpiry = false
 	p.checkDeadline()
 	if p.sealed || p.deadlineGeneration != generation {
-		return closed()
+		return p.closed()
 	}
 	if err != nil {
 		if !extension || internalEncodeFailure(err) {

@@ -48,6 +48,45 @@ go list -m github.com/weiloon1234/Foundry-Go
 go mod verify
 ```
 
+<a id="recipe-upgrade-framework"></a>
+## Upgrade the framework
+
+Commit your work, then run one command in the application module:
+
+```sh
+GOWORK=off go tool foundry upgrade v1.7.0
+```
+
+It selects the release in `go.mod` and continues in the tool of that release:
+`go mod tidy`, `foundry generate --recursive`, `foundry models check` and
+`foundry routes check`, the export of the client contracts
+(`scripts/client-contracts.sh contracts:export`) and the build of `client/` when the
+application has them, the [guide links](developer-tooling-and-testing.md#recipe-read-pinned-guides)
+in `AGENTS.md` and `.claude/skills`, and `foundry docs render` and `foundry docs check`.
+`latest` names the newest release, and a commit works too.
+
+- It refuses to start, and changes nothing, for an older version or a `replace` of the
+  framework in `go.mod`.
+- Before it moves the requirement in `go.mod`, it refuses uncommitted changes in a file
+  that it writes. When `go.mod` selects the release already, as after `go get` by hand
+  or in a second run, it does not check this, so commit your work first.
+- It stops at the first step that fails, with the steps that are done and open. Correct
+  the cause and run the same command again; every step can run twice. When you go on to a
+  newer release instead, name the one that you started from, for example
+  `go tool foundry upgrade v1.7.1 --from v1.6.0`; otherwise the list of the release in
+  between is not shown.
+- It never commits, deploys or runs your own checks.
+
+At the end it prints what only a person can decide: for every release in between, the
+changelog's list of what needs a look, and whether the deploy tools changed, so that
+the servers need `ACTION=tools-plan`. Work through that list, review `git diff` and run
+your whole check.
+
+A release without this command cannot start it. Select the new one by hand once, with
+`go get github.com/weiloon1234/Foundry-Go/cmd/foundry@v1.7.0`, and then run it. It
+reads the version that you used before from the committed `go.mod`; name it with
+`--from v1.6.0` when the new one is committed already.
+
 ## Build your boilerplate from the public contracts
 
 | Application concern | Starting point |

@@ -3,13 +3,13 @@
   "files": {
     "broker_settings_foundry.gen.go": "6d8365b376cbf01bbc7e0d88e9889d7db32ea78f5534247843d9a1c10c1678a6",
     "cache_settings_foundry.gen.go": "79f1c3e096a06c5ef13cdbbd54aca661a4cfa2d59aa58203830c93b0966cc0fd",
-    "connection_settings_foundry.gen.go": "92ff7d5401d16d953f9ada341a36baa5dcae3d4c41b8dd8f519f29bdf994f887",
+    "connection_settings_foundry.gen.go": "1ef0cc42eb290cffbd33486f4bcb37171898df75a3622725e6c6ec776779025b",
     "disk_settings_foundry.gen.go": "50c7bb1206eeef29589e5eee0d297f68db146ff8ba887e6743a7a72cad3c9787",
     "http_client_settings_foundry.gen.go": "eb06b1fb7df518ae1a5c830c95050bba5afc0be02be57155194a0fe12e0da46b",
     "job_connection_settings_foundry.gen.go": "d0351b4d474292bbcc3ae4983a267f59fd8f791d1a953004aa23929b3383d0d9",
     "mailer_settings_foundry.gen.go": "f2cfe5384227f497bcc35392b3a93304f33f4496f387a7382c8c812f800ac139",
     "realtime_connection_settings_foundry.gen.go": "9e4c3e6b28265ce030daf548f6e324f9d80ecc40f138cec0e2d5add7dec28f1c",
-    "redis_connection_settings_foundry.gen.go": "a0b468f748ca417999b7616ad0c3551c7b8f2b8e7c5bc017333ccaaeb8203022",
-    "settings_foundry.gen.go": "544e5d038c5d177bdb0946984559ddbfc829b4c036020b7ddbac5efba44d339d"
+    "redis_connection_settings_foundry.gen.go": "31d14145f0531f7f2bd019db76ee91817ef195d4ac7e7cec6d9fd2a9166e5a91",
+    "settings_foundry.gen.go": "e762c5da7ae5ed4fdabe8285091bb3e8193c2a5bb292a7f5038c545183f06a19"
   }
 }

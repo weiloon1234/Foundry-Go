@@ -12,6 +12,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -21,7 +22,7 @@ import (
 type Router struct {
 	strict         *routerPresentation
 	uploads        map[string]uploadRoute
-	pools          []*UploadPool
+	places         uploadPlaces
 	spas           []*spaFallback
 	fallbacks      []*routeFallback
 	mux            *stdhttp.ServeMux
@@ -92,30 +93,33 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 			return nil, safeerror.NewFault(fault.Duplicate, "route ID is already registered: "+string(registration.info.ID))
 		}
 		ids[registration.info.ID] = true
+		refused := func(err error) (*Router, error) {
+			return nil, routecontract.Refused(string(registration.info.Method), registration.info.Path, string(registration.info.ID), err)
+		}
 		presentation, err := bodyPool.prepare(registration, errorCatalog)
 		if err != nil {
-			return nil, err
+			return refused(err)
 		}
 		if presentation != nil {
 			if err := validatePresentationMiddleware(registration.info.ID, registration.middlewares); err != nil {
-				return nil, err
+				return refused(err)
 			}
 		}
 		handler, err := applyMiddleware(registration.handler, presentation != nil, registration.middlewares...)
 		if err != nil {
-			return nil, err
+			return refused(err)
 		}
 		info := registration.info.clone()
 		declaredErrors := slices.Clone(registration.errors)
 		for _, definition := range declaredErrors {
 			if presentation == nil {
 				if err := errorCatalog.register(definition); err != nil {
-					return nil, err
+					return refused(err)
 				}
 			}
 			if details := registration.errorDetails[definition.Code]; details != nil {
 				if prior := router.errorDetails[definition.Code]; prior != nil && prior.fingerprint != details.fingerprint {
-					return nil, safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting details schemas")
+					return refused(safeerror.NewFault(fault.Conflict, "HTTP error code has conflicting details schemas"))
 				}
 				router.errorDetails[definition.Code] = details
 			}
@@ -180,9 +184,12 @@ func NewRouter(registrations ...RouteRegistration) (*Router, error) {
 				}
 				router.strict.uploads[registration.pattern] = true
 			}
-			if !slices.Contains(router.pools, registration.upload.pool) {
-				router.pools = append(router.pools, registration.upload.pool)
+			if !slices.Contains(router.places.pools, registration.upload.pool) {
+				router.places.pools = append(router.places.pools, registration.upload.pool)
 			}
+		}
+		if directory := registration.directory; directory != nil && !slices.Contains(router.places.directories, *directory) {
+			router.places.directories = append(router.places.directories, *directory)
 		}
 		if info.Authentication != nil && info.Authentication.Credential.Kind == TicketCredentialKind {
 			router.ticketPatterns[registration.pattern] = true

@@ -15,6 +15,8 @@ func configureProcess(*exec.Cmd) func() {
 // Children share the terminal's process group here, so they may read it.
 func isTerminal(*os.File) bool { return false }
 
+func catchBrokenPipe() func() { return func() {} }
+
 func notifyHangup(ctx context.Context) (context.Context, context.CancelFunc) {
 	return ctx, func() {}
 }

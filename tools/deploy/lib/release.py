@@ -6,6 +6,7 @@ Configuration and key rotation share the same candidate validation and selection
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import copy
 from dataclasses import dataclass
 import hashlib
@@ -22,6 +23,10 @@ import tomllib
 import unicodedata
 import urllib.request
 import uuid
+
+# The service account runs this file for its source maps, in isolated mode: import only the modules of this bundle.
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from contracts import (ATTEMPT_HISTORY, DeployError, HOST_PATHS, LAYOUT_VERSION, MAX_JSON,
                        SCHEMA, VERSION_PATTERN, check_path, digest, dump_env, instance_paths, is_feature, now,
@@ -510,10 +515,8 @@ def ensure_key_archive(host, entry, state):
         return True
     require(selected == attempt["configuration_sha256"] and entry["configuration_revision"] == revision,
             "configuration_reconciliation", "Key archival requires the recorded configuration revision.")
-    try:
+    with backup_records(host, entry, state):
         backup.archive_keys(host, entry)
-    finally:
-        state["backup"] = copy.deepcopy(host.load_state(entry).get("backup", entry.get("backup", {})))
     obligation.update(pending=False, archived_at=now())
     host.save_state(entry, state)
     return True
@@ -935,9 +938,19 @@ def diagnose_migrations(host, entry, timeout=MIGRATION_STATUS_TIMEOUT):
     return _migration_failure(entry, version, reason, error, started, extra=extra)
 
 
-def backup_database(host, entry, attempt_id):
+@contextmanager
+def backup_records(host, entry, state):
+    """Keep the receipts that a backup step stores, also of a failed one: the next write of this state would replace them."""
+    try:
+        yield
+    finally:
+        state["backup"] = copy.deepcopy(host.load_state(entry).get("backup", entry.get("backup", {})))
+
+
+def backup_database(host, entry, state, attempt_id):
     """Require a durable PITR recovery point before running migrations."""
-    return backup.recovery_point(host, entry, attempt_id)
+    with backup_records(host, entry, state):
+        return backup.recovery_point(host, entry, attempt_id)
 
 
 READINESS_SECONDS = 90
@@ -1268,7 +1281,7 @@ def native_runtime(host, entry):
     if not entry["profile"].get("native_imaging", False):
         return
     code = "import ctypes,ctypes.util; v=ctypes.CDLL(ctypes.util.find_library('vips') or 'libvips.so.42'); print(str(v.vips_version(0))+'.'+str(v.vips_version(1)))"
-    result = host.run(["python3", "-c", code], check=False)
+    result = host.run(["/usr/bin/python3", "-I", "-c", code], check=False)
     parts = result.stdout.strip().split(".")
     require(result.returncode == 0 and len(parts) == 2 and all(p.isdigit() for p in parts)
             and int(parts[0]) == 8 and int(parts[1]) >= 18, "native_runtime_missing", "Native imaging requires a compatible prebuilt libvips 8.18+ ABI 42 runtime; the server will not build it.")
@@ -1420,6 +1433,12 @@ def service_script(host):
     return str(host.paths.p(HOST_PATHS["current"]) / "lib/release.py")
 
 
+def map_command(host, name, *arguments):
+    # -I: the application can write to the home directory of its account. Without it Python runs a usercustomize.py or
+    # a .pth file from there, in the session of the operator and outside the sandbox of the service.
+    return ["runuser", "-u", name, "--", "/usr/bin/python3", "-I", service_script(host), *arguments]
+
+
 def protect_maps(host, entry, release):
     source = release / "private-source-maps"
     host.run(["chown", "-R", "root:" + entry["name"], str(source)])
@@ -1427,8 +1446,8 @@ def protect_maps(host, entry, release):
         path.chmod(0o750 if path.is_dir() else 0o640)
     # The application can mutate its data directory. Never copy/chown there as
     # root: a concurrent symlink swap must not cross the service UID boundary.
-    host.run(["runuser", "-u", entry["name"], "--", "python3", service_script(host),
-              "copy-runtime-maps", str(source), str(host.paths.data(entry["name"]) / "private-source-maps")])
+    host.run(map_command(host, entry["name"], "copy-runtime-maps", str(source),
+                         str(host.paths.data(entry["name"]) / "private-source-maps")))
 
 
 def copy_runtime_maps(source, destination):
@@ -1505,9 +1524,8 @@ def prune(host, entry, state, *, request=None, owner=None, receipt=None):
         if path.name not in protected:
             validate_manifest(read_json(path / "manifest.json"), entry)
             shutil.rmtree(check_path(path, "directory"))
-    host.run(["runuser", "-u", entry["name"], "--", "python3", service_script(host),
-              "prune-runtime-maps", str(host.paths.data(entry["name"]) / "private-source-maps"),
-              *sorted(version for version in protected if version is not None)])
+    host.run(map_command(host, entry["name"], "prune-runtime-maps", str(host.paths.data(entry["name"]) / "private-source-maps"),
+                         *sorted(version for version in protected if version is not None)))
     for path in releases.glob(".stage-*"):
         if re.fullmatch(r"\.stage-[a-f0-9]{32}", path.name) and path.is_dir() and not path.is_symlink():
             shutil.rmtree(check_path(path, "directory"))
@@ -1632,10 +1650,7 @@ def activate(host, project, profile, archive, checksum, operation_id=None):
                 stop_background(host, entry)
                 if migration_status(host, entry, release):
                     phase(host, entry, state, "backup")
-                    try:
-                        attempt["backup"] = backup_database(host, entry, attempt["recovery_operation_id"])
-                    finally:
-                        state["backup"] = copy.deepcopy(host.load_state(entry).get("backup", entry.get("backup", {})))
+                    attempt["backup"] = backup_database(host, entry, state, attempt["recovery_operation_id"])
                     attempt["role_recovery_pending"] = False
                     phase(host, entry, state, "migration")
                     migrate(host, entry, release)
@@ -2061,6 +2076,15 @@ def _config_set(host, registry, entry, changes, rotation_operation_id=None):
     path = host.paths.instance_config(entry["name"]) / "app.env"
     # Even an unchanged request must reject unknown keys and conflicting aliases.
     updated = candidate_values(host, entry, values, changes)
+    storage_changed = any(key.startswith(STORAGE_CONFIGURATION) and updated.get(key) != values.get(key) for key in changes)
+    if storage_changed:
+        try:
+            backup.refuse_shared_access(host, registry, entry, values, updated)
+        except DeployError:
+            for key in changes:
+                if key.endswith("_FILE") and key in updated:
+                    Path(updated[key]).unlink()  # The application can read this copy of the refused key.
+            raise
     candidate = check_path(path.with_name("app.env.next"), "file")
     require(not candidate.exists(), "configuration_reconciliation", "A previous configuration candidate remains; reconcile it before retrying.")
     payload = dump_env(updated)
@@ -2082,7 +2106,7 @@ def _config_set(host, registry, entry, changes, rotation_operation_id=None):
             state["status"] = prior_status
             finish(host, entry, state, "succeeded")
             return {"ok": True, "unchanged": True, "configuration_revision": entry["configuration_revision"]}
-        if any(key.startswith(STORAGE_CONFIGURATION) and updated.get(key) != values.get(key) for key in changes):
+        if storage_changed:
             probe_storage(host, entry, live, candidate)
         reserve_runtime_storage(registry, entry, updated, lambda value: _read_value_file(host, entry, value))
         host.journal(registry, entry)

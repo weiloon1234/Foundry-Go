@@ -5,6 +5,7 @@ package teamworkflow
 
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -22,4 +23,26 @@ var foundryCatalogueFiltersDescriptor = sync.OnceValue(func() foundryhttp.Query[
 	return foundryhttp.DefineQuery[CatalogueFilters](
 		foundryhttp.OptionalQueryParam[CatalogueFilters, int64]("team", foundryhttp.URLType("int64", foundryhttp.IntegerQuery[int64]()), func(query *CatalogueFilters) *foundryvalue.Optional[int64] { return &query.Team }),
 	)
+})
+
+// CatalogueFiltersValidationFieldSet retains concrete DTO and value types for validation.
+// Example: CatalogueFiltersValidationFields()
+type CatalogueFiltersValidationFieldSet struct {
+	// Team validates the declared query parameter "team".
+	Team foundryvalidation.Field[CatalogueFilters, foundryvalue.Optional[int64]]
+}
+
+// CatalogueFiltersValidationFields returns typed field descriptors.
+// Example: CatalogueFiltersValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func CatalogueFiltersValidationFields() CatalogueFiltersValidationFieldSet {
+	return *foundryCatalogueFiltersValidationFields()
+}
+
+var foundryCatalogueFiltersValidationFields = sync.OnceValue(func() *CatalogueFiltersValidationFieldSet {
+	return &CatalogueFiltersValidationFieldSet{
+		Team: foundryvalidation.DefineField("team", func(input CatalogueFilters) foundryvalue.Optional[int64] {
+			return input.Team
+		}),
+	}
 })

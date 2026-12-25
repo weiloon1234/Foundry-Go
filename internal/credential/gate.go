@@ -2,7 +2,6 @@ package credential
 
 import (
 	"context"
-	"reflect"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
@@ -11,18 +10,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/statementmeta"
 )
-
-func IsNil(v any) bool {
-	if v == nil {
-		return true
-	}
-	r := reflect.ValueOf(v)
-	switch r.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
-		return r.IsNil()
-	}
-	return false
-}
 
 // Gate owns callback capacity until actual exit, including cancellation/Goexit.
 // It does not own the borrowed backend or retry uncertain operations. A burst

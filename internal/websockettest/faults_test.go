@@ -14,11 +14,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	transport "github.com/coder/websocket"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/httplisten"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/pubsub"
@@ -467,34 +469,72 @@ func TestRetainedConnectionsSurviveGapsAndPresenceIsResynchronized(t *testing.T)
 	}
 }
 
+// Virtual time over an in-memory connection keeps every renewal at its place in
+// the lease, however long the machine pauses.
 func TestLeaseRenewalToleratesTransientFailuresUntilTheLeaseEnds(t *testing.T) {
-	channel := ws.Public[RoomOwner]("leases", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
-	f := newFakeCluster(t)
-	cluster := faultConfig("leases")
-	cluster.ConnectionTTL = 600 * time.Millisecond
-	cluster.OperationTimeout = 100 * time.Millisecond
-	s := serve(t, registry(t, ws.Register(channel)), nil, f, cluster)
-	p := s.dial(t, false)
-	p.subscribe(t, "join", channel.ID(), room("1"), nil)
-	// One renewal times out: the lease still has room for another attempt.
-	f.block("touch", 1)
-	touches := f.count("touch")
-	eventually(t, func() bool { return f.count("touch") >= touches+2 })
-	p.send(t, ws.Request{Action: ws.Unsubscribe, ID: "alive", Channel: channel.ID(), Room: room("1")})
-	p.next(t, ws.Unsubscribed)
-	if s.hub.Snapshot().Connections != 1 {
-		t.Fatal("a tolerated renewal failure closed the connection")
-	}
-	// Renewals that keep failing end the connection before its lease expires.
-	f.fail("touch", slices.Repeat([]error{fault.New(fault.Timeout, "authority unavailable")}, 64)...)
-	select {
-	case <-p.done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("connection outlived its unrenewed lease")
-	}
-	if s.hub.Snapshot().Stopping {
-		t.Fatal("lease loss stopped the hub")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		channel := ws.Public[RoomOwner]("leases", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+		f := newFakeCluster(t)
+		cluster := faultConfig("leases")
+		cluster.ConnectionTTL = 600 * time.Millisecond
+		cluster.OperationTimeout = 100 * time.Millisecond
+		hub, err := ws.NewDistributed(registry(t, ws.Register(channel)), nil, localConfig(), f, cluster)
+		must(t, err)
+		must(t, hub.Start(t.Context()))
+		listener := httplisten.NewPipe()
+		server := &http.Server{Handler: hub}
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(func() {
+			must(t, hub.Stop(context.Background()))
+			must(t, server.Close())
+		})
+		origin := "http://" + listener.Addr().String()
+		socket, _, err := transport.Dial(t.Context(), origin, &transport.DialOptions{
+			HTTPClient: &http.Client{Transport: &http.Transport{DialContext: listener.DialContext}},
+			HTTPHeader: http.Header{"Origin": []string{origin}}, Subprotocols: []string{ws.Subprotocol},
+		})
+		must(t, err)
+		defer socket.CloseNow()
+		exchange := func(request ws.Request, want ws.ResponseType) {
+			t.Helper()
+			request.Version = ws.ProtocolVersion
+			data, err := json.Marshal(request)
+			must(t, err)
+			must(t, socket.Write(t.Context(), transport.MessageText, data))
+			_, data, err = socket.Read(t.Context())
+			must(t, err)
+			var response ws.Response
+			must(t, json.Unmarshal(data, &response))
+			if response.Type != want {
+				t.Fatal("unexpected response", response.Type, response.Code)
+			}
+		}
+		exchange(ws.Request{Action: ws.Subscribe, ID: "join", Channel: channel.ID(), Room: room("1")}, ws.Subscribed)
+		// One renewal times out: the lease still has room for another attempt.
+		f.block("touch", 1)
+		time.Sleep(cluster.ConnectionTTL)
+		if touches := f.count("touch"); touches != 2 {
+			t.Fatal("a renewal did not follow the one that timed out", touches)
+		}
+		exchange(ws.Request{Action: ws.Unsubscribe, ID: "alive", Channel: channel.ID(), Room: room("1")}, ws.Unsubscribed)
+		if hub.Snapshot().Connections != 1 {
+			t.Fatal("a tolerated renewal failure closed the connection")
+		}
+		// Renewals that keep failing end the connection before its lease expires.
+		renewed := f.times("touch")[1]
+		f.fail("touch", slices.Repeat([]error{fault.New(fault.Timeout, "authority unavailable")}, 64)...)
+		closing, cancel := context.WithTimeout(t.Context(), 2*cluster.ConnectionTTL)
+		defer cancel()
+		if _, _, err := socket.Read(closing); err == nil {
+			t.Fatal("unexpected frame")
+		}
+		if held := time.Since(renewed); held > cluster.ConnectionTTL {
+			t.Fatal("connection outlived its unrenewed lease", held)
+		}
+		if hub.Snapshot().Stopping {
+			t.Fatal("lease loss stopped the hub")
+		}
+	})
 }
 
 func TestAdapterGoexitInReceiveResubscribes(t *testing.T) {
@@ -715,28 +755,41 @@ func TestNonUpgradeRequestCostsNoClusterOperations(t *testing.T) {
 }
 
 func TestUpgradeWithFailedClusterOpenReturnsServiceUnavailable(t *testing.T) {
-	channel := ws.Public[RoomOwner]("failed-open", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
-	f := newFakeCluster(t)
-	s := serve(t, registry(t, ws.Register(channel)), nil, f, faultConfig("failedopen"))
-	f.fail("open", fault.New(fault.Timeout, "simulated failover"))
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	socket, response, err := transport.Dial(ctx, s.http.URL, &transport.DialOptions{
-		HTTPHeader:   http.Header{"Origin": []string{s.http.URL}},
-		Subprotocols: []string{ws.Subprotocol},
-	})
-	if socket != nil {
-		_ = socket.CloseNow()
-	}
-	if err == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
-		t.Fatal("cluster open failure did not return HTTP 503", response, err)
-	}
-	if response.Header.Get("Sec-WebSocket-Accept") != "" {
-		t.Fatal("refused response contained an upgrade header")
-	}
-	eventually(t, func() bool { return s.hub.Snapshot().Connections == 0 })
-	if f.count("open") != 1 || f.count("close") != 1 {
-		t.Fatal("uncertain open did not have one cleanup call", f.count("open"), f.count("close"))
+	for name, test := range map[string]struct {
+		failure error
+		refused uint64
+	}{
+		"failover": {fault.New(fault.Timeout, "simulated failover"), 0},
+		"full":     {ws.CapacityExceeded, 1}, // The limit of the whole cluster counts like that of one hub.
+	} {
+		t.Run(name, func(t *testing.T) {
+			channel := ws.Public[RoomOwner]("failed-open", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+			f := newFakeCluster(t)
+			s := serve(t, registry(t, ws.Register(channel)), nil, f, faultConfig("failedopen"))
+			f.fail("open", test.failure)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			socket, response, err := transport.Dial(ctx, s.http.URL, &transport.DialOptions{
+				HTTPHeader:   http.Header{"Origin": []string{s.http.URL}},
+				Subprotocols: []string{ws.Subprotocol},
+			})
+			if socket != nil {
+				_ = socket.CloseNow()
+			}
+			if err == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
+				t.Fatal("cluster open failure did not return HTTP 503", response, err)
+			}
+			if response.Header.Get("Sec-WebSocket-Accept") != "" {
+				t.Fatal("refused response contained an upgrade header")
+			}
+			eventually(t, func() bool { return s.hub.Snapshot().Connections == 0 })
+			if f.count("open") != 1 || f.count("close") != 1 {
+				t.Fatal("uncertain open did not have one cleanup call", f.count("open"), f.count("close"))
+			}
+			if snapshot := s.hub.Snapshot(); snapshot.RefusedByConnectionLimit != test.refused || snapshot.Rejected != 1 {
+				t.Fatal("refusals", snapshot.RefusedByConnectionLimit, snapshot.Rejected)
+			}
+		})
 	}
 }
 

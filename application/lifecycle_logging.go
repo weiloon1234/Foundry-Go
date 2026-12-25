@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"sync/atomic"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/logging"
 )
@@ -16,8 +17,8 @@ type lifecycleHandler struct {
 	open                  *atomic.Bool
 }
 
-func lifecycleLogger(configured *slog.Logger, open *atomic.Bool) *slog.Logger {
-	bootstrap := logging.JSON(os.Stderr, logging.Options{})
+func lifecycleLogger(configured *slog.Logger, zone *time.Location, open *atomic.Bool) *slog.Logger {
+	bootstrap := logging.JSON(os.Stderr, logging.Options{Location: zone})
 	return slog.New(lifecycleHandler{configured.Handler(), bootstrap.Handler(), open})
 }
 

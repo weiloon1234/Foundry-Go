@@ -11,11 +11,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/weiloon1234/Foundry-Go/application"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/observability"
+	"github.com/weiloon1234/Foundry-Go/schedule"
+	"github.com/weiloon1234/Foundry-Go/testkit"
 	appstest "github.com/weiloon1234/Foundry-Go/testkit/application"
 )
 
@@ -37,12 +42,30 @@ func (l *synchronizedLog) String() string {
 
 func TestFailureTextIsRefusedOutsideLocalEnvironments(t *testing.T) {
 	for _, environment := range []string{"production", "staging", "local", "test"} {
-		s := settings()
-		s.Services.Namespace.Environment = environment
-		s.HTTP.FailureText.Enabled = true
-		if _, err := application.New(s, quiet()).Build(t.Context()); err == nil {
-			t.Fatal("failure text accepted outside development and testing", environment)
+		for _, http := range []bool{true, false} {
+			s := settings()
+			s.HTTP.Enabled = http
+			s.Services.Namespace.Environment = environment
+			s.HTTP.FailureText.Enabled = true
+			if _, err := application.New(s, quiet()).Build(t.Context()); err == nil {
+				t.Fatal("failure text accepted outside development and testing", environment, http)
+			}
 		}
+	}
+}
+
+// A worker and a scheduler read the same file as the HTTP server and run without HTTP.
+func TestFailureTextDoesNotStopOtherRoles(t *testing.T) {
+	s := settings()
+	s.Services.Namespace.Environment = "development"
+	s.HTTP.Enabled = false
+	s.HTTP.FailureText.Enabled = true
+	app, err := application.New(s, quiet()).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -97,5 +120,80 @@ func TestFailureTextStaysOutOfResponsesAndReports(t *testing.T) {
 	defer reportsMu.Unlock()
 	if len(reports) == 0 || strings.Contains(strings.Join(reports, "\n"), "private cause text") {
 		t.Fatal("error reports are missing or carry the text", reports)
+	}
+}
+
+// A worker and a scheduler serve no request.
+func TestFailureTextCoversJobsAndScheduledRunsWithoutHTTP(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		var log synchronizedLog
+		s := settings()
+		s.HTTP.Enabled = false
+		s.HTTP.FailureText.Enabled = enabled
+		s.Services.Namespace.Environment = "development"
+		s.Services.Coordination.Enabled = true
+		s.Scheduler.Enabled = true
+		s.Scheduler.PollInterval = 10 * time.Millisecond
+		s.Worker.Enabled = true
+		s.Worker.Config.PollInterval = time.Millisecond
+		s.Services.Jobs.Connections = infrastructure.JobConnections{"default": infrastructure.DefaultJobConnectionSettings()}
+		policy := jobs.DefaultPolicy("default")
+		policy.Attempts = 1
+		definition := jobs.Define[assemblyPayload]("invoice.send", 1, policy)
+		clock := testkit.NewClock(time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC))
+		app, err := application.New(s, application.WithClock(clock), application.WithLogger(slog.New(slog.NewJSONHandler(&log, nil)))).
+			Jobs(application.Job(definition, func(application.Services) (jobs.Handler[assemblyPayload], error) {
+				return func(_ context.Context, p assemblyPayload) error { return errors.New("mail server refused " + p.Value) }, nil
+			})).
+			Schedules(func(application.Services) ([]schedule.Declaration, error) {
+				daily, err := schedule.Every("report.daily", time.Hour, func(context.Context, schedule.Invocation) error { return errors.New("report table is missing") })
+				return []schedule.Declaration{daily}, err
+			}).Build(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		finished := make(chan error, 1)
+		go func() { finished <- app.RunKernels(ctx, foundation.Worker, foundation.Scheduler) }()
+		logged := func(message string) {
+			t.Helper()
+			for deadline := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), `"msg":"`+message+`"`); time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					cancel()
+					t.Fatal("not logged:", message, log.String())
+				}
+			}
+		}
+		logged("application ready")
+		connection, err := app.Resources().JobConnection()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := definition.On(connection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bound.Dispatch(t.Context(), assemblyPayload{"invoice 7"}, jobs.Options[assemblyPayload]{}); err != nil {
+			t.Fatal(err)
+		}
+		logged("job attempt failed")
+		scheduler, err := app.Resources().Scheduler()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); !scheduler.Snapshot().Leader && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		clock.Advance(time.Hour)
+		logged("schedule invocation failed")
+		cancel()
+		if err := <-finished; err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		for _, text := range []string{"mail server refused invoice 7", "report table is missing"} {
+			if strings.Contains(log.String(), text) != enabled {
+				t.Errorf("failure text %v: log contains %q: %v", enabled, text, !enabled)
+			}
+		}
 	}
 }

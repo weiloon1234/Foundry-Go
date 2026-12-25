@@ -146,7 +146,7 @@ type Entry struct {
 }
 
 // ErrorReport describes one failed operation. Diagnostic is a redacted summary
-// (type names, framework fault notes and attributes, contained-panic frames);
+// (type names, fault notes, framework attributes, contained-panic frames);
 // it never contains error text, payloads or credentials.
 type ErrorReport struct {
 	// Entry is the record of the operation, whose outcome is Failed, TimedOut or Panicked.

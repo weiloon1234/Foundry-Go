@@ -80,7 +80,7 @@ from contracts import (ARCHIVE_SCHEMA, FEATURE_PROFILE_SCHEMA, MAX_ARTIFACTS, MA
                        MAX_ROLE_COPIES, MAX_UNITS, UnitIdentity, UnixEndpoint,
                        TOPOLOGY_SCHEMA, PROFILE_SCHEMA, canonical_digest, contract_digest, contract_document,
                        contract_int, contract_list, contract_map, contract_name, contract_names,
-                       contract_object, contract_path, contract_text, dns_hostname, public_address,
+                       contract_object, contract_path, contract_text, dns_hostname, plain, public_address,
                        validate_profile, socket_name)
 
 
@@ -168,7 +168,7 @@ class Argument:
     def parse(cls, value):
         require(isinstance(value, dict) and len(value) == 1, "invalid_topology", "Arguments require exactly one tag.")
         tag, item = next(iter(value.items()))
-        require(tag in tuple(k.value for k in ArgumentKind), "invalid_topology", "Unknown argument reference.")
+        require(tag in tuple(k.value for k in ArgumentKind), "invalid_topology", f"Unknown argument reference {plain(tag)}.")
         if tag == "literal":
             # Empty argv elements are meaningful; controls are not.
             require(isinstance(item, str) and len(item.encode("utf-8", errors="surrogatepass")) <= 4096

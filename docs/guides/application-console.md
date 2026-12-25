@@ -20,6 +20,8 @@ the application's own; `Load` has the fields of a typical application loader's
 options, so an application whose `config.LoadOptions` matches them converts
 directly: `config.Load(config.LoadOptions(request))`.
 
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `application`, `cli`, `config`, `config/toml`, `console`.
+
 <!-- compiled-source: tests/fixtures/consumer/applicationconsole/console.go#console-loader -->
 ```go
 func Load(request console.Load[bootstrap.Settings]) (bootstrap.Settings, []config.Entry, error) {
@@ -79,7 +81,9 @@ func Application() console.Application[bootstrap.Settings] {
 ```
 
 `cmd/artisan/main.go` is one call. `Main` handles interrupt and SIGTERM, closes
-standard input on cancellation, reports the error and returns the exit code.
+standard input on cancellation, reports the error and returns the exit code. A command
+that the signal ends without another error writes nothing and exits with 130, not 0. A
+service command whose stop cut work short [exits with 124](production-operations.md).
 
 <!-- compiled-source: tests/fixtures/consumer/applicationconsole/cmd/artisan/main.go#console-main -->
 ```go

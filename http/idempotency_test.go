@@ -93,6 +93,9 @@ func TestIdempotencyRejectsUnsupportedAssembly(t *testing.T) {
 			t.Fatal("invalid key reached database", response.Code)
 		}
 	}
+	if _, err := NewRouter(PrepareIdempotent(adapted, nil)); err == nil || err.Error() != "POST /empty (empty): invalid: idempotent endpoint requires request preparation" {
+		t.Fatal("a refused preparation does not name its route:", err)
+	}
 	info, _ := InspectIdempotent(adapted)
 	info.Idempotency.ApplicationHeaders = append(info.Idempotency.ApplicationHeaders, "Set-Cookie")
 	next, _ := InspectIdempotent(adapted)

@@ -54,7 +54,7 @@ func AuthenticatedIdempotentHeaders[P, Q, B, M, R any](e AuthenticatedIdempotent
 // and authorization precede idempotent execution or replay.
 func (e AuthenticatedIdempotentEndpoint[P, Q, B, M, R]) Handle(scope func(context.Context, M, Input[P, Q, B]) (idempotency.Scope, error), handler func(context.Context, *database.Tx, M, Input[P, Q, B]) (R, error)) RouteRegistration {
 	if scope == nil || handler == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "authenticated idempotency requires scope and transaction callbacks"))
+		return InvalidRouteRegistration(refusedRoute(e.source.endpoint.route.spec, e.source.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "authenticated idempotency requires scope and transaction callbacks")))
 	}
 	return PrepareAuthenticatedIdempotent(e, func(ctx context.Context, actor M, in Input[P, Q, B]) (idempotency.Scope, TransactionHandler[P, Q, B, R], error) {
 		identity, err := scope(ctx, actor, in)
@@ -74,7 +74,7 @@ func PrepareAuthenticatedIdempotent[P, Q, B, M, R any](e AuthenticatedIdempotent
 		return InvalidRouteRegistration(err)
 	}
 	if prepare == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "authenticated idempotency preparation is missing"))
+		return InvalidRouteRegistration(refusedRoute(e.source.endpoint.route.spec, e.source.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "authenticated idempotency preparation is missing")))
 	}
 	return PrepareIdempotent(e.endpoint, func(ctx context.Context, in Input[P, Q, B]) (idempotency.Scope, TransactionHandler[P, Q, B, R], error) {
 		actor, err := e.source.binding.guard.Require(ctx)

@@ -1,7 +1,16 @@
 # Filter models through relationships
 
+<a id="agent-entry"></a>
+## Agent entry
+
+- [Rows with or without a related row](#recipe-filter-by-relation)
+- [Delete rows without a related row](#recipe-delete-without-related)
+
+## Overview
+
 `orm.Has` and `orm.Not(orm.Has(...))` use [declared relationships](model-relations.md) to filter parent models. They compile to correlated EXISTS/NOT EXISTS through the shared query compiler. Applications supply typed descriptors and field predicates; Foundry supplies SQL aliases, key comparisons and parameter binding. The [independent consumer fixture](../../tests/fixtures/consumer/relationshipfilters/filters_postgres_test.go) demonstrates the public API.
 
+<a id="recipe-filter-by-relation"></a>
 ## Matching and missing relations
 
 The `models` namespace below is the application model package, with its generated
@@ -44,6 +53,25 @@ This selects users with, or without, an order satisfying the filter. It uses one
 The same predicate functions accept belongs-to, has-one, has-many and many-to-many descriptors. They preserve the model query: pagination and scoped model writes remain available after filtering. A relationship owned by another parent model fails Go compilation.
 
 Existence asks whether any matching row exists. It does not hydrate a singular relationship or assert that only one matching row exists. Loading a `One` slot still enforces its [cardinality contract](model-relations.md#loading-and-reading-values).
+
+<a id="recipe-delete-without-related"></a>
+## Delete models without a related row
+
+`orm.Has` leaves out a related row that is soft-deleted or that a global scope of its model
+hides. A parent whose related rows are all hidden therefore counts as empty, although those
+rows still refer to it. Before you delete parents for good, make the hidden rows count: use
+`relation.WithTrashed()` when the related model has soft deletion, and
+`orm.WithoutRelationGlobalScopes(relation)` when it has global scopes.
+
+`teams` is an application package: `TeamRecords` is its table of teams, and
+`TeamLinks.Projects` the projects of a team, which have soft deletion. Inputs: `ctx context.Context`, `tx *database.Tx`.
+This call keeps a team that has only soft-deleted projects:
+
+<!-- compiled-source: tests/fixtures/consumer/relationshipfilters/guide_filters.go#recipe-delete-without-related -->
+```go
+projects := teams.TeamLinks.Projects.WithTrashed()
+return orm.DeleteAll(ctx, tx, teams.TeamRecords.Query().Where(orm.Not(orm.Has(projects))))
+```
 
 ## Compose nested and alternative conditions
 
@@ -103,7 +131,7 @@ return orm.All(ctx, db, models.Users.Query().Where(orm.Has(orders)).With(orders)
 
 `orm.Has` filters parents; `With` loads the matching orders into those returned models. Existence alone leaves relation slots unloaded. A descriptor's ordering and eager-loading clauses do not contribute to its existence test. They remain intact for `With`; existence construction does not mutate the descriptor. Use nested `.Where(orm.Has(child))` to filter by a deeper relationship, rather than relying on `.With(child)`.
 
-Existence filters apply to normal scoped `Update` and `Delete` calls through the same parent predicate path. Soft-delete and global scopes remain part of each model query; authentication and authorization are separate concerns.
+Existence filters apply to normal scoped `Update` and `Delete` calls through the same parent predicate path. They are judged as of the start of the statement: when another transaction can add a related row at the same time, [lock the row, then check related rows](row-locking.md#recipe-lock-then-check). Soft-delete and global scopes remain part of each model query; authentication and authorization are separate concerns.
 
 ## Validation and resource behavior
 

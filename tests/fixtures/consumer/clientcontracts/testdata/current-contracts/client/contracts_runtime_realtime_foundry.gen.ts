@@ -109,7 +109,8 @@ function wireInteger(value: unknown): number {
   const number = Number(value.text); if (!Number.isSafeInteger(number)) reject("", "protocol"); return number;
 }
 function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTransport, options: RealtimeOptions) {
-  const description = document.realtime; if (!description || transport.protocol !== description.protocol.subprotocol) reject("", "protocol");
+  const description = document.realtime;
+  if (!description || transport.protocol !== description.protocol.subprotocol) { closeQuietly(transport); reject("", "protocol"); }
   const { protocol, limits } = description, responses = protocol.responses, actions = protocol.actions, codec = new WireCodec(document.types);
   // A node requires at least one wire byte. This also admits bounded presence
   // snapshots whose several payloads share one larger frame budget.
@@ -126,10 +127,7 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     rate.tokens = Math.min(rate.capacity, rate.tokens + elapsed * rate.perMs); rate.last = now;
     if (rate.tokens < 1) return false; rate.tokens -= 1; return true;
   };
-  const notify = (error: Error): void => {
-    try { void Promise.resolve(options.onError?.(error)).catch(() => {}); }
-    catch { /* Observers cannot retain protocol state or prevent cleanup. */ }
-  };
+  const notify = (error: Error): void => tell(options.onError, error);
   const invoke = (callback: () => void): void => {
     try { void Promise.resolve(callback()).catch(() => notify(new RealtimeError("callback_failed"))); }
     catch { notify(new RealtimeError("callback_failed")); }
@@ -231,7 +229,7 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     for (const operation of pending.values()) { operation.cleanup(); operation.reject(error); }
     pending.clear(); replayTarget = undefined;
     for (const state of states.values()) { state.phase = "disposed"; state.handlers.clear(); state.presence.clear(); state.seen.clear(); endHistory(state, error); } states.clear();
-    try { transport.close(); } catch { /* The client is already stopped. */ }
+    closeQuietly(transport);
     resolveClosed(error);
   };
   const finish = (id: string, operation: PendingOperation, error?: Error, answer: RealtimeAnswer = { members: [], status: undefined, head: undefined }): void => {
@@ -411,6 +409,7 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
       const selected = state;
       const running = (): RealtimeHistoryState => { const history = historyOf(selected); if (selected.phase === "disposed") throw new RealtimeError("closed"); return history; };
       return {
+        key,
         async subscribe(settings: RealtimeRequestSettings = {}) {
           const answer = await request(selected, actions.subscribe, undefined, undefined, settings);
           return selected.history ? immutable({ status: answer.status, head: answer.head, members: answer.members }) : immutable({ status: "fresh" as const, members: answer.members });
@@ -450,7 +449,48 @@ function createRealtimeEngine(document: RuntimeDocument, transport: RealtimeTran
     },
   };
 }
-export { createRealtimeEngine };
+// The room behind a generated handle: two handles of one channel and room carry the same key.
+const sharedRealtimeRoom = /* @__PURE__ */ Symbol("room");
+// What an observer throws cannot retain protocol state, prevent cleanup or stop a loop.
+function tell(onError: ((error: Error) => void) | undefined, error: unknown): void {
+  try { void Promise.resolve(onError?.(error instanceof Error ? error : new RealtimeError("failed"))).catch(() => {}); }
+  catch { /* A faulty observer changes nothing. */ }
+}
+function closeQuietly(connection: { close(): void }): void {
+  try { connection.close(); } catch { /* Already closed. */ }
+}
+// The browser part of the generated openRealtimeSocket.
+async function openRealtimeTransport(input: string, protocols: string[], signal?: AbortSignal): Promise<RealtimeTransport> {
+  signal?.throwIfAborted();
+  const page = globalThis.location; let url: URL;
+  try { url = new URL(input, page?.href); } catch { throw new RealtimeError("url"); }
+  // The protocols carry the ticket, a credential: it goes to the page's own origin only.
+  if (!/^https?:$/.test(url.protocol) || url.origin !== page?.origin || url.username || url.password) throw new RealtimeError("url");
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new globalThis.WebSocket(url, protocols);
+  socket.binaryType = "arraybuffer";
+  await new Promise<void>((resolve, rejectPromise) => {
+    const detach = (): void => { signal?.removeEventListener("abort", aborted); socket.removeEventListener("open", opened); socket.removeEventListener("error", failed); socket.removeEventListener("close", failed); };
+    const opened = (): void => { detach(); resolve(); };
+    const failed = (): void => { detach(); socket.close(); rejectPromise(new RealtimeError("connect_failed")); };
+    const aborted = (): void => { detach(); socket.close(); rejectPromise(signal?.reason); };
+    socket.addEventListener("open", opened); socket.addEventListener("error", failed); socket.addEventListener("close", failed);
+    signal?.addEventListener("abort", aborted, { once: true });
+  });
+  return {
+    protocol: socket.protocol,
+    send: text => socket.send(text),
+    close: () => socket.close(),
+    listen(receive, closed) {
+      // A socket that closed since it opened reports it now: its event is gone.
+      if (socket.readyState !== socket.OPEN) { closed(); return () => {}; }
+      const message = (event: MessageEvent<string | ArrayBuffer>): void => receive(typeof event.data === "string" ? event.data : new Uint8Array(event.data));
+      socket.addEventListener("message", message); socket.addEventListener("close", closed);
+      return () => { socket.removeEventListener("message", message); socket.removeEventListener("close", closed); };
+    },
+  };
+}
+export { createRealtimeEngine, openRealtimeTransport, sharedRealtimeRoom };
 
 /**
  * Settings of followRealtime. Every wait is bounded by these; times are in milliseconds and are validated
@@ -458,7 +498,11 @@ export { createRealtimeEngine };
  * `backoff.base`, `maxReloads` at least 1; a violation rejects at once with a RealtimeError.
  */
 export interface RealtimeFollowOptions<R extends { close(): void; readonly closed: Promise<unknown> }, H extends RealtimeResumableHandle> {
-  /** Ticket, socket and createRealtime: the application's part. */
+  /**
+   * Ticket, socket and createRealtime: the application's part. When it rejects with an error that carries
+   * `retryAfterSeconds` (an APIError of a 429 or 503), the next attempt waits at least that long, or a minute
+   * when it names more: maintenance can announce hours and end sooner.
+   */
   readonly open: (signal: AbortSignal) => Promise<R>;
   /** The handle of the channel with history, for example realtime => realtime.channels.updates(roomID). */
   readonly channel: (realtime: R) => H;
@@ -488,7 +532,7 @@ export interface RealtimeFollowOptions<R extends { close(): void; readonly close
   readonly onError?: (error: Error) => void;
   /** Defaults: connect 15000, subscribe 15000, load 30000, settle 30000, stable 10000. */
   readonly timeouts?: { readonly connect?: number; readonly subscribe?: number; readonly load?: number; readonly settle?: number; readonly stable?: number };
-  /** Defaults: base 250, max the larger of 30000 and `base`. */
+  /** Defaults: base 250, max the larger of 30000 and `base`. The wait that an error names comes on top, see `open`. */
   readonly backoff?: { readonly base?: number; readonly max?: number };
   /** Consecutive unsync-induced loads without stable time before an attempt ends; default 5. */
   readonly maxReloads?: number;
@@ -522,43 +566,60 @@ function boundedWork<T>(work: (signal: AbortSignal) => Promise<T>, ms: number, p
     );
   });
 }
+// A zero wait would make a loop spin: every wait is at least one millisecond.
+function positiveMs(value: number | undefined, fallback: number, code: string): number {
+  const ms = timeoutMs(value ?? fallback); if (ms < 1) throw new RealtimeError(code); return ms;
+}
+function backoffBounds(settings: { readonly base?: number; readonly max?: number } | undefined, base: number, max: number): { readonly base: number; readonly max: number } {
+  const first = positiveMs(settings?.base, base, "backoff"), last = positiveMs(settings?.max, Math.max(max, first), "backoff");
+  if (last < first) throw new RealtimeError("backoff");
+  return { base: first, max: last };
+}
+// The application's own code can throw any error, so an APIError is read by its members.
+function errorNumber(error: unknown, name: "status" | "retryAfterSeconds"): number {
+  const value: unknown = error instanceof Error ? Reflect.get(error, name) : undefined;
+  return typeof value === "number" && value > 0 ? value : 0;
+}
+// The waits of one loop: full jitter, then double up to the maximum. What the server
+// asked for comes first, up to a minute, because maintenance can announce hours and end
+// sooner. The jitter still spreads those who were told the same.
+function retryDelay({ base, max }: { readonly base: number; readonly max: number }) {
+  let delay = base;
+  return {
+    reset(): void { delay = base; },
+    next(error?: unknown): number {
+      const ms = Math.min(errorNumber(error, "retryAfterSeconds"), 60) * 1000 + Math.round(Math.random() * delay); delay = Math.min(delay * 2, max);
+      return Math.min(ms, 2_147_483_647);
+    },
+  };
+}
 /**
  * Owns the reconnect loop of one channel with history: connect, subscribe with
  * the safe position, load while events wait, close on every path. The
  * application supplies connect and load. Settles when the signal aborts.
  */
 export async function followRealtime<R extends { close(): void; readonly closed: Promise<unknown> }, H extends RealtimeResumableHandle>(settings: RealtimeFollowOptions<R, H>): Promise<void> {
-  // A zero delay would make the loop spin: every wait is at least one millisecond.
-  const positive = (value: number | undefined, fallback: number, code: string): number => { const ms = timeoutMs(value ?? fallback); if (ms < 1) throw new RealtimeError(code); return ms; };
-  const timeouts = { connect: positive(settings.timeouts?.connect, 15_000, "timeout"), subscribe: positive(settings.timeouts?.subscribe, 15_000, "timeout"), load: positive(settings.timeouts?.load, 30_000, "timeout"), settle: positive(settings.timeouts?.settle, 30_000, "timeout"), stable: positive(settings.timeouts?.stable, 10_000, "timeout") };
-  const base = positive(settings.backoff?.base, 250, "backoff"), ceiling = positive(settings.backoff?.max, Math.max(30_000, base), "backoff"), maxReloads = settings.maxReloads ?? 5;
-  if (ceiling < base) throw new RealtimeError("backoff");
+  const timeouts = { connect: positiveMs(settings.timeouts?.connect, 15_000, "timeout"), subscribe: positiveMs(settings.timeouts?.subscribe, 15_000, "timeout"), load: positiveMs(settings.timeouts?.load, 30_000, "timeout"), settle: positiveMs(settings.timeouts?.settle, 30_000, "timeout"), stable: positiveMs(settings.timeouts?.stable, 10_000, "timeout") };
+  const delay = retryDelay(backoffBounds(settings.backoff, 250, 30_000)), maxReloads = settings.maxReloads ?? 5;
   if (!Number.isSafeInteger(maxReloads) || maxReloads < 1) throw new RealtimeError("max_reloads");
   const { signal } = settings;
   // Held across attempts; only the stable timer resets delay and reloads.
-  let position: RealtimeResumePosition | undefined, delay = base, reloads = 0, previous: H | undefined, outstanding: Promise<void> | undefined;
-  const report = (error: unknown): void => {
-    if (signal.aborted) return;
-    try { void Promise.resolve(settings.onError?.(error instanceof Error ? error : new RealtimeError("failed"))).catch(() => {}); } catch { /* A faulty observer cannot stop the loop. */ }
-  };
-  // Full jitter, then double up to the ceiling: reconnects and reloads share one delay.
-  const pause = (): Promise<boolean> => {
-    const ms = Math.round(Math.random() * delay); delay = Math.min(delay * 2, ceiling);
-    return waitFor(ms, signal);
-  };
+  let position: RealtimeResumePosition | undefined, reloads = 0, previous: H | undefined, outstanding: Promise<void> | undefined, failure: unknown;
+  // Reconnects and reloads share one delay.
+  const pause = (error?: unknown): Promise<boolean> => waitFor(delay.next(error), signal);
   const attempt = async (): Promise<void> => {
     const scope = new AbortController(), stop = (): void => scope.abort();
     signal.addEventListener("abort", stop, { once: true }); if (signal.aborted) stop();
     let realtime: R | undefined, handle: H | undefined, subscribed = false, ended = false, overflowed = false, closedByPeer = false, failed = false;
     // The error that ends the attempt: reported once, the first cause wins.
-    const fail = (error: unknown): void => { if (failed) return; failed = true; report(error); };
+    const fail = (error: unknown): void => { if (failed) return; failed = true; failure = error; if (!signal.aborted) tell(settings.onError, error); };
     let removeUnsynced: (() => void) | undefined, stableTimer: ReturnType<typeof setTimeout> | undefined, abandonLoad: (() => void) | undefined, wake: (() => void) | undefined;
     const changed = (): void => { const resolve = wake; wake = undefined; resolve?.(); };
     const untilChanged = (): Promise<void> => new Promise<void>(resolve => { wake = resolve; });
     const disarmStable = (): void => { if (stableTimer !== undefined) clearTimeout(stableTimer); stableTimer = undefined; };
     const armStable = (): void => {
       if (stableTimer !== undefined) return;
-      stableTimer = setTimeout(() => { stableTimer = undefined; if (!ended) { delay = base; reloads = 0; } }, timeouts.stable);
+      stableTimer = setTimeout(() => { stableTimer = undefined; if (!ended) { delay.reset(); reloads = 0; } }, timeouts.stable);
     };
     scope.signal.addEventListener("abort", () => { abandonLoad?.(); changed(); }, { once: true });
     const live = (): boolean => !scope.signal.aborted && !closedByPeer && !overflowed;
@@ -575,7 +636,7 @@ export async function followRealtime<R extends { close(): void; readonly closed:
         catch (error) { if (!scope.signal.aborted) fail(error); return; }
       }
       if (!await loadSettled()) return;
-      try { realtime = await boundedWork(open => settings.open(open), timeouts.connect, scope.signal, "connect_timeout", late => { try { late.close(); } catch { /* Already gone. */ } }); }
+      try { realtime = await boundedWork(open => settings.open(open), timeouts.connect, scope.signal, "connect_timeout", closeQuietly); }
       catch (error) { fail(error); return; }
       const opened = realtime;
       // The reason a connection stopped is the attempt's error; the follower's own close (ended) is not.
@@ -644,13 +705,212 @@ export async function followRealtime<R extends { close(): void; readonly closed:
       // 6. End of the attempt, every path.
       ended = true; disarmStable(); removeUnsynced?.();
       if (handle) { if (subscribed) position = handle.position; previous = handle; }
-      try { realtime?.close(); } catch { /* Already closed. */ }
+      if (realtime) closeQuietly(realtime);
       scope.abort(); signal.removeEventListener("abort", stop);
     }
   };
   while (!signal.aborted) {
+    failure = undefined;
     await attempt();
     // 7. Backoff, abortable.
-    if (signal.aborted || !await pause()) return;
+    if (signal.aborted || !await pause(failure)) return;
   }
+}
+
+/** A channel that shareRealtime can follow: it has neither history nor presence. */
+export interface RealtimeLiveHandle {
+  subscribe(options?: SubscribeOptions): Promise<RealtimeSubscribeResult>;
+  unsubscribe(options?: CallOptions): Promise<void>;
+  dispose(): void;
+  readonly on: object;
+  /** A channel with history has a position to resume from: use followRealtime. */
+  readonly position?: never;
+  /** The member list of a presence channel belongs to one subscribe answer: subscribe on a connection of your own. */
+  readonly onPresence?: never;
+}
+/** One part of a page that follows one channel or room over the shared connection. */
+export interface RealtimeFollower<R, H extends RealtimeLiveHandle> {
+  /**
+   * The handle to follow, for example realtime => realtime.channels.orders(). Several followers may choose the
+   * same one, with at most `limits.subscriptions` (64 by default) handlers for one event of a room. So follow
+   * once for a list, not once for each of its rows.
+   */
+  readonly channel: (realtime: R) => H;
+  /**
+   * Registers the on.* handlers. It runs before every subscribe, so also after a reconnect, and receives the
+   * handle without subscribe, unsubscribe and dispose: the shared connection owns those. A handler never
+   * runs after the follower stopped, was refused, or after the session changed.
+   */
+  readonly attach: (handle: Omit<H, "subscribe" | "unsubscribe" | "dispose">) => void;
+  /**
+   * Runs once the channel is subscribed: the first time and after every reconnect. Read the state by HTTP
+   * here, because the channel keeps no history and the events of the gap are lost. An event that arrives
+   * after the subscribe reaches its handler, even when this function has not run yet.
+   */
+  readonly onSubscribed: () => void;
+  /**
+   * Runs once when the server refuses the channel (`forbidden`) or the person (401 or 403 of `open`,
+   * `unauthenticated`). The follower has ended and does not ask again: call `follow` again when the person
+   * may have gained access.
+   */
+  readonly onDenied?: () => void;
+}
+/** Settings of shareRealtime. Times are in milliseconds and validated when it is called, as for followRealtime. */
+export interface RealtimeShareOptions<R extends { close(): void; readonly closed: Promise<unknown> }> {
+  /**
+   * Ticket, socket and createRealtime: the application's part. When it rejects with an error that carries
+   * `retryAfterSeconds` (an APIError of a 429 or 503), the next attempt waits at least that long, or a minute
+   * when it names more: maintenance can announce hours and end sooner.
+   */
+  readonly open: (signal: AbortSignal) => Promise<R>;
+  /**
+   * The portal's token session. The connection belongs to one sign-in: it ends when the session's version
+   * changes, opens again for the followers of the next sign-in, and waits while signed out.
+   */
+  readonly session?: { status(): string; version(): number; subscribe(listener: () => void): () => void };
+  /**
+   * Receives every error: a failed `open` or subscribe, `connect_timeout`, the reason a connection stopped,
+   * and what a handler, `attach` or `onSubscribed` threw. An error that it throws itself is ignored.
+   */
+  readonly onError?: (error: Error) => void;
+  /**
+   * Defaults: connect 15000, idle 5000, stable 60000. `idle` is how long the connection stays open after its
+   * last follower stopped, so that a page change keeps it. `stable` is how long it must stay open before the
+   * backoff starts again at `base`.
+   */
+  readonly timeouts?: { readonly connect?: number; readonly idle?: number; readonly stable?: number };
+  /**
+   * A retry waits a random time: at first at most `base`, then at most twice as long each time, never more
+   * than `max`. The wait that an error names comes on top, see `open`. Defaults: base 10000, max the larger of
+   * 60000 and `base`, so that the tabs of a restarted server do not return in one moment.
+   */
+  readonly backoff?: { readonly base?: number; readonly max?: number };
+}
+/** A connection that several parts of a page share: see shareRealtime. */
+export interface RealtimeShare<R> {
+  /** Follows one channel until the returned function is called. */
+  follow<H extends RealtimeLiveHandle>(follower: RealtimeFollower<R, H>): () => void;
+}
+/**
+ * Owns one connection for the channels without history of a page. It opens with the first follower,
+ * subscribes each channel or room once however many follow it, and closes a short time after the last
+ * follower stopped. It reconnects by itself, and every follower then reads its state in `onSubscribed`.
+ * Create it once for a page, outside its components. A channel with history has followRealtime.
+ */
+export function shareRealtime<R extends { close(): void; readonly closed: Promise<unknown> }>(settings: RealtimeShareOptions<R>): RealtimeShare<R> {
+  // One channel or room of an open connection: its users share one subscription.
+  interface Room { readonly handle: RealtimeLiveHandle; users: number; subscription: Promise<unknown> | undefined; leaving: Promise<void> | undefined }
+  interface Member { readonly follower: RealtimeFollower<R, RealtimeLiveHandle>; scope: AbortController | undefined; stopped: boolean }
+  interface Connection { readonly realtime: R; readonly rooms: Map<unknown, Room>; readonly scopes: Set<AbortController> }
+  // The loop that connects and reconnects for one sign-in. It ends for good when stop aborts.
+  interface Loop { readonly stop: AbortController; readonly version: number | undefined; connection: Connection | undefined }
+  const connect = positiveMs(settings.timeouts?.connect, 15_000, "timeout"), idle = positiveMs(settings.timeouts?.idle, 5_000, "timeout"), stable = positiveMs(settings.timeouts?.stable, 60_000, "timeout");
+  const backoff = backoffBounds(settings.backoff, 10_000, 60_000), { session } = settings, members = new Set<Member>();
+  let active: Loop | undefined, unwatch: (() => void) | undefined, idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const report = (error: unknown): void => tell(settings.onError, error);
+  const call = (work: () => unknown): void => { try { void Promise.resolve(work()).catch(report); } catch (error) { report(error); } };
+  const halt = (): void => { const loop = active; active = undefined; loop?.stop.abort(); };
+  const refresh = (): void => {
+    const version = session?.version(), signedOut = session?.status() === "signed-out";
+    if (active && (active.version !== version || signedOut)) halt();
+    if (!active && !signedOut && members.size !== 0) { active = { stop: new AbortController(), version, connection: undefined }; void run(active); }
+  };
+  // Another tab can change the session without an event here, so every use asks for it.
+  const isCurrent = (loop: Loop): boolean => { refresh(); return active === loop; };
+  const drop = (member: Member): void => {
+    if (!members.delete(member)) return;
+    member.scope?.abort();
+    if (members.size === 0) idleTimer = setTimeout(() => { halt(); unwatch?.(); unwatch = undefined; }, idle);
+  };
+  const deny = (refused: readonly Member[]): void => {
+    const ended = refused.filter(member => members.has(member));
+    ended.forEach(drop);
+    // One of these calls can stop the next follower.
+    for (const member of ended) if (!member.stopped) call(() => member.follower.onDenied?.());
+  };
+  const denyAll = (): void => { halt(); deny([...members]); };
+  const leave = async (loop: Loop, connection: Connection, key: unknown, room: Room): Promise<void> => {
+    const unused = (): boolean => room.users === 0 && loop.connection === connection;
+    // A leave that still waits for its answer finishes the room if nobody has joined by then.
+    room.users--; if (room.leaving !== undefined || !unused()) return;
+    if (room.subscription !== undefined) {
+      // A refused unsubscribe keeps the subscription for the next follower of the room.
+      room.leaving = room.handle.unsubscribe().then(() => { room.subscription = undefined; }, () => {});
+      await room.leaving; room.leaving = undefined;
+      if (!unused() || room.subscription !== undefined) return;
+    }
+    connection.rooms.delete(key);
+    try { room.handle.dispose(); } catch { /* The connection closed meanwhile. */ }
+  };
+  const join = async (loop: Loop, connection: Connection, member: Member): Promise<void> => {
+    const { follower } = member, delay = retryDelay(backoff), scope = new AbortController(), { signal } = scope;
+    member.scope = scope; connection.scopes.add(scope);
+    const stopped = new Promise<void>(resolve => { signal.addEventListener("abort", () => { connection.scopes.delete(scope); resolve(); }, { once: true }); });
+    // Another follower can stop this one before it has joined.
+    const following = (): boolean => members.has(member) && !signal.aborted && isCurrent(loop);
+    while (following()) {
+      const listening: (() => void)[] = []; let release: (() => void) | undefined, failure: unknown;
+      try {
+        const handle = follower.channel(connection.realtime), key: unknown = Reflect.get(handle, sharedRealtimeRoom) ?? handle;
+        const room: Room = connection.rooms.get(key) ?? { handle, users: 0, subscription: undefined, leaving: undefined };
+        connection.rooms.set(key, room); room.users++; release = () => { void leave(loop, connection, key, room); };
+        const on = Object.entries(handle.on as Record<string, (handler: (...event: unknown[]) => void) => () => void>).map(([name, listen]) => [name, (handler: (...event: unknown[]) => unknown) => {
+          const off = listen((...event) => { if (following()) call(() => handler(...event)); });
+          listening.push(off); return off;
+        }]);
+        if (following()) follower.attach({ ...handle, on: Object.fromEntries(on) as object });
+        await room.leaving;
+        if (!signal.aborted) {
+          // A follower that stops meanwhile waits for the answer too: only then can the room be left.
+          const answer = room.subscription ??= room.handle.subscribe();
+          try { await answer; } catch (error) { if (room.subscription === answer) room.subscription = undefined; throw error; }
+          if (following()) call(() => follower.onSubscribed());
+        }
+        await stopped;
+      } catch (error) { failure = error; } finally { for (const off of listening) off(); release?.(); }
+      if (!following()) return;
+      report(failure);
+      // onError can sign out or in: the refusal then belongs to the earlier sign-in.
+      if (!isCurrent(loop)) return;
+      const code = failure instanceof RealtimeError ? failure.code : "";
+      if (code === "unauthenticated") denyAll(); else if (code === "forbidden") deny([member]); else await waitFor(delay.next(failure), signal);
+    }
+  };
+  // Serves the followers until the connection stops, and returns the reason.
+  const serve = async (loop: Loop, realtime: R, resetDelay: () => void): Promise<unknown> => {
+    const { signal } = loop.stop, connection: Connection = { realtime, rooms: new Map(), scopes: new Set() }, close = (): void => closeQuietly(realtime);
+    let over = false;
+    const closed = realtime.closed.then(reason => { over = true; loop.connection = undefined; for (const scope of connection.scopes) scope.abort(); return reason; });
+    const timer = setTimeout(resetDelay, stable);
+    signal.addEventListener("abort", close, { once: true }); if (signal.aborted) close();
+    try {
+      // A connection that stopped before open returned (a transport whose listen failed) serves nobody.
+      await Promise.resolve();
+      if (!over) { loop.connection = connection; for (const member of [...members]) void join(loop, connection, member); }
+      return await closed;
+    } finally { clearTimeout(timer); signal.removeEventListener("abort", close); }
+  };
+  const run = async (loop: Loop): Promise<void> => {
+    const { signal } = loop.stop, delay = retryDelay(backoff);
+    while (!signal.aborted) {
+      let failure: unknown;
+      try { failure = await serve(loop, await boundedWork(open => settings.open(open), connect, signal, "connect_timeout", closeQuietly), delay.reset); }
+      catch (error) { failure = error; }
+      if (!isCurrent(loop)) return;
+      report(failure);
+      if (!isCurrent(loop)) return;
+      const status = errorNumber(failure, "status");
+      if (status === 401 || status === 403) denyAll(); else await waitFor(delay.next(failure), signal);
+    }
+  };
+  return Object.freeze({
+    follow<H extends RealtimeLiveHandle>(follower: RealtimeFollower<R, H>): () => void {
+      const member: Member = { follower: follower as unknown as Member["follower"], scope: undefined, stopped: false };
+      members.add(member); clearTimeout(idleTimer);
+      unwatch ??= session?.subscribe(refresh);
+      refresh();
+      if (active?.connection) void join(active, active.connection, member);
+      return () => { member.stopped = true; drop(member); };
+    },
+  });
 }

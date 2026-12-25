@@ -16,7 +16,8 @@ import (
 // required.
 // Example: settings.HTTP.StatementDetector.Enabled = true.
 type StatementDetectorSettings struct {
-	// Enabled turns detection on; the section that holds it (http, worker or scheduler) must be enabled too.
+	// Enabled turns detection on. The section that holds it, worker or scheduler, must be enabled too; a process
+	// without HTTP ignores it for http.
 	Enabled bool
 	// AllowNonDevelopment permits detection when the namespace environment is not "development", "testing"
 	// included.
@@ -52,11 +53,15 @@ func prepareStatementDetector(s Settings, logger *slog.Logger) ([]infrastructure
 		installed = d
 		return d, err
 	}
-	requests, err := prepare("http", s.HTTP.Enabled, s.HTTP.StatementDetector)
+	requests, err := prepare("http", true, s.HTTP.StatementDetector)
 	if err != nil {
 		return nil, nil, kernels, err
 	}
-	if requests != nil {
+	if !s.HTTP.Enabled {
+		// A worker and a scheduler read the same configuration and run without HTTP: its section is
+		// checked there and installs nothing.
+		installed = nil
+	} else if requests != nil {
 		middleware = []http.Middleware{http.StatementDetector(requests, logger)}
 	}
 	if kernels.worker, err = prepare("worker", s.Worker.Enabled, s.Worker.StatementDetector); err != nil {

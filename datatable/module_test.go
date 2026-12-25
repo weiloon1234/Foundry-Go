@@ -3,6 +3,9 @@ package datatable
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -138,5 +141,49 @@ func TestModuleClosesManagerWhenLaterBootFails(t *testing.T) {
 	case <-manager.DoneExports():
 	default:
 		t.Fatal("failed boot retained export admission")
+	}
+}
+
+// Processes share the directory of export files. Boot removes the files of ended
+// ones, and an export that another manager still delivers keeps its file and bytes.
+func TestModuleRemovesExportFilesOfEndedProcesses(t *testing.T) {
+	living := artifactManager(t)
+	directory := living.config.TempDir
+	artifact := openedArtifact(t, living, t.Context())
+	left := filepath.Join(directory, exportFilePrefix+"left")
+	other := filepath.Join(directory, "monthly-report.csv")
+	for _, path := range []string{left, other} {
+		if err := os.WriteFile(path, []byte("left"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := foundation.NewKey[*Manager]("test.reports")
+	module := Module("test.reports", key, nil, func(foundation.Resolver) (*Manager, error) {
+		config := DefaultConfig()
+		config.TempDir = directory
+		return New(Dependencies{Database: new(database.DB)}, config)
+	})
+	app, err := foundation.NewBuilder().Register(module).Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := app.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Fatal("boot left the export file of an ended process", err)
+	}
+	for _, path := range []string{other, artifact.path} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal("boot removed a file in use", err)
+		}
+	}
+	if content, err := io.ReadAll(artifact); err != nil || string(content) != "complete\n" {
+		t.Fatal("boot changed an export in use", string(content), err)
 	}
 }

@@ -136,7 +136,7 @@ func HandleSignedAuthenticatedBound[P, Q, B, S, R any](e SignedAuthenticatedEndp
 		if e.optional {
 			message = "optional authentication endpoint requires a binding"
 		}
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, message))
+		return InvalidRouteRegistration(refusedRoute(e.signed.endpoint.route.spec, e.signed.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, message)))
 	}
 	return signedRegistration(HandleBound(e.authorized(), bindSubject(bind, e.subject)), e.signed.signer, e.signed.endpoint.route.spec, SignedAuthenticatedEndpointPattern(e), true)
 }
@@ -152,7 +152,7 @@ func (e SignedAuthenticatedEndpoint[P, Q, B, S, R]) Handle(handler func(context.
 		if e.optional {
 			message = "optional authentication endpoint requires a handler"
 		}
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, message))
+		return InvalidRouteRegistration(refusedRoute(e.signed.endpoint.route.spec, e.signed.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, message)))
 	}
 	registration := e.authorized().Handle(subjectHandler(handler, e.subject))
 	return signedRegistration(registration, e.signed.signer, e.signed.endpoint.route.spec, SignedAuthenticatedEndpointPattern(e), true)

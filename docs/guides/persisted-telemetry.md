@@ -96,6 +96,9 @@ admitted work and counts discarded observations as loss in memory. An unselected
 console command persists nothing, including errors it encountered and its loss
 counters. Its errors remain in its logs and exit status, not persisted telemetry.
 
+Give the processes of one installation different `Instance` names, for example
+`shop-http` and `shop-worker`: a run names its process only by `Instance`.
+
 `TelemetrySettings.Kernels` can explicitly select the console (`foundation.CLI`)
 or WebSocket kernel. Those selected kernels persist normally, even on a fast
 exit. `testkit/telemetry.Flush` remains an explicit test-only capture/write without
@@ -171,10 +174,20 @@ Browser events have one quarter of `MaxEvents`; security events have one half.
 These shares and the total bound apply before persistence. Small capacities can
 therefore leave a source with no available share.
 
-Backend issues group by code, route and release. The code of an HTTP issue is
-the outer error type, or `request` when no error type was recorded. Jobs and
-schedules have no route, so their code is the operation name, its kind and any
-error type, cut to 128 bytes (`invoice.send job *fmt.wrapError`).
+Backend issues group by code, route and release. The code names the cause:
+
+1. The Go type of the failure. It is the first type in the error chain that is
+   more than a wrapper, so `fmt.Errorf("charge: %w", err)` is named after `err`.
+   When every type is a wrapper or an `errors.New` value, it is the last one.
+2. After it the database error code, or else the first fault code:
+   `*database.Error unique_violation`, `*url.Error timeout`.
+
+An HTTP issue without an error has the code `request`. Jobs and schedules have no
+route, so the operation name and its kind come first:
+`invoice.send job *database.Error unavailable`. A code is cut to 128 bytes and
+never holds the text of an error. To tell two failures of one route apart, return
+an error type of your own, or a `fault.New` error with one of the framework's
+fault codes, such as `fault.Timeout`. A code of your own is not recorded.
 
 ## Loss, receipts, and unknown outcomes
 

@@ -143,9 +143,6 @@ func (db *DB) FoundryAutocommitQuery(seal sqlowner.AutocommitSeal, ctx context.C
 	acquired := instrument.start()
 	conn, release, err := db.acquire(ctx)
 	if err != nil {
-		if classified, ok := safeerror.UnwrapOwned(err).(*Error); ok && classified != nil {
-			classified.outcome = NoCommit
-		}
 		return nil, err
 	}
 	instrument.wait = sinceStart(acquired)
@@ -187,6 +184,7 @@ type Rows struct {
 	statement string
 	ctx       context.Context
 	returned  int64
+	slow      slowStatements
 }
 
 // wrap classifies stream failures. Autocommit write streams also label their

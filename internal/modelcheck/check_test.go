@@ -60,6 +60,14 @@ type CheckedTable interface{ ormError() error }
 type Builder[M any] struct{}
 type Option struct{}
 type Table[M any, K comparable] struct{}
+type Predicate[M any] struct{}
+type Query[M any] struct{}
+func (t Table[M, K]) Query() Query[M] { return Query[M]{} }
+func (q Query[M]) Where(ps ...Predicate[M]) Query[M] { return q }
+func (q *Query[M]) Reset() *Query[M] { return q }
+func (q Query[M]) Check() error { return nil }
+func OrderBy[M any](q Query[M], orders ...string) Query[M] { return q }
+func All[M any](q Query[M]) ([]M, error) { return nil, nil }
 func TableOf[M any,K comparable](b Builder[M],p *K) Table[M,K] {return Table[M,K]{}}
 func (t Table[M, K]) ormError() error { return nil }
 func Define[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, opts ...Option) T {

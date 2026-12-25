@@ -51,6 +51,16 @@ func captureFile(t *testing.T, batch *Batch, content string) File {
 	return file
 }
 
+// partsOf lists the files of captures inside the batch's directory.
+func partsOf(t *testing.T, batch *Batch) []string {
+	t.Helper()
+	parts, err := filepath.Glob(filepath.Join(batch.dir, partPrefix+"*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parts
+}
+
 func TestCaptureOwnsMetadataReadersAndCleanup(t *testing.T) {
 	batch := testBatch(t, context.Background(), nil)
 	if entries, err := os.ReadDir(batch.config.TempDirectory); err != nil || len(entries) != 0 {
@@ -157,9 +167,8 @@ func TestCaptureLimitsRemovePartialFiles(t *testing.T) {
 			if !file.IsZero() || !errors.As(err, &limit) || limit.Kind != test.kind {
 				t.Fatalf("expected limit %v without partial file, got %v", test.kind, err)
 			}
-			entries, readErr := os.ReadDir(batch.dir)
-			if readErr != nil || len(entries) != len(test.inputs)-1 {
-				t.Fatalf("partial file leaked: entries=%d error=%v", len(entries), readErr)
+			if parts := partsOf(t, batch); len(parts) != len(test.inputs)-1 {
+				t.Fatalf("partial file leaked: parts=%d", len(parts))
 			}
 		})
 	}
@@ -223,8 +232,7 @@ func TestFailedReadersDiscardPartialUploads(t *testing.T) {
 			if test.callback && !errors.Is(err, fault.Panicked) {
 				t.Fatalf("callback failure was not owned: %v", err)
 			}
-			entries, readErr := os.ReadDir(batch.dir)
-			if readErr != nil || len(entries) != 0 {
+			if parts := partsOf(t, batch); len(parts) != 0 {
 				t.Fatal("partial capture survived a reader failure")
 			}
 		})

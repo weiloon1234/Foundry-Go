@@ -3,6 +3,7 @@ package dbassert
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
@@ -57,7 +58,7 @@ func TestRepeatedStatements(t *testing.T) {
 
 func TestRepeatedStatementsConcurrentCleanup(t *testing.T) {
 	reporter := &logTest{}
-	logger := slog.New(repeatedStatements(reporter, nil))
+	logger := slog.New(repeatedStatements(reporter, slog.DiscardHandler))
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
@@ -87,7 +88,7 @@ func TestRepeatedStatementsMiddleware(t *testing.T) {
 		}
 		detector.Observe(r.Context(), database.QueryEvent{Statement: "SELECT id FROM records"})
 		w.WriteHeader(204)
-	}), foundryhttp.StatementDetector(detector, slog.New(repeatedStatements(reporter, nil))))
+	}), foundryhttp.StatementDetector(detector, slog.New(repeatedStatements(reporter, slog.DiscardHandler))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +129,30 @@ func TestRepeatedStatementsLeavesDownstreamOutputUnchanged(t *testing.T) {
 
 func TestRepeatedStatementsIgnoresTruncatedCallSites(t *testing.T) {
 	reporter := &logTest{}
-	slog.New(repeatedStatements(reporter, nil)).Warn(statementlog.Incomplete, "shape_capacity_exceeded", false, "call_sites_truncated", true)
+	slog.New(repeatedStatements(reporter, slog.DiscardHandler)).Warn(statementlog.Incomplete, "shape_capacity_exceeded", false, "call_sites_truncated", true)
 	if len(reporter.errors) != 0 {
 		t.Fatal(reporter.errors)
+	}
+}
+
+type outputTest struct {
+	testing.TB
+	output bytes.Buffer
+}
+
+func (t *outputTest) Output() io.Writer { return &t.output }
+
+// Without a handler of its own a test still shows the log of its application.
+func TestRepeatedStatementsWritesToTheTestOutputByDefault(t *testing.T) {
+	reporter := &outputTest{TB: t}
+	logger := slog.New(RepeatedStatements(reporter, nil))
+	logger.Error("request failed", "route_id", "members.show", "password", "hunter2")
+	if output := reporter.output.String(); !strings.Contains(output, "request failed") || !strings.Contains(output, "members.show") || strings.Contains(output, "hunter2") {
+		t.Fatal("unexpected test log", output)
+	}
+	reporter.output.Reset()
+	slog.New(RepeatedStatements(reporter, slog.DiscardHandler)).Error("request failed")
+	if reporter.output.Len() != 0 {
+		t.Fatal("a silenced log was written", reporter.output.String())
 	}
 }

@@ -89,6 +89,10 @@ type renderer struct {
 	names    map[contract.TypeID]string
 	types    map[contract.TypeID]contract.Type
 	variants map[contract.TypeID][]string
+	// schemas are the rendered components and references counts, by component
+	// name, the places that refer to each. Only a document needs them.
+	schemas    object
+	references map[string]int
 }
 
 func newSchemaRenderer(types []contract.Type, refBase string) (renderer, error) {
@@ -125,6 +129,14 @@ func newSchemaRenderer(types []contract.Type, refBase string) (renderer, error) 
 // Render returns deterministic JSON with named schemas and operation IDs from
 // registered descriptors. Title and APIVersion describe the consumer API and
 // are required; they are not inferred from a module path or framework version.
+//
+// Plain bounds that an operation's validation enforces, such as Min, MaxLength
+// or a page size, appear as standard keywords beside the reference to the type:
+// on the parameter, the form field or the property of a request DTO. A property
+// of a DTO that also appears elsewhere, such as in a response, has none, because
+// the bound would describe the other place too. The query, headers and body of an
+// operation with a preparation hook have none, because its rules judge the
+// prepared values. The complete rules are in x-foundry-validation.
 func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 	if err := options.Validate(); err != nil {
 		return nil, err
@@ -139,6 +151,9 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 	}
 	r.document = document
 	schemas, paths, security := object{}, object{}, object{}
+	r.schemas, r.references = schemas, make(map[string]int)
+	r.onRef = func(name string) { r.references[name]++ }
+	bodies := make(map[contract.TypeID][]limitedBody)
 	tags := make(map[string]bool)
 	pathShapes := make(map[string]string)
 	for _, typ := range document.Types {
@@ -198,15 +213,16 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 		if op.FileTransferBytes != 0 {
 			operation["x-foundry-file-transfer-bytes"] = op.FileTransferBytes
 		}
+		input := inputLimits(op)
 		parameters := make([]any, 0, len(op.Path)+len(op.Query)+len(op.Headers))
 		for _, p := range op.Path {
-			parameters = append(parameters, r.parameter(p, "path"))
+			parameters = append(parameters, r.parameter(p, "path", input.at("path")))
 		}
 		for _, p := range op.Query {
-			parameters = append(parameters, r.parameter(p, "query"))
+			parameters = append(parameters, r.parameter(p, "query", input.at("query")))
 		}
 		for _, p := range op.Headers {
-			parameter := r.parameter(p, "header")
+			parameter := r.parameter(p, "header", input.at("headers"))
 			parameter["description"] = "One ASCII field value, with interior HTAB allowed and no outer whitespace. Duplicate field lines are rejected. Declared name and value bytes count toward the operation's header limits."
 			parameters = append(parameters, parameter)
 		}
@@ -225,7 +241,11 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 			operation["parameters"] = parameters
 		}
 		if op.Body != nil {
-			operation["requestBody"] = object{"required": true, "content": r.content(*op.Body)}
+			content := r.content(*op.Body, input.at("body"))
+			operation["requestBody"] = object{"required": true, "content": content}
+			if id := op.Body.Type; id != "" {
+				bodies[id] = append(bodies[id], limitedBody{content[op.Body.MediaType].(object)["schema"].(object), input.at("body")})
+			}
 		}
 		if op.Validation != nil {
 			operation["x-foundry-validation"] = op.Validation
@@ -298,7 +318,7 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 		}
 		success := object{"description": "Successful response"}
 		if op.Response != nil && op.Route.Method != foundryhttp.HEAD {
-			success["content"] = r.content(*op.Response)
+			success["content"] = r.content(*op.Response, nil)
 		}
 		if policy := op.Idempotency; policy != nil {
 			if len(policy.ApplicationHeaders) > 0 {
@@ -342,7 +362,7 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 			responses[strconv.Itoa(op.Status)] = object{"description": "Redirect to a location on this origin", "headers": object{"Location": object{"required": true, "schema": object{"type": "string", "format": "uri-reference"}, "description": "Relative URL on this origin"}}}
 		}
 		if op.Response != nil && op.Response.File != nil && op.Response.File.Seekable {
-			partial := r.content(*op.Response)
+			partial := r.content(*op.Response, nil)
 			partial["multipart/byteranges"] = object{"schema": object{"type": "string", "format": "binary"}}
 			responses["206"] = object{"description": "Partial representation", "content": partial}
 			responses["304"] = object{"description": "Representation has not changed"}
@@ -360,6 +380,9 @@ func Render(source *manifest.Manifest, options Options) ([]byte, error) {
 		operation["responses"] = responses
 		item[method] = operation
 	}
+	// The references are complete here; the bounds add none that counts.
+	r.onRef = nil
+	r.limitBodies(bodies)
 	components := object{"schemas": schemas}
 	if len(security) != 0 {
 		components["securitySchemes"] = security
@@ -426,7 +449,8 @@ func (r renderer) ref(id contract.TypeID) object {
 	return object{"$ref": r.refName(r.names[id])}
 }
 
-func (r renderer) parameter(p manifest.Parameter, location string) object {
+// parameter renders p with its bounds among those of its location.
+func (r renderer) parameter(p manifest.Parameter, location string, group *limits) object {
 	schema := r.ref(p.Type)
 	if p.Syntax == foundryhttp.CustomURLSyntax {
 		schema = object{"type": "string", "x-foundry-value": r.ref(p.Type)}
@@ -443,6 +467,7 @@ func (r renderer) parameter(p manifest.Parameter, location string) object {
 	if text, present := p.DefaultURL.Get(); present {
 		schema["default"] = r.urlDefault(p, text)
 	}
+	r.limitParameter(schema, p, group.at(p.Name))
 	result := object{"name": p.Name, "in": location, "required": p.Required, "schema": schema, "x-foundry-url-syntax": p.Syntax}
 	if location == "query" {
 		result["style"], result["explode"] = "form", true
@@ -469,7 +494,9 @@ func (r renderer) urlDefault(p manifest.Parameter, text string) any {
 	}
 }
 
-func (r renderer) content(payload manifest.Payload) object {
+// content renders a payload with the bounds of its named fields. Those of a JSON
+// body wait for limitBodies.
+func (r renderer) content(payload manifest.Payload, body *limits) object {
 	if payload.Raw != nil {
 		content := object{}
 		for _, media := range payload.Raw.MediaTypes {
@@ -500,7 +527,7 @@ func (r renderer) content(payload manifest.Payload) object {
 		properties, encodings := object{}, object{}
 		required := []string{}
 		for _, field := range payload.Fields {
-			parameter := r.parameter(field, "query")
+			parameter := r.parameter(field, "query", body)
 			properties[field.Name] = parameter["schema"]
 			encodings[field.Name] = object{"style": "form", "explode": true}
 			if field.Required {
@@ -539,6 +566,7 @@ func (r renderer) content(payload manifest.Payload) object {
 		if text, present := part.DefaultURL.Get(); present {
 			schema["default"] = r.urlDefault(part.Parameter, text)
 		}
+		r.limitParameter(schema, part.Parameter, body.at(part.Name))
 		properties[part.Name], encodings[part.Name] = schema, encoding
 		if part.Required {
 			required = append(required, part.Name)

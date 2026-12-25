@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -13,10 +15,16 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/attribution"
+	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/http"
+	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
+	"github.com/weiloon1234/Foundry-Go/internal/jsoncodec"
+	"github.com/weiloon1234/Foundry-Go/internal/lifecore"
+	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/observability"
 	"github.com/weiloon1234/Foundry-Go/value"
+	"github.com/weiloon1234/Foundry-Go/websocket"
 )
 
 type testClock struct{ nanos atomic.Int64 }
@@ -447,6 +455,47 @@ func TestJobAndScheduleIssuesAreGroupedByOperation(t *testing.T) {
 	}
 	if len(groups) != len(operations) {
 		t.Fatal("different operations share an issue group")
+	}
+}
+
+type declinedCard struct{}
+
+func (declinedCard) Error() string { return "private card number" }
+
+func TestIssuesAreNamedAfterTheCause(t *testing.T) {
+	c, _ := newCollector(t, collectorConfig())
+	private := errors.New("private")
+	for _, test := range []struct {
+		failure error
+		want    string
+	}{
+		{fmt.Errorf("charge: %w", declinedCard{}), "telemetry.declinedCard"},
+		{fmt.Errorf("charge: %w", database.NewError("read", database.Unavailable)), "*database.Error unavailable"},
+		{http.InternalError.WithCause(fmt.Errorf("charge: %w", declinedCard{})), "telemetry.declinedCard"},
+		{lifecore.Failure("model before hook failed", fmt.Errorf("charge: %w", declinedCard{})), "telemetry.declinedCard"},
+		{lifecore.Failure("model before hook failed", database.NewError("read", database.Unavailable)), "*database.Error unavailable"},
+		{jsoncodec.MethodError(fmt.Errorf("charge: %w", declinedCard{})), "telemetry.declinedCard"},
+		{websocket.NotApplied(fmt.Errorf("charge: %w", declinedCard{})), "telemetry.declinedCard"},
+		{safeerror.Diagnostic("job failed", safeerror.WrapFault(fault.Timeout, "too late", context.DeadlineExceeded)), "context.deadlineExceededError timeout"},
+		{fault.Wrap(fault.Conflict, "private", private), "*errors.errorString conflict"},
+		{fmt.Errorf("charge: %w", private), "*errors.errorString"},
+		{safeerror.Panic("handler panicked", nil), "*fault.Error panicked"},
+	} {
+		for _, operation := range []observability.Operation{{Kind: observability.HTTP, Name: "request"}, {Kind: observability.Job, Name: "invoice.send"}} {
+			want := test.want
+			if operation.Kind == observability.Job {
+				want = "invoice.send job " + want
+			}
+			report := observability.ErrorReport{Entry: observability.Entry{Operation: operation}, Diagnostic: errordiag.Describe(test.failure)}
+			if err := c.Report(t.Context(), report); err != nil {
+				t.Fatal(err)
+			}
+			issues := capture(t, c).issueSnapshot()
+			if len(issues) != 1 || issues[0].Code != want {
+				t.Errorf("types %q: issues = %+v, want code %q", report.Diagnostic.Types, issues, want)
+			}
+			c.pending = nil
+		}
 	}
 }
 

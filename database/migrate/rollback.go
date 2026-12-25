@@ -69,7 +69,7 @@ func (p *Postgres) Rollback(ctx context.Context, steps int) (result RollbackResu
 			result.Interrupted = &key
 			item := p.registry.ordered[p.registry.byKey[key]]
 			if statement, err := p.reverse(ctx, session, item); err != nil {
-				_, err = p.failure(key, statement, err)
+				_, err = p.failure(key, statement, "it was rolled back completely or not at all, so run migrate status before another rollback", err)
 				return err
 			}
 			result.RolledBack = append(result.RolledBack, applied)

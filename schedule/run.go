@@ -81,7 +81,7 @@ func (s *Scheduler) RunNow(ctx context.Context, id ID) (Record, error) {
 		reason = Stopped
 	}
 	finished, err := s.readClock()
-	if err != nil {
+	if err != nil || finished.Before(started) {
 		finished = started
 	}
 	return Record{Execution: execution, Invocation: invocation, State: state, Reason: reason, StartedAt: started, FinishedAt: finished}, nil

@@ -23,7 +23,8 @@ const (
 	// an unknown enum case or union tag, or text a parameter codec rejects.
 	ValueIssue IssueCode = "value"
 	// LengthIssue reports a fixed-size array with the wrong item count, a single-value parameter or part sent more
-	// than once, or request headers or an import cell over a size or count limit.
+	// than once, one multipart part over its size limit, or request headers or an import cell over a size or count
+	// limit.
 	LengthIssue IssueCode = "length"
 )
 

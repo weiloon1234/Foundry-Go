@@ -1476,6 +1476,10 @@ class AdmissionStore:
     def boot_closure(self):
         return read_owned(self.host, self.runtime / "boot.json", ClosureEvidence.parse)
 
+    def boot_closed(self):
+        """Whether this boot has a closure record. Without one no unit can start, and none can be kept."""
+        return _mode(protected_path(self.host, self.runtime / "boot.json", "file")) is not None
+
     @staticmethod
     def require_boot_scope(evidence, boot, resolution, unit, continuation):
         if unit not in evidence.units and continuation is not None:

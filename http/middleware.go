@@ -2,12 +2,12 @@ package http
 
 import (
 	stdhttp "net/http"
-	"reflect"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
@@ -138,7 +138,7 @@ func ApplyMiddleware(handler stdhttp.Handler, middlewares ...Middleware) (stdhtt
 }
 
 func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares ...Middleware) (stdhttp.Handler, error) {
-	if nilHTTPHandler(handler) {
+	if nilvalue.Is(handler) {
 		return nil, safeerror.NewFault(fault.Invalid, "HTTP middleware requires a handler")
 	}
 	owned, err := appendMiddlewares(nil, middlewares)
@@ -176,14 +176,14 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 		if err != nil {
 			return nil, safeerror.WrapFailure(fault.Invalid, "HTTP middleware construction failed: "+string(item.id), err)
 		}
-		if nilHTTPHandler(wrapped) {
+		if nilvalue.Is(wrapped) {
 			return nil, safeerror.NewFault(fault.Invalid, "HTTP middleware returned an empty handler: "+string(item.id))
 		}
 		current = wrapped
 	}
 	if ceiling, inventory := routeBodyCeiling(handler), captureRouteInventory(handler); ceiling > 0 || len(inventory) > 0 || router != nil {
 		inner := wrapUploadAdmission(current, selectUpload(handler), router != nil)
-		routed := routedHandler{Handler: inner, pools: uploadPools(handler), uploads: selectUpload(handler), ceiling: ceiling, captureInventory: inventory}
+		routed := routedHandler{Handler: inner, places: uploadPlacesOf(handler), uploads: selectUpload(handler), ceiling: ceiling, captureInventory: inventory}
 		if router != nil {
 			routed.Handler = stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 				w = router.presentationWriter(w, r)
@@ -202,16 +202,4 @@ func applyMiddleware(handler stdhttp.Handler, strictEndpoint bool, middlewares .
 		current = idempotentHTTPHandler{current}
 	}
 	return current, nil
-}
-
-func nilHTTPHandler(handler stdhttp.Handler) bool {
-	if handler == nil {
-		return true
-	}
-	value := reflect.ValueOf(handler)
-	switch value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return value.IsNil()
-	}
-	return false
 }

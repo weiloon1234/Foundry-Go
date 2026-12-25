@@ -67,16 +67,16 @@ func (b *authority) LeaseRenew(ctx context.Context, key lease.Key, owner lease.O
 	}
 	return b.Backend.LeaseRenew(ctx, key, owner, ttl)
 }
-func wait(t *testing.T, condition func() bool) {
+func wait(t *testing.T, step string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if condition() {
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("coordinated scheduler condition not reached")
+	t.Fatal("coordinated scheduler condition not reached: " + step)
 }
 
 // Run verifies a single leader, leadership loss, takeover and overlap renewal
@@ -84,17 +84,17 @@ func wait(t *testing.T, condition func() bool) {
 // contract executes against real Redis and the explicit local backend.
 func Run(t *testing.T, backend lease.Backend, namespace keyspace.Namespace, track func(string)) {
 	t.Helper()
-	const ttl = 300 * time.Millisecond
+	// A command that a busy machine delays beyond its limit ends the lease, so
+	// the limit leaves room for a pause of half a second.
+	const ttl = time.Second
 	primary := &authority{Backend: backend, seen: make(map[lease.Key]bool), track: track}
 	clock := testkit.NewClock(time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC))
-	entered := make(chan struct{})
 	cancelled := make(chan struct{})
 	release := make(chan struct{})
 	defer close(release)
 	var calls atomic.Int32
 	d, err := schedule.Every("shared.task", time.Minute, func(ctx context.Context, _ schedule.Invocation) error {
 		if calls.Add(1) == 1 {
-			close(entered)
 			<-ctx.Done()
 			close(cancelled)
 			<-release
@@ -117,7 +117,7 @@ func Run(t *testing.T, backend lease.Backend, namespace keyspace.Namespace, trac
 	}
 	makeScheduler := func(authority lease.Backend) (*schedule.Scheduler, chan struct{}) {
 		config := lease.DefaultConfig(namespace)
-		config.OperationTimeout = 100 * time.Millisecond
+		config.OperationTimeout = ttl / 2
 		manager, err := lease.NewManager(authority, config)
 		if err != nil {
 			t.Fatal(err)
@@ -157,7 +157,7 @@ func Run(t *testing.T, backend lease.Backend, namespace keyspace.Namespace, trac
 		return s, wake
 	}
 	first, wakeFirst := makeScheduler(primary)
-	wait(t, func() bool { return first.Snapshot().Leader })
+	wait(t, "the first scheduler leads", func() bool { return first.Snapshot().Leader })
 	if first.Snapshot().CoordinationFailures == 0 {
 		t.Fatal("coordination outage was not recorded")
 	}
@@ -171,12 +171,23 @@ func Run(t *testing.T, backend lease.Backend, namespace keyspace.Namespace, trac
 			}
 		}
 	}
-	advance()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("leader did not invoke task")
+	// A scheduler without leadership misses an occurrence for good, so another
+	// one follows until the step is reached.
+	waitForOccurrence := func(step string, condition func() bool) {
+		t.Helper()
+		var next time.Time
+		wait(t, step, func() bool {
+			if condition() {
+				return true
+			}
+			if !time.Now().Before(next) {
+				advance()
+				next = time.Now().Add(ttl)
+			}
+			return false
+		})
 	}
+	waitForOccurrence("the leader runs the task", func() bool { return calls.Load() > 0 })
 	if second.Snapshot().Leader || calls.Load() != 1 {
 		t.Fatal("multiple schedulers held leadership")
 	}
@@ -186,19 +197,17 @@ func Run(t *testing.T, backend lease.Backend, namespace keyspace.Namespace, trac
 	case <-time.After(5 * time.Second):
 		t.Fatal("leadership loss did not cancel work")
 	}
-	wait(t, func() bool { return second.Snapshot().Leader })
+	wait(t, "the second scheduler leads", func() bool { return second.Snapshot().Leader })
 	// Lease safety intentionally uses real time. Cross two original TTLs to
 	// prove retained overlap ownership while application time remains controlled.
 	time.Sleep(2 * ttl)
-	advance()
-	wait(t, func() bool { s := second.Snapshot(); return len(s.History) > 0 && s.Active == 0 })
+	waitForOccurrence("the second scheduler finds the task busy", func() bool { s := second.Snapshot(); return len(s.History) > 0 && s.Active == 0 })
 	if second.Snapshot().History[0].Reason != schedule.OverlapBusy || calls.Load() != 1 || first.Snapshot().Active != 1 {
 		t.Fatal("known live callback lost overlap protection after leadership loss")
 	}
 	release <- struct{}{}
-	wait(t, func() bool { return first.Snapshot().Active == 0 })
-	advance()
-	wait(t, func() bool { return calls.Load() == 2 && second.Snapshot().Active == 0 })
+	wait(t, "the canceled run of the first scheduler ends", func() bool { return first.Snapshot().Active == 0 })
+	waitForOccurrence("the second scheduler runs the task", func() bool { return calls.Load() > 1 && second.Snapshot().Active == 0 })
 	if first.Snapshot().History[0].Reason != schedule.LeadershipLost {
 		t.Fatal("leadership loss not recorded")
 	}

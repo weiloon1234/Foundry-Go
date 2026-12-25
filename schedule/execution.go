@@ -32,7 +32,7 @@ func (s *Scheduler) execute(leader, admit context.Context, index int, id Executi
 	defer func() {
 		diagnostic := errordiag.Describe(failure)
 		span.EndWithDiagnostic(observability.Result{Outcome: scheduleOutcome(state, reason)}, diagnostic)
-		s.reportFinished(base, invocation, state, reason, diagnostic)
+		s.reportFinished(base, d, invocation, state, reason, diagnostic, failure)
 		// A completed or deliberately skipped occurrence is handled; a cancelled
 		// one (stopping, leadership lost) may be replayed by catch-up.
 		if state == Succeeded || state == Failed || state == Skipped {
@@ -60,7 +60,7 @@ func (s *Scheduler) execute(leader, admit context.Context, index int, id Executi
 		// admit overlapping work while a known live callback ignores cancellation.
 		ran, err := s.overlaps.With(context.Background(), overlapKey{s.config.Group, d.id}, d.options.OverlapTTL, 0, invoke)
 		interrupted := false
-		if !ran && err == nil && d.options.CatchUp.Window != 0 {
+		if !ran && d.options.CatchUp.Window != 0 {
 			ran, interrupted, err = s.awaitOverlap(leader, admit, d, invoke)
 		}
 		switch {
@@ -84,8 +84,10 @@ func (s *Scheduler) execute(leader, admit context.Context, index int, id Executi
 	}
 	finished, clockErr := s.readClock()
 	if clockErr != nil {
-		finished = started
 		state, reason = Failed, ClockFailed
+	}
+	if clockErr != nil || finished.Before(started) {
+		finished = started
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -104,11 +106,13 @@ func (s *Scheduler) execute(leader, admit context.Context, index int, id Executi
 	s.record(Record{Execution: id, Invocation: invocation, State: state, Reason: reason, StartedAt: started, FinishedAt: finished})
 }
 
-// awaitOverlap retries a catch-up occurrence whose overlap lease is held. The
-// holder may be a cancelled or dead run of that occurrence, whose lease expires
-// within OverlapTTL, so skipping it at once would record it as handled. The
-// wait never exceeds Timeout, which keeps the execution slot no longer than a
-// run does. interrupted reports that leadership or admission ended first.
+// awaitOverlap retries a catch-up occurrence that did not get its overlap lease.
+// The holder may be a cancelled or dead run of that occurrence, whose lease expires
+// within OverlapTTL, or the lease backend may be away for a moment, so ending it at
+// once would record it as handled. The wait ends after Timeout at the latest. When the
+// backend gives no answer at all, the first and the last attempt come on top, each up
+// to twice the lease operation timeout. interrupted reports that leadership or
+// admission ended first.
 func (s *Scheduler) awaitOverlap(leader, admit context.Context, d Declaration, invoke func(context.Context) error) (ran, interrupted bool, err error) {
 	deadline := time.Now().Add(min(d.options.OverlapTTL+s.leasePoll, d.options.Timeout))
 	for {
@@ -126,7 +130,7 @@ func (s *Scheduler) awaitOverlap(leader, admit context.Context, d Declaration, i
 		if !ran && leader.Err() != nil {
 			return false, true, nil
 		}
-		if ran || err != nil || !time.Now().Before(deadline) {
+		if ran || !time.Now().Before(deadline) {
 			return ran, false, err
 		}
 	}

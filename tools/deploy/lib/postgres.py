@@ -163,14 +163,16 @@ def _major(host):
     return packages.ubuntu_major(host)
 
 
-def _listeners(host):
+def _listeners(host, address=None):
+    """Return the listening TCP ports, of one local address when it is given."""
     result = host.run(["ss", "-Hltn"])
     ports = set()
     for line in result.stdout.splitlines():
         columns = line.split()
-        match = re.search(r":([0-9]+)$", columns[3]) if len(columns) >= 4 else None
+        match = re.search(r"^(.*):([0-9]+)$", columns[3]) if len(columns) >= 4 else None
         require(match is not None, "postgres_uninspectable", "Cannot inspect listening ports safely.")
-        ports.add(int(match[1]))
+        if address is None or match[1].strip("[]") == address:
+            ports.add(int(match[2]))
     return ports
 
 
@@ -956,7 +958,13 @@ def _verify_pg_password(host: Host, registry: dict, entry: dict, credentials: di
                             "-d", destination, "-c", "SELECT 1"], env=dict(environment, **changes), timeout=10)
 
     def positive(address):
-        require(_text(login(address)) == "1", "provision_conflict",
+        answered = _text(login(address)) == "1"
+        # PostgreSQL starts without an address whose port is taken. That is no wrong credential.
+        missing = [] if answered else [item for item in ("127.0.0.1", "::1") if cluster["port"] not in _listeners(host, item)]
+        require(not missing, "postgres_port_unavailable",
+                f"PostgreSQL does not listen on port {cluster['port']} of {' and '.join(missing)}. Another program or connection "
+                f"can have held the port when it started. When the port is free, run systemctl restart {cluster['unit']} and try again.")
+        require(answered, "provision_conflict",
                 "Stored PostgreSQL credential failed verified TLS; restore credentials, never rotate automatically.")
 
     def denial(result, messages, code):

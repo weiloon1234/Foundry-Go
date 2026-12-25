@@ -7,6 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -58,10 +59,10 @@ func registerRoute[D any](r *foundation.Registrar, key foundation.Key[*Router], 
 			return RouteRegistration{}, registration.err
 		}
 		if registration.info.ID != id || registration.handler == nil {
-			return RouteRegistration{}, safeerror.NewFault(fault.Invalid, "route contribution returned a different identity or no handler")
+			return RouteRegistration{}, routecontract.Refused(string(contract.method), contract.path, string(id), safeerror.NewFault(fault.Invalid, "route contribution returned a different identity or no handler"))
 		}
 		if !contract.accepts(registration.contract) {
-			return RouteRegistration{}, safeerror.NewFault(fault.Invalid, "route contribution returned a different transport contract")
+			return RouteRegistration{}, routecontract.Refused(string(contract.method), contract.path, string(id), safeerror.NewFault(fault.Invalid, "route contribution returned a different transport contract"))
 		}
 		return registration, nil
 	})

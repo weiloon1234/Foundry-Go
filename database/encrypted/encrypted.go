@@ -15,11 +15,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/redactedjson"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -198,7 +201,10 @@ type JSON[T any] struct {
 	state state
 }
 
-// NewJSON snapshots input through value.NewJSON before it is stored.
+// NewJSON snapshots input through value.NewJSON before it is stored. Declare its
+// fields with plain types: the whole value is encrypted and redacted. A field whose
+// JSON is only the redaction marker, such as secret.String, would lose its content
+// and returns fault.Invalid.
 func NewJSON[T any](input T) (JSON[T], error) {
 	snapshot, err := value.NewJSON(input)
 	if err != nil {
@@ -207,6 +213,9 @@ func NewJSON[T any](input T) (JSON[T], error) {
 	text, err := snapshot.Text()
 	if err != nil {
 		return JSON[T]{}, err
+	}
+	if strings.Contains(text, redactedjson.Marker) && redactedjson.InValue(reflect.ValueOf(input)) {
+		return JSON[T]{}, safeerror.NewFault(fault.Invalid, "encrypted JSON holds a value that encodes only as "+secret.Redacted+", such as secret.String; use a string field, because the whole value is encrypted")
 	}
 	return JSON[T]{state{plain: secret.New(text), open: true}}, nil
 }

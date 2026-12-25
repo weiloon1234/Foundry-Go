@@ -706,7 +706,7 @@ def unit_generations(host, entry, *, checkpoint=None):
     return disk, loaded
 
 
-def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths=None, dependency_units=None):
+def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths=None, dependency_units=None, memory=None):
     """Render inert units. Installation and observed loaded-unit verification are lifecycle work."""
     require(entry["profile"]["instance_id"] == inventory.profile.instance_id and entry["name"] == inventory.name,
             "service_inventory", "Unit account belongs to another instance.")
@@ -737,7 +737,7 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
         legacy = {**entry, "topology": {"schema": 1, "roles": [{"name": "http"}]}}
         from topology import validate_topology
         legacy["topology"] = validate_topology(legacy["topology"])
-        content = _template(TEMPLATES.parent.parent, f"foundry-{name.role}@.service", legacy)
+        content = _template(TEMPLATES.parent.parent, f"foundry-{name.role}@.service", legacy, memory=memory)
         content = re.sub(r"^ExecStart=.*$", "ExecStart=" + hooks["dispatch"], content, flags=re.M)
         # Worker connection is frozen in argv; a legacy worker.env is not an input.
         content = re.sub(r"^EnvironmentFile=.*\n", "", content, flags=re.M)

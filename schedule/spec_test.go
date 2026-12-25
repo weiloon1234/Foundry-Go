@@ -113,7 +113,7 @@ func TestDeclarationConvenienceAndFrozenOptions(t *testing.T) {
 
 // Santiago skips 00:00 on 2026-09-06, Cairo on 2026-04-24 and Beirut on
 // 2026-03-29, so those dates start at 01:00.
-func TestCronDateRestrictionsHoldWhereDaylightSavingSkipsMidnight(t *testing.T) {
+func TestCronHoldsWhereDaylightSavingSkipsOrRepeatsMidnight(t *testing.T) {
 	for _, tc := range []struct{ zone, expression, after, want string }{
 		// Saturday noon: Sunday must not run in its place.
 		{"America/Santiago", "0 0 12 * * SAT", "2026-09-05T16:00:00Z", "2026-09-12T15:00:00Z"},
@@ -126,6 +126,10 @@ func TestCronDateRestrictionsHoldWhereDaylightSavingSkipsMidnight(t *testing.T) 
 		{"Asia/Beirut", "0 30 1 * * SUN", "2026-03-28T12:00:00Z", "2026-03-28T22:30:00Z"},
 		// Its missing hour never runs.
 		{"Africa/Cairo", "0 0 0 * * FRI", "2026-04-23T10:00:00Z", "2026-04-30T21:00:00Z"},
+		// The Azores set the clock from 01:00 to 00:00 on 2024-10-27: midnight runs twice.
+		{"Atlantic/Azores", "0 0 0 * * *", "2024-10-26T12:00:00Z", "2024-10-27T00:00:00Z"},
+		{"Atlantic/Azores", "0 0 0 * * *", "2024-10-27T00:00:00Z", "2024-10-27T01:00:00Z"},
+		{"Atlantic/Azores", "0 0 0 * * *", "2024-10-27T01:00:00Z", "2024-10-28T01:00:00Z"},
 	} {
 		t.Run(tc.zone+" "+tc.expression+" "+tc.after, func(t *testing.T) {
 			zone, err := temporal.ParseTimeZone(tc.zone)

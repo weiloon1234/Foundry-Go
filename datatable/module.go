@@ -2,17 +2,22 @@ package datatable
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/upload"
 )
 
 // Module retains borrowed providers until query and export-generation callbacks
 // actually exit. Completed artifacts use no borrowed provider: shutdown closes
 // any still open instead of waiting for their owners, so the remaining wait is
 // bounded by callbacks honoring cancellation. Export workers must declare this
-// module as their dependency so their deliveries finish first.
+// module as their dependency so their deliveries finish first. Startup removes the
+// export files that ended processes left in Config.TempDir; a failure is logged and
+// does not stop the start.
 //
 // Example: datatable.Module(name, key, requires, construct)
 func Module(name foundation.ProviderID, key foundation.Key[*Manager], requires []foundation.ProviderID, construct func(foundation.Resolver) (*Manager, error)) foundation.Module {
@@ -44,6 +49,9 @@ func Module(name foundation.ProviderID, key foundation.Key[*Manager], requires [
 			return safeerror.Join("operation failed", err, manager.Close(context.Background()))
 		}); err != nil {
 			return safeerror.Join("operation failed", err, manager.Close(ctx))
+		}
+		if err := upload.RemoveAbandonedFiles(manager.config.TempDir, exportFilePrefix); err != nil {
+			r.Logger().LogAttrs(ctx, slog.LevelWarn, "export files of an ended process were not removed", slog.Any("diagnostic", errordiag.Describe(err)))
 		}
 		return manager.CheckCollation(ctx)
 	}}

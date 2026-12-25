@@ -17,13 +17,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/telemetry"
 )
@@ -98,12 +98,8 @@ func New(config Config) (*Store, error) {
 	if !validSegment(string(config.Release)) || strings.ContainsRune(config.Directory, 0) || config.MaxBytes < 1 || config.MaxBytes > 10<<20 || config.Retention < time.Hour || config.Retention > 30*24*time.Hour || config.StorageBytes < int64(config.MaxBytes) || config.StorageBytes > 1<<30 || len(config.Portals) == 0 || len(config.Portals) > maxPortals || config.Clock == nil {
 		return nil, invalid("invalid private source map configuration")
 	}
-	v := reflect.ValueOf(config.Clock)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Func, reflect.Slice, reflect.Chan:
-		if v.IsNil() {
-			return nil, invalid("private source map clock is required")
-		}
+	if nilvalue.Is(config.Clock) {
+		return nil, invalid("private source map clock is required")
 	}
 	seen := make(map[telemetry.Portal]bool, len(config.Portals))
 	for _, portal := range config.Portals {

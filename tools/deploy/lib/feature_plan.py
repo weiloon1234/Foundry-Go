@@ -173,12 +173,14 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
                 # A copy that is not healthy now is restarted, and one that a pause holds can start again.
                 # Both need this resolution's own inputs.
                 held = feature_maintenance.active_holds(host, entry, previous)
-                affected.update(name for name, unit in previous.units.items()
-                                if name in held or release.service(host, unit)["ActiveState"] not in ("active", "inactive"))
+                # An inactive one was stopped on purpose, unless it is meant to run and nothing started it.
+                unstarted = lifecycle.held_running(host, entry, store, selection, previous) or set()
+                affected.update(name for name, unit in previous.units.items() if name in held or
+                                release.service(host, unit)["ActiveState"] not in (("active",) if name in unstarted else ("active", "inactive")))
             else:
                 affected = set(previous.units)
             from contracts import AdmissionDisposition
-            if (selection.admission.disposition is not AdmissionDisposition.COMMITTED
+            if (selection.admission.disposition is not AdmissionDisposition.COMMITTED or not store.boot_closed()
                     or previous.topology.shared_directories and affected & previous.units.keys() &
                     set(lifecycle.expand_placement(topology, candidate_profile.instance_id, candidate_profile.placement))):
                 affected.update(previous.units)

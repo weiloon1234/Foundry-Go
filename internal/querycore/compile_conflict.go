@@ -27,7 +27,7 @@ func (p Conflict) ValidateShape(q QueryCore, c *Compiler, validateMutator func(C
 		}
 		return nil
 	}
-	if (!p.Named && len(p.Keys) == 0) || len(p.Updates) == 0 {
+	if (!p.Named && len(p.Keys) == 0) || len(p.Updates) == 0 && !p.Assigned {
 		return safeerror.NewFault(fault.Invalid, "conflict update requires a target and assignments")
 	}
 	seen := map[string]bool{}

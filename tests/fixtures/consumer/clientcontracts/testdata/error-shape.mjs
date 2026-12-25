@@ -121,7 +121,7 @@ await exercise({body: "é".repeat(49), check: limited});
 await exercise({body: '{"code":[[]]}', check: limited});
 await exercise({body: '{"code":"invalid_request","a":1,"b":2,"c":3,"d":4}', check: limited});
 await exercise({body: "{}", close() { throw new Error("cleanup must preserve the contract failure"); }});
-for (const [hint, expected] of [["1", 1], ["300", 300], ["86400", undefined]]) {
+for (const [hint, expected] of [["1", 1], ["900", 900], ["86400", 86400], ["86401", undefined], ["0", undefined], ["1.5", undefined]]) {
   await exercise({
     body: temporary, status: 503, headers: {...contentType, "retry-after": hint},
     check(error) {

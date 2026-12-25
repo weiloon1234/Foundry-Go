@@ -294,6 +294,22 @@ class ReportTests(unittest.TestCase):
                        "detail": "No completed backup. Run ACTION=backup-run BACKUP_KIND=full make deploy."},
                       result["problems"])
 
+    def test_only_a_root_report_names_storage_access_that_reaches_the_backups(self):
+        self.host.registry["instances"][INSTANCE_ID]["provisioning"]["state"] = "ready"
+        finding = {"code": "backup_key_shared", "instance_id": INSTANCE_ID, "detail": "Disk uploads uses the access key."}
+        with patch("backup.shared_access", return_value=[(finding["code"], finding["detail"])]) as shared:
+            with patch.object(report.os, "geteuid", return_value=1000):
+                self.assertNotIn(finding, report.collect_report(self.host)["problems"])
+            shared.assert_not_called()
+            with patch.object(report.os, "geteuid", return_value=0):
+                self.assertIn(finding, report.collect_report(self.host)["problems"])
+                shared.side_effect = ValueError("not text")
+                self.assertIn(("backup_access_unavailable", INSTANCE_ID),
+                              [(problem["code"], problem.get("instance_id")) for problem in report.collect_report(self.host)["problems"]])
+                self.host.registry["instances"][INSTANCE_ID]["provisioning"]["state"] = "failed"
+                self.assertFalse(any(problem["code"].startswith("backup_") and "access" in problem["code"]
+                                     for problem in report.collect_report(self.host)["problems"]))
+
     def test_missing_backup_finding_requires_configured_repository_and_no_receipt(self):
         for value in ({}, {"destination_ref": "configured", "last_complete_id": "completed-bundle"}):
             with self.subTest(backup=value):
@@ -1310,6 +1326,17 @@ signal.raise_signal(signal.SIGALRM)
         self.assertEqual(result["shared_services"]["postgresql"]["active"], "active")
         self.assertIsNone(result["shared_services"]["redis"])
         self.assertIn({"code": "report_budget_exhausted"}, result["problems"])
+
+    def test_the_report_compares_possible_and_accepted_database_connections(self):
+        import capacity
+        self.assertIsNone(report.collect_report(self.host)["host"]["database_connections"])
+        self.host.registry["shared"] = {"postgresql": {"unit": "postgresql@16-foundry.service", "state": "ready",
+                                                       "capacity": {**capacity.postgres(4096), "max_connections": 40}}}
+        self.service.return_value = {"load": "loaded", "active": "active", "substate": "running", "main_pid": 12, "restarts": 0, "exe": None}
+        result = report.collect_report(self.host)
+        roles = sum(len(report.instance_units(entry)) for entry in self.host.registry["instances"].values())
+        self.assertEqual({"accepted": 37, "possible": 17 * roles}, result["host"]["database_connections"])
+        self.assertFalse([item for item in result["problems"] if "connections" in item["code"]])
 
     def test_unready_shared_service_allocations_are_not_reported_inactive(self):
         self.host.registry["shared"] = {

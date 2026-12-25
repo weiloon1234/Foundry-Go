@@ -96,7 +96,7 @@ func detailedClientManifest(t *testing.T) *manifest.Manifest {
 	head := foundryhttp.DefineEndpoint(foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: "registry.head", Method: foundryhttp.HEAD, Access: foundryhttp.Public}, foundryhttp.StaticPath("/registry.head")), foundryhttp.EmptyQuery(), foundryhttp.EmptyBody(), foundryhttp.EmptyResponse(204)).Handle(func(context.Context, foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (foundryhttp.NoContent, error) {
 		return foundryhttp.NoContent{}, nil
 	})
-	router, err := foundryhttp.NewRouter(route("registry.create", registry, foundryhttp.DefineError("registry_closed", 409, "Registry closed.")), route("seat.reserve", seat), head)
+	router, err := foundryhttp.NewRouter(route("registry.create", registry, foundryhttp.DefineError("registry_closed", 409, "Registry closed.")), route("seat.reserve", seat), route("note.save"), head)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,14 +242,12 @@ func TestDetailedOperationErrors(t *testing.T) {
 
 func TestDetailedOperationErrorModules(t *testing.T) {
 	source := detailedClientManifest(t)
-	outputs, err := renderModules(source, "api", []Surface{{Name: "registry", Routes: []foundryhttp.RouteID{"registry"}}, {Name: "plain", Routes: []foundryhttp.RouteID{"registry.head"}}})
+	outputs, err := renderModules(source, "api", []Surface{{Name: "registry", Routes: []foundryhttp.RouteID{"registry"}}, {Name: "plain", Routes: []foundryhttp.RouteID{"note"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, excluded := range []string{"OperationErrorVariants", "isOperationError", "RegistryErrorDetails"} {
-		if bytes.Contains(outputs["api_plain_foundry.gen.ts"], []byte(excluded)) {
-			t.Fatal("plain portal acquired", excluded)
-		}
+	if plain := outputs["api_plain_foundry.gen.ts"]; bytes.Contains(plain, []byte("RegistryErrorDetails")) || !bytes.Contains(plain, []byte("export function isOperationError")) {
+		t.Fatal("plain portal acquired details of another portal or lost its guard")
 	}
 	portal := string(outputs["api_registry_foundry.gen.ts"])
 	for _, excluded := range []string{"SeatErrorDetails", "seatReserve", "seat_unavailable", "SeatUnavailable"} {
@@ -267,10 +265,15 @@ import * as full from "./api_foundry.gen.js";
 import * as portal from "./api_registry_foundry.gen.js";
 import * as plain from "./api_plain_foundry.gen.js";
 export {portal};
-// @ts-expect-error Detail-free portals do not export the guard.
-plain.isOperationError;
-// @ts-expect-error Detail-free portals have no operation error variants.
-type PlainVariant = plain.OperationErrorVariants;
+function checkPlain(error: unknown) {
+ if (plain.isOperationError("noteSave",error)) {
+  const response: plain.ErrorResponse = error.response;
+  // @ts-expect-error The operation cannot answer with another portal's code.
+  error.code === "registry_exists";
+  // @ts-expect-error Plain errors have no details.
+  error.response.details;
+ }
+}
 import {APIError, isOperationError, ErrorCode, UnknownEnumValue} from "./api_registry_foundry.gen.js";
 import type {Operations, RegistryID} from "./api_registry_foundry.gen.js";
 ` + detailedErrorTypes + `
@@ -517,21 +520,26 @@ func TestDetailFreeOperationShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc.HTTP = []manifest.Operation{{Name: "plain", Errors: []foundryhttp.ErrorCode{foundryhttp.Conflict}}}
+	doc.HTTP = []manifest.Operation{{Name: "plain", Route: foundryhttp.RouteInfo{Method: foundryhttp.POST, Path: "/plain"}, Errors: []foundryhttp.ErrorCode{foundryhttp.Conflict}}}
 	r := renderer{document: doc, naming: names}
 	if err := r.http(); err != nil {
 		t.Fatal(err)
 	}
 	text := r.out.String()
-	// The entry's existing public declarations remain unchanged without details.
-	if strings.Contains(text, "OperationErrorVariants") || strings.Contains(text, "isOperationError") {
-		t.Fatal("detail-free entry acquired detailed error declarations")
-	}
-	start := strings.Index(text, "export interface Operations")
+	start := strings.Index(text, "export interface Operations {")
 	const want = `export interface Operations {
-  readonly "plain": { readonly request: Readonly<Record<string, never>>; readonly response: void; readonly errorCode: "conflict" };
+  readonly "plain": { readonly request: Readonly<Record<string, never>>; readonly response: void; readonly errorCode: "conflict"; readonly error: OperationErrorVariants[Operations["plain"]["errorCode"]] };
+}
+/**
+ * Reports whether a caught error is an answer that this operation declares. It
+ * types the error's code, status and response; "instanceof APIError" leaves the
+ * response untyped. It never matches a HEAD operation, whose answer has no body.
+ */
+export function isOperationError<K extends keyof Operations>(operation: K, error: unknown): error is Operations[K]["error"] {
+  return matchesOperationError(runtimeDocument(), contracts(), operation, error);
 }
 export interface API {
+  /** POST /plain. Public. */
   "plain"(request: Operations["plain"]["request"], options?: CallOptions): Promise<Operations["plain"]["response"]>;
 }
 export type Client = API;
@@ -546,7 +554,7 @@ export function validateRequest<K extends keyof Operations>(operation: K, input:
 }
 `
 	if start < 0 || text[start:] != want {
-		t.Fatalf("detail-free HTTP declarations changed:\n%s", text)
+		t.Fatalf("HTTP declarations changed:\n%s", text)
 	}
 }
 

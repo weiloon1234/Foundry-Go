@@ -6,12 +6,13 @@ import (
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
 // Signing boundaries share clock ownership and supported timestamp validation.
 func signingTime(applicationClock clock.Clock, operation string) (time.Time, error) {
-	if nilCookieValue(applicationClock) {
+	if nilvalue.Is(applicationClock) {
 		return time.Time{}, safeerror.NewFault(fault.Invalid, "signing requires an application clock")
 	}
 	var now time.Time

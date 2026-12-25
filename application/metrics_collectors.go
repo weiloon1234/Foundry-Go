@@ -170,6 +170,12 @@ func realtimeCollector(hub *websocket.Hub) observability.Collector {
 		} {
 			w.Counter(counter.name, counter.help, float64(counter.value))
 		}
+		for _, limit := range []struct {
+			name  string
+			value uint64
+		}{{"max_connections", stats.RefusedByConnectionLimit}, {"max_connections_per_ip", stats.RefusedByIPLimit}, {"max_connections_per_subject", stats.RefusedBySubjectLimit}} {
+			w.Counter("foundry_realtime_refused_total", "Upgrades refused at max_connections or max_connections_per_ip and subscriptions refused at max_connections_per_subject.", float64(limit.value), observability.Label{Name: "limit", Value: limit.name})
+		}
 	}
 }
 

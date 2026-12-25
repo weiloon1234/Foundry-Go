@@ -36,7 +36,7 @@ func environmentValue(lookup Lookup, env string, file envDocument) (string, stri
 			if indirectSource != "" {
 				message += " from " + indirectSource
 			}
-			return "", "", false, safeerror.WrapFault(fault.Invalid, message, err)
+			return "", "", false, safeerror.WrapFault(fault.Invalid, message+": "+fileReason(err), err)
 		}
 		if indirectSource != "" {
 			return value, indirectSource, true, nil
@@ -85,6 +85,13 @@ func readValueFile(path string) (string, error) {
 	return text, nil
 }
 
+func fileReason(err error) string {
+	if reason := ownedReason(err); reason != "" {
+		return reason
+	}
+	return regularfile.Reason(err)
+}
+
 type entryOverride struct {
 	env, entry string
 	path       []string
@@ -117,7 +124,7 @@ func mergeEntryOverrides(environ []string, table, base string, mergeable bool) (
 		if fromFile {
 			text, err := readValueFile(value)
 			if err != nil {
-				return "", false, safeerror.WrapFault(fault.Invalid, "cannot read "+env, err)
+				return "", false, safeerror.WrapFault(fault.Invalid, "cannot read "+env+": "+fileReason(err), err)
 			}
 			value = text
 		}

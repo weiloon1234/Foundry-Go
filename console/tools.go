@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
-	"go/ast"
 	"go/token"
 	"io"
 	"path/filepath"
@@ -163,7 +162,7 @@ func scaffoldDecoder(kind string, options []scaffoldFlag) cli.Decoder[scaffoldAr
 			}
 			a.Name = named
 		}
-		if a.Dir == "" || len(a.Name) > 128 || !token.IsIdentifier(a.Name) || !ast.IsExported(a.Name) {
+		if a.Dir == "" || len(a.Name) > 128 || !token.IsIdentifier(a.Name) || !token.IsExported(a.Name) {
 			return scaffoldArgs{}, clidiag.Usage("scaffolding requires --dir and an exported Go declaration name")
 		}
 		return a, nil

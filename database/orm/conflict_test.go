@@ -120,6 +120,88 @@ func TestUpsertPoliciesRejectBeforeCallbacks(t *testing.T) {
 	}
 }
 
+func TestDoUpdateAssignedCopiesTheAssignedColumns(t *testing.T) {
+	keep := func(s string) (string, error) { return s, nil }
+	fields := transformFields(keep, keep, keep)
+	var sqls []string
+	db := testDB(t, testConnector{statements: &sqls, columns: []string{"id", "first", "maybe", "last"}, values: [][]driver.Value{{int64(1), "a", nil, "b"}}})
+	rows := [][]orm.Assignment[transformRow]{
+		{orm.Set(fields.Key(), 1), orm.Set(fields.First, "a"), orm.Set(fields.Last, "b")},
+		{orm.Set(fields.Last, "d"), orm.Set(fields.First, "c"), orm.Set(fields.Key(), 2)},
+	}
+	for _, tc := range []struct {
+		name   string
+		policy orm.Conflict[transformRow]
+		want   string
+	}{
+		{"primary key target", orm.OnConflict(orm.ConflictKey(fields.Key())).DoUpdateAssigned(), `DO UPDATE SET "first" = "excluded"."first", "last" = "excluded"."last" RETURNING`},
+		{"other target", orm.OnConflict(orm.ConflictKey(fields.First)).DoUpdateAssigned(), `DO UPDATE SET "last" = "excluded"."last" RETURNING`},
+		{"named constraint", orm.OnConflictConstraint[transformRow]("transforms_first_key").DoUpdateAssigned(), `DO UPDATE SET "first" = "excluded"."first", "last" = "excluded"."last" RETURNING`},
+		{"condition", orm.OnConflict(orm.ConflictKey(fields.First)).DoUpdateAssigned().Where(orm.Eq(fields.Last, "old")), `DO UPDATE SET "last" = "excluded"."last" WHERE ("foundry_upsert"."last" = $7) RETURNING`},
+		{"later list", orm.OnConflict(orm.ConflictKey(fields.Key())).DoUpdateAssigned().DoUpdate(orm.ConflictIncoming(fields.Last)), `DO UPDATE SET "last" = "excluded"."last" RETURNING`},
+		{"later nothing", orm.OnConflict(orm.ConflictKey(fields.Key())).DoUpdateAssigned().DoNothing(), `DO NOTHING RETURNING`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sqls = nil
+			// The policy is reusable: the second batch must not see columns of the first.
+			for range 2 {
+				if _, err := orm.UpsertMany(t.Context(), db, fields.Query(), tc.policy, rows); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(sqls) != 2 || sqls[0] != sqls[1] || !strings.Contains(sqls[0], tc.want) {
+				t.Fatal(sqls)
+			}
+		})
+	}
+}
+
+func TestDoUpdateAssignedKeepsManagedTimes(t *testing.T) {
+	table := hookedFields(nil)
+	var sqls []string
+	db := hookDB(t, testConnector{statements: &sqls, columns: hookColumns, values: hookValues("stored", "note", nil)})
+	policy := orm.OnConflict(orm.ConflictKey(table.Key())).DoUpdateAssigned()
+	past := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := orm.Upsert(t.Context(), db, table.Query(), policy, orm.Set(table.Key(), 1), orm.Set(table.Body, []byte{1}), orm.Set(table.Created, past)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sqls) != 1 || !strings.Contains(sqls[0], `DO UPDATE SET "body" = "excluded"."body", "updated_at" = "excluded"."updated_at" WHERE`) {
+		t.Fatal(sqls)
+	}
+}
+
+func TestDoUpdateAssignedRefusesUnclearRows(t *testing.T) {
+	called, begun := 0, 0
+	transform := func(s string) (string, error) { called++; return s, nil }
+	fields := transformFields(transform, transform, transform)
+	db := testDB(t, testConnector{onBegin: func() { begun++ }})
+	policy := orm.OnConflict(orm.ConflictKey(fields.Key())).DoUpdateAssigned()
+	complete := []orm.Assignment[transformRow]{orm.Set(fields.Key(), 1), orm.Set(fields.First, "a"), orm.Set(fields.Last, "b")}
+	wider := append(append([]orm.Assignment[transformRow]{}, complete...), orm.Set(fields.Maybe, "private"))
+	_, err := orm.UpsertMany(t.Context(), db, fields.Query(), policy, [][]orm.Assignment[transformRow]{complete, wider})
+	if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "only some rows assign maybe") || strings.Contains(err.Error(), "private") {
+		t.Fatal("different columns", err)
+	}
+	every := orm.OnConflict(orm.ConflictKey(fields.First), orm.ConflictKey(fields.Last)).DoUpdateAssigned()
+	if _, err := orm.Upsert(t.Context(), db, fields.Query(), every, complete...); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "no column to update") {
+		t.Fatal("nothing to update", err)
+	}
+	if _, err := orm.Upsert(t.Context(), db, fields.Query(), orm.OnConflict[transformRow]().DoUpdateAssigned(), complete...); !errors.Is(err, fault.Invalid) {
+		t.Fatal("no target", err)
+	}
+	if got, err := orm.UpsertMany(t.Context(), db, fields.Query(), policy, nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatal("empty batch", got, err)
+	}
+	secure := secureRecords()
+	sealed := testDB(t, testConnector{onBegin: func() { begun++ }}, database.WithEncryption(sensitiveKeys(t)))
+	if _, err := orm.Upsert(t.Context(), sealed, secure.Query(), orm.OnConflict(orm.ConflictKey(secure.Key())).DoUpdateAssigned(), orm.Set(secure.Secret, encrypted.NewText("private"))); !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "encrypted fields") {
+		t.Fatal("encrypted column", err)
+	}
+	if called != 0 || begun != 0 {
+		t.Fatal("refused after a callback or BEGIN", called, begun)
+	}
+}
+
 func TestUpsertScopesAndSkippedResults(t *testing.T) {
 	var table hookedTable
 	table = hookedFields(nil, orm.WithGlobalScopes(func(t hookedTable) []orm.GlobalScope[hookedRow] {

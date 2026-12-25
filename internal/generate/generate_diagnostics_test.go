@@ -1,12 +1,14 @@
 package generate
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 func TestEnumCasesExcludeAliasesHelpersAndIgnoredConstants(t *testing.T) {
@@ -134,7 +136,7 @@ func TestGeneratedHeaderOmitsLineAndDiagnosticsUseModulePaths(t *testing.T) {
 func TestCheckListsStaleFilesAndReasons(t *testing.T) {
 	t.Parallel()
 	dir := fixture(t, sampleSource)
-	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "user_foundry.gen.go: [generated-stale] generated output is stale (missing); run foundry generate") || !strings.Contains(err.Error(), manifestName+": [generated-stale] generated output is stale (ownership manifest differs)") {
+	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); err == nil || !strings.Contains(err.Error(), "user_foundry.gen.go: [generated-stale] generated output is stale (missing); run foundry generate") || !strings.Contains(err.Error(), frameworkinfo.GenerationManifest+": [generated-stale] generated output is stale (ownership manifest differs)") {
 		t.Fatalf("fresh check lacked missing files: %v", err)
 	}
 	if _, err := generateFixture(t.Context(), Options{Dir: dir, Check: true}); strings.Count(err.Error(), "[generated-stale]") < 2 || strings.Count(err.Error(), "same --dir and --recursive") != 1 || !strings.HasPrefix(err.Error()[strings.LastIndex(err.Error(), "\n")+1:], "scope: ") {
@@ -164,7 +166,7 @@ func TestCheckListsStaleFilesAndReasons(t *testing.T) {
 		{[]byte("package sample\n\n// B.\nfunc A() {}\n"), StaleComments},
 		{[]byte("package sample\n\n// A.\nfunc B() {}\n"), StaleContent},
 	} {
-		plan := writePlan{changes: map[string][]byte{"a_foundry.gen.go": test.after}, before: map[string]oldFile{"a_foundry.gen.go": {exists: true, data: source}}}
+		plan := publication.Plan{Changes: map[string][]byte{"a_foundry.gen.go": test.after}, Before: map[string]publication.File{"a_foundry.gen.go": {Exists: true, Data: source}}}
 		if got := staleReason("a_foundry.gen.go", plan); got != test.want {
 			t.Errorf("staleReason = %s, want %s", got, test.want)
 		}
@@ -262,4 +264,133 @@ func TestFrameworkVersionMismatchFailsBeforeWriting(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Handwritten callers must type-check before their generated helpers exist, so a
+// run that names one mistake at a time costs one run for each.
+func TestEveryTypeErrorOfAPackageIsReported(t *testing.T) {
+	t.Parallel()
+	fixtures := newRejectionFixtures(t)
+	dir := fixtures.fixture(t, `package sample
+
+import (
+	"strings"
+	"time"
+)
+
+//foundry:dto
+type Reply struct{ Name string }
+
+func first() string { return strings.Missing("a") }
+func second() int { return "text" }
+func first() {}
+func third() { unused := 1 }
+`)
+	fixtures.write(t, dir, "another.go", "package sample\n\nvar codec = ReplyJSON().Missing\n")
+	_, err := generateFixture(t.Context(), Options{Dir: dir})
+	if err == nil {
+		t.Fatal("invalid handwritten code was accepted")
+	}
+	display := filepath.Base(dir)
+	want := []string{
+		"check generated package overlay: ",
+		display + "/another.go:3:25: ReplyJSON().Missing undefined",
+		display + `/models.go:5:2: "time" imported and not used`,
+		display + "/models.go:11:38: undefined: strings.Missing",
+		display + "/models.go:12:28: cannot use \"text\"",
+		display + "/models.go:13:6: first redeclared in this block",
+		display + "/models.go:11:6: \tother declaration of first",
+		display + "/models.go:14:16: declared and not used: unused",
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("got %d lines, want %d:\n%v", len(lines), len(want), err)
+	}
+	for i := range want {
+		if !strings.HasPrefix(lines[i], want[i]) {
+			t.Errorf("line %d is %q, want %q", i, lines[i], want[i])
+		}
+	}
+	if len(generatedSnapshot(t, dir)) != 0 {
+		t.Fatal("invalid handwritten code published output")
+	}
+}
+
+func TestDeclarationErrorsAreReportedTogetherAndBounded(t *testing.T) {
+	t.Parallel()
+	fixtures := newRejectionFixtures(t)
+	var text strings.Builder
+	text.WriteString("package sample\n//foundry:dto\ntype Reply struct{\n")
+	for i := range maxTypeErrors + 3 {
+		fmt.Fprintf(&text, " F%d Missing%d\n", i, i)
+	}
+	text.WriteString("}\n")
+	_, err := generateFixture(t.Context(), Options{Dir: fixtures.fixture(t, text.String())})
+	if err == nil {
+		t.Fatal("undefined field types were accepted")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != maxTypeErrors+2 || !strings.HasSuffix(lines[1], "/models.go:4:5: undefined: Missing0") || lines[len(lines)-1] != "3 more type errors" {
+		t.Fatalf("got %d lines:\n%v", len(lines), err)
+	}
+}
+
+func TestGenerateTellsWhyADependencyIsUnusable(t *testing.T) {
+	t.Parallel()
+	const recursiveHint = "; when it waits for its own generated code, include it with --recursive"
+	source := func(path string) string {
+		return "package sample\n\nimport \"" + path + "\"\n\n//foundry:dto\ntype Request struct{ Name broken.Name }\n"
+	}
+	for _, path := range []string{framework + "/validation/broken", fixtureModulePath + "/broken", "example.test/nowhere/broken"} {
+		dir := fixture(t, source(path))
+		for _, recursive := range []bool{false, true} {
+			_, err := Generate(t.Context(), Options{Dir: dir, Recursive: recursive})
+			if err == nil || !strings.Contains(err.Error(), "package "+path+" does not exist in this module or its requirements") || strings.Contains(err.Error(), "--recursive") {
+				t.Errorf("%s, recursive %v: %v", path, recursive, err)
+			}
+		}
+	}
+	dir := fixture(t, source(fixtureModulePath+"/broken"))
+	if err := os.Mkdir(filepath.Join(dir, "broken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "broken/broken.go", "package broken\n\ntype Name struct{ missing Missing }\n")
+	broken := "dependency " + fixtureModulePath + "/broken does not compile: broken/broken.go:3:27: undefined: Missing" + recursiveHint
+	expect := func(dir, want string) {
+		t.Helper()
+		if _, err := Generate(t.Context(), Options{Dir: dir}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v, want %s", err, want)
+		}
+	}
+	expect(dir, broken)
+
+	// The imported package itself is right; a package below it is not.
+	between := func(dir, path string) {
+		if err := os.Mkdir(filepath.Join(dir, "between"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, "between/between.go", "package between\n\nimport \""+path+"\"\n\ntype Name struct{ broken.Name }\n")
+		write(t, dir, "models.go", strings.ReplaceAll(source(fixtureModulePath+"/between"), "broken.", "between."))
+	}
+	between(dir, fixtureModulePath+"/broken")
+	expect(dir, "dependency "+fixtureModulePath+"/between does not compile: "+broken)
+	dir = fixture(t, "")
+	between(dir, "example.test/nowhere/broken")
+	expect(dir, "dependency "+fixtureModulePath+"/between does not compile: package example.test/nowhere/broken does not exist in this module or its requirements; correct the import path or require its module (imported at between/between.go:3:8)")
+
+	// The module is required and the path is right, but go.sum lacks its content hash.
+	const module = "github.com/disintegration/gift"
+	dir = fixture(t, strings.ReplaceAll(source(module), "broken.Name", "gift.GIFT"))
+	sum, err := os.ReadFile(filepath.Join(dir, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept strings.Builder
+	for line := range strings.Lines(string(sum)) {
+		if !strings.HasPrefix(line, module+" ") || strings.Contains(line, "/go.mod ") {
+			kept.WriteString(line)
+		}
+	}
+	write(t, dir, "go.sum", kept.String())
+	expect(dir, "package "+module+" could not be loaded: missing go.sum entry for module providing package "+module+"; to add: go mod download "+module)
 }

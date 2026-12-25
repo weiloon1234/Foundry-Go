@@ -25,9 +25,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/cacheatomic"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/filelock"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkadapter"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 )
@@ -94,7 +94,7 @@ func (c Config) Validate() error {
 	if err := c.limits().Validate(); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(c.Root) || strings.ContainsRune(c.Root, 0) || credential.IsNil(c.Clock) || !cacheatomic.ValidPruneInterval(c.PruneInterval) || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
+	if !filepath.IsAbs(c.Root) || strings.ContainsRune(c.Root, 0) || nilvalue.Is(c.Clock) || !cacheatomic.ValidPruneInterval(c.PruneInterval) || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		return safeerror.NewFault(fault.Invalid, "invalid file cache configuration")
 	}
 	return nil

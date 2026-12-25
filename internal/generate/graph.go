@@ -24,10 +24,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 type listedModule struct {
 	Path, Version, Dir string
+	GoVersion          string
 	Main               bool
 	Replace            *listedModule
 }
@@ -44,7 +48,7 @@ type packageGraph struct {
 	documentationPackages map[string]listedPackage
 	order                 []string
 	snapshot              map[string][]string
-	moduleFiles           map[string]oldFile
+	moduleFiles           map[string]publication.File
 	fset                  *token.FileSet
 	// framework is the Foundry-Go module selected by the consumer's build list.
 	framework *listedModule
@@ -164,7 +168,7 @@ func loadGraph(ctx context.Context, dir string, recursive bool, tree *generation
 		}
 	}
 	arguments = append([]string{"list"}, g.scope.listFlags()...)
-	arguments = append(arguments, "-e", "-deps", "-export", "-json=Dir,ImportPath,Name,GoFiles,CgoFiles,Deps,Export,Module", "--")
+	arguments = append(arguments, "-e", "-deps", "-export", "-json=Dir,ImportPath,Name,GoFiles,CgoFiles,Deps,Export,Module,Error", "--")
 	arguments = append(arguments, targets...)
 	exports := make(map[string]string)
 	if err := listExports(g, ctx, arguments, func(pkg listedPackage) {
@@ -190,7 +194,7 @@ func loadGraph(ctx context.Context, dir string, recursive bool, tree *generation
 	// package without the binding package generated declarations import.
 	slotsPath := framework + "/extensions/slots"
 	if _, listed := exports[slotsPath]; !listed && (exports[framework+"/translations"] != "" || exports[framework+"/attachments"] != "" || exports[framework+"/metadata"] != "") {
-		arguments = append(append([]string{"list"}, g.scope.listFlags()...), "-e", "-deps", "-export", "-json=Dir,ImportPath,Name,GoFiles,CgoFiles,Deps,Export,Module", "--", slotsPath)
+		arguments = append(append([]string{"list"}, g.scope.listFlags()...), "-e", "-deps", "-export", "-json=Dir,ImportPath,Name,GoFiles,CgoFiles,Deps,Export,Module,Error", "--", slotsPath)
 		if err := listExports(g, ctx, arguments, func(pkg listedPackage) {
 			if _, selected := g.packages[pkg.ImportPath]; !selected {
 				g.documentationPackages[pkg.ImportPath] = pkg
@@ -264,10 +268,47 @@ func (g *packageGraph) exportImporter() types.Importer {
 	return importer.ForCompiler(g.fset, "gc", func(path string) (io.ReadCloser, error) {
 		file, ok := g.exports[path]
 		if !ok {
-			return nil, fmt.Errorf("dependency %s has no compiled export data; include its package with --recursive or resolve its build errors", path)
+			return nil, g.missingExport(path)
 		}
 		return os.Open(file)
 	})
+}
+
+// missingExport tells why Go could not compile a dependency.
+func (g *packageGraph) missingExport(path string) error {
+	pkg, hint := g.documentationPackages[path], ""
+	if !g.recursive && pkg.Module != nil && pkg.Module.Main {
+		hint = "; when it waits for its own generated code, include it with --recursive"
+	}
+	if pkg.Error == nil {
+		// Go gives an error only to the package that has it, not to those that need it.
+		if i := slices.IndexFunc(pkg.Deps, func(name string) bool { return g.documentationPackages[name].Error != nil }); i >= 0 {
+			return fmt.Errorf("dependency %s does not compile: %w", path, g.missingExport(pkg.Deps[i]))
+		}
+		return fmt.Errorf("dependency %s has no compiled export data; resolve its build errors%s", path, hint)
+	}
+	if pkg.Dir == "" {
+		// Without a folder the import path is wrong, or its module cannot be read.
+		reason := strings.Join(strings.Fields(pkg.Error.Err), " ")
+		if strings.HasSuffix(reason, ": import lookup disabled by -mod=readonly") || strings.Contains(reason, " is not in std ") {
+			reason = "does not exist in this module or its requirements; correct the import path or require its module"
+		} else {
+			reason = "could not be loaded: " + reason
+		}
+		if pkg.Error.Pos != "" {
+			reason += " (imported at " + pkg.Error.Pos + ")"
+		}
+		return fmt.Errorf("package %s %s", path, reason)
+	}
+	// Go names the package in lines that start with # before the compiler's messages.
+	reason := pkg.Error.Err
+	for line := range strings.Lines(reason) {
+		if !strings.HasPrefix(line, "#") {
+			reason = strings.TrimSpace(line)
+			break
+		}
+	}
+	return fmt.Errorf("dependency %s does not compile: %s%s", path, reason, hint)
 }
 
 // withOverlay returns an independent graph over g's package listing and
@@ -279,20 +320,21 @@ func (g *packageGraph) withOverlay(files map[string][]byte) *packageGraph {
 	return clone
 }
 
+// goList passes each package that the go command prints to receive, also when the
+// command fails: it then returns the error after the packages it could load.
 func (g *packageGraph) goList(ctx context.Context, arguments []string, receive func(listedPackage)) error {
 	cmd := exec.CommandContext(ctx, "go", arguments...)
 	cmd.Dir = g.root
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	failure := cmd.Run()
+	if failure != nil {
 		if text := strings.TrimSpace(stderr.String()); text != "" {
-			return fmt.Errorf("load consumer Go packages: %w: %s", err, text)
+			failure = fmt.Errorf("load consumer Go packages: %w: %s", failure, text)
+		} else {
+			failure = fmt.Errorf("load consumer Go packages: %w", failure)
 		}
-		return fmt.Errorf("load consumer Go packages: %w", err)
 	}
 	decoder := json.NewDecoder(&stdout)
 	for {
@@ -301,8 +343,8 @@ func (g *packageGraph) goList(ctx context.Context, arguments []string, receive f
 		}
 		var pkg listedPackage
 		err := decoder.Decode(&pkg)
-		if err == io.EOF {
-			return nil
+		if err == io.EOF || err != nil && failure != nil {
+			return failure
 		}
 		if err != nil {
 			return fmt.Errorf("decode go list: %w", err)
@@ -376,11 +418,11 @@ func (g *packageGraph) selectPackage(pkg listedPackage) (bool, error) {
 	if file != "" {
 		return false, fmt.Errorf("%s: Foundry declarations must live in a Go package without cgo; move them to a separate package", g.scope.display(filepath.Join(pkg.Dir, file)))
 	}
-	owned, err := readFile(filepath.Join(pkg.Dir, manifestName))
+	owned, err := publication.ReadFile(filepath.Join(pkg.Dir, frameworkinfo.GenerationManifest))
 	if err != nil {
 		return false, err
 	}
-	if owned.exists {
+	if owned.Exists {
 		return false, fmt.Errorf("%s: cgo package retains Foundry generated output without declarations; review and remove its owned output before generation", g.scope.display(pkg.Dir))
 	}
 	return false, nil
@@ -534,11 +576,11 @@ func (g *packageGraph) checkSourceTree() error {
 		return fmt.Errorf("Go source package/file set changed during generation; retry")
 	}
 	for name, before := range g.moduleFiles {
-		after, err := readFile(name)
+		after, err := publication.ReadFile(name)
 		if err != nil {
 			return err
 		}
-		if state(after) != state(before) {
+		if publication.State(after) != publication.State(before) {
 			return fmt.Errorf("module/workspace file %s changed during generation; retry", name)
 		}
 	}
@@ -547,15 +589,15 @@ func (g *packageGraph) checkSourceTree() error {
 
 // Capture the nearest module and workspace inputs, including absent sum files.
 // Generation honors the caller's GOWORK selection without modifying module files.
-func captureModuleFiles(root string) (map[string]oldFile, error) {
-	files := make(map[string]oldFile)
+func captureModuleFiles(root string) (map[string]publication.File, error) {
+	files := make(map[string]publication.File)
 	capture := func(path string) (bool, error) {
-		file, err := readFile(path)
+		file, err := publication.ReadFile(path)
 		if err != nil {
 			return false, err
 		}
 		files[path] = file
-		return file.exists, nil
+		return file.Exists, nil
 	}
 	moduleFound := false
 	workFound := false
@@ -608,7 +650,15 @@ func captureModuleFiles(root string) (map[string]oldFile, error) {
 
 type packageWrite struct {
 	input *packageInput
-	plan  writePlan
+	plan  publication.Plan
+}
+
+func publicationWrites(writes []packageWrite) []publication.Write {
+	result := make([]publication.Write, len(writes))
+	for i, write := range writes {
+		result[i] = publication.Write{Package: write.input.output(), Plan: write.plan}
+	}
+	return result
 }
 
 // preparedPackage is one package's analysis. done closes after err/input are
@@ -616,7 +666,7 @@ type packageWrite struct {
 type preparedPackage struct {
 	input    *packageInput
 	metadata metadata
-	plan     writePlan
+	plan     publication.Plan
 	err      error
 	done     chan struct{}
 }
@@ -737,7 +787,7 @@ func (g *packageGraph) preparePackage(ctx context.Context, path string, result *
 	g.checkedMu.Lock()
 	g.checked[path] = p.checked
 	g.checkedMu.Unlock()
-	plan, err := planWrite(p, outputs)
+	plan, err := publication.PlanGo(p.output(), outputs)
 	if err != nil {
 		return err
 	}

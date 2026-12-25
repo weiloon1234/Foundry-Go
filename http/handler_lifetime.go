@@ -122,7 +122,7 @@ func (o *handlerLifetime) wrapWithPreparation(handler stdhttp.Handler, logger *s
 			_, eligible = o.plain.paths[r.URL.Path]
 		}
 		if observation != nil {
-			observation.started = time.Now()
+			observation.started, observation.logActor = time.Now(), config.AccessLogActor
 			for _, observer := range observers {
 				if _, ok := observer.(SecurityRequestObserver); ok {
 					ip := PeerIP(r)

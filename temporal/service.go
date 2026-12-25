@@ -64,18 +64,16 @@ func (s Service) Local(instant DateTime) (LocalDateTime, error) {
 	return instant.LocalIn(s.zone)
 }
 
-// StartOfDay resolves local midnight with the existing strict DST policy.
-// Historical midnight gaps/overlaps return errors instead of guessing an instant.
+// StartOfDay returns the first instant of the instant's calendar date in the
+// service's time zone. That is local midnight, except where a time change skips
+// midnight: the day then starts at the end of the skipped time, for example 01:00.
+// Where midnight occurs twice it is the earlier one.
 func (s Service) StartOfDay(instant DateTime) (DateTime, error) {
 	date, err := s.Date(instant)
 	if err != nil {
 		return DateTime{}, err
 	}
-	local, err := NewLocalDateTime(date, Time{})
-	if err != nil {
-		return DateTime{}, err
-	}
-	return local.In(s.zone)
+	return date.startIn(s.zone)
 }
 
 // AddDays preserves local wall time across calendar days, which need not be 24

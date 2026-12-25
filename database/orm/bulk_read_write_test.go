@@ -177,6 +177,46 @@ func TestFindManyReturnsNoPartialMap(t *testing.T) {
 	}
 }
 
+func TestFindManyFromKeepsItsQuery(t *testing.T) {
+	r := bulkTable()
+	var statements []string
+	db := testDB(t, testConnector{statements: &statements, columns: bulkColumns, values: bulkValues(1)})
+	narrowed := r.Query().Where(Eq(r.Name, "name"))
+	found, err := FindManyFrom(t.Context(), db, narrowed, r.Key(), []int64{1, 2, 1})
+	if err != nil || len(found) != 1 || found[1].Name != "name" {
+		t.Fatal("filtered lookup", found, err)
+	}
+	if len(statements) != 1 || !strings.Contains(statements[0], `WHERE ("bulk_rows"."name" = $1) AND ("bulk_rows"."id" = ANY($2))`) {
+		t.Fatal(statements)
+	}
+
+	statements = nil
+	for name, call := range map[string]func() (map[int64]bulkRow, error){
+		"order": func() (map[int64]bulkRow, error) {
+			return FindManyFrom(t.Context(), db, narrowed.OrderBy(Asc(r.Name)), r.Key(), []int64{1})
+		},
+		"limit": func() (map[int64]bulkRow, error) {
+			return FindManyFrom(t.Context(), db, narrowed.Limit(1), r.Key(), []int64{1})
+		},
+		"offset": func() (map[int64]bulkRow, error) {
+			return FindManyFrom(t.Context(), db, narrowed.Offset(1), r.Key(), []int64{1})
+		},
+		"zero key": func() (map[int64]bulkRow, error) {
+			return FindManyFrom(t.Context(), db, narrowed, Key[bulkRow, int64]{}, []int64{1})
+		},
+		"other key": func() (map[int64]bulkRow, error) {
+			return FindManyFrom(t.Context(), db, narrowed, bulkTable().Key(), []int64{1})
+		},
+		"no query": func() (map[int64]bulkRow, error) {
+			return FindManyFrom(t.Context(), db, Query[bulkRow]{}, r.Key(), []int64{1})
+		},
+	} {
+		if found, err := call(); !errors.Is(err, fault.Invalid) || found != nil || len(statements) != 0 {
+			t.Fatal(name, found, err, statements)
+		}
+	}
+}
+
 func TestAllWithinRefusesMoreRows(t *testing.T) {
 	r := bulkTable()
 	var statements []string

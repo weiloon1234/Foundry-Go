@@ -6,6 +6,7 @@ import (
 	"io"
 	"reflect"
 
+	"github.com/weiloon1234/Foundry-Go/internal/atomicfile"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/regularfile"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
@@ -121,6 +122,24 @@ func (d *Disk) PutFile(ctx context.Context, key ObjectKey, path string, options 
 		return StoredObject{}, err
 	}
 	return result, nil
+}
+
+// SaveFile reads an object, or options.Range of it, into the local file path. The
+// file appears under its name only after every byte was read, checked and synced. A
+// complete object is checked against its length and, when the disk knows one, its
+// checksum; a range against its length. On a failure an existing file at path keeps its
+// content. path is a trusted application path, never a client filename; its folder must
+// exist, and path must name a new or an existing regular file. The file gets mode 0600.
+// A killed process can leave a hidden .foundry-save-* file in the folder.
+func (d *Disk) SaveFile(ctx context.Context, key ObjectKey, path string, options ReadOptions) (ReadInfo, error) {
+	body, info, err := d.Open(ctx, key, options)
+	if err != nil {
+		return ReadInfo{}, err
+	}
+	if err := atomicfile.Save(path, body); err != nil {
+		return ReadInfo{}, err
+	}
+	return info, nil
 }
 
 // CopyOptions reads one complete source version and publishes a destination.

@@ -6,7 +6,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/contract/manifest"
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/generate"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/openapi"
 )
@@ -74,6 +74,6 @@ func Generate(ctx context.Context, source *manifest.Manifest, options Options) (
 	}
 	outputs[options.Prefix+"_manifest_foundry.gen.json"] = metadata
 	outputs[options.Prefix+"_openapi_foundry.gen.json"] = api
-	report, err := generate.PublishArtifacts(ctx, options.Dir, outputs, options.Check)
-	return Report{Written: report.Written, Removed: report.Removed}, err
+	report, err := publication.PublishArtifacts(ctx, options.Dir, outputs, options.Check)
+	return Report(report), err
 }

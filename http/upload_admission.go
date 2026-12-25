@@ -86,15 +86,25 @@ type requestUpload struct {
 }
 type uploadSelector func(*stdhttp.Request) uploadRoute
 
-func uploadPools(handler stdhttp.Handler) []*UploadPool {
-	if source, ok := handler.(interface{ uploadPools() []*UploadPool }); ok {
-		return source.uploadPools()
-	}
-	return nil
+// uploadPlaces are where the multipart bodies of a router are captured: the pools,
+// which one server owns alone, and the directories of bodies without a pool, which
+// other processes may use too.
+type uploadPlaces struct {
+	pools       []*UploadPool
+	directories []string
 }
 
-func (r *Router) uploadPools() []*UploadPool       { return r.pools }
-func (h routedHandler) uploadPools() []*UploadPool { return h.pools }
+func uploadPlacesOf(handler stdhttp.Handler) *uploadPlaces {
+	if source, ok := handler.(interface{ uploadPlaces() *uploadPlaces }); ok {
+		return source.uploadPlaces()
+	}
+	return &uploadPlaces{}
+}
+
+func uploadPools(handler stdhttp.Handler) []*UploadPool { return uploadPlacesOf(handler).pools }
+
+func (r *Router) uploadPlaces() *uploadPlaces       { return &r.places }
+func (h routedHandler) uploadPlaces() *uploadPlaces { return h.places }
 
 func selectUpload(handler stdhttp.Handler) uploadSelector {
 	if source, ok := handler.(interface {

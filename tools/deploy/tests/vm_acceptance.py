@@ -976,9 +976,9 @@ class Run:
                 for identifier in set(images.stdout.splitlines()):
                     containers.run(["docker", "image", "rm", identifier])
                 volumes = containers.run(["docker", "volume", "ls", "-q"])
-                cache = "foundry-cache-" + project_id + "-amd64"
-                if cache in volumes.stdout.splitlines():
-                    containers.run(["docker", "volume", "rm", cache])
+                for cache in ("foundry-go-cache-", "foundry-npm-cache-"):
+                    if cache + project_id + "-amd64" in volumes.stdout.splitlines():
+                        containers.run(["docker", "volume", "rm", cache + project_id + "-amd64"])
             except (OSError, RuntimeError):
                 failures.append(project_id)
         return failures
@@ -1452,6 +1452,7 @@ class Run:
 
     def reboot_serving(self, healthy, version, workloads, instance, domain):
         """Reboot the guest for real and require the serving instance back with no management action."""
+        from contracts import POSTGRES_PORT, REDIS_PORT
         from services import admission_units
         coordinator, opener = admission_units(instance)
         command = reboot_state_command([coordinator, opener, *workloads], domain)
@@ -1466,6 +1467,9 @@ class Run:
             after = reboot_state(self.remote("reboot-after-units", command, publish=True)[1])
             journal = self.remote("reboot-journal-units", reboot_journal_command(coordinator, opener), publish=True)[1]
             check_reboot(before, after, journal, coordinator=coordinator, opener=opener, workloads=workloads)
+            reserved = self.remote("reboot-reserved-ports", "cat /proc/sys/net/ipv4/ip_local_reserved_ports", publish=True)[1]
+            if not {str(POSTGRES_PORT), str(REDIS_PORT)} <= set(reserved.strip().split(",")):
+                raise Failure("The ports of PostgreSQL and Redis are not reserved after a reboot")
             status = healthy("reboot", version)
             check_reboot_status(status)
         self.note(f"PASS real reboot: feature instance came up by itself (boot id changed, coordinator active/exited success, "

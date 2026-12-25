@@ -8,6 +8,7 @@ retention without a separate rotation service.
 ## Agent entry
 
 - [Inspect and maintain owned log files](#recipe-log-file-controls)
+- [Read the log files of another process](#recipe-other-process-logs)
 
 ## Record format
 
@@ -314,7 +315,8 @@ framework grants no HTTP authority: applications must authorize every read and
 maintenance action, apply their confirmation policy before destructive actions,
 and persist separate audit intent and outcome records. A `FileID` belongs to the
 owner that listed it, so an operation that reaches another process, or the same
-application after a restart, fails with a conflict.
+application after a restart, fails with a conflict. To read the file of another
+process, use a [file reader](#recipe-other-process-logs).
 
 <!-- compiled-source: tests/fixtures/consumer/developeroperations/operations.go#inspect-log-files -->
 ```go
@@ -364,3 +366,36 @@ can remove a listed archive before it is read. Absolute paths, arbitrary names,
 symlinks and rotation locks are never accepted as control inputs. The owning
 process alone controls its files; do not build a second writer or use external
 unlink/copytruncate against a live sink.
+
+<a id="recipe-other-process-logs"></a>
+### Read the log files of another process
+
+An operator page runs in the HTTP process, and the worker writes its own file.
+`logging.OpenFileReader(path)` reads that file and its archives. It takes no lock
+and has no function that rotates, clears or deletes, so it cannot disturb the
+owner. `path` is the owner's `Sink.Path`:
+
+<!-- compiled-source: tests/fixtures/consumer/developeroperations/log_files.go#other-process-log -->
+```go
+// TailProcessLog reads the end of the file that another process writes, such as
+// /var/log/shop/default-worker.jsonl. The chunk is empty before its first start.
+func TailProcessLog(ctx context.Context, path string) (logging.FileChunk, error) {
+	reader, err := logging.OpenFileReader(path)
+	if err != nil {
+		return logging.FileChunk{}, err
+	}
+	defer reader.Close()
+	files, err := reader.Files(ctx)
+	if err != nil || len(files) == 0 {
+		return logging.FileChunk{}, err
+	}
+	return reader.ReadFile(ctx, logging.FileRead{ID: files[0].ID, Offset: -1, Limit: 65536})
+}
+```
+
+`Files` lists the active file first, then the archives from new to old. Unlike the
+IDs of a `Sink`, these IDs are the same in every process and after a restart, so a
+page can keep one between requests. After a rotation or a clear, the old ID of the
+active file fails with `fault.Conflict`: list the files again. The process needs
+read permission on the directory and the files. Never build `path` from request
+input: let the application choose it from the processes that it knows.

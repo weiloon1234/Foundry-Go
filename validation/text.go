@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/weiloon1234/Foundry-Go/internal/blanktext"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -19,7 +20,13 @@ func parameter(name string, input any) Parameter {
 	return Parameter{Name: name, Value: data}
 }
 
+// textValue also refuses NUL: PostgreSQL text cannot hold it, so the database
+// codec would refuse the accepted value later as a server fault.
 func textValue(s *execution, input string) bool {
+	return boundedText(s, input) && strings.IndexByte(input, 0) < 0
+}
+
+func boundedText(s *execution, input string) bool {
 	if len(input) > s.limits.ValueBytes {
 		s.err = safeerror.Owned("validation resource bound exceeded", &LimitError{})
 		return false
@@ -27,16 +34,21 @@ func textValue(s *execution, input string) bool {
 	return utf8.ValidString(input)
 }
 
-// NonBlank rejects empty or whitespace-only text. It leaves the value intact;
-// normalization belongs to explicit domain behavior or model mutators.
+// NonBlank rejects text that shows nothing: empty text, white space and
+// characters without a visible form, such as zero-width spaces and direction
+// marks. One visible character is enough, so joiners inside a word or an emoji
+// pass. It leaves the value intact; normalization belongs to explicit domain
+// behavior or model mutators. Like every text rule it also rejects invalid UTF-8
+// and a NUL character, which PostgreSQL text cannot hold.
 func NonBlank[S ~string]() Rule[S] {
 	return valueRule(Spec{ID: "foundry.non_blank"}, false, func(s *execution, input S) (bool, error) {
 		text := string(input)
-		return textValue(s, text) && strings.TrimSpace(text) != "", nil
+		return textValue(s, text) && !blanktext.Is(text), nil
 	})
 }
 
-// MinLength measures Unicode code points, not bytes or grapheme clusters.
+// MinLength measures Unicode code points, not bytes or grapheme clusters. Text
+// with invalid UTF-8 or a NUL character fails.
 func MinLength[S ~string](minimum int) Rule[S] {
 	if minimum < 0 {
 		return failed[S](invalid("minimum text length must not be negative"))
@@ -47,7 +59,8 @@ func MinLength[S ~string](minimum int) Rule[S] {
 	})
 }
 
-// MaxLength creates a rule limiting Unicode rune count, rejecting a negative maximum.
+// MaxLength creates a rule limiting Unicode rune count, rejecting a negative maximum. Text with invalid
+// UTF-8 or a NUL character fails, so a field with this rule can be stored in PostgreSQL text.
 func MaxLength[S ~string](maximum int) Rule[S] {
 	if maximum < 0 {
 		return failed[S](invalid("maximum text length must not be negative"))

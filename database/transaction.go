@@ -95,6 +95,7 @@ type Tx struct {
 	after         []func(context.Context) error
 	observers     lifecycle.Observers
 	timeSource    clock.Clock
+	slow          slowStatements
 }
 
 type transactionControl struct {
@@ -116,13 +117,19 @@ func (c *transactionControl) failure() error { c.mu.Lock(); defer c.mu.Unlock();
 // The begin context owns the callback phase. The callback runs in an owned
 // goroutine so Goexit cannot bypass rollback. Cancellation is cooperative.
 //
+// Only statements given tx belong to this transaction. A statement or Transaction
+// given the pool inside the callback takes another connection and commits on its
+// own, also when this transaction rolls back. It can also wait until a deadline
+// ends it: for a row that this transaction has locked, or for a free connection.
+//
 // Once the callback succeeds, COMMIT runs detached from caller cancellation and
 // is bounded by PoolConfig.CommitTimeout, so a client disconnect cannot turn a
 // committing transaction into an unknown outcome. ROLLBACK is bounded likewise.
 //
 // A callback error that contains no database failure is returned with its own
 // identity and formatting after a confirmed rollback. Database failures are
-// *Error values carrying the transaction Outcome.
+// *Error values carrying the transaction Outcome. It is NoCommit when the
+// transaction never began, for example because the pool is full.
 //
 // Successful commit releases the connection before after-commit callbacks run.
 // An Error with Outcome()==Committed means persistence succeeded despite a
@@ -136,7 +143,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(*Tx) error, options ...Tx
 	// After-commit work no longer owns a connection, but remains part of the
 	// operation that pool shutdown must drain.
 	if err := db.own(); err != nil {
-		return err
+		return notCommitted(err)
 	}
 	defer db.release()
 	if sqlOptions == nil || !sqlOptions.ReadOnly {
@@ -169,7 +176,7 @@ func runTransaction(ctx context.Context, conn *sql.Conn, owner *DB, classify cla
 	raw, err := conn.BeginTx(transaction, options)
 	if err != nil {
 		unlink()
-		return classify.withCallerDeadline(ctx, "begin", classify.wrap("begin", err))
+		return notCommitted(classify.withCallerDeadline(ctx, "begin", classify.wrap("begin", err)))
 	}
 	site := owner.instrumented(PrimaryPool).locate(ctx).site
 	tx := &Tx{statementSite: site, owner: owner, raw: raw, scope: &operationScope{ctx: lifetime, cancel: cancel}, classify: classify, state: TxActive, control: &transactionControl{cancel: cancel}, observers: observers, timeSource: source}
@@ -183,6 +190,8 @@ func runTransaction(ctx context.Context, conn *sql.Conn, owner *DB, classify cla
 	if scopeErr := safeerror.Join("operation failed", tx.finishScope(), tx.control.failure()); scopeErr != nil {
 		err = safeerror.Join("operation failed", err, scopeErr)
 	}
+	// Only now are rows closed that the callback left open, and their statements measured.
+	tx.slow.flush(owner.instrumented(PrimaryPool))
 	if err == nil {
 		err = classify.wrap("transaction", lifetime.Err())
 	}
@@ -216,19 +225,18 @@ func runTransaction(ctx context.Context, conn *sql.Conn, owner *DB, classify cla
 			if cause == nil {
 				cause = lifetime.Err()
 			}
-			rollback, _ := safeerror.UnwrapOwned(classify.wrap("rollback", cause)).(*Error)
-			if rollback == nil {
-				rollback = &Error{operation: "rollback", detail: Detail{Code: QueryFailed}}
-			}
-			rollback.outcome = NoCommit
-			return safeerror.Join("operation failed", application, presentFailure(rollback))
+			return safeerror.Join("operation failed", application, classify.failedRollback(cause))
 		}
 		if confirmed {
 			classified.outcome = RolledBack
 		} else {
 			classified.outcome = NoCommit
 		}
-		return safeerror.Retain(err, safeerror.Join("operation failed", presentFailure(classified), classify.wrap("rollback", rollbackErr)))
+		var rollback error
+		if rollbackErr != nil {
+			rollback = classify.failedRollback(rollbackErr)
+		}
+		return safeerror.Retain(err, safeerror.Join("operation failed", presentFailure(classified), rollback))
 	}
 	if commitErr := raw.Commit(); commitErr != nil {
 		classified := safeerror.UnwrapOwned(classify.wrap("commit", commitErr)).(*Error)

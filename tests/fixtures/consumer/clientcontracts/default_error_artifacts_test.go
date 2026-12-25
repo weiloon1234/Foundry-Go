@@ -9,8 +9,8 @@ import (
 // Pins the single-file client of an application without error presentations.
 func TestDefaultInlineClientBytes(t *testing.T) {
 	for _, control := range []struct{ cohort, inline string }{
-		{"client", "1edffa93aa33a5b3866f2736bc4669f97ec25a1085d0e0d3727072ec2f89c509"},
-		{"reporting", "e270fae9ace3e61ea2854d28a45ee138f1e60b7ad55800914fd144cfb728e1bc"},
+		{"client", "262a9b5120be91d61594ea76304c6de8356bdb5c0ded4c6b278ac1dff66d3497"},
+		{"reporting", "4e63b050a981886829c94dc20b114a575172ed075a828a70ebfcea0dbe9cc053"},
 	} {
 		t.Run(control.cohort, func(t *testing.T) {
 			source, _ := contractBaselineSource(t, control.cohort)

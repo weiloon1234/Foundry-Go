@@ -2,6 +2,7 @@ package sqlcallback
 
 import (
 	"database/sql"
+	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
@@ -73,8 +74,19 @@ func NewScanner[T any](decode func(any) (T, error), decodeIn func(*RowBatch, any
 // uses an exact assertion, so embedding cannot confer it on an overriding Scan.
 // Only the destination closure is generic; SQL adapters are shared by all types.
 type codecScanner struct {
-	scan   func(*RowBatch, any) error
-	native nativeCodecScanner
+	scan    func(*RowBatch, any) error
+	native  nativeCodecScanner
+	refused bool
+}
+
+// Refused returns the position of the destination of NewScanner that did not accept its
+// value in a failed Rows.Scan.
+func Refused(destinations []any) (int, bool) {
+	position := slices.IndexFunc(destinations, func(destination any) bool {
+		scanner, ok := destination.(*codecScanner)
+		return ok && scanner.refused
+	})
+	return position, position >= 0
 }
 
 func (s *codecScanner) Scan(source any) error {
@@ -95,6 +107,7 @@ func (s *nativeCodecScanner) Scan(source any) error {
 	}
 	err := s.source.scan(s.batch, source)
 	if err != nil {
+		s.source.refused = true
 		return safeerror.Seal("scan SQL value failed", callback.Returned("scan SQL value", err))
 	}
 	return nil

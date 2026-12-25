@@ -61,7 +61,7 @@ func TestNativeSQLBoundaryDiagnostics(t *testing.T) {
 					case "rows scan":
 						want = "consume database result: database scan: query_failed"
 					case "scan one":
-						want = "consume database result: database scan: query_failed\ndatabase scan: query_failed"
+						want = "consume database result: database scan: query_failed"
 					}
 					if owned {
 						message := ownedDatabaseDiagnostic
@@ -70,9 +70,6 @@ func TestNativeSQLBoundaryDiagnostics(t *testing.T) {
 							message = "convert SQL argument: " + message
 						case "rows scan", "scan one":
 							message = "scan SQL value: " + message
-							if operation == "scan one" {
-								message += "\n" + message
-							}
 						}
 						want = "consume database result: " + message
 					}

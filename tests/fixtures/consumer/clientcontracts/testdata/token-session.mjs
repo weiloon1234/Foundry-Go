@@ -73,7 +73,7 @@ function tab(
 }
 
 describe("createTokenSession", () => {
-  it("M1 persists only transition metadata and blocks another browser tab without messages", async () => {
+  it("M1 persists only transition metadata, and another browser tab settles a renewal without an answer", async () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, "window");
     const stored = new Map();
     Object.defineProperty(globalThis, "window", {
@@ -84,18 +84,21 @@ describe("createTokenSession", () => {
       } },
     });
     const lock = sharedLock();
+    const record = () => JSON.parse([...stored.values()][0]);
     const one = createTokenSession({ name: "browser", lock, channel: null, refresh: async () => { throw new TypeError("lost response"); } });
-    const retry = mock.fn(async () => renewed(at("unsafe", Date.now() + 60_000)));
-    const two = createTokenSession({ name: "browser", lock, channel: null, refresh: retry });
+    const settle = mock.fn(async () => renewed(at("settled", Date.now() + 60_000)));
+    const two = createTokenSession({ name: "browser", lock, channel: null, refresh: settle });
     try {
       await one.runCredentials(async () => one.signIn(at("memory-only", 0)));
-      assert.equal(await one.accessToken(), null);
-      assert.equal(await two.accessToken(), null);
-      assert.equal(retry.mock.callCount(), 0);
+      assert.deepEqual(Object.keys(record()).sort(), ["identity", "revision", "status"]);
+      await assert.rejects(one.accessToken(), TypeError);
       assert.equal(stored.size, 1);
-      const record = JSON.parse([...stored.values()][0]);
-      assert.deepEqual(Object.keys(record).sort(), ["identity", "revision", "status"]);
-      assert.equal(record.status, "uncertain");
+      const { identity, revision, ...rest } = record();
+      assert.deepEqual([identity, revision], [2, 3]);
+      assert.deepEqual(rest, { status: "uncertain", renewal: true });
+      assert.equal(await two.accessToken(), "settled");
+      assert.equal(settle.mock.callCount(), 1);
+      assert.deepEqual(record(), { identity: 2, revision: 5, status: "active" });
       stored.set("foundry.browser.session.transition", "invalid");
       await assert.rejects(two.accessToken(), SessionCoordinationError);
     } finally {
@@ -118,16 +121,21 @@ describe("createTokenSession", () => {
     session.dispose();
   });
 
-  it("M1 blocks queued and newly opened tabs after an unknown refresh outcome", async () => {
+  it("M1 ends the session in every tab when the server refuses the cookie of a renewal without an answer", async () => {
     const shared = { lock: sharedLock(), channel: sharedChannel(true) };
-    const first = tab(async () => { throw new TypeError("lost rotation response"); }, shared);
-    const retry = mock.fn(async () => renewed(at("unsafe-retry", 60_000)));
-    const second = tab(retry, shared);
-    assert.deepEqual(await Promise.all([first.accessToken(), second.accessToken()]), [null, null]);
-    const third = tab(retry, shared);
+    const lost = mock.fn(async () => { throw new TypeError("lost rotation response"); });
+    const first = tab(lost, shared);
+    const used = mock.fn(async () => ({ kind: "signed-out" }));
+    const second = tab(used, shared);
+    const outcomes = await Promise.allSettled([first.accessToken(), second.accessToken()]);
+    assert.ok(outcomes[0].reason instanceof TypeError);
+    assert.deepEqual(outcomes[1], { status: "fulfilled", value: null });
+    const third = tab(used, shared);
     assert.equal(await third.accessToken(), null);
-    assert.equal(retry.mock.callCount(), 0);
-    assert.deepEqual([second.status(), third.status()], ["signed-out", "signed-out"]);
+    shared.channel.deliver();
+    assert.equal(await first.accessToken(), null);
+    assert.deepEqual([lost.mock.callCount(), used.mock.callCount()], [1, 1], "a refused cookie is never sent again");
+    assert.deepEqual([first, second, third].map(session => session.status()), ["signed-out", "signed-out", "signed-out"]);
     await second.runCredentials(async () => second.signIn(at("new-login", 60_000)));
     assert.equal(await second.accessToken(), "new-login");
     for (const session of [first, second, third]) session.dispose();
@@ -259,7 +267,8 @@ describe("createTokenSession", () => {
     const before = [...writes];
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        assert.equal(await session.accessToken(), null);
+        await assert.rejects(session.accessToken(), { name: "TimeoutError" });
+        assert.equal(session.status(), "signed-in", "a renewal that waited too long says nothing about the session");
         assert.equal(refresh.mock.callCount(), 0);
         assert.deepEqual(writes, before, "queued abort must not publish uncertainty");
         if (webLocks) {
@@ -279,20 +288,50 @@ describe("createTokenSession", () => {
     }
   });
 
-  it("a granted refresh abort persists uncertainty and invalidates the session", async () => {
+  it("a renewal that times out keeps the session, records the missing answer and lets the next call ask", async () => {
     const lock = sharedLock();
-    const refresh = mock.fn(signal => new Promise((_, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    }));
+    const answers = [
+      signal => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
+      async () => renewed(at("second", Date.now() + 60_000)),
+    ];
+    const refresh = mock.fn(signal => answers.shift()(signal));
     const session = createTokenSession({ name: "holder", lock, coordination: lock.coordination, channel: null, refresh, refreshTimeoutMs: 10 });
     try {
-      assert.equal(await session.accessToken(), null);
-      // The caller can settle before the granted callback's invalidation completes.
-      await new Promise(resolve => setImmediate(resolve));
-      assert.equal(session.status(), "signed-out");
-      assert.equal(lock.coordination.read().status, "uncertain");
-      assert.equal(await session.accessToken(), null);
-      assert.equal(refresh.mock.callCount(), 1);
+      await session.runCredentials(async () => session.signIn(at("expired", 0)));
+      const version = session.version();
+      await assert.rejects(session.accessToken(), { name: "TimeoutError" });
+      assert.equal(session.status(), "signed-in");
+      const { status, renewal } = lock.coordination.read();
+      assert.deepEqual({ status, renewal }, { status: "uncertain", renewal: true });
+      assert.equal(await session.accessToken(), "second");
+      assert.equal(session.version(), version, "the same person stays signed in");
+      assert.equal(refresh.mock.callCount(), 2);
+    } finally { session.dispose(); }
+  });
+
+  it("a call right after a time-out starts its own renewal, and never beside the first request", async () => {
+    const lock = sharedLock();
+    let running = 0, most = 0, calls = 0;
+    const finish = Promise.withResolvers();
+    const refresh = async () => {
+      most = Math.max(most, ++running);
+      // The first request ignores its signal, as a transport of the application may.
+      if (++calls === 1) await finish.promise;
+      running--;
+      return renewed(at(`answer-${calls}`, Date.now() + 60_000));
+    };
+    const session = createTokenSession({ name: "retry", lock, coordination: lock.coordination, channel: null, refresh, refreshTimeoutMs: 100 });
+    try {
+      let retried;
+      await session.accessToken().catch(error => {
+        assert.equal(error.name, "TimeoutError");
+        retried = session.accessToken();
+      });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      assert.equal(calls, 1, "the second renewal waits for the first request");
+      finish.resolve();
+      assert.equal(await retried, "answer-2");
+      assert.equal(most, 1);
     } finally { session.dispose(); }
   });
 
@@ -316,7 +355,7 @@ describe("createTokenSession", () => {
       session.signIn(at("new-login", Date.now() + 60_000));
     });
     try {
-      assert.equal(await Promise.race([pending.then(() => "settled"), new Promise(resolve => setTimeout(() => resolve("pending"), 100))]), "settled");
+      assert.equal(await Promise.race([pending.catch(error => error.name), new Promise(resolve => setTimeout(() => resolve("pending"), 100))]), "TimeoutError");
       assert.equal(acquired, false);
     } finally {
       finish.resolve(renewed(at("late-refresh", Date.now() + 60_000)));
@@ -514,18 +553,108 @@ describe("createTokenSession", () => {
     assert.equal(otherRefresh.mock.callCount(), 0);
   });
 
-  it("never resends a refresh whose outcome is unknown", async () => {
+  it("keeps every tab signed in while renewals get no answer, and renews when the server is back", async () => {
+    const shared = { lock: sharedLock(), channel: sharedChannel() };
+    const offline = new TypeError("network");
+    const outcomes = [offline, offline, renewed(at("a2", 120_000))];
     const refresh = mock.fn(async () => {
-      throw new TypeError("network");
+      const outcome = outcomes.shift();
+      if (outcome === offline) throw offline;
+      return outcome;
     });
-    const session = tab(refresh, {
-      lock: sharedLock(),
-      channel: sharedChannel(),
-    });
-    assert.equal(await session.accessToken(), null);
-    assert.equal(await session.accessToken(), null);
-    assert.equal(refresh.mock.callCount(), 1);
-    assert.equal(session.status(), "signed-out");
+    const one = tab(refresh, shared, () => 60_000);
+    const two = tab(async () => ({ kind: "signed-out" }), shared);
+    await one.runCredentials(async () => one.signIn(at("a1", 60_000)));
+    await Promise.resolve();
+    const versions = [one.version(), two.version()];
+    const statuses = [];
+    for (const session of [one, two]) session.subscribe(status => statuses.push(status));
+    // Callers of the same moment share one attempt and its error.
+    const together = await Promise.allSettled([one.accessToken(), one.accessToken()]);
+    assert.deepEqual(together.map(outcome => outcome.reason), [offline, offline]);
+    await assert.rejects(one.accessToken(), error => error === offline);
+    assert.equal(await two.accessToken(), "a1", "a tab with a valid token goes on");
+    assert.equal(await one.accessToken(), "a2");
+    assert.equal(refresh.mock.callCount(), 3);
+    await Promise.resolve();
+    assert.equal(await two.accessToken(), "a2");
+    assert.deepEqual([one.version(), two.version()], versions);
+    assert.deepEqual(statuses, [], "nobody sees a sign-out");
+  });
+
+  for (const operation of ["sign-in", "sign-out"]) it(
+    `never renews after a ${operation} without an answer`,
+    async () => {
+      const shared = { lock: sharedLock(), channel: sharedChannel() };
+      const refresh = mock.fn(async () => { throw new TypeError("network"); });
+      const session = tab(refresh, shared);
+      await session.runCredentials(async () => session.signIn(at("expired", 0)));
+      // The renewal's mark must not survive the person's own decision.
+      await assert.rejects(session.accessToken(), TypeError);
+      await assert.rejects(session.runCredentials(async () => { throw new TypeError("lost answer"); }), TypeError);
+      assert.deepEqual(Object.keys(shared.lock.coordination.read()).sort(), ["identity", "revision", "status"]);
+      assert.equal(await session.accessToken(), null);
+      const opened = tab(refresh, shared);
+      assert.equal(await opened.accessToken(), null);
+      assert.deepEqual([session.status(), opened.status()], ["signed-out", "signed-out"]);
+      assert.equal(refresh.mock.callCount(), 1);
+    },
+  );
+
+  it("lets a later call ask only after a renewal, never after another transition", async () => {
+    for (const record of [
+      { status: "uncertain", renewal: "true" },
+      { status: "uncertain", renewal: 1 },
+      { status: "signed-out", renewal: true },
+    ]) {
+      const shared = { lock: sharedLock(), channel: sharedChannel() };
+      const refresh = mock.fn(async () => renewed(at("never", 60_000)));
+      shared.lock.coordination.write({ revision: 1, identity: 1, ...record });
+      assert.equal(await tab(refresh, shared).accessToken(), null);
+      assert.equal(refresh.mock.callCount(), 0, JSON.stringify(record));
+    }
+  });
+
+  it("follows the sign-in of another tab when its own renewal fails meanwhile", async () => {
+    const shared = { lock: sharedLock(), channel: sharedChannel(true) };
+    let fail;
+    const one = tab(() => new Promise((_, reject) => (fail = reject)), shared);
+    const two = tab(async () => ({ kind: "signed-out" }), shared);
+    await one.runCredentials(async () => one.signIn(at("a1", 0)));
+    const pending = one.accessToken();
+    await new Promise((resolve) => setImmediate(resolve));
+    two.signIn(at("b1", 60_000)); // Its message has not arrived yet.
+    fail(new TypeError("network"));
+    assert.equal(await pending, null, "the failure belongs to the account that left");
+    shared.channel.deliver();
+    assert.equal(await one.accessToken(), "b1");
+  });
+
+  it("starts no renewal for a caller whose signal a status listener aborts", async () => {
+    const shared = { lock: sharedLock(), channel: sharedChannel() };
+    const refresh = mock.fn(async () => { throw new TypeError("network"); });
+    const session = tab(refresh, shared);
+    await session.runCredentials(async () => session.signIn(at("expired", 0)));
+    const { revision, identity } = shared.lock.coordination.read();
+    shared.lock.coordination.write({ revision: revision + 1, identity: identity + 1, status: "active" });
+    const caller = new AbortController(), reason = new Error("the page is gone");
+    session.subscribe(() => caller.abort(reason));
+    await assert.rejects(session.accessToken(caller.signal), error => error === reason);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(refresh.mock.callCount(), 0);
+  });
+
+  it("ignores a renewal failing after disposal", async () => {
+    let fail;
+    const session = tab(
+      () => new Promise((_, reject) => (fail = reject)),
+      { lock: sharedLock(), channel: sharedChannel() },
+    );
+    const pending = session.accessToken();
+    await Promise.resolve();
+    session.dispose();
+    fail(new TypeError("network"));
+    assert.equal(await pending, null);
   });
 
   it("renews a rejected token but keeps a newer one", async () => {
@@ -564,6 +693,84 @@ describe("createTokenSession", () => {
       value: "a",
       expiresAt: 901_000,
     });
+  });
+});
+
+describe("without Web Locks", () => {
+  /** Opens tabs that share storage and messages, but nothing that tells them whether another tab's request is still out. */
+  function opener(t) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+    t.after(() => previous ? Object.defineProperty(globalThis, "navigator", previous) : delete globalThis.navigator);
+    let transition = null;
+    const coordination = { read: () => transition, write: next => { transition = next; } };
+    const channel = sharedChannel();
+    return (refresh, options) =>
+      createTokenSession({ name: "fallback", coordination, channel: channel(), now: () => 0, refresh, ...options });
+  }
+
+  it("a tab never sends the cookie of a renewal that is still out in another tab", async t => {
+    const open = opener(t), answer = Promise.withResolvers();
+    const first = open(() => answer.promise);
+    const beside = mock.fn(async () => ({ kind: "signed-out" })), second = open(beside);
+    await first.runCredentials(async () => first.signIn(at("expired", 0)));
+    const pending = first.accessToken();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(await second.accessToken(), null, "it waits for the token of the other tab");
+    answer.resolve(renewed(at("shared", 60_000)));
+    assert.equal(await pending, "shared");
+    await Promise.resolve();
+    assert.equal(await second.accessToken(), "shared");
+    assert.equal(beside.mock.callCount(), 0);
+  });
+
+  it("asks again after a renewal that ended without an answer, also after a page load", async t => {
+    const open = opener(t), offline = new TypeError("offline");
+    const first = open(async () => { throw offline; });
+    await first.runCredentials(async () => first.signIn(at("expired", 0)));
+    for (let attempt = 0; attempt < 2; attempt++)
+      await assert.rejects(first.accessToken(), error => error === offline);
+    assert.equal(await open(async () => renewed(at("settled", 60_000))).accessToken(), "settled");
+  });
+
+  it("an open tab asks itself after the renewal of another tab ended without an answer", async t => {
+    const open = opener(t), answer = Promise.withResolvers();
+    const first = open(() => answer.promise), second = open(async () => renewed(at("settled", 60_000)));
+    await first.runCredentials(async () => first.signIn(at("expired", 0)));
+    const pending = first.accessToken();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(await second.accessToken(), null);
+    answer.reject(new TypeError("offline"));
+    await assert.rejects(pending, TypeError);
+    assert.equal(await second.accessToken(), "settled");
+  });
+
+  it("a renewal without an answer leaves the running sign-in of another tab alone", async t => {
+    const open = opener(t), renewal = Promise.withResolvers(), login = Promise.withResolvers();
+    const beside = mock.fn(async () => ({ kind: "signed-out" }));
+    const first = open(() => renewal.promise), second = open(beside), third = open(beside);
+    await first.runCredentials(async () => first.signIn(at("expired", 0)));
+    const pending = first.accessToken();
+    await new Promise((resolve) => setImmediate(resolve));
+    const signingIn = second.runCredentials(async () => second.signIn(await login.promise));
+    await new Promise((resolve) => setImmediate(resolve));
+    renewal.reject(new TypeError("offline"));
+    assert.equal(await pending, null);
+    assert.equal(await third.accessToken(), null);
+    assert.equal(beside.mock.callCount(), 0, "the cookie belongs to the sign-in");
+    login.resolve(at("b1", 60_000));
+    await signingIn;
+  });
+
+  it("a lock of the application counts as one across tabs", async t => {
+    const open = opener(t), answer = Promise.withResolvers(), lock = sharedLock();
+    const session = open(() => answer.promise, { lock, coordination: lock.coordination });
+    await session.runCredentials(async () => session.signIn(at("expired", 0)));
+    const pending = session.accessToken();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(lock.coordination.read().renewal, true);
+    answer.resolve(renewed(at("a1", 60_000)));
+    assert.equal(await pending, "a1");
   });
 });
 

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/testinputs"
 )
 
@@ -321,7 +322,7 @@ type GeneratedLocal struct {
 	}
 	original := snapshotFile(t, sourceDir, "options.go")
 	for _, replacement := range []string{"Updated imported timeout.", ""} {
-		write(t, sourceDir, "options.go", strings.Replace(string(original.data), "Timeout bounds one attempt. See [clock.Duration] and [Label].", replacement, 1))
+		write(t, sourceDir, "options.go", strings.Replace(string(original.Data), "Timeout bounds one attempt. See [clock.Duration] and [Label].", replacement, 1))
 		if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err == nil {
 			t.Fatal("imported help edit was reported current")
 		}
@@ -394,7 +395,7 @@ type Settings struct {
 		t.Fatalf("fixture did not retain the generated destination alias: %s", output)
 	}
 	source := snapshotFile(t, dir, "models.go")
-	write(t, dir, "models.go", strings.Replace(string(source.data), " // See [stdtime.Duration], [weird.Duration] and [Unknown].\n", "", 1))
+	write(t, dir, "models.go", strings.Replace(string(source.Data), " // See [stdtime.Duration], [weird.Duration] and [Unknown].\n", "", 1))
 	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
@@ -582,14 +583,14 @@ type Settings struct {
 	}
 	module := snapshotFile(t, dir, "go.mod")
 	var goVersion string
-	for line := range strings.SplitSeq(string(module.data), "\n") {
+	for line := range strings.SplitSeq(string(module.Data), "\n") {
 		if strings.HasPrefix(line, "go ") {
 			goVersion = line
 		}
 	}
 	write(t, dependency, "go.mod", "module foundry.test/help\n"+goVersion+"\n")
 	write(t, dependency, "options.go", "package help\ntype Options struct {\n// Imported original help.\nValue string\nEmpty int\n}\n")
-	write(t, dir, "go.mod", string(module.data)+"\nrequire foundry.test/help v0.0.0\nreplace foundry.test/help => "+strconv.Quote(dependency)+"\n")
+	write(t, dir, "go.mod", string(module.Data)+"\nrequire foundry.test/help v0.0.0\nreplace foundry.test/help => "+strconv.Quote(dependency)+"\n")
 	if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
@@ -597,8 +598,8 @@ type Settings struct {
 		t.Run(mode, func(t *testing.T) {
 			source := snapshotFile(t, dir, "models.go")
 			if mode == "publish" {
-				write(t, dir, "models.go", strings.Replace(string(source.data), "Root group.", "Pending root group.", 1))
-				t.Cleanup(func() { write(t, dir, "models.go", string(source.data)) })
+				write(t, dir, "models.go", strings.Replace(string(source.Data), "Root group.", "Pending root group.", 1))
+				t.Cleanup(func() { write(t, dir, "models.go", string(source.Data)) })
 			}
 			graph, err := listGraph(t.Context(), dir, false)
 			if err != nil {
@@ -620,9 +621,9 @@ type Settings struct {
 				t.Run(mutation, func(t *testing.T) {
 					switch mutation {
 					case "comment":
-						write(t, dependency, "options.go", strings.Replace(string(original.data), "Imported original help.", "Changed imported help.", 1))
+						write(t, dependency, "options.go", strings.Replace(string(original.Data), "Imported original help.", "Changed imported help.", 1))
 					case "new comment":
-						write(t, dependency, "options.go", strings.Replace(string(original.data), "Empty int", "// Newly documented.\nEmpty int", 1))
+						write(t, dependency, "options.go", strings.Replace(string(original.Data), "Empty int", "// Newly documented.\nEmpty int", 1))
 					case "add file":
 						write(t, dependency, "added.go", "package help\n")
 						t.Cleanup(func() { _ = os.Remove(filepath.Join(dependency, "added.go")) })
@@ -631,7 +632,7 @@ type Settings struct {
 							t.Fatal(err)
 						}
 					case "module":
-						write(t, dependency, "go.mod", string(mod.data)+"\n// module edited while generation was prepared\n")
+						write(t, dependency, "go.mod", string(mod.Data)+"\n// module edited while generation was prepared\n")
 					case "symlink":
 						if err := os.Remove(filepath.Join(dependency, "options.go")); err != nil {
 							t.Fatal(err)
@@ -644,8 +645,8 @@ type Settings struct {
 						if mutation == "symlink" {
 							_ = os.Remove(filepath.Join(dependency, "options.go"))
 						}
-						write(t, dependency, "options.go", string(original.data))
-						write(t, dependency, "go.mod", string(mod.data))
+						write(t, dependency, "options.go", string(original.Data))
+						write(t, dependency, "go.mod", string(mod.Data))
 					})
 					if _, err := finishGeneration(t.Context(), Options{Dir: dir, Check: mode == "check"}, graph, writes); err == nil {
 						t.Fatalf("%s accepted changed documentation input", mode)
@@ -653,7 +654,7 @@ type Settings struct {
 					if !reflect.DeepEqual(before, generatedSnapshot(t, dir)) {
 						t.Fatal("stale documentation observation changed output")
 					}
-					if _, err := os.Stat(filepath.Join(dependency, lockName)); !os.IsNotExist(err) {
+					if _, err := os.Stat(filepath.Join(dependency, publication.LockName)); !os.IsNotExist(err) {
 						t.Fatal("documentation dependency acquired publication ownership")
 					}
 				})
@@ -694,7 +695,7 @@ func TestDocumentationReadersUseIndependentGraphStateAndOverlays(t *testing.T) {
 				if write.input.documentation != nil {
 					t.Error("discovery retained imported source indexes")
 				}
-				for name, data := range write.plan.changes {
+				for name, data := range write.plan.Changes {
 					if name == "settings_foundry.gen.go" && !bytes.Contains(data, []byte("Shared original help.")) {
 						t.Error("concurrent reader lost shared source help")
 					}

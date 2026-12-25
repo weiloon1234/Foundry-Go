@@ -6,6 +6,7 @@ package clientcontracts
 import (
 	foundrycontract "github.com/weiloon1234/Foundry-Go/contract"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -22,4 +23,29 @@ var foundryFiltersDescriptor = sync.OnceValue(func() foundryhttp.Query[Filters] 
 		foundryhttp.OptionalQueryParam[Filters, string]("q", foundryhttp.URLType("string", foundryhttp.StringQuery[string]()), func(query *Filters) *foundryvalue.Optional[string] { return &query.Search }).WithPresentation(foundrycontract.Presentation{Kind: "text", LabelKey: "fields.search", HelpKey: ""}),
 		foundryhttp.RepeatedQueryParam[Filters, string, []string]("tag", foundryhttp.URLType("string", foundryhttp.StringQuery[string]()), func(query *Filters) *[]string { return &query.Tags }),
 	)
+})
+
+// FiltersValidationFieldSet retains concrete DTO and value types for validation.
+// Example: FiltersValidationFields()
+type FiltersValidationFieldSet struct {
+	// Search validates the declared query parameter "q".
+	Search foundryvalidation.Field[Filters, foundryvalue.Optional[string]]
+	// Tags validates the declared query parameter "tag".
+	Tags foundryvalidation.Field[Filters, []string]
+}
+
+// FiltersValidationFields returns typed field descriptors.
+// Example: FiltersValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func FiltersValidationFields() FiltersValidationFieldSet { return *foundryFiltersValidationFields() }
+
+var foundryFiltersValidationFields = sync.OnceValue(func() *FiltersValidationFieldSet {
+	return &FiltersValidationFieldSet{
+		Search: foundryvalidation.WithLabelKey(foundryvalidation.DefineField("q", func(input Filters) foundryvalue.Optional[string] {
+			return input.Search
+		}), "fields.search"),
+		Tags: foundryvalidation.DefineField("tag", func(input Filters) []string {
+			return input.Tags
+		}),
+	}
 })

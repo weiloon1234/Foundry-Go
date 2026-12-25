@@ -365,7 +365,11 @@ shared_services() {
   if [[ "$mode" == fresh ]]; then
     phase package-upgrade /verification/deploy/tests/acceptance_package_upgrade.py
   fi
-  phase capacity /verification/deploy/tests/acceptance_capacity.py
+  if ((upgrade)); then
+    phase capacity /verification/deploy/tests/acceptance_capacity.py --after-upgrade
+  else
+    phase capacity /verification/deploy/tests/acceptance_capacity.py
+  fi
   # Backup and restore must keep working after these changes of PostgreSQL.
   phase backup /verification/deploy/tests/acceptance_backup.py
   phase nginx /verification/deploy/tests/acceptance_nginx.py --rounds 1

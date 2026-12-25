@@ -6,12 +6,13 @@ import (
 	"slices"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
-	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/events"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
+	"github.com/weiloon1234/Foundry-Go/internal/failuretext"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/jobs/archive"
@@ -66,7 +67,7 @@ var realtimeDeclarationsKey = foundation.NewKey[RealtimeDeclarations](string(Rea
 
 // registerKernelDeclarations sets queued when a declared event listener runs as a
 // job; a subscriber's listeners are known only once the providers are constructed.
-func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructure.Plan, s Settings, source clock.Clock, jobDeclarations []JobDeclaration, eventDeclarations []EventDeclaration, schedules []Schedules, realtime Realtime, detectors kernelDetectors, queued *bool) error {
+func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructure.Plan, s Settings, source clock.Clock, jobDeclarations []JobDeclaration, eventDeclarations []EventDeclaration, schedules []Schedules, realtime Realtime, detectors kernelDetectors, failureText failuretext.Grant, queued *bool) error {
 	if len(jobDeclarations) > 4096 || len(eventDeclarations) > 4096 || len(schedules) > 128 {
 		return safeerror.NewFault(fault.Invalid, "too many application declarations")
 	}
@@ -78,7 +79,7 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 					name = s.Services.Jobs.Default
 				}
 				if _, ok := s.Services.Jobs.Connections[name]; !ok {
-					return safeerror.NewFault(fault.Missing, "job declaration connection is not configured")
+					return namedservice.Unknown("a declared job", name, "services.jobs.connections")
 				}
 				if d.install == nil {
 					return safeerror.NewFault(fault.Invalid, "invalid job declaration")
@@ -136,7 +137,14 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 		}
 		builder.Register(worker)
 		if detectors.worker != nil {
-			registerWorkerStatementDetector(builder, s, detectors.worker)
+			contributeToWorker(builder, s, "foundry.application.worker.statements", func(r *foundation.Registrar, worker foundation.Key[*jobs.Dispatcher]) error {
+				return jobs.RegisterStatementDetector(r, worker, detectors.worker)
+			})
+		}
+		if failureText.Granted() {
+			contributeToWorker(builder, s, "foundry.application.worker.failure-text", func(r *foundation.Registrar, worker foundation.Key[*jobs.Dispatcher]) error {
+				return jobs.RegisterFailureText(r, worker, failureText)
+			})
 		}
 	}
 	if len(schedules) > 0 && !s.Scheduler.Enabled {
@@ -153,19 +161,20 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 	}
 	if s.Scheduler.Enabled {
 		if !s.Services.Coordination.Enabled {
-			return safeerror.NewFault(fault.Missing, "scheduler requires configured coordination")
+			return safeerror.NewFault(fault.Missing, "scheduler.enabled requires services.coordination.enabled")
 		}
 		config := s.Scheduler.runtime(source)
 		if detectors.scheduler != nil {
 			config.StatementDetector = detectors.scheduler
 		}
+		config.FailureText = failureText
 		if err := config.Validate(); err != nil {
 			return err
 		}
 		if err := config.ValidateShutdown(s.ShutdownTimeout - s.StopDelay); err != nil {
 			return err
 		}
-		builder.Register(schedule.Module(SchedulerProvider, SchedulerKey, config, []foundation.ProviderID{Provider, infrastructure.CoordinationProvider}, func(r foundation.Resolver) (*lease.Manager, []schedule.Declaration, error) {
+		module := schedule.Module(SchedulerProvider, SchedulerKey, config, []foundation.ProviderID{Provider, infrastructure.CoordinationProvider}, func(r foundation.Resolver) (*lease.Manager, []schedule.Declaration, error) {
 			resources, err := FromResolver(r)
 			if err != nil {
 				return nil, nil, err
@@ -183,7 +192,9 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 				result = append(result, items...)
 			}
 			return manager, result, nil
-		}))
+		})
+		module.OnBoot = warnUnremovedRows(s, source)
+		builder.Register(module)
 	}
 	if !s.Realtime.Enabled && !s.Realtime.Publisher && realtime != nil {
 		return safeerror.NewFault(fault.Invalid, "realtime declarations require realtime or its publisher to be enabled")
@@ -198,12 +209,9 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 		if s.Realtime.Shared && (!s.Realtime.Enabled || !s.HTTP.Enabled) {
 			return safeerror.NewFault(fault.Invalid, "shared realtime requires realtime and HTTP to be enabled")
 		}
-		name := s.Realtime.Connection
-		if name == "" {
-			name = s.Services.Realtime.Default
-		}
-		if _, ok := s.Services.Realtime.Connections[name]; !ok {
-			return safeerror.NewFault(fault.Missing, "realtime connection is not configured")
+		name := s.realtimeConnectionName()
+		if _, ok := s.RealtimeConnection(); !ok {
+			return namedservice.Unknown("realtime.connection", name, "services.realtime.connections")
 		}
 		if err := s.Realtime.Config.Validate(); err != nil {
 			return err
@@ -291,16 +299,14 @@ func registerKernelDeclarations(builder *foundation.Builder, plan *infrastructur
 	return nil
 }
 
-const workerStatementDetectorProvider foundation.ProviderID = "foundry.application.worker.statements"
-
-// registerWorkerStatementDetector scopes each job attempt of the worker connection.
-func registerWorkerStatementDetector(builder *foundation.Builder, s Settings, detector *database.StatementDetector) {
+// contributeToWorker registers an option of each job attempt of the worker's connection.
+func contributeToWorker(builder *foundation.Builder, s Settings, name foundation.ProviderID, contribute func(*foundation.Registrar, foundation.Key[*jobs.Dispatcher]) error) {
 	connection := s.Worker.Connection
 	if connection == "" {
 		connection = s.Services.Jobs.Default
 	}
-	builder.Register(foundation.Module{Name: workerStatementDetectorProvider, Requires: []foundation.ProviderID{infrastructure.JobProvider(connection)}, OnRegister: func(r *foundation.Registrar) error {
-		return jobs.RegisterStatementDetector(r, infrastructure.JobDispatcherKey(connection), detector)
+	builder.Register(foundation.Module{Name: name, Requires: []foundation.ProviderID{infrastructure.JobProvider(connection)}, OnRegister: func(r *foundation.Registrar) error {
+		return contribute(r, infrastructure.JobDispatcherKey(connection))
 	}})
 }
 
@@ -373,7 +379,7 @@ func resolveListenerDestination(settings EventsSettings, connections infrastruct
 		connection = connections.Default
 	}
 	if _, ok := connections.Connections[connection]; !ok {
-		return "", jobs.Policy{}, safeerror.NewFault(fault.Missing, "queued event listener connection is not configured")
+		return "", jobs.Policy{}, namedservice.Unknown("features.events.listener_connection", connection, "services.jobs.connections")
 	}
 	queue := settings.ListenerQueue
 	if queue == "" {
@@ -461,7 +467,7 @@ func registerJobArchive(builder *foundation.Builder, s Settings, source clock.Cl
 		connection = s.Services.Jobs.Default
 	}
 	if _, ok := s.Services.Jobs.Connections[connection]; !ok {
-		return safeerror.NewFault(fault.Missing, "job archive worker connection is not configured")
+		return namedservice.Unknown("worker.connection", connection, "services.jobs.connections")
 	}
 	builder.Register(foundation.Module{Name: JobArchiveProvider, Requires: []foundation.ProviderID{infrastructure.DatabaseProvider(name), infrastructure.JobProvider(connection)}, OnRegister: func(r *foundation.Registrar) error {
 		if err := foundation.Factory(r, JobArchiveKey, func(resolver foundation.Resolver) (*archive.Store, error) {

@@ -1,0 +1,14 @@
+# Foundry-owned port reservation
+[Unit]
+Description=Keep outgoing connections off the ports of the Foundry databases
+After=systemd-sysctl.service
+Before=@POSTGRES_UNIT@ @REDIS_UNIT@
+ConditionPathIsReadWrite=/proc/sys/net/ipv4/ip_local_reserved_ports
+
+[Service]
+Type=oneshot
+# The kernel has one list for the whole host. This adds two ports to it, and keeps the entries of every other owner.
+ExecStart=/bin/sh -c 'list=$$(cat "$$0") && echo "$${list:+$$list,}@PORTS@" >"$$0"' /proc/sys/net/ipv4/ip_local_reserved_ports
+
+[Install]
+WantedBy=@POSTGRES_UNIT@ @REDIS_UNIT@

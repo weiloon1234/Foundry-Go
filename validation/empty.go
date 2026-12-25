@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/weiloon1234/Foundry-Go/internal/blanktext"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -58,7 +59,8 @@ func (c emptyCheck[T]) inspect(s *execution, input T) (empty, valid bool) {
 		if !textValue(s, text) {
 			return false, false
 		}
-		return strings.TrimSpace(text) == "", true
+		empty = strings.TrimSpace(text) == ""
+		return empty, empty || !blanktext.Is(text)
 	case emptyCollection:
 		return reflect.ValueOf(input).Len() == 0, true
 	default:
@@ -66,13 +68,16 @@ func (c emptyCheck[T]) inspect(s *execution, input T) (empty, valid bool) {
 	}
 }
 
-// NonEmpty rejects blank text and empty collections without inferring wire
-// presence. Zero numbers, false and ordinary structs pass. Domain validity is
-// separate. Use Optional/Nullable/Pointer to unwrap those representations.
+// NonEmpty rejects blank text (see NonBlank) and empty collections without
+// inferring wire presence. Zero numbers, false and ordinary structs pass. Domain
+// validity is separate. Use Optional/Nullable/Pointer to unwrap those
+// representations.
 func NonEmpty[T any]() Rule[T] { return emptyContentRule[T](false) }
 
-// Empty accepts blank text and empty collections. It does not treat numeric
-// zero, false or a zero struct as null or omission. Text remains unchanged.
+// Empty accepts empty or white-space text and empty collections. It does not
+// treat numeric zero, false or a zero struct as null or omission. Text of
+// invisible characters alone fails both Empty and NonEmpty. Text remains
+// unchanged.
 func Empty[T any]() Rule[T] { return emptyContentRule[T](true) }
 
 func emptyContentRule[T any](wantEmpty bool) Rule[T] {

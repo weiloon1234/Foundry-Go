@@ -343,8 +343,7 @@ and a message naming the operation (`UNSUPPORTED` in `lib/feature_lifecycle.py`)
 - Key rotation (`keys-rotate`; `release.py` `keys_rotate` for a profile-3 instance).
 - Host capacity changes (`capacity-plan`, `capacity-apply`) on a host with a feature
   instance, and any action outside the feature host's supported set, including
-  `backup-keys-rotate`, `backup-recipients-rotate` and `dns-token-rotate`
-  (`upgrades.py` host-capability check).
+  `dns-token-rotate` (`upgrades.py` host-capability check).
 - Reprovisioning a selected feature instance when its profile, package requirements
   or owned network/boot files have changed (`provision.py`); unchanged bootstrap
   remains inspectable.

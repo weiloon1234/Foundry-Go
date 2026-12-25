@@ -85,7 +85,7 @@ its handler never observed completion, so it is not counted as a failure.
 A backend operation the worker survives logs `job backend operation failed` at
 ERROR with `operation` (reserve, start, renew, or archive for a failure sink that
 returned an error), `queue` and a redacted
-`diagnostic` (Go type names and framework fault codes, never error text).
+`diagnostic` (Go type names and fault codes, never error text).
 Fields include job ID/name/version, queue, attempt/max attempts, manual retry cycle,
 safe reason, requested state, retry delay and whether finalization was acknowledged.
 `requested_state` describes the worker's requested transition: a concurrent cancel
@@ -99,7 +99,9 @@ by bounded indexed scans, under the [quarantine rules](#independent-record-quara
 A direct invalid-target operation changes nothing. There is no automatic repair.
 
 The logger never receives the payload, raw error, panic value, reservation owner
-or retry token. Context-aware handlers retain framework correlation. Existing log
+or retry token. In a `development` or `testing` environment
+`http.failure_text.enabled` adds the error's text as `error_text`; see
+[local failure text](production-diagnostics.md#local-failure-text). Context-aware handlers retain framework correlation. Existing log
 channels own file rotation and retention. Attempt logs are emitted after finalization;
 a custom logger panic/Goexit cannot turn completed work into another execution.
 A log handler used by workers must not block. Use the configured
@@ -114,8 +116,13 @@ For domain-specific diagnostics use `jobs.Middleware[Payload].Failed` with
 constructor returns a typed handler and `jobs.HandlerOptions[Payload]`. `Failed`
 receives the actual error for each failing middleware/handler invocation; it is
 not a once-only terminal-failure callback and does not cover malformed payloads
-or unknown versions. Explicitly select safe fields rather than logging arbitrary
+or unknown versions. Its context is that of the attempt, so it is already done after
+a timeout or cancellation; write with
+`context.WithTimeout(context.WithoutCancel(ctx), limit)`. Explicitly select safe fields rather than logging arbitrary
 errors or DTOs. `jobs.Current(ctx)` exposes job identity, attempt and retry cycle.
+
+To act once when a job failed for good, for example to mark a row as failed,
+[give it a catch job](jobs.md#recipe-job-failed-for-good).
 
 Observation reporters and trace exporters remain optional and separately configured.
 Default failure logging does not require enabling observability or adding a reporter.

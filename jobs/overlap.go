@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/contextlink"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/lease"
 	"github.com/weiloon1234/Foundry-Go/ratelimit"
@@ -51,65 +50,58 @@ func (o OverlapOptions) Validate() error {
 
 // Overlap is a typed WithoutOverlapping policy. The zero value is disabled.
 type Overlap[P any] struct {
-	acquire func(context.Context, P) (*lease.Guard, bool, error)
+	// acquire returns nil while another job holds the key.
+	acquire func(context.Context, P) (*overlapHold, error)
 	options OverlapOptions
+}
+
+// overlapHold is one held key. ctx ends when the lease is lost; release ends the
+// renewal, frees the key and waits for that, at most until its lease has expired.
+type overlapHold struct {
+	ctx     context.Context
+	release func()
 }
 
 func (o Overlap[P]) enabled() bool { return o.acquire != nil }
 
 // WithoutOverlapping holds a typed lease named by key(payload) from before the
 // attempt starts until the handler and its middleware actually exit, so jobs
-// with the same key never run concurrently across workers. Ownership is
-// owner-token conditional through the lease layer; losing the lease cancels
-// the handler. A job whose key is held is released (without consuming an
-// attempt) or skipped according to options.Mode. Keys resolve from the decoded
-// payload; the lease backend must be shared by every worker.
+// with the same key never run concurrently across workers. The lease is renewed
+// like lease.Leases.With: a renewal that fails is tried again while the last
+// confirmed TTL lasts, and losing the lease cancels the handler. A job whose key
+// is held is released (without consuming an attempt) or skipped according to
+// options.Mode. Keys resolve from the decoded payload; the lease backend must be
+// shared by every worker.
 func WithoutOverlapping[P, K any](leases lease.Leases[K], key func(P) K, options OverlapOptions) Overlap[P] {
 	if key == nil {
-		return Overlap[P]{acquire: func(context.Context, P) (*lease.Guard, bool, error) {
-			return nil, false, safeerror.NewFault(fault.Invalid, "job overlap requires a key resolver")
+		return Overlap[P]{acquire: func(context.Context, P) (*overlapHold, error) {
+			return nil, safeerror.NewFault(fault.Invalid, "job overlap requires a key resolver")
 		}, options: options}
 	}
-	return Overlap[P]{options: options, acquire: func(ctx context.Context, payload P) (*lease.Guard, bool, error) {
-		return leases.TryAcquire(ctx, key(payload), options.TTL)
-	}}
-}
-
-// holdLease renews guard until stop is called and links ctx to the guard's
-// lifetime, so lease loss cancels the protected handler. It returns the linked
-// context and a stop function that ends renewal and releases the lease once.
-func holdLease(ctx context.Context, guard *lease.Guard, ttl time.Duration) (context.Context, func()) {
-	linked, unlink := contextlink.Link(ctx, guard.Context())
-	done := make(chan struct{})
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		ticker := time.NewTicker(ttl / 3)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-guard.Context().Done():
-				return
-			case <-ticker.C:
-				renew, cancel := context.WithTimeout(context.Background(), ttl/3)
-				_ = guard.Renew(renew)
-				cancel()
-			}
+	return Overlap[P]{options: options, acquire: func(ctx context.Context, payload P) (*overlapHold, error) {
+		resource := key(payload)
+		granted, done, finished := make(chan context.Context), make(chan struct{}), make(chan error, 1)
+		go func() {
+			_, err := leases.With(ctx, resource, options.TTL, 0, func(owned context.Context) error {
+				granted <- owned
+				<-done
+				return nil
+			})
+			finished <- err
+		}()
+		select {
+		case err := <-finished:
+			return nil, err
+		case owned := <-granted:
+			return &overlapHold{ctx: owned, release: sync.OnceFunc(func() {
+				close(done)
+				select {
+				case <-finished:
+				case <-time.After(options.TTL):
+				}
+			})}, nil
 		}
-	}()
-	var once sync.Once
-	return linked, func() {
-		once.Do(func() {
-			close(done)
-			<-finished
-			unlink()
-			release, cancel := context.WithTimeout(context.Background(), ttl)
-			_ = guard.Release(release)
-			cancel()
-		})
-	}
+	}}
 }
 
 // Throttle is a typed ThrottleExceptions policy. The zero value is disabled.

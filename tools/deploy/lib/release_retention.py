@@ -736,8 +736,7 @@ def collect_maps(scan, maps, jobs, result):
     with evidence(Reason.REMOVAL_FAILED):
         descriptor = host.host_lock_fd
         proved(descriptor is not None)
-        command = ["runuser", "-u", name, "--", "python3", release.service_script(host),
-                   "prune-runtime-maps", str(destination), "--only", *selected]
+        command = release.map_command(host, name, "prune-runtime-maps", str(destination), "--only", *selected)
         env = {release.MAP_PRUNE_LOCK_ENV: str(descriptor), release.MAP_PRUNE_DEADLINE_ENV: str(scan.deadline)}
         timeout = scan.deadline - time.monotonic()
         if timeout <= 0:

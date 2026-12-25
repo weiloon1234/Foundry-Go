@@ -72,7 +72,7 @@ func setWrite(ctx context.Context, tx *database.Tx) error {
 }
 ```
 
-`UpdateAll` and `DeleteAll` return affected counts. `orm.ForceDeleteAll` also requires the soft-delete token. These operations retain filters, global scopes and visibility, but skip per-model hooks, observers and audit. `orm.WithoutModelHooks(q)` acknowledges that choice when callbacks exist or an executor wrapper cannot prove their absence. Per-model operations reject this acknowledgement.
+`UpdateAll` and `DeleteAll` return affected counts. `orm.ForceDeleteAll` also requires the soft-delete token. These operations retain filters, global scopes and visibility, but skip per-model hooks, observers and audit. `orm.WithoutModelHooks(q)` acknowledges that choice when callbacks exist or an executor wrapper cannot prove their absence. Per-model operations reject this acknowledgement. A filter on related rows is judged as of the start of the statement: when another transaction can change these rows at the same time, [lock, then check related rows](row-locking.md#recipe-lock-then-check).
 
 `orm.InsertMany` and `orm.UpsertMany` use assignment batches with explicit set semantics. They never switch to per-model callbacks based on row count. Choose `CreateEach` when those callbacks are required.
 

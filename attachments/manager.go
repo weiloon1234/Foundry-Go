@@ -62,6 +62,8 @@ const (
 	DefaultSettleAfter = 15 * time.Minute
 	// MaxOwnerCleanup bounds concurrent owner-delete observers per manager.
 	MaxOwnerCleanup = 4096
+	// MaxReconcileBatch is the largest limit of one ReconcilePending call.
+	MaxReconcileBatch = 1000
 )
 
 // DefaultConfig returns bounded read, mutation, cleanup and reconciliation timing
@@ -124,9 +126,12 @@ type Manager struct {
 	writing     map[model.ID[store.File]]bool
 	// variantWriting excludes locally active variant writers from sweeps.
 	variantWriting map[model.ID[store.Variant]]bool
-	orphanMu       sync.Mutex
-	orphanTargets  []objectSweepTarget
-	orphanNext     int
+	// fileSweep and variantSweep are where the next ReconcilePending continues.
+	fileSweep     sweepPosition[store.File]
+	variantSweep  sweepPosition[store.Variant]
+	orphanMu      sync.Mutex
+	orphanTargets []objectSweepTarget
+	orphanNext    int
 }
 
 // New validates registrations and borrowed dependencies, then creates separate

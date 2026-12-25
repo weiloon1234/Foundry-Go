@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 // fieldHelp is handwritten field documentation copied into generated contracts,
@@ -59,8 +60,8 @@ type documentedType struct {
 type documentationInput struct {
 	dir         string
 	goNames     []string
-	files       map[string]fileState
-	moduleFiles map[string]fileState
+	files       map[string]publication.FileState
+	moduleFiles map[string]publication.FileState
 }
 
 func (p *packageInput) sourceDocumentation() *sourceDocumentation {
@@ -101,7 +102,7 @@ func (d *sourceDocumentation) packageSource(path string) (*documentationPackage,
 		if err != nil {
 			return nil, err
 		}
-		input := documentationInput{dir: location.Dir, files: make(map[string]fileState), moduleFiles: make(map[string]fileState)}
+		input := documentationInput{dir: location.Dir, files: make(map[string]publication.FileState), moduleFiles: make(map[string]publication.FileState)}
 		input.goNames, err = goSourceNames(input.dir)
 		if err != nil {
 			return nil, fmt.Errorf("read source documentation for %s: %w", path, err)
@@ -111,7 +112,7 @@ func (d *sourceDocumentation) packageSource(path string) (*documentationPackage,
 			return nil, err
 		}
 		for name, file := range modules {
-			input.moduleFiles[name] = state(file)
+			input.moduleFiles[name] = publication.State(file)
 		}
 		names := append(slices.Clone(location.GoFiles), location.CgoFiles...)
 		for name := range graph.overlay {
@@ -125,17 +126,17 @@ func (d *sourceDocumentation) packageSource(path string) (*documentationPackage,
 			if filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
 				return nil, fmt.Errorf("invalid source documentation filename in %s", path)
 			}
-			before, err := readWithin(input.dir, name)
+			before, err := publication.ReadWithin(input.dir, name)
 			if err != nil {
 				return nil, fmt.Errorf("read source documentation for %s: %w", path, err)
 			}
-			input.files[name] = state(before)
+			input.files[name] = publication.State(before)
 			data, overlaid := graph.overlay[filepath.Join(input.dir, name)]
 			if !overlaid {
-				if !before.exists {
+				if !before.Exists {
 					return nil, fmt.Errorf("source documentation %s/%s disappeared during generation; retry", path, name)
 				}
-				data = before.data
+				data = before.Data
 			}
 			syntax, err := parser.ParseFile(fset, filepath.Join(input.dir, name), data, parser.ParseComments|parser.SkipObjectResolution)
 			if err != nil {
@@ -641,20 +642,20 @@ func checkDocumentationInput(input documentationInput) error {
 		return fmt.Errorf("source documentation Go file set in %s changed during generation; retry", input.dir)
 	}
 	for _, name := range sortedNames(input.files) {
-		current, err := readWithin(input.dir, name)
+		current, err := publication.ReadWithin(input.dir, name)
 		if err != nil {
 			return err
 		}
-		if state(current) != input.files[name] {
+		if publication.State(current) != input.files[name] {
 			return fmt.Errorf("source documentation %s changed during generation; retry", filepath.Join(input.dir, name))
 		}
 	}
 	for _, name := range sortedNames(input.moduleFiles) {
-		current, err := readFile(name)
+		current, err := publication.ReadFile(name)
 		if err != nil {
 			return err
 		}
-		if state(current) != input.moduleFiles[name] {
+		if publication.State(current) != input.moduleFiles[name] {
 			return fmt.Errorf("source documentation module/workspace file %s changed during generation; retry", name)
 		}
 	}

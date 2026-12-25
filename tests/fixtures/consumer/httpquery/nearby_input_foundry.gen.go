@@ -5,6 +5,7 @@ package httpquery
 
 import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -22,4 +23,36 @@ var foundryNearbyInputDescriptor = sync.OnceValue(func() foundryhttp.Query[Nearb
 		foundryhttp.QueryParam[NearbyInput, Latitude]("latitude", foundryhttp.URLType("foundry.test/consumer/httpquery.Latitude", foundryhttp.FloatQuery[Latitude]()), func(query *NearbyInput) *Latitude { return &query.Latitude }),
 		foundryhttp.OptionalQueryParam[NearbyInput, Distance]("maximum", foundryhttp.URLType("foundry.test/consumer/httpquery.Distance", foundryhttp.FloatQuery[Distance]()), func(query *NearbyInput) *foundryvalue.Optional[Distance] { return &query.Maximum }),
 	)
+})
+
+// NearbyInputValidationFieldSet retains concrete DTO and value types for validation.
+// Example: NearbyInputValidationFields()
+type NearbyInputValidationFieldSet struct {
+	// Distances validates the declared query parameter "distance".
+	Distances foundryvalidation.Field[NearbyInput, Distances]
+	// Latitude validates the declared query parameter "latitude".
+	Latitude foundryvalidation.Field[NearbyInput, Latitude]
+	// Maximum validates the declared query parameter "maximum".
+	Maximum foundryvalidation.Field[NearbyInput, foundryvalue.Optional[Distance]]
+}
+
+// NearbyInputValidationFields returns typed field descriptors.
+// Example: NearbyInputValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func NearbyInputValidationFields() NearbyInputValidationFieldSet {
+	return *foundryNearbyInputValidationFields()
+}
+
+var foundryNearbyInputValidationFields = sync.OnceValue(func() *NearbyInputValidationFieldSet {
+	return &NearbyInputValidationFieldSet{
+		Distances: foundryvalidation.DefineField("distance", func(input NearbyInput) Distances {
+			return input.Distances
+		}),
+		Latitude: foundryvalidation.DefineField("latitude", func(input NearbyInput) Latitude {
+			return input.Latitude
+		}),
+		Maximum: foundryvalidation.DefineField("maximum", func(input NearbyInput) foundryvalue.Optional[Distance] {
+			return input.Maximum
+		}),
+	}
 })

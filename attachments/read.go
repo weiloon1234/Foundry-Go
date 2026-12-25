@@ -16,6 +16,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/imaging"
+	"github.com/weiloon1234/Foundry-Go/internal/atomicfile"
 	store "github.com/weiloon1234/Foundry-Go/internal/attachmentstore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -293,8 +294,8 @@ func readBytes[M any, K comparable](ctx context.Context, m *Manager, file Attach
 }
 
 // diskVerified reports a complete read whose stored full-object checksum
-// equals the attachment pin. The disk reader verified those bytes at EOF, so
-// hashing them again is unnecessary.
+// equals the attachment pin. The disk reader verified those bytes, so hashing them
+// again is unnecessary.
 func diskVerified(info storage.ReadInfo, digest storage.SHA256) bool {
 	checksum, ok := info.Object.Checksum.Get()
 	return ok && checksum == digest && info.Offset == 0 && info.Length == info.Object.Size
@@ -519,10 +520,10 @@ func (c Collection[M, K]) owns(m *Manager, file Attachment[M, K]) error {
 }
 
 // Open streams an attachment pinned to its stored ETag/version. The full
-// SHA-256 and length are verified at EOF (by the disk when the stored checksum
-// matches the pin, otherwise here). Only the lookup uses manager read
-// admission; the returned reader holds one disk stream slot until Close.
-// Always close it, and close it before closing the disk.
+// SHA-256 and length are verified before the last bytes are returned (by the disk
+// when the stored checksum matches the pin, otherwise here). Only the lookup uses
+// manager read admission; the returned reader holds one disk stream slot until
+// Close. Always close it, and close it before closing the disk.
 func (c Collection[M, K]) Open(ctx context.Context, m *Manager, owner model.Reference[M, K], id ID[M]) (io.ReadCloser, Attachment[M, K], error) {
 	if err := c.check(m); err != nil {
 		return nil, Attachment[M, K]{}, err
@@ -550,11 +551,27 @@ func (c Collection[M, K]) Open(ctx context.Context, m *Manager, owner model.Refe
 	return &verifiedReader{body: body, digest: sha256.New(), expected: file.digest, remaining: file.info.Size}, file, nil
 }
 
+// SaveFile reads a ready attachment into the local file path, for a program such as
+// ffmpeg or for a cache. The file appears under its name only after its length and full
+// SHA-256 were verified. On a failure an existing file at path keeps its content; see
+// storage.Disk.SaveFile for the rules of path.
+func (c Collection[M, K]) SaveFile(ctx context.Context, m *Manager, owner model.Reference[M, K], id ID[M], path string) (Attachment[M, K], error) {
+	body, file, err := c.Open(ctx, m, owner, id)
+	if err != nil {
+		return Attachment[M, K]{}, err
+	}
+	if err := atomicfile.Save(path, body); err != nil {
+		return Attachment[M, K]{}, err
+	}
+	return file, nil
+}
+
 // OpenSeek opens a ready attachment for bounded-memory, pinned ranged reads.
 // Lookup uses manager read admission; the returned handle uses the caller context
 // and disk stream admission. The caller must Close it before closing the disk.
-// Seeking does not verify the attachment's full SHA-256; use Open through EOF
-// when full-object verification is required.
+// Like storage.Disk.OpenSeek, it verifies the stored SHA-256 only in a read from the
+// first byte to the last, which a resumed download is not; use Open or SaveFile when the
+// whole file must be verified.
 func (c Collection[M, K]) OpenSeek(ctx context.Context, m *Manager, owner model.Reference[M, K], id ID[M]) (io.ReadSeekCloser, Attachment[M, K], error) {
 	file, err := c.Find(ctx, m, owner, id)
 	if err != nil {
@@ -578,8 +595,8 @@ func matchesStoredObject(info storage.ObjectInfo, size int64, etag storage.ETag,
 	return info.Size == size && info.ETag == etag && (version == "" || info.Version == version)
 }
 
-// verifiedReader checks the pinned digest and exact length at EOF when the
-// disk has no matching stored checksum to verify.
+// verifiedReader checks the pinned digest and exact length when the disk has no
+// matching stored checksum to verify.
 type verifiedReader struct {
 	body      io.ReadCloser
 	digest    hash.Hash
@@ -587,19 +604,19 @@ type verifiedReader struct {
 	remaining int64
 }
 
-// Read checks the full-object length and digest at EOF while forwarding bytes from the
-// underlying stream.
+// Read returns the last bytes only after the full-object length and digest matched, as
+// the disk's own reader does. A caller that knows the size never asks for EOF.
 func (r *verifiedReader) Read(p []byte) (int, error) {
 	n, err := r.body.Read(p)
 	if n > 0 {
 		_, _ = r.digest.Write(p[:n])
 		r.remaining -= int64(n)
 	}
-	if err == io.EOF {
+	if err == io.EOF || err == nil && r.remaining <= 0 {
 		var actual storage.SHA256
 		copy(actual[:], r.digest.Sum(nil))
 		if r.remaining != 0 || actual != r.expected {
-			return n, storageFailure(storage.IntegrityFailed, storage.OpenOperation, storage.NotApplicable, nil)
+			return 0, storageFailure(storage.IntegrityFailed, storage.OpenOperation, storage.NotApplicable, nil)
 		}
 	}
 	return n, err

@@ -63,9 +63,15 @@ type RedisConnectionSettingsConfigKeySet struct {
 	MaxSubscriptions config.Key[RedisConnectionSettings, int]
 	// ConnectTimeout selects connect_timeout. Set accepts time.Duration.
 	//
-	// ConnectTimeout bounds each dial and the connectivity check at startup; it must be positive (default 5s).
+	// ConnectTimeout bounds each dial and each connectivity check at startup; it must be positive (default 5s).
 	//
 	ConnectTimeout config.Key[RedisConnectionSettings, time.Duration]
+	// StartupTimeout selects startup_timeout. Set accepts time.Duration.
+	//
+	// StartupTimeout is how long the start waits for a server that is not reachable or still loads its data; zero
+	// makes one attempt, a negative value is refused (default 15s).
+	//
+	StartupTimeout config.Key[RedisConnectionSettings, time.Duration]
 	// OperationTimeout selects operation_timeout. Set accepts time.Duration.
 	//
 	// OperationTimeout bounds each admitted command and is the pub/sub heartbeat interval; it must be positive
@@ -115,6 +121,7 @@ var foundryRedisConnectionSettingsConfigKeys = sync.OnceValue(func() RedisConnec
 		MaxOperations:    config.Scalar[RedisConnectionSettings, int]("max_operations", func(settings *RedisConnectionSettings) *int { return &settings.MaxOperations }),
 		MaxSubscriptions: config.Scalar[RedisConnectionSettings, int]("max_subscriptions", func(settings *RedisConnectionSettings) *int { return &settings.MaxSubscriptions }),
 		ConnectTimeout:   config.Duration[RedisConnectionSettings]("connect_timeout", func(settings *RedisConnectionSettings) *time.Duration { return &settings.ConnectTimeout }),
+		StartupTimeout:   config.Duration[RedisConnectionSettings]("startup_timeout", func(settings *RedisConnectionSettings) *time.Duration { return &settings.StartupTimeout }),
 		OperationTimeout: config.Duration[RedisConnectionSettings]("operation_timeout", func(settings *RedisConnectionSettings) *time.Duration { return &settings.OperationTimeout }),
 		PoolTimeout:      config.Duration[RedisConnectionSettings]("pool_timeout", func(settings *RedisConnectionSettings) *time.Duration { return &settings.PoolTimeout }),
 		MaxIdleTime:      config.Duration[RedisConnectionSettings]("max_idle_time", func(settings *RedisConnectionSettings) *time.Duration { return &settings.MaxIdleTime }),
@@ -137,6 +144,7 @@ func RedisConnectionSettingsConfigSchema() (*config.Schema[RedisConnectionSettin
 		keys1.MaxOperations,
 		keys1.MaxSubscriptions,
 		keys1.ConnectTimeout,
+		keys1.StartupTimeout,
 		keys1.OperationTimeout,
 		keys1.PoolTimeout,
 		keys1.MaxIdleTime,

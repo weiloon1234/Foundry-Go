@@ -216,7 +216,8 @@ def clear_drop_in(host):
 def load_drift(host, site, canonical, entry, value):
     assert site.read_text() == canonical, "Each scenario must begin from the canonical owned site"
     old = settled_workers(host)
-    anchor = '    add_header Strict-Transport-Security "max-age=31536000" always;'
+    # The line of the server block; the location of the waiting page has one of its own, indented deeper.
+    anchor = '\n    add_header Strict-Transport-Security "max-age=31536000" always;'
     assert canonical.count(anchor) == 1 and HEADER not in canonical, "Unexpected canonical nginx template"
     atomic_write(site, canonical.replace(anchor, anchor + f'\n    add_header {HEADER} "{value}" always;'))
     host.run(["nginx", "-t", "-q"])

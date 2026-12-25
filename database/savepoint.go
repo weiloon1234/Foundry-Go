@@ -35,6 +35,7 @@ func (tx *Tx) Savepoint(ctx context.Context, fn func(*Tx) error) error {
 	child := &Tx{statementSite: tx.instrumented().locate(ctx).site, owner: tx.owner, raw: tx.raw, scope: &operationScope{ctx: scope, cancel: tx.control.cancel}, classify: tx.classify, control: tx.control, state: TxActive, observers: tx.observers, timeSource: tx.timeSource}
 	err = invokeScope("savepoint callback", func() error { return fn(child) })
 	err = safeerror.Join("database scope cleanup failed", err, child.finishScope())
+	child.slow.flush(tx.instrumented())
 	if err == nil {
 		err = scope.Err()
 	}

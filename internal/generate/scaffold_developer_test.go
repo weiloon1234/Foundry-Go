@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,7 +173,7 @@ func TestScaffoldedSlots(t *testing.T){
 	}
 }
 
-func TestDeveloperScaffoldOptionsAndRecoveryAuthority(t *testing.T) {
+func TestDeveloperScaffoldOptionsAreValidated(t *testing.T) {
 	t.Parallel()
 	for _, options := range []ScaffoldOptions{
 		{Kind: ModelScaffold, Name: "Model", Table: "bad; table"},
@@ -195,31 +194,6 @@ func TestDeveloperScaffoldOptionsAndRecoveryAuthority(t *testing.T) {
 	} {
 		if err := ValidateScaffold(options); err == nil {
 			t.Fatal("invalid developer scaffold options accepted")
-		}
-	}
-	for _, name := range []string{"202610010001_admins-v2.create_migration.go", "_hidden_migration.go", ".hidden_migration.go"} {
-		if scaffoldName.MatchString(name) != (name[0] != '_' && name[0] != '.') {
-			t.Fatal("migration ID file name boundary changed", name)
-		}
-	}
-	for _, kind := range []ScaffoldKind{ModelScaffold, DTOScaffold, JobScaffold, CommandScaffold} {
-		name := "record_" + string(kind) + ".go"
-		entry := journalEntry{After: state(oldFile{true, []byte("package sample\n"), 0644})}
-		for _, version := range []int{1, 3, 7, 8} {
-			log := journal{Version: version, Guards: []string{"."}, Files: map[string]journalEntry{name: entry}}
-			data, _ := json.Marshal(log)
-			_, err := decodeJournal(data)
-			if (err == nil) != (version == 7) {
-				t.Fatal("unsupported journal version or scaffold authority changed", version, kind, err)
-			}
-			log.Files[name] = journalEntry{Before: entry.After, After: entry.After}
-			data, _ = json.Marshal(log)
-			if _, err := decodeJournal(data); err == nil {
-				t.Fatal("scaffold journal authorized overwrite")
-			}
-		}
-		if !scaffoldName.MatchString(filepath.Base(name)) {
-			t.Fatal("valid new scaffold rejected")
 		}
 	}
 }

@@ -212,7 +212,8 @@ def _verify_connection(host: Host) -> None:
             break
         except (ConnectionRefusedError, ConnectionResetError, socket.timeout):
             if time.monotonic() >= deadline:
-                raise DeployError("redis_tls", "Foundry Redis did not start listening.") from None
+                raise DeployError("redis_tls", f"Foundry Redis did not start listening on port {REDIS_PORT}. Another program or connection can hold "
+                                  f"the port. When it is free, run systemctl restart {REDIS_UNIT} and try again.") from None
             time.sleep(0.5)
     try:
         with socket.create_connection(("localhost", REDIS_PORT), timeout=10) as connection:

@@ -241,16 +241,16 @@ class FeaturePreviewTests(unittest.TestCase):
         self.assertNotIn("pruning_error", value)
 
     def test_feature_refusals_name_current_limitation_and_alternative(self):
-        for action in ("keys-rotate", "backup-keys-rotate"):
-            with self.subTest(action=action), self.assertRaises(c.DeployError) as raised:
-                upgrades._check_feature_request(None, {"profile": {"schema": 3}}, action)
-            self.assertEqual(raised.exception.code, "capability_unavailable")
-            self.assertNotIn("post-preview", raised.exception.detail)
-            self.assertIn("transition", raised.exception.detail)
-            self.assertIn("ACTION=", raised.exception.detail)
+        with self.assertRaises(c.DeployError) as raised:
+            upgrades._check_feature_request(None, {"profile": {"schema": 3}}, "keys-rotate")
+        self.assertEqual(raised.exception.code, "capability_unavailable")
+        self.assertNotIn("post-preview", raised.exception.detail)
+        self.assertIn("transition", raised.exception.detail)
+        self.assertIn("ACTION=", raised.exception.detail)
 
     def test_recovery_and_backup_dispatch_support_current_clients(self):
-        for action in ("backup-configure", "backup-run", "restore-drill", "recover-plan", "recover-apply"):
+        for action in ("backup-configure", "backup-run", "backup-keys-rotate", "backup-recipients-rotate", "restore-drill",
+                       "recover-plan", "recover-apply"):
             with self.subTest(action=action):
                 upgrades._check_feature_request(None, {"profile": {"schema": 3}, "client": {"generation": 19}}, action)
 
@@ -401,7 +401,6 @@ class FeaturePreviewTests(unittest.TestCase):
             close = stack.enter_context(patch.object(network, "close", side_effect=lambda *_, **__: (events.append("closed"), evidence)[1]))
             stack.enter_context(patch.object(network, "open_public", side_effect=lambda *_, proved_at: events.append("opened" if proved_at >= proofs[-1] else "stale")))
             stack.enter_context(patch.object(runtime_config, "effective_environment_path", return_value=Path("/effective.env")))
-            status = stack.enter_context(patch.object(release, "migration_status", return_value=True))
             stack.enter_context(patch.object(release, "app", side_effect=lambda *args, **kw:
                 (events.append(args[3]), subprocess.CompletedProcess([], 0, "", ""))[1]))
             stack.enter_context(patch.object(release, "switch_to", side_effect=lambda *_: events.append("switched")))
@@ -410,8 +409,7 @@ class FeaturePreviewTests(unittest.TestCase):
                 (events.append("ready-set" if set(names) == set(inv.units) else
                                "ready:" + ",".join(name.record_key for name in names)), proofs.append(time.monotonic()), True)[-1]))
             lifecycle.transition(self.host, {"tools": {"generation": upgrades.protocol()["generation"]}},
-                                 self.entry, self.inventory, state, running)
-        status.assert_called_once_with(self.host, self.entry, release.release_path(self.host, self.entry, self.inventory.deployment.release), env_file=Path("/effective.env"))
+                                 self.entry, self.inventory, state, running, migrating=True)
         ordered = ["programs-checked", "pending", "stopped", "closed", "migrate", "db:seed", "switched", "shared-prepared", "ready:http", "ready:relay", "ready-set", "opened", "finished", "committed"]
         self.assertEqual(ordered, [event for event in events if event in ordered])
         # The worker starts last, so the window that proves it is the one of the whole set.

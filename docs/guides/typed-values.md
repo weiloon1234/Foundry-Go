@@ -12,7 +12,7 @@ These values are ordinary Go types visible to the compiler and gopls. The [exter
 <a id="recipe-allocate-model-id"></a>
 ## Model identity
 
-Framework imports from `github.com/weiloon1234/Foundry-Go`: `model`.
+Framework imports from `github.com/weiloon1234/Foundry-Go`: `model`, `value`.
 
 Declare `ID model.ID[User]` on a `User` model, here the application's smallest one:
 
@@ -51,6 +51,22 @@ New identities use UUIDv7: millisecond timestamp plus cryptographic random bits.
 | `value.Optional[value.Nullable[T]]` | Omitted, explicit null, or a concrete T |
 
 `Optional.Get()` returns `(T, isSet)`. `Nullable.Get()` returns `(T, isNonNull)`. Both preserve the concrete value type. Typed write drafts and mutation assignments use these distinctions instead of treating zero as an omitted field.
+
+`value.ToOptional` and `value.ToNullable` convert between the two, for example to leave a stored NULL out of a response:
+
+<!-- compiled-source: tests/fixtures/consumer/guide_values.go#convert-optional-nullable -->
+```go
+// Contact leaves out an unknown phone number instead of sending null.
+type Contact struct {
+	Phone value.Optional[string] `json:"phone,omitzero"`
+}
+
+func NewContact(storedPhone value.Nullable[string]) Contact {
+	return Contact{Phone: value.ToOptional(storedPhone)}
+}
+```
+
+The other direction, as in `orm.SetNullable(Users.Phone, value.ToNullable(input.Phone))`, turns an omitted field into null and so clears the column. A patch that must keep the stored value of an omitted field needs `value.Optional[value.Nullable[T]]`.
 
 Use `json:",omitzero"` on optional DTO fields. An absent `Optional` cannot encode as a standalone JSON value. An explicit null requires `Nullable`; decoding null into `Optional[int]` fails. Failed decoding leaves the receiver unchanged. A present nil pointer/map that would accidentally encode as null is rejected during serialization; use the explicit nullable type.
 

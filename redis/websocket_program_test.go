@@ -215,9 +215,8 @@ func deployRedisCommands(t *testing.T) map[string]bool {
 }
 
 // An application without history reaches no history state: every line of the
-// preamble that names the epoch, the layout field or the permission check
-// carries the gate, and the history operations are reached only past the
-// gate-off refusal.
+// preamble that names the epoch or the layout field carries the gate, and the
+// history operations are reached only past the gate-off refusal.
 func TestGateOffProgramReachesNothingOfHistoryInTheSource(t *testing.T) {
 	lines := strings.Split(luaCode(t, string(websocketScript), false), "\n")
 	section := func(from, to string) []string {
@@ -236,7 +235,7 @@ func TestGateOffProgramReachesNothingOfHistoryInTheSource(t *testing.T) {
 		return lines[start:end]
 	}
 	for _, line := range section("local history = ARGV[5]", "local function connection_key") {
-		if regexp.MustCompile(`epoch|layout|acl_check_cmd`).MatchString(line) && !strings.Contains(line, "history") && !strings.Contains(line, "local epoch_key") {
+		if regexp.MustCompile(`epoch|layout`).MatchString(line) && !strings.Contains(line, "history") && !strings.Contains(line, "local epoch_key") {
 			t.Fatalf("a preamble line reaches history state without the gate: %q", line)
 		}
 	}

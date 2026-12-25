@@ -91,7 +91,8 @@ func retryableRollback(err error) bool {
 				return false
 			}
 			if found, present := errorgraph.AsShallow[*Error](current); present {
-				if found == nil || found.Outcome() == Committed || found.Outcome() == Unknown || found.Outcome() == NoCommit {
+				// An independent transaction that never began left nothing behind, so it does not stop the retry.
+				if found == nil || found.Outcome() == Committed || found.Outcome() == Unknown || found.Outcome() == NoCommit && !found.notSent {
 					unsafe = true
 					return false
 				}

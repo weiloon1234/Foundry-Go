@@ -31,7 +31,8 @@ func RefreshMember(ctx context.Context, locks MemberLeases, id model.ID[models.M
 
 `With` waits only on confirmed contention, renews while the callback runs, and
 releases its opaque owner afterwards. The callback receives a context canceled on
-caller cancellation, manager shutdown, expiry or failed renewal. `ran` reports
+caller cancellation, manager shutdown and loss of the lease. A renewal that fails is
+not yet a loss: `With` tries it again until the last confirmed TTL ends. `ran` reports
 whether the callback started; errors preserve callback, ownership and cleanup
 failures through `errors.Is`. A zero wait tries once: contention is `false, nil`.
 A positive wait that expires returns `context.DeadlineExceeded`. Network/server
@@ -65,17 +66,22 @@ Durations are finite, from 10ms through 24h. A `wait` is from zero through
 `fault.Invalid`. The client measures elapsed time with Go's monotonic clock,
 starts its validity window before the command, and subtracts one percent plus 2ms
 for drift/expiry margin. Commands are additionally bounded by `OperationTimeout`.
-Heartbeats run at one third of the requested TTL. A renewal must return before
+Heartbeats run at one third of the requested TTL, and none waits longer than that for
+an answer. After one that fails, the next follows a twentieth of the TTL later, until
+one succeeds or the confirmed window ends. With a 30 second TTL, work survives an
+authority that refuses commands for 18 seconds. A renewal must return before
 both the previous and proposed validity deadlines; a late success cannot revive
 lost ownership. This is deliberately independent of the application's injected
 business clock.
 
 An uncertain acquisition gets one owner-conditional cleanup attempt. An uncertain
-renewal cancels the work context and starts cleanup. There is no automatic retry
-of a mutation, including release. An unacknowledged cleanup can leave a key until
-its TTL expires; cleanup does not promise that an unknown remote mutation was
-rolled back. Managers retain the first cleanup failure for `Close` as well as
-returning it to the immediate caller.
+explicit `Renew` cancels the work context and starts cleanup; an uncertain heartbeat
+is repeated within the confirmed window, which no failed attempt extends. The answer
+that another owner holds the key ends the work at once in both cases. There is no
+automatic retry of an acquisition or release. An unacknowledged cleanup can leave a
+key until its TTL expires; cleanup does not promise that an unknown remote mutation
+was rolled back. A cleanup failure returns to the immediate caller, and `Close`
+reports it too while that key can still exist.
 
 Cancellation is cooperative: Go cannot stop arbitrary domain code. `With` waits
 for the callback's actual exit even after its lease has been released, and keeps

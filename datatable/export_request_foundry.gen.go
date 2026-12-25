@@ -5,7 +5,9 @@ package datatable
 
 import (
 	foundrycontract "github.com/weiloon1234/Foundry-Go/contract"
+	temporal "github.com/weiloon1234/Foundry-Go/temporal"
 	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
+	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
 
@@ -23,6 +25,7 @@ var foundryExportRequestJSON = sync.OnceValue(func() foundrycontract.JSON[Export
 			Properties: []foundrycontract.Property{
 				{Name: "format", Type: "github.com/weiloon1234/Foundry-Go/datatable.ExportFormat", Required: true},
 				{Name: "request", Type: "github.com/weiloon1234/Foundry-Go/datatable.Request", Required: true},
+				{Name: "time_zone", Type: "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/temporal.ZoneName]", Required: false},
 			},
 		},
 		{ID: "github.com/weiloon1234/Foundry-Go/datatable.Filter", Kind: foundrycontract.Kind("object"), Nullable: false,
@@ -48,6 +51,10 @@ var foundryExportRequestJSON = sync.OnceValue(func() foundrycontract.JSON[Export
 				{Name: "column", Type: "string", Required: true},
 				{Name: "direction", Type: "github.com/weiloon1234/Foundry-Go/datatable.Direction", Required: true},
 			},
+		},
+		{ID: "github.com/weiloon1234/Foundry-Go/temporal.ZoneName", Kind: foundrycontract.Kind("string"), Nullable: false},
+		{ID: "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/temporal.ZoneName]", Kind: foundrycontract.Kind("alias"), Nullable: false,
+			Element: "github.com/weiloon1234/Foundry-Go/temporal.ZoneName",
 		},
 		{ID: "go:16e835e6349558afbd479c09a2594198a865b078bc0752db56616a0a9e011e4b", Kind: foundrycontract.Kind("array"), Nullable: true,
 			Element: "github.com/weiloon1234/Foundry-Go/datatable.Filter",
@@ -79,6 +86,12 @@ type ExportRequestValidationFieldSet struct {
 	// against the manager's bounds and then ignored.
 	//
 	Request foundryvalidation.Field[ExportRequest, Request]
+	// TimeZone validates the declared JSON property "time_zone".
+	//
+	// TimeZone is the viewer's time zone for the date-times of an XLSX file, as an IANA name such as
+	// Asia/Kuala_Lumpur or an offset such as +08:00. Omitted means the manager's Config.TimeZone.
+	//
+	TimeZone foundryvalidation.Field[ExportRequest, foundryvalue.Optional[temporal.ZoneName]]
 }
 
 // ExportRequestValidationFields returns typed field descriptors.
@@ -95,6 +108,9 @@ var foundryExportRequestValidationFields = sync.OnceValue(func() *ExportRequestV
 		}),
 		Request: foundryvalidation.DefineField("request", func(input ExportRequest) Request {
 			return input.Request
+		}),
+		TimeZone: foundryvalidation.DefineField("time_zone", func(input ExportRequest) foundryvalue.Optional[temporal.ZoneName] {
+			return input.TimeZone
 		}),
 	}
 })

@@ -92,8 +92,9 @@ are acceptance examples, not starter applications.
   error formatting, secrets, credentials, private payloads or partially hydrated models.
   Wrap application errors before diagnostic formatting while preserving cause identity
   for `errors.Is`/`errors.As`; see the [diagnostic contract](database/orm/README.md#diagnostic-redaction).
-  The one exception is `http.failure_text.enabled`: bounded error text in the request
-  log, refused at Build outside the `development` and `testing` environments.
+  The one exception is `http.failure_text.enabled`: bounded error text in the failure
+  records of requests, jobs and schedules, refused at Build outside the `development` and
+  `testing` environments.
 - Typed identity, authenticated credentials and token scopes do not replace current
   resource/tenant authorization. Authority errors must never grant access. Preserve
   the existing request-scope freshness and registered policy contracts described in

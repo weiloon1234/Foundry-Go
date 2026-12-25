@@ -145,7 +145,7 @@ func prepareMFA(c *MFASettings, s Settings, source clock.Clock) error {
 		return nil
 	}
 	if !s.Encryption.Enabled() {
-		return safeerror.NewFault(fault.Missing, "MFA requires application encryption keys (Encryption.KeyID and Encryption.Key)")
+		return safeerror.NewFault(fault.Missing, "features.auth.mfa requires encryption.key_id and encryption.key")
 	}
 	if c.Config.Namespace == (keyspace.Namespace{}) {
 		c.Config.Namespace = s.Services.Namespace

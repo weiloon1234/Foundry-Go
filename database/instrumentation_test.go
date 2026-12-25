@@ -79,6 +79,32 @@ func TestQueryObserverAndSlowLogReportStatementsWithoutArguments(t *testing.T) {
 	}
 }
 
+// Rows that a callback leaves open are closed after it. Their slow statement is logged all
+// the same, also here, where no frame of an application is on the stack.
+func TestSlowStatementOfOpenRowsIsLogged(t *testing.T) {
+	leave := func(tx *database.Tx) error { _, err := tx.Query(t.Context(), "SELECT 1"); return err }
+	for name, callback := range map[string]func(*database.Tx) error{
+		"transaction": leave,
+		"savepoint":   func(tx *database.Tx) error { return tx.Savepoint(t.Context(), leave) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			db, err := database.Open(t.Context(), database.Adapter{Connector: connector{&driverState{}}}, database.DefaultPoolConfig(),
+				database.WithSlowQueryLog(slog.New(slog.NewTextHandler(&logs, nil)), time.Nanosecond))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close(context.Background())
+			if err := db.Transaction(t.Context(), callback); err == nil {
+				t.Fatal("open rows were accepted")
+			}
+			if strings.Count(logs.String(), "operation=query") != 1 {
+				t.Fatal("the statement of the open rows is not in the log", logs.String())
+			}
+		})
+	}
+}
+
 func TestQueryObserverPanicsAndFailuresAreContained(t *testing.T) {
 	state := &driverState{}
 	failure := errors.New("driver failure")

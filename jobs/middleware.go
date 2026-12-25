@@ -3,11 +3,11 @@ package jobs
 import (
 	"context"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/contextlink"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/ratelimit"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -25,6 +25,8 @@ type Middleware[P any] struct {
 	// the attempt although the handler's effects happened. Nil is skipped.
 	After Handler[P]
 	// Failed runs, for each entered middleware in reverse order, when a Before, the handler or an After fails or the context ends, receiving the failure so far. An error it returns joins the failure.
+	// It runs for every failed attempt, not only the last. Its context is that of the attempt, so it is already done after a timeout or cancellation; for a write use context.WithTimeout(context.WithoutCancel(ctx), limit).
+	// To act once when the job failed for good, also when its worker process died, use Workflow.WithCatch.
 	Failed func(context.Context, P, error) error
 }
 
@@ -191,41 +193,21 @@ func (d Definition[P]) DeclareWith(handler Handler[P], options HandlerOptions[P]
 		}
 		// The lease outlives the attempt's deadline: it is released only after
 		// the handler actually exits, never by the invocation timeout.
-		guard, acquired, err := options.Overlap.acquire(context.WithoutCancel(ctx), payload)
+		held, err := options.Overlap.acquire(context.WithoutCancel(ctx), payload)
 		if err != nil {
 			return preparedJob{}, err
 		}
-		if !acquired {
+		if held == nil {
 			if options.Overlap.options.Mode == SkipOnOverlap {
 				return preparedJob{invoke: func(context.Context) error { return nil }}, nil
 			}
 			return preparedJob{delay: options.Overlap.options.Delay}, nil
 		}
-		ttl := options.Overlap.options.TTL
-		var mu sync.Mutex
-		invoked, released := false, false
-		release := func() {
-			mu.Lock()
-			defer mu.Unlock()
-			if invoked || released {
-				return
-			}
-			released = true
-			ctx, cancel := context.WithTimeout(context.Background(), ttl)
-			defer cancel()
-			_ = guard.Release(ctx)
-		}
-		return preparedJob{release: release, invoke: func(ctx context.Context) error {
-			mu.Lock()
-			if released {
-				mu.Unlock()
-				return safeerror.NewFault(fault.Closed, "job overlap lease was already released")
-			}
-			invoked = true
-			mu.Unlock()
-			held, end := holdLease(ctx, guard, ttl)
-			defer end()
-			return run(held)
+		return preparedJob{release: held.release, invoke: func(ctx context.Context) error {
+			defer held.release()
+			linked, unlink := contextlink.Link(ctx, held.ctx)
+			defer unlink()
+			return run(linked)
 		}}, nil
 	}
 	return declaration, nil

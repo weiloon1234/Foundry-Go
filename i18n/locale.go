@@ -5,12 +5,12 @@ package i18n
 
 import (
 	"context"
-	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/localetag"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"golang.org/x/text/language"
 )
@@ -90,57 +90,33 @@ func (s LocaleSet) Locales() []LocaleID { return slices.Clone(s.ids) }
 // Contains reports whether the locale is in the set.
 func (s LocaleSet) Contains(id LocaleID) bool { _, ok := slices.BinarySearch(s.ids, id); return ok }
 
-// Match returns id when it is supported, otherwise its nearest supported
-// parent tag (en-GB → en, zh-Hant-TW → zh-Hant). A language-script tag such as
-// zh-Hant or sr-Latn has no parent, so fallback never switches writing system.
+// Match returns id when it is supported, otherwise its nearest supported relative:
+// a parent tag (en-GB → en, zh-Hant-TW → zh-Hant), then the language with the
+// script that id implies (zh-CN → zh-Hans, zh-TW → zh-Hant), then the bare
+// language. A tag that names a script never selects a bare language written in
+// another one: zh-Hans → zh, but zh-Hant selects nothing among en and zh.
 // Unrelated siblings are never selected. This is the single parent-locale rule
-// shared by request resolution, UI catalog lookup and model-content fallback.
+// shared by request resolution, UI catalog lookup, model-content fallback and the
+// generated client's matchLocale.
 func (s LocaleSet) Match(id LocaleID) (LocaleID, bool) {
-	for {
-		if s.Contains(id) {
-			return id, true
-		}
-		parent, ok := parentLocale(id)
-		if !ok {
-			return "", false
-		}
-		id = parent
+	if s.Contains(id) {
+		return id, true
 	}
-}
-
-// parentLocale removes the final BCP 47 subtag. Intermediate truncations that
-// are not canonical locale IDs simply never match a validated LocaleSet. As in
-// CLDR, whose parent of a language-script locale is the root, a script subtag
-// directly after the language ends the chain: zh-Hant does not fall back to zh,
-// nor sr-Latn to sr, which may be written in another script.
-func parentLocale(id LocaleID) (LocaleID, bool) {
-	end := strings.LastIndexByte(string(id), '-')
-	if end <= 0 || strings.IndexByte(string(id[:end]), '-') < 0 && scriptSubtag(string(id[end+1:])) {
-		return "", false
-	}
-	return id[:end], true
-}
-
-// scriptSubtag reports an ISO 15924 script subtag: exactly four ASCII letters.
-func scriptSubtag(subtag string) bool {
-	if len(subtag) != 4 {
-		return false
-	}
-	for i := range len(subtag) {
-		if c := subtag[i] | 0x20; c < 'a' || c > 'z' {
-			return false
+	for relative := range localetag.Relatives(string(id)) {
+		if s.Contains(LocaleID(relative)) {
+			return LocaleID(relative), true
 		}
 	}
-	return true
+	return "", false
 }
 
-// appendChain appends requested, its supported parents, then final, skipping
+// appendChain appends requested, its supported relatives, then final, skipping
 // duplicates. Chains are short (bounded by subtags), so a linear scan is used.
 func (s LocaleSet) appendChain(result []LocaleID, requested, final LocaleID) []LocaleID {
 	result = append(result, requested)
-	for parent, ok := parentLocale(requested); ok; parent, ok = parentLocale(parent) {
-		if s.Contains(parent) && !slices.Contains(result, parent) {
-			result = append(result, parent)
+	for relative := range localetag.Relatives(string(requested)) {
+		if id := LocaleID(relative); s.Contains(id) && !slices.Contains(result, id) {
+			result = append(result, id)
 		}
 	}
 	if !slices.Contains(result, final) {
@@ -149,9 +125,9 @@ func (s LocaleSet) appendChain(result []LocaleID, requested, final LocaleID) []L
 	return result
 }
 
-// Fallbacks returns requested, its supported regional parents (en-GB → en,
-// never across a script subtag), the default, then remaining supported locales
-// in lexical order, without duplicates. Unsupported requested IDs fail.
+// Fallbacks returns requested, its supported relatives in the order of Match, the
+// default, then remaining supported locales in lexical order, without
+// duplicates. Unsupported requested IDs fail.
 func (s LocaleSet) Fallbacks(requested LocaleID) ([]LocaleID, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
@@ -192,15 +168,8 @@ type LocaleCatalog interface {
 
 // ValidateLocaleCatalog rejects nil locale catalogs, including typed nil values.
 func ValidateLocaleCatalog(c LocaleCatalog) error {
-	if c == nil {
+	if nilvalue.Is(c) {
 		return invalidLocale()
-	}
-	v := reflect.ValueOf(c)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Func, reflect.Chan, reflect.Interface, reflect.Slice:
-		if v.IsNil() {
-			return invalidLocale()
-		}
 	}
 	return nil
 }

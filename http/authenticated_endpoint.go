@@ -22,10 +22,10 @@ func ValidateAuthenticated[P, Q, B, M, R any](e AuthenticatedEndpoint[P, Q, B, M
 }
 func authenticatedEndpointValidate[P, Q, B, M, R any](e AuthenticatedEndpoint[P, Q, B, M, R], optional bool) error {
 	if e.authorization != nil && *e.authorization == nil {
-		return safeerror.NewFault(fault.Invalid, "request authorization callback is missing")
+		return refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "request authorization callback is missing"))
 	}
-	if err := authenticationValidate(e.binding, e.endpoint.route.spec.Access, optional, EndpointMethod(e.endpoint), EndpointPattern(e.endpoint), EndpointID(e.endpoint)); err != nil {
-		return err
+	if err := authenticationValidate(e.binding, e.endpoint.route.spec.Access, optional, e.endpoint.route.spec.Method); err != nil {
+		return refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, err)
 	}
 	return ValidateEndpoint(e.endpoint)
 }
@@ -59,7 +59,7 @@ func (e AuthenticatedEndpoint[P, Q, B, M, R]) Handle(handler func(context.Contex
 		return InvalidRouteRegistration(err)
 	}
 	if handler == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "authenticated endpoint requires a handler"))
+		return InvalidRouteRegistration(refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "authenticated endpoint requires a handler")))
 	}
 	return authenticatedEndpointAuthorized(e).Handle(subjectHandler(handler, e.binding.guard.Require))
 }
@@ -71,7 +71,7 @@ func HandleAuthenticatedBound[P, Q, B, M, R any](e AuthenticatedEndpoint[P, Q, B
 		return InvalidRouteRegistration(err)
 	}
 	if bind == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "authenticated endpoint requires a binding"))
+		return InvalidRouteRegistration(refusedRoute(e.endpoint.route.spec, e.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "authenticated endpoint requires a binding")))
 	}
 	return HandleBound(authenticatedEndpointAuthorized(e), bindSubject(bind, e.binding.guard.Require))
 }
@@ -107,7 +107,7 @@ type OptionalAuthenticationEndpoint[P, Q, B, M, R any] struct {
 // authorization callback.
 func ValidateOptional[P, Q, B, M, R any](e OptionalAuthenticationEndpoint[P, Q, B, M, R]) error {
 	if e.authorization != nil && *e.authorization == nil {
-		return safeerror.NewFault(fault.Invalid, "request authorization callback is missing")
+		return refusedRoute(e.required.endpoint.route.spec, e.required.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "request authorization callback is missing"))
 	}
 	return authenticatedEndpointValidate(e.required, true)
 }
@@ -136,7 +136,7 @@ func (e OptionalAuthenticationEndpoint[P, Q, B, M, R]) Handle(handler func(conte
 		return InvalidRouteRegistration(err)
 	}
 	if handler == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "optional authentication endpoint requires a handler"))
+		return InvalidRouteRegistration(refusedRoute(e.required.endpoint.route.spec, e.required.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "optional authentication endpoint requires a handler")))
 	}
 	return optionalAuthenticationEndpointAuthorized(e).Handle(subjectHandler(handler, e.required.binding.guard.Optional))
 }
@@ -148,7 +148,7 @@ func HandleOptionalBound[P, Q, B, M, R any](e OptionalAuthenticationEndpoint[P, 
 		return InvalidRouteRegistration(err)
 	}
 	if bind == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "optional authentication endpoint requires a binding"))
+		return InvalidRouteRegistration(refusedRoute(e.required.endpoint.route.spec, e.required.endpoint.route.path.pattern, safeerror.NewFault(fault.Invalid, "optional authentication endpoint requires a binding")))
 	}
 	return HandleBound(optionalAuthenticationEndpointAuthorized(e), bindSubject(bind, e.required.binding.guard.Optional))
 }

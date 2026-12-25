@@ -98,6 +98,10 @@ The [transaction correlation examples](transactionqueries/correlations_postgres_
 
 The [JSON examples](jsonqueries/) exercise typed immutable payloads, exact decimals, whole-document containment, typed nested and recursive paths, typed map/array access, quoted scalars, JSON kinds, nullable projections, partial updates, eager relations and canonical natural keys. Malformed stored documents fail complete hydration; separate negative-compilation fixtures reject unrelated payloads, owners, scalar values, keys and query phases.
 
+The [stored JSON change](jsonchanges/) reads and writes one PostgreSQL row with the payload type of the release before a change and of the one after it, and deploys one release after the other for a property that is removed or renamed.
+
+The [guessed names](guessednames/) compile the examples of the guide [names you might guess](../../../docs/guides/names-you-might-guess.md), and run its queries and writes against PostgreSQL.
+
 The [RANGE and named-window examples](framequeries/) cover exact decimals, integer/float ordering, nullable peers, descending frames, calendar/DST boundaries, month ends, interval styles, shared definitions, CTE discovery and correlated windows. They retain generated sample models and native result slices.
 
 The [computed key examples](keyqueries/) exercise typed grouped reports, computed partitions and distinct models/values, selected aggregate/window keys, CTE/correlation composition and invalid scope/phase boundaries. Results retain native slices and declared projection types.

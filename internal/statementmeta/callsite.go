@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// Unavailable is the call site of a stack without an application frame.
+const Unavailable = "unavailable:0"
+
 type siteKey struct{}
 
 // CaptureSite preserves the caller across a framework-owned goroutine boundary.
@@ -21,7 +24,7 @@ func fallbackSite(ctx context.Context) string {
 	if site, _ := ctx.Value(siteKey{}).(string); site != "" {
 		return site
 	}
-	return "unavailable:0"
+	return Unavailable
 }
 
 // CallSite names the nearest application frame. Framework, runtime, HTTP server

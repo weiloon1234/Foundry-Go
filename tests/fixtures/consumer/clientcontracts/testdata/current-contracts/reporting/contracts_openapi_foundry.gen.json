@@ -97,6 +97,9 @@
           },
           "request": {
             "$ref": "#/components/schemas/Request"
+          },
+          "time_zone": {
+            "$ref": "#/components/schemas/Optional_ZoneName"
           }
         },
         "required": [
@@ -570,6 +573,18 @@
         "type": "string",
         "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/datatable.Operator"
       },
+      "Optional_ZoneName": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ZoneName"
+          }
+        ],
+        "not": {
+          "type": "null"
+        },
+        "title": "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/temporal.ZoneName]",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/temporal.ZoneName]"
+      },
       "OrderID": {
         "format": "uuid",
         "minLength": 1,
@@ -727,6 +742,11 @@
         "x-foundry-integer-bits": 64,
         "x-foundry-integer-signed": true,
         "x-foundry-type-id": "foundry.test/consumer/reporting.WideLevel"
+      },
+      "ZoneName": {
+        "title": "github.com/weiloon1234/Foundry-Go/temporal.ZoneName",
+        "type": "string",
+        "x-foundry-type-id": "github.com/weiloon1234/Foundry-Go/temporal.ZoneName"
       }
     },
     "securitySchemes": {
@@ -2352,6 +2372,17 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/String"
+            },
+            "style": "form",
+            "x-foundry-url-syntax": "text"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "time_zone",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ZoneName"
             },
             "style": "form",
             "x-foundry-url-syntax": "text"

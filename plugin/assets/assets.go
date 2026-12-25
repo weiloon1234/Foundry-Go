@@ -10,6 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/internal/generate"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/plugin/manifest"
 )
@@ -40,13 +41,13 @@ type Report = generate.Report
 type Recovery = generate.Recovery
 
 // MaxFiles is the most files one bundle or scaffold render may hold; a larger set is refused.
-const MaxFiles = generate.MaxDistributionFiles
+const MaxFiles = publication.MaxDistributionFiles
 
 // MaxBytes is the most bytes all files of one bundle or scaffold render may hold together, 32 MiB.
-const MaxBytes = generate.MaxDistributionBytes
+const MaxBytes = publication.MaxDistributionBytes
 
 // MaxFileBytes is the most bytes one distributed file may hold, 8 MiB.
-const MaxFileBytes = generate.MaxDistributionFileBytes
+const MaxFileBytes = publication.MaxDistributionFileBytes
 
 // Bundle snapshots every source file. It is safe to share across applications;
 // inspection returns copies and publication does not modify the bundle.
@@ -85,7 +86,7 @@ func Snapshot(files []File) (map[string][]byte, error) {
 		}
 		outputs[file.Path] = file.Data
 	}
-	return generate.SnapshotDistribution(outputs)
+	return publication.SnapshotDistribution(outputs)
 }
 
 // Info returns distribution metadata, or zero metadata for a nil bundle.
@@ -117,7 +118,8 @@ func (b *Bundle) Publish(ctx context.Context, dir string, check bool) (Report, e
 	if b == nil || b.files == nil {
 		return Report{}, safeerror.NewFault(fault.Invalid, "uninitialized plugin assets")
 	}
-	return generate.PublishDistribution(ctx, dir, b.info, b.files, check)
+	report, err := publication.PublishDistribution(ctx, dir, b.info, b.files, check)
+	return Report{Written: report.Written, Removed: report.Removed}, err
 }
 
 // Recover is the shared publisher recovery entry point; the same operation is
@@ -126,7 +128,8 @@ func Recover(ctx context.Context, dir string) (Recovery, error) {
 	if ctx == nil {
 		return Recovery{}, safeerror.NewFault(fault.Invalid, "nil plugin publication context")
 	}
-	return generate.Recover(ctx, dir)
+	recovery, err := publication.Recover(ctx, dir)
+	return Recovery(recovery), err
 }
 
 var bundles = foundation.NewCollection[*Bundle]("plugin.assets")

@@ -1,6 +1,7 @@
 // Package failuretext owns the rule for adding application error text to the
-// HTTP request failure log. Only a local environment can create the grant, and
-// code outside the framework cannot name its type.
+// failure logs of requests, job attempts and scheduled runs. Only a local
+// environment can create the grant, and code outside the framework cannot name
+// its type.
 package failuretext
 
 import (
@@ -8,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
-// Grant permits error text in request failure logs. Its zero value permits nothing.
+// Grant permits error text in failure logs. Its zero value permits nothing.
 type Grant struct{ local bool }
 
 // Local returns a grant for exactly the "development" and "testing"

@@ -68,7 +68,12 @@ primitives and grammar.
 
 `NewRouter` validates all registrations before returning a usable router. Duplicate
 route IDs, missing parameter bindings, invalid declarations and ambiguous native
-patterns return ordinary classifiable errors. Registration order cannot choose a
+patterns return ordinary classifiable errors. A refused endpoint or raw route names its
+method, path and ID, for example
+`GET /countries (countries.index): invalid: endpoint requires a handler`.
+When the mistake is in the route itself, in its scope or in an option before `Within`,
+the path and name of the scope can be missing. A duplicate ID and an ambiguous pattern
+name only the ID. Registration order cannot choose a
 winner for an ambiguous overlap. There is no global router or default mux mutation.
 
 Every route explicitly declares `Public` or `Guarded`. A guarded declaration may

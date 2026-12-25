@@ -11,12 +11,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/translations"
 )
 
-// Article is a persisted model. Add domain fields, then run foundry generate.
-// Example: Article{}.
-//
 //foundry:model table=articles key=ID var=Articles
 type Article struct {
-	// ID is the concrete owner key. Example: record.ID.
 	ID model.ID[Article]
 	// Title holds translated text stored in foundry_model_translations as field "title", one row per locale. Example: record.Title.IsLoaded().
 	Title translations.Text
@@ -28,50 +24,29 @@ type Article struct {
 	SEO metadata.Value[ArticleSEO]
 }
 
-// ArticleTables supplies this declaration to the package's Tables helper.
-// Example: orm.Check(ArticleTables()...).
 func ArticleTables() []orm.CheckedTable { return []orm.CheckedTable{Articles} }
 
-// Declare relations after the tables they reference to avoid initialization cycles.
-
-// ArticleSEO is Article.SEO's stored metadata. Add JSON-tagged fields; removing
-// or renaming one requires a metadata version increment. Example: ArticleSEO{}.
-//
 //foundry:dto
 type ArticleSEO struct{}
 
-// ArticleDisk names the attachment disk; configure it in storage settings.
-// Example: ArticleDisk.ID().
 var ArticleDisk = storage.DefineDisk("public")
 
-// ArticleExtensionOwner pins the persisted owner identity. Keep it stable when renaming tables.
-// Example: extensions.ORMIdentity(ArticleExtensionOwner).Reference(id).
 var ArticleExtensionOwner = extensions.DefineORMOwner("articles", articlesIdentity, extensions.OwnerOptions{StorageModel: "articles"})
 
-// ArticleExtensionSlots groups typed external-store handles. Example: ArticleExtensions.From(runtime).
 type ArticleExtensionSlots struct {
-	// Title configures translated text stored in foundry_model_translations as field "title", one row per locale. Example: ArticleExtensions.Title.Registration().
-	Title translations.TextHandle[Article, model.ID[Article]]
-	// Logo configures the single file of attachment collection "logo", recorded in foundry_attachments with its bytes on the policy's disk. Example: ArticleExtensions.Logo.Registration().
-	Logo attachments.OneHandle[Article, model.ID[Article]]
-	// Gallery configures the ordered files of attachment collection "gallery", recorded in foundry_attachments with their bytes on the policy's disk. Example: ArticleExtensions.Gallery.Registration().
+	Title   translations.TextHandle[Article, model.ID[Article]]
+	Logo    attachments.OneHandle[Article, model.ID[Article]]
 	Gallery attachments.ManyHandle[Article, model.ID[Article]]
-	// SEO configures the typed metadata value "seo" stored in foundry_model_metadata, with no model column. Example: ArticleExtensions.SEO.Registration().
-	SEO metadata.ValueHandle[Article, model.ID[Article], ArticleSEO]
+	SEO     metadata.ValueHandle[Article, model.ID[Article], ArticleSEO]
 }
 
-// ArticleExtensions declares policies independently of table initialization.
-// Example: ArticleExtensions.From(runtime).
 var ArticleExtensions = ArticleExtensionSlots{
-	Title: translations.TextOf(ArticleExtensionOwner, "title", translations.Options{}, extensions.BindSlot(Articles.Key(), Articles.Title)),
-	// List accepted media types (or an Image plan); assembly rejects an empty policy.
-	Logo: attachments.OneOf(ArticleExtensionOwner, "logo", attachments.Policy{Disk: ArticleDisk, Accepted: []storage.MediaType{}}, extensions.BindSlot(Articles.Key(), Articles.Logo)),
-	// List accepted media types (or an Image plan); assembly rejects an empty policy.
+	Title:   translations.TextOf(ArticleExtensionOwner, "title", translations.Options{}, extensions.BindSlot(Articles.Key(), Articles.Title)),
+	Logo:    attachments.OneOf(ArticleExtensionOwner, "logo", attachments.Policy{Disk: ArticleDisk, Accepted: []storage.MediaType{}}, extensions.BindSlot(Articles.Key(), Articles.Logo)),
 	Gallery: attachments.ManyOf(ArticleExtensionOwner, "gallery", attachments.Policy{Disk: ArticleDisk, Accepted: []storage.MediaType{}}, extensions.BindSlot(Articles.Key(), Articles.Gallery)),
 	SEO:     metadata.ValueOf(ArticleExtensionOwner, "seo", metadata.Spec[ArticleSEO]{}, ArticleSEOJSON(), extensions.BindSlot(Articles.Key(), Articles.SEO)),
 }
 
-// From borrows runtime managers once. Example: ArticleExtensions.From(runtime).
 func (d ArticleExtensionSlots) From(runtime slots.Runtime) ArticleExtensionSlots {
 	d.Title = d.Title.From(runtime.Translations)
 	d.Logo = d.Logo.From(runtime.Attachments)
@@ -80,7 +55,6 @@ func (d ArticleExtensionSlots) From(runtime slots.Runtime) ArticleExtensionSlots
 	return d
 }
 
-// All returns typed eager loaders. Example: Articles.Query().With(bound.All()...).
 func (d ArticleExtensionSlots) All() []orm.Relation[Article] {
 	return []orm.Relation[Article]{
 		d.Title.Relation(Articles.Title),
@@ -90,8 +64,6 @@ func (d ArticleExtensionSlots) All() []orm.Relation[Article] {
 	}
 }
 
-// ArticleExtensionDeclaration includes ordinary deletion cleanup.
-// Example: builder.Models(ArticleExtensionDeclaration()).
 func ArticleExtensionDeclaration() slots.Declaration {
 	return slots.DeclareORM(ArticleExtensionOwner, slots.Parts{
 		Translations: []translations.Registration{ArticleExtensions.Title.Registration()},

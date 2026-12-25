@@ -1,5 +1,5 @@
 """Recovery seams exercise real owners; machine I/O stays inside WiringHost."""
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 import copy
 import hashlib
@@ -48,33 +48,24 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
             self.assertTrue(lifecycle.recovery_ready(self.host, entry, self.journal))
         self.assertTrue(self.host.running)
 
-    def test_feature_key_archive_round_trips_effective_http_allocation(self):
-        self.build_archive(unix=True)
+    def configure_backup(self, entry):
         import backup
-        import recover
         from test_backup import RECIPIENT
-        plan = self.request('bootstrap-plan', topology=self.topology.projection())
-        self.request('bootstrap-apply', topology=self.topology.projection(), plan_token=plan['plan_token'], confirm=True)
-        _, entry = self.host.require_identity(self.project, self.profile)
-        base = self.host.paths.instance_config(entry['name']) / 'app.env'
-        original = base.read_bytes()
-        self.request('activate', archive=str(self.archive), archive_sha256=c.digest(self.archive))
-        _, entry = self.host.require_identity(self.project, self.profile)
-        _, _, inventory, _ = lifecycle.load(self.host, entry)
-        endpoint = next(e for e in inventory.resolution.endpoints if e.role == 'http' and e.listener == 'http')
-        self.assertEqual(entry['allocations']['http_port'], endpoint.port)
-        self.assertNotEqual(c.parse_env(original.decode())['APP__HTTP__SERVER__ADDRESS'], f'127.0.0.1:{endpoint.port}')
         backup._write_private(self.host, self.host.paths.p(backup.REPOSITORY), {
             'endpoint': 'https://backup.example.invalid', 'region': 'auto', 'bucket': 'backup-fixture',
             'access_key_id': 'fixture-access', 'secret_access_key': 'fixture-secret', 'cipher_pass': 'c' * 43,
             'host_id': entry['host_id'], 'cluster_token': 'fixture-cluster'})
         backup._write_private(self.host, backup._instance_settings_path(self.host, entry),
                               {'instance_id': self.profile['instance_id'], 'age_recipients': [RECIPIENT]})
-        runtime_marker = self.host.paths.p(inventory.resolution.unix_endpoints[0].directory) / 'runtime-only'
-        runtime_marker.write_text('not-backup-data')
-        captured = {}
+
+    @contextmanager
+    def key_archives(self):
+        """The archives that the host uploads, as the holder of an age identity reads them."""
+        import backup
+        import recover
+        captured = []
         def encrypt(host, plain, encrypted, recipients):
-            captured.update(recover.read_archive(plain))
+            captured.append((recipients, recover.read_archive(plain)))
             encrypted.write_bytes(b'fixture-encrypted')
         # Fake-host runtime files use the temporary root in absolute _FILE paths.
         def paths(name):
@@ -87,7 +78,71 @@ class FeatureRecoveryTests(wiring.FeatureWiringFixture):
                 patch.object(backup, 'instance_paths', side_effect=paths), \
                 patch.object(recover, 'instance_paths', side_effect=paths), \
                 patch.object(self.host.paths, 'p', side_effect=rooted):
+            yield captured
+
+    def test_a_feature_instance_replaces_its_backup_keys_and_recipients(self):
+        import backup
+        import recover
+        self.build_archive(secrets=True)
+        private = {'configuration': {'FOUNDRY_SERVICE_SECRET__RELAY_TOKEN': 'recovery-secret-canary'}}
+        plan = self.request('bootstrap-plan', topology=self.topology.projection())
+        self.request('bootstrap-apply', topology=self.topology.projection(), plan_token=plan['plan_token'], confirm=True, secrets=private)
+        _, entry = self.host.require_identity(self.project, self.profile)
+        self.configure_backup(entry)
+        self.host.paths.p(backup.CONFIG_DIR).mkdir(mode=0o700, parents=True, exist_ok=True)
+        cluster = {'ownership_token': 'fixture-cluster', 'port': 55432, 'data_path': '/var/lib/foundry/postgresql/18/foundry',
+                   'socket_directory': '/run/foundry/postgresql'}
+        repository = {key: value for key, value in backup._repository_settings(self.host).items()
+                      if key in ('endpoint', 'region', 'bucket', 'access_key_id', 'secret_access_key')}
+        recipients = ['age1' + 'b' * 58]
+        def rotate(action, name, value):
+            return self.request(action, confirm=True, secrets={name: value})
+        with patch.object(backup, '_cluster', return_value=cluster), self.key_archives() as archives:
+            backup._install_configuration(self.host, cluster)
+            # Nothing is deployed yet, so there is nothing to recover. The keys are replaced nevertheless.
+            self.assertEqual({}, rotate('backup-keys-rotate', 'backup_s3', {**repository, 'access_key_id': 'first-access'})['key_archives'])
+            self.assertNotIn('key_archive', rotate('backup-recipients-rotate', 'age_recipients', recipients))
+            self.assertEqual(('first-access', recipients), (backup._repository_settings(self.host)['access_key_id'],
+                                                             backup._settings(self.host, entry)['age_recipients']))
+            self.assertEqual([], archives)
+            self.request('activate', archive=str(self.archive), archive_sha256=c.digest(self.archive), confirm=True)
+            _, entry = self.host.require_identity(self.project, self.profile)
+            _, selection, inventory, _ = lifecycle.load(self.host, entry)
+            running = dict(self.host.running)
+            receipt = rotate('backup-keys-rotate', 'backup_s3', {**repository, 'access_key_id': 'second-access'})
+            self.assertEqual('complete', receipt['key_archives'][self.profile['instance_id']]['status'])
+            rotate('backup-recipients-rotate', 'age_recipients', recipients)
+            _, entry = self.host.require_identity(self.project, self.profile)
+            _, unchanged, current, _ = lifecycle.load(self.host, entry)
+            self.assertEqual((selection, inventory.resolution, running), (unchanged, current.resolution, self.host.running))
+            self.assertEqual([recipients, recipients], [recipient for recipient, _ in archives])
+            for _, archive in archives:
+                self.assertEqual('second-access', json.loads(archive['recovery/pgbackrest-repository.json'])['access_key_id'])
+                recovered = recover.archive_configuration(self.project, self.profile, archive, entry['topology'])
+                self.assertEqual(inventory.resolution, recovered['feature'].resolution)
+        self.assertEqual(2, sum('pgbackrest' in args and args[-1] == 'check' for args in self.host.commands))
+
+    def test_feature_key_archive_round_trips_effective_http_allocation(self):
+        self.build_archive(unix=True)
+        import backup
+        import recover
+        plan = self.request('bootstrap-plan', topology=self.topology.projection())
+        self.request('bootstrap-apply', topology=self.topology.projection(), plan_token=plan['plan_token'], confirm=True)
+        _, entry = self.host.require_identity(self.project, self.profile)
+        base = self.host.paths.instance_config(entry['name']) / 'app.env'
+        original = base.read_bytes()
+        self.request('activate', archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        _, entry = self.host.require_identity(self.project, self.profile)
+        _, _, inventory, _ = lifecycle.load(self.host, entry)
+        endpoint = next(e for e in inventory.resolution.endpoints if e.role == 'http' and e.listener == 'http')
+        self.assertEqual(entry['allocations']['http_port'], endpoint.port)
+        self.assertNotEqual(c.parse_env(original.decode())['APP__HTTP__SERVER__ADDRESS'], f'127.0.0.1:{endpoint.port}')
+        self.configure_backup(entry)
+        runtime_marker = self.host.paths.p(inventory.resolution.unix_endpoints[0].directory) / 'runtime-only'
+        runtime_marker.write_text('not-backup-data')
+        with self.key_archives() as archives:
             receipt = backup.archive_keys(self.host, entry)
+            [(_, captured)] = archives
             recovered = recover.archive_configuration(self.project, self.profile, captured, entry['topology'])
         self.assertEqual(receipt['status'], 'complete')
         self.assertEqual(recovered['feature'].resolution.unix_endpoints, inventory.resolution.unix_endpoints)

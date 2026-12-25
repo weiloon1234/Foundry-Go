@@ -155,11 +155,11 @@ interface WireType {
   readonly element?: string; readonly length?: number; readonly bits?: number; readonly signed?: boolean; readonly format?: string; readonly non_empty?: boolean;
   readonly cases?: readonly unknown[]; readonly key?: { readonly value: WireType; readonly syntax: string; readonly server_only: boolean; readonly non_zero: boolean };
 }
-/** Custom URL syntax must be provided explicitly. Payload schema validation still runs. */
+/** Custom URL syntax other than a cursor must be provided explicitly. Payload schema validation still runs. */
 export interface URLCodec { format(value: unknown): string }
 export interface CodecOptions { readonly urlCodecs?: Readonly<Record<string, URLCodec>> }
 interface RuntimePolicy { readonly maxDepth: number; readonly decimalDigits: number; readonly metadataBytes: number; readonly messageBytes: number; readonly maxMessages: number; readonly semanticBytes: number; readonly requestHeaderBytes: string }
-// runtimePolicy is emitted from Go-owned constants beside the manifest.
+// runtimePolicy and cursorTypes are emitted from Go-owned constants beside the manifest.
 
 class WireCodec {
   private readonly types = new Map<string, WireType>();

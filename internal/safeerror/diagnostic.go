@@ -33,16 +33,18 @@ func WrapFault(code fault.Code, message string, cause error) error {
 // Join retains immutable diagnostics across cleanup aggregation. When any failure
 // is marked, unmarked siblings contribute only fallback text. When none is, the
 // result is a plain errors.Join, whose text formats every cause. Every original
-// cause remains in order, and a single failure keeps its exact identity.
+// cause remains in order, and a single failure keeps its exact identity. A failure
+// that an earlier one already carries, such as the read error that closing the rows
+// returns again, is not repeated.
 func Join(fallback string, failures ...error) error {
 	var messages []string
-	var only error
+	var kept []error
 	known := false
 	for _, failure := range failures {
-		if failure == nil {
+		if failure == nil || slices.ContainsFunc(kept, func(earlier error) bool { return carries(earlier, failure) }) {
 			continue
 		}
-		only = failure
+		kept = append(kept, failure)
 		message, owned := OwnedMessage(failure)
 		known = known || owned
 		if !owned {
@@ -50,14 +52,29 @@ func Join(fallback string, failures ...error) error {
 		}
 		messages = append(messages, message)
 	}
-	if len(messages) <= 1 {
-		return only
+	switch len(kept) {
+	case 0:
+		return nil
+	case 1:
+		return kept[0]
 	}
-	joined := errors.Join(failures...)
+	joined := errors.Join(kept...)
 	if known {
 		return Owned(strings.Join(messages, "\n"), joined)
 	}
 	return joined
+}
+
+// carries looks for failure in the markers around err, without calling application code.
+func carries(err, failure error) bool {
+	marker, ok := err.(*owned)
+	for ok {
+		if failure == error(marker) {
+			return true
+		}
+		marker, ok = marker.cause.(*owned)
+	}
+	return false
 }
 
 // Retain reattaches an already captured diagnostic after an owner adds outcome

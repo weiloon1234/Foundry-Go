@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
 )
 
 const headerQuerySource = `package sample
@@ -48,12 +50,13 @@ func TestQueryHeaderGeneration(t *testing.T) {
 		"HeaderParam[Input, Packed]", "OptionalHeaderParam[Input, Packed]", "TextQuery[Packed, *Packed]",
 		"OptionalQueryParam[Input, string](\"X-App-Version\"", "OptionalQueryParam[Input, uint16](\"page\"",
 		"WithPresentation", "app.version", "sync.OnceValue",
+		"Search validates the declared query parameter \"X-App-Version\".", "Version validates the declared request header \"X-App-Version\".",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("header output missing %q:\n%s", want, output)
 		}
 	}
-	for _, unwanted := range []string{"Ignored", "RepeatedQueryParam", "ValidationFields"} {
+	for _, unwanted := range []string{"Ignored", "RepeatedQueryParam"} {
 		if strings.Contains(output, unwanted) {
 			t.Fatalf("header output acquired %q", unwanted)
 		}
@@ -70,8 +73,11 @@ func TestQueryHeaderGeneration(t *testing.T) {
 	write(t, dir, "headers_test.go", `package sample_test
 import (
  "testing"
+ "errors"
  sample "foundry.test/generator"
  foundryhttp "github.com/weiloon1234/Foundry-Go/http"
+ "github.com/weiloon1234/Foundry-Go/validation"
+ "github.com/weiloon1234/Foundry-Go/value"
 )
 func TestHeaderMetadata(t *testing.T) {
  headers,err:=foundryhttp.RequestHeaderParameters(sample.InputDescriptor())
@@ -86,9 +92,46 @@ func TestHeaderMetadata(t *testing.T) {
  headers,err=foundryhttp.RequestHeaderParameters(only)
  if err!=nil || len(headers)!=1 || headers[0].Name!="X-Version" {t.Fatalf("header-only metadata: %+v, %v",headers,err)}
 }
+func TestParameterFields(t *testing.T) {
+ fields:=sample.InputValidationFields()
+ rule:=validation.All(
+  validation.Rules(fields.Version, validation.NonBlank[sample.Version]()),
+  validation.Rules(fields.Page, validation.Optional(validation.Min[uint16](1))),
+ )
+ var rejected *validation.Errors
+ err:=validation.Check(rule, t.Context(), sample.Input{Page:value.Set[uint16](0)}, validation.DefaultLimits())
+ if !errors.As(err,&rejected) {t.Fatal(err)}
+ issues:=rejected.Issues()
+ if len(issues)!=2 || issues[0].Path!="/X-App-Version" || issues[1].Path!="/page" {t.Fatalf("parameter issues: %+v",issues)}
+}
 `)
 	if output, _, err := runFixtureGo(t, dir, "test", "."); err != nil {
 		t.Fatalf("generated header consumer failed: %v\n%s", err, output)
+	}
+}
+
+// A project may already declare the selectors that a query now generates.
+func TestQueryKeepsHandwrittenValidationFields(t *testing.T) {
+	t.Parallel()
+	for name, files := range map[string]map[string]string{
+		"function":  {"fields.go": "package sample\nfunc InputValidationFields() string { return Parameters.Names }\n"},
+		"type":      {"fields.go": "package sample\ntype InputValidationFieldSet struct{}\n"},
+		"test file": {"fields_test.go": "package sample\nfunc InputValidationFields() {}\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := fixture(t, strings.Replace(headerQuerySource, "var Parameters = InputDescriptor()", "var Parameters struct{ Names string }", 1))
+			for file, source := range files {
+				write(t, dir, file, source)
+			}
+			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
+				t.Fatal(err)
+			}
+			output := generatedSnapshot(t, dir)
+			if strings.Contains(output["input_foundry.gen.go"], "ValidationField") || !strings.Contains(output["headers_only_foundry.gen.go"], "HeadersOnlyValidationFields()") {
+				t.Fatal("a handwritten declaration did not take precedence for its own query only")
+			}
+		})
 	}
 }
 
@@ -165,7 +208,7 @@ func TestQueryHeaderSourceChangesInvalidateOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := generatedSnapshot(t, dir)
-	if !strings.Contains(after["input_foundry.gen.go"], "HeaderParam[Input, string]") || after[manifestName] == before[manifestName] {
+	if !strings.Contains(after["input_foundry.gen.go"], "HeaderParam[Input, string]") || after[frameworkinfo.GenerationManifest] == before[frameworkinfo.GenerationManifest] {
 		t.Fatal("source change did not update the binding and ownership manifest")
 	}
 	write(t, dir, "models.go", source)

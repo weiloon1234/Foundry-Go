@@ -514,6 +514,15 @@ class ManagedDNSTests(unittest.TestCase):
         self.assertEqual(set(self.provider.records), {record_id})
         self.assertEqual(self.provider.records[record_id]["content"], "203.0.113.20")
         self.assertEqual([m for m, _ in self.provider.calls].count("PATCH"), 1)
+        topology = t.parse_topology(declaration())
+        journal = {"intent": {**intent, "effective_profile": effective,
+                              "topology": {**topology.projection(), "sha256": topology.sha256}},
+                   "old_server_stopped_confirmed_at": c.now(), "private_takeover_healthy_at": c.now()}
+        with patch.object(self.host, "read_registry", return_value={"instances": {source["instance_id"]: self.entry}}), \
+                patch.object(recover, "_save"), patch("listeners.observe_dns", side_effect=OSError("unavailable")):
+            result = recover._dns_result(self.host, journal)
+        self.assertEqual((result["dns_cutover"], result["remaining_manual_steps"]),
+                         ("managed_applied", [f"Point DNS of {source['domain']} at the new server."]))
         with self.assertRaises(c.DeployError):
             recover.replacement_binding(raw, metadata, target, operation, "rehearsal")
 

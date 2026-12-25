@@ -763,10 +763,11 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(len(list(self.host.paths.p("/etc/foundry/backup/operations").glob("*.json"))), 2)
 
     def test_recovery_uses_recent_base_and_takes_diff_only_when_stale(self):
-        for hours, expected in ((2, None), (25, "diff")):
+        # The daily backup may start ten minutes late and needs some time, so one of the day before still counts.
+        for hours, expected in ((2, None), (24 + 20 / 60, None), (24 + 50 / 60, "diff")):
             with self.subTest(hours=hours):
                 operation = str(uuid.uuid4())
-                inventory = [{"label": LABEL, "type": "full", "timestamp": {"stop": int(time.time()) - hours * 3600}}]
+                inventory = [{"label": LABEL, "type": "full", "timestamp": {"stop": int(time.time() - hours * 3600)}}]
                 with patch.object(backup, "_info", return_value=inventory), \
                         patch.object(backup, "_database_backup", return_value=LABEL) as take:
                     backup._database_phase(self.host, backup._operation_path(self.host, self.entry, operation), operation, "recovery")

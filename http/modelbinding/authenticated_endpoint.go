@@ -26,13 +26,10 @@ func BindAuthenticated[P, Q, B, S, M, R any](transport AuthenticatedTransport[P,
 // ValidateAuthenticatedEndpoint checks the authenticated transport, resolver and any
 // resource-authorization callback.
 func ValidateAuthenticatedEndpoint[P, Q, B, S, M, R any](e AuthenticatedEndpoint[P, Q, B, S, M, R]) error {
-	if e.authorization != nil && *e.authorization == nil {
-		return safeerror.NewFault(fault.Invalid, "resource authorization callback is missing")
-	}
 	if err := validateTransport(e.transport); err != nil {
 		return err
 	}
-	return ValidateResolver(e.resolver)
+	return refused(e.transport.Description, validateBinding(e.resolver, e.authorization != nil && *e.authorization == nil))
 }
 
 // DescribeAuthenticatedEndpoint validates the model-binding declaration and returns
@@ -51,7 +48,7 @@ func (e AuthenticatedEndpoint[P, Q, B, S, M, R]) Handle(handler func(context.Con
 		return foundryhttp.InvalidRouteRegistration(err)
 	}
 	if handler == nil {
-		return foundryhttp.InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "authenticated model binding requires a handler"))
+		return foundryhttp.InvalidRouteRegistration(refused(e.transport.Description, safeerror.NewFault(fault.Invalid, "authenticated model binding requires a handler")))
 	}
 	resolve := func(ctx context.Context, subject S, in foundryhttp.Input[P, Q, B]) (Input[P, Q, B, M], error) {
 		bound, err := resolveInput(ctx, e.resolver, in)

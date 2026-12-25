@@ -85,9 +85,22 @@ Verification ceilings are separate from issuance parameters. Defaults permit
 existing hashes up to 128 MiB, six passes and eight lanes, with at most four active
 KDF operations per shared hasher (`MaxConcurrent`). Each running Argon2 check
 allocates its hash's memory cost: 64 MiB with the default parameters and up to
-`VerifyLimit.MemoryKiB` (128 MiB) for imported hashes, so the default bounds
-KDF memory to about 256 MiB (512 MiB worst case). Size `MaxConcurrent` to the
-instance's memory budget. Parameters and salt/key lengths are bounded before
+`VerifyLimit.MemoryKiB` (128 MiB) for imported hashes. So the checks that run at the
+same time use at most 256 MiB with the defaults (512 MiB worst case). Without a memory
+limit the process needs more: during a burst of checks the Go heap grows to a little more
+than twice the memory in use, and Go gives it back later. On a Mac, 16 hashes requested at
+the same time took a small program to 607 MB with the defaults, to 415 MB with
+`GOMEMLIMIT=384MiB`, and to 351 MB with `MaxConcurrent` 2. All three took about the same
+time. The deploy tools [set `GOMEMLIMIT`](deployment-host-services.md#memory-of-the-http-role)
+for the HTTP role. Size `MaxConcurrent` to the instance's memory budget. For a server with
+one or two processors, a project from the Starter can set it in `config/deploy.toml`:
+
+```toml
+[identity.password]
+max_concurrent = 2
+```
+
+Parameters and salt/key lengths are bounded before
 any Argon2 allocation. A hash above this instance's ceiling is rejected; configure
 an explicit ceiling suitable for supported imported hashes rather than letting stored
 parameters choose unbounded memory/CPU work. New hashing requires at least 19 MiB
@@ -116,7 +129,9 @@ hash for a password-confirmation step. Configure
 example `lockout.Define("accounts.confirm", auth.ConfirmationKeys(),
 lockout.DefaultPolicy())`: without it a stolen session could brute-force the
 password through confirmation. A locked subject fails with `lockout.Locked`
-(HTTP 429) before any hashing.
+(HTTP 429) before any hashing. The lock counts per person, so somebody with a stolen
+sign-in can also keep it closed for the owner. Offer a route on the account page that
+ends every sign-in (`RevokeAll`), and give it no rate limit per person.
 
 The timeout bounds admission. Excess checks queue for at
 most min(`Timeout`, 5s) before any KDF work starts, then fail with

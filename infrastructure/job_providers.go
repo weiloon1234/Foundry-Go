@@ -6,6 +6,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/jobs"
 	"github.com/weiloon1234/Foundry-Go/jobs/inline"
@@ -80,7 +81,7 @@ func (p *Plan) Worker(owner foundation.ProviderID, name jobs.ConnectionName, con
 	}
 	connection, ok := p.settings.Jobs.Connections[name]
 	if !ok {
-		return foundation.Module{}, safeerror.NewFault(fault.Missing, "worker connection is not configured")
+		return foundation.Module{}, namedservice.Unknown("worker.connection", name, settingPath(SettingsConfigKeys().Jobs.Connections))
 	}
 	if config.Namespace == (keyspace.Namespace{}) {
 		config.Namespace = connection.Dispatch.Namespace

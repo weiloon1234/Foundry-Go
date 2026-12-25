@@ -35,6 +35,8 @@ function validationEqual(value: unknown, candidate: unknown): boolean {
   if (candidate instanceof JSONNumber || typeof candidate === "number") return compareNumbers(value, candidate) === 0;
   return value === candidate;
 }
+function holdsNUL(value: unknown): boolean { return typeof value === "string" && value.includes("\0"); }
+// blankPattern is emitted from the Go table beside runtimePolicy.
 function validateRules(description: RuleDescription | undefined, input: unknown, limits: ValidationLimits, messages?: ValidationMessages): ValidationReport {
   if (!description) return { issues: [], complete: true, skipped: [] };
   const issues: Issue[] = [], skipped = new Set<string>(); let checks = 0, truncated = false;
@@ -43,19 +45,23 @@ function validateRules(description: RuleDescription | undefined, input: unknown,
     // A wire omission does not reveal the Go selector's zero-value behavior.
     // Presence-aware rules can decide; other leaves remain server checks.
     if (value === undefined && !["foundry.absent", "foundry.required", "foundry.prohibited", "foundry.not_nil"].includes(spec.id)) return undefined;
+    // Go refuses NUL in every rule that reads the text.
+    if (spec.id !== "foundry.not_nil" && holdsNUL(value)) return false;
     const parameters: Record<string, unknown> = Object.create(null);
     for (const p of spec.parameters ?? []) parameters[p.name] = p.value;
     if (typeof value === "string" && (textBytes(value) > limits.ValueBytes || !validUnicode(value))) reject("", "limit");
     const count = typeof value === "string" ? [...value].length : Array.isArray(value) ? value.length : value === null ? 0 : -1;
     const empty = (): boolean => parameters.empty_kind === "text" ? typeof value === "string" && trimGoSpace(value) === "" : parameters.empty_kind === "collection" ? value === null || typeof value === "object" && value !== null && Object.keys(value).length === 0 : false;
+    // Text of invisible characters alone is neither empty nor content.
+    const content = (): boolean => !empty() && !(parameters.empty_kind === "text" && typeof value === "string" && blankPattern.test(value));
     switch (spec.id) {
       case "foundry.absent": return value === undefined;
       case "foundry.not_nil": return value !== null && value !== undefined;
-      case "foundry.required": return value !== undefined && value !== null && !empty();
+      case "foundry.required": return value !== undefined && value !== null && content();
       case "foundry.prohibited": return value === undefined || value === null || empty();
-      case "foundry.non_empty": return !empty();
+      case "foundry.non_empty": return content();
       case "foundry.empty": return empty();
-      case "foundry.non_blank": return typeof value === "string" && trimGoSpace(value) !== "";
+      case "foundry.non_blank": return typeof value === "string" && !blankPattern.test(value);
       case "foundry.min_length": case "foundry.min_items": return count >= 0 && compareNumbers(count, parameters.min)! >= 0;
       case "foundry.max_bytes": return typeof value === "string" && compareNumbers(textBytes(value), parameters.max)! <= 0;
       case "foundry.max_length": case "foundry.max_items": return count >= 0 && compareNumbers(count, parameters.max)! <= 0;
@@ -66,7 +72,7 @@ function validateRules(description: RuleDescription | undefined, input: unknown,
         const match = parameters.values.some(candidate => validationEqual(value, candidate)); return spec.id === "foundry.not_one_of" ? !match : match;
       }
       case "foundry.same": case "foundry.different": {
-        if (!Array.isArray(value) || value.length !== 2) return false;
+        if (!Array.isArray(value) || value.length !== 2 || value.some(holdsNUL)) return false;
         const match = validationEqual(value[0], value[1]); return spec.id === "foundry.same" ? match : !match;
       }
       case "foundry.starts_with": return typeof value === "string" && typeof parameters.value === "string" && value.startsWith(parameters.value);
@@ -82,7 +88,7 @@ function validateRules(description: RuleDescription | undefined, input: unknown,
         if (value === null) return true;
         if (!Array.isArray(value)) return false;
         const seen = new Set<unknown>();
-        for (const item of value) { if (++checks > limits.Checks) reject("", "limit"); const key = item instanceof JSONNumber ? numericIdentity(item.text) : item; if (seen.has(key)) return false; seen.add(key); } return true;
+        for (const item of value) { if (++checks > limits.Checks) reject("", "limit"); const key = item instanceof JSONNumber ? numericIdentity(item.text) : item; if (seen.has(key) || holdsNUL(item)) return false; seen.add(key); } return true;
       }
       default: return undefined;
     }

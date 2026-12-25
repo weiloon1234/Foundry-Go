@@ -8,6 +8,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -95,7 +96,7 @@ func (p CachePolicy) compile() (compiledCachePolicy, error) {
 	if p.Immutable && (p.MaxAge == 0 || p.NoCache) {
 		return invalid("immutable responses require a positive max-age without no-cache")
 	}
-	if p.ExpiresFrom != nil && nilCookieValue(p.ExpiresFrom) {
+	if p.ExpiresFrom != nil && nilvalue.Is(p.ExpiresFrom) {
 		return invalid("cache Expires requires a non-nil application clock")
 	}
 	render := func(visibility string, sharedAllowed bool) string {

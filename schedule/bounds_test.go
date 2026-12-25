@@ -179,3 +179,42 @@ func testMaintenancePauseEndsCapacityWait(t *testing.T) {
 		t.Fatalf("stale occurrence was not missed: calls=%d history=%+v", calls.Load(), history)
 	}
 }
+
+// An occurrence that maintenance held back runs late only within the window.
+func TestCatchUpAfterMaintenanceDropsOccurrencesOlderThanTheWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		daily, err := schedule.IntervalFrom(24*time.Hour, time.Date(2026, 9, 16, 0, 1, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		options := schedule.DefaultOptions()
+		options.CatchUp = schedule.CatchUp{Window: time.Hour, Max: 1}
+		var calls atomic.Int32
+		declaration, err := schedule.Define("daily", daily, func(context.Context, schedule.Invocation) error { calls.Add(1); return nil }, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			paused time.Duration
+			calls  int32
+		}{{30 * time.Minute, 1}, {12 * time.Hour, 0}} {
+			calls.Store(0)
+			gate := &maintenance.Gate{}
+			f := newFixture(t, declaration)
+			f.startContext(t, maintenance.WithContext(t.Context(), gate))
+			if err := gate.Set(true); err != nil {
+				t.Fatal(err)
+			}
+			f.advance(test.paused)
+			synctest.Wait()
+			if err := gate.Set(false); err != nil {
+				t.Fatal(err)
+			}
+			f.advance(time.Millisecond)
+			synctest.Wait()
+			if calls.Load() != test.calls {
+				t.Error("wrong number of late runs after maintenance", test.paused, calls.Load())
+			}
+		}
+	})
+}

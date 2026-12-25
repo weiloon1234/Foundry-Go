@@ -197,9 +197,7 @@ func TestDuplicateSubmissionAndReceivingTransaction(t *testing.T) {
 	if scalar(t, receiving, `SELECT count(*) FROM workflow_delivery_receipts`) != 1 || scalar(t, receiving, `SELECT total FROM workflow_delivery_totals WHERE name='submissions'`) != 1 {
 		t.Fatal("duplicate delivery repeated receiving effect")
 	}
-	waitFor(t, func() bool {
-		return scalar(t, db, `SELECT count(*) FROM foundry_outbox WHERE publish_state='published'`) == 1
-	})
+	awaitCount(t, db, 1, `SELECT count(*) FROM foundry_outbox WHERE publish_state='published'`)
 	project, err := orm.Require(t.Context(), db, Projects.Query().Where(orm.Eq(Projects.TeamID, 1)))
 	if err != nil {
 		t.Fatal(err)

@@ -60,17 +60,17 @@ func (p *Plan) validateProtection(field string, s ProtectionSettings) error {
 		return nil
 	case MemoryProtection:
 		if s.Connection != "" {
-			return safeerror.NewFault(fault.Invalid, field+".connection applies only to the redis driver")
+			return safeerror.NewFault(fault.Invalid, "services."+field+".connection applies only to the redis driver")
 		}
 		if s.Capacity <= 0 {
-			return safeerror.NewFault(fault.Invalid, field+".capacity must be positive for the memory driver")
+			return safeerror.NewFault(fault.Invalid, "services."+field+".capacity must be positive for the memory driver")
 		}
 	case RedisProtection:
-		if _, err := p.redisReference(s.Connection); err != nil {
-			return safeerror.WrapFault(fault.Missing, field+".connection does not select a configured Redis connection", err)
+		if _, err := p.redisReference("services."+field+".connection", s.Connection); err != nil {
+			return err
 		}
 	default:
-		return safeerror.NewFault(fault.Invalid, field+".driver must be none, memory or redis")
+		return safeerror.NewFault(fault.Invalid, "services."+field+".driver must be none, memory or redis")
 	}
 	return nil
 }

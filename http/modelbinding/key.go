@@ -2,10 +2,10 @@ package modelbinding
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -27,7 +27,7 @@ type KeyQuery[M, K any] interface {
 // For a stored alternate key use ByColumn. ThroughRelation composes declared
 // parent/child relationships. Define remains available for custom application scopes.
 func ByKey[P, M, K any](executor database.Executor, source KeyQuery[M, K], key func(P) K) Resolver[P, M] {
-	if nilValue(executor) || nilValue(source) || key == nil {
+	if nilvalue.Is(executor) || nilvalue.Is(source) || key == nil {
 		return Resolver[P, M]{err: safeerror.NewFault(fault.Invalid, "model key binding requires an executor, query and key selector")}
 	}
 	return Resolver[P, M]{
@@ -36,16 +36,4 @@ func ByKey[P, M, K any](executor database.Executor, source KeyQuery[M, K], key f
 			return source.Find(ctx, executor, key(path))
 		},
 	}
-}
-
-func nilValue(v any) bool {
-	if v == nil {
-		return true
-	}
-	ref := reflect.ValueOf(v)
-	switch ref.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return ref.IsNil()
-	}
-	return false
 }

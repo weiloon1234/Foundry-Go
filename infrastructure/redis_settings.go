@@ -33,8 +33,11 @@ type RedisConnectionSettings struct {
 	// MaxSubscriptions caps live pub/sub subscriptions, from 1 to 65536 (default 64). It counts against
 	// RedisSettings.MaxConnections.
 	MaxSubscriptions int
-	// ConnectTimeout bounds each dial and the connectivity check at startup; it must be positive (default 5s).
+	// ConnectTimeout bounds each dial and each connectivity check at startup; it must be positive (default 5s).
 	ConnectTimeout time.Duration
+	// StartupTimeout is how long the start waits for a server that is not reachable or still loads its data; zero
+	// makes one attempt, a negative value is refused (default 15s).
+	StartupTimeout time.Duration
 	// OperationTimeout bounds each admitted command and is the pub/sub heartbeat interval; it must be positive
 	// (default 5s).
 	OperationTimeout time.Duration
@@ -54,7 +57,7 @@ type RedisConnectionSettings struct {
 
 // RedisSettingsFromConfig converts Redis driver configuration to infrastructure settings.
 func RedisSettingsFromConfig(c redis.Config) RedisConnectionSettings {
-	return RedisConnectionSettings{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: c.Password, TLS: c.TLS, MaxConnections: c.MaxConnections, MaxOperations: c.MaxOperations, MaxSubscriptions: c.MaxSubscriptions, ConnectTimeout: c.ConnectTimeout, OperationTimeout: c.OperationTimeout, PoolTimeout: c.PoolTimeout, MaxIdleTime: c.MaxIdleTime, MaxLifetime: c.MaxLifetime, MaxValueBytes: c.MaxValueBytes}
+	return RedisConnectionSettings{Host: c.Host, Port: c.Port, Database: c.Database, User: c.User, Password: c.Password, TLS: c.TLS, MaxConnections: c.MaxConnections, MaxOperations: c.MaxOperations, MaxSubscriptions: c.MaxSubscriptions, ConnectTimeout: c.ConnectTimeout, StartupTimeout: c.StartupTimeout, OperationTimeout: c.OperationTimeout, PoolTimeout: c.PoolTimeout, MaxIdleTime: c.MaxIdleTime, MaxLifetime: c.MaxLifetime, MaxValueBytes: c.MaxValueBytes}
 }
 
 // DefaultRedisConnectionSettings returns default Redis connection settings.
@@ -64,7 +67,7 @@ func DefaultRedisConnectionSettings() RedisConnectionSettings {
 
 // Config converts infrastructure settings to Redis driver configuration.
 func (s RedisConnectionSettings) Config() redis.Config {
-	return redis.Config{Host: s.Host, Port: s.Port, Database: s.Database, User: s.User, Password: s.Password, TLS: s.TLS, MaxConnections: s.MaxConnections, MaxOperations: s.MaxOperations, MaxSubscriptions: s.MaxSubscriptions, ConnectTimeout: s.ConnectTimeout, OperationTimeout: s.OperationTimeout, PoolTimeout: s.PoolTimeout, MaxIdleTime: s.MaxIdleTime, MaxLifetime: s.MaxLifetime, MaxValueBytes: s.MaxValueBytes}
+	return redis.Config{Host: s.Host, Port: s.Port, Database: s.Database, User: s.User, Password: s.Password, TLS: s.TLS, MaxConnections: s.MaxConnections, MaxOperations: s.MaxOperations, MaxSubscriptions: s.MaxSubscriptions, ConnectTimeout: s.ConnectTimeout, StartupTimeout: s.StartupTimeout, OperationTimeout: s.OperationTimeout, PoolTimeout: s.PoolTimeout, MaxIdleTime: s.MaxIdleTime, MaxLifetime: s.MaxLifetime, MaxValueBytes: s.MaxValueBytes}
 }
 
 // Validate validates the derived Redis configuration.

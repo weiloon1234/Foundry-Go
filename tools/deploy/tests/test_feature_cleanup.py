@@ -291,7 +291,7 @@ class FeatureCleanupTests(FeatureWiringFixture):
         report = json.dumps(documents()["refused-statement"])
         def migration(args, **kwargs):
             return subprocess.CompletedProcess(args, 1, report, "stderr-canary") if "migrate" in args else run(args, **kwargs)
-        with patch.object(release, "migration_status", return_value=True), patch.object(release, "backup_database", return_value="dump"), \
+        with patch.object(release, "migration_status", return_value=True), patch.object(release.backup, "recovery_point", return_value="dump"), \
                 patch.object(self.host, "run", side_effect=migration), self.assertRaises(c.DeployError) as failed:
             self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         self.assertEqual(failed.exception.code, "migration_failed")

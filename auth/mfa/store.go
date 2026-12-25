@@ -6,6 +6,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 )
@@ -80,7 +81,7 @@ type Store struct {
 // NewStore validates and borrows the backend and keyring and creates bounded
 // factor-operation admission.
 func NewStore(backend Backend, keys *encryption.Keyring, config Config) (*Store, error) {
-	if credential.IsNil(backend) {
+	if nilvalue.Is(backend) {
 		return nil, safeerror.NewFault(fault.Invalid, "MFA store requires a backend")
 	}
 	if err := keys.Validate(); err != nil {

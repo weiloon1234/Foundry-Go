@@ -25,12 +25,16 @@ type Bound[V NumberValue] struct {
 	ok      bool
 }
 
-// AtLeast requires the decremented value to remain at or above floor.
+// AtLeast requires the decremented value to remain at or above floor. When the
+// bound would be passed, a write of one model changes nothing and returns
+// ErrBoundExceeded as fault.Conflict; UpdateAll leaves such rows out and does not count them.
 func AtLeast[V NumberValue](floor V) Bound[V] {
 	return Bound[V]{value: querycore.RetainInput(floor), minimum: true, ok: true}
 }
 
-// AtMost requires the incremented value to remain at or below ceiling.
+// AtMost requires the incremented value to remain at or below ceiling. When the
+// bound would be passed, a write of one model changes nothing and returns
+// ErrBoundExceeded as fault.Conflict; UpdateAll leaves such rows out and does not count them.
 func AtMost[V NumberValue](ceiling V) Bound[V] {
 	return Bound[V]{value: querycore.RetainInput(ceiling), ok: true}
 }

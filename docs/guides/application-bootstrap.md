@@ -293,6 +293,11 @@ work instead of switching modes: `realtime.shared` without both realtime and
 HTTP, a hub and a publisher in one process, a publisher on a local connection,
 and realtime declarations with neither a hub nor a publisher enabled.
 
+`settings.RealtimeConnection()` returns the settings of the connection that
+realtime uses: the one that `realtime.connection` names, or
+`services.realtime.default` when that is empty. Use it for rules of your own, for
+example to refuse the `local` driver in production.
+
 ## Access logging and completion hooks
 
 `HTTP.Server.AccessLog` defaults to true in application settings. `Log.Default`
@@ -314,6 +319,27 @@ outcome, duration, response byte count and HTTP hijack status. They exclude raw
 URLs/queries, headers, bodies, credentials and error payloads. An empty route ID
 means no declaration matched. HTTP hijack completion describes handoff, not the
 later WebSocket connection lifetime.
+
+When the framework sends its error response, the record also has `error_code`, for
+example `validation_failed`. Under a strict contract it is the framework's own
+code, before the mapping to the public one. The 503 of a liveness or readiness
+probe is a status report, not an error response, and has none. Two refusals have
+the general code `bad_request`, so `reason` says what is wrong with the deployment:
+
+| `reason` | What to do |
+| --- | --- |
+| `https_required` | The request must arrive over HTTPS. Behind a proxy, list the proxy and its scheme header in [`http.TrustedProxy`](http-trusted-proxy.md). |
+| `proxy_headers_invalid` | A trusted proxy sent a scheme or host header that cannot be used. Correct the proxy's configuration. |
+
+`http.server.access_log_actor` (`HTTP.Server.AccessLogActor`, off by default) adds
+the account that the request acted as: `guard`, `actor_type` (the model's table,
+such as `users`) and `actor_id` (the key). During an impersonation this is the
+impersonated account, not the person behind it. It covers every request that a
+route's guard authenticated, also on a route with optional authentication, and
+also when the route then refused it with 403. A WebSocket upgrade names no actor,
+because its guards run later for each channel. So `realtime.http.access_log_actor`
+has no effect. The log then holds personal data, so apply your retention rules to
+it. Metrics, observers and telemetry never receive the actor.
 
 `.ObserveHTTP(http.RequestObserverFunc(...))` receives the same typed completion
 snapshot, including early rejection. It runs synchronously within request

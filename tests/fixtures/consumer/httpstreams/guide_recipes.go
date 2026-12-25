@@ -79,12 +79,20 @@ func registerRawEvents(orders orderWatcher) foundryhttp.RouteRegistration {
 	registration := foundryhttp.HandleRaw(route, func(w stdhttp.ResponseWriter, r *stdhttp.Request, _ foundryhttp.NoPath) {
 		err := foundryhttp.ServeEvents(w, r, OrderEventJSON(), foundryhttp.DefaultEventStreamConfig(),
 			func(ctx context.Context, sink *foundryhttp.EventSink[OrderEvent]) error {
-				for update := range orders.Watch(ctx, r.Header.Get("Last-Event-ID")) {
-					if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Name: "order", Data: update.Event}); err != nil {
-						return err
+				updates := orders.Watch(ctx, r.Header.Get("Last-Event-ID"))
+				for {
+					select {
+					case <-sink.Draining():
+						return nil // The server stops. The client opens the stream again and resumes.
+					case update, open := <-updates:
+						if !open {
+							return nil
+						}
+						if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Name: "order", Data: update.Event}); err != nil {
+							return err
+						}
 					}
 				}
-				return nil
 			})
 		if err != nil {
 			// If the stream has started, the response is already committed.
@@ -106,12 +114,20 @@ func registerOrderEvents(orders orderWatcher) foundryhttp.RouteRegistration {
 	registration := orderEvents.Handle(func(ctx context.Context, in foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, foundryhttp.NoBody]) (foundryhttp.Events[OrderEvent], error) {
 		return foundryhttp.EventsFrom(func(ctx context.Context, sink *foundryhttp.EventSink[OrderEvent]) error {
 			after, _ := foundryhttp.LastEventID(ctx) // Set when the client resumes.
-			for update := range orders.Watch(ctx, after) {
-				if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Data: update.Event}); err != nil {
-					return err
+			updates := orders.Watch(ctx, after)
+			for {
+				select {
+				case <-sink.Draining():
+					return nil // The server stops. The client opens the stream again and resumes.
+				case update, open := <-updates:
+					if !open {
+						return nil
+					}
+					if err := sink.Send(ctx, foundryhttp.Event[OrderEvent]{ID: update.Cursor, Data: update.Event}); err != nil {
+						return err
+					}
 				}
 			}
-			return nil
 		}), nil
 	})
 	// doc-example:end http-streams-3

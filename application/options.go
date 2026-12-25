@@ -9,7 +9,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/email"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/infrastructure"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/observability"
 )
@@ -29,7 +29,7 @@ type Option func(*options) error
 // WithClock sets the application clock, rejecting a nil clock.
 func WithClock(c clock.Clock) Option {
 	return func(o *options) error {
-		if credential.IsNil(c) {
+		if nilvalue.Is(c) {
 			return safeerror.NewFault(fault.Invalid, "application clock is nil")
 		}
 		o.clock = c

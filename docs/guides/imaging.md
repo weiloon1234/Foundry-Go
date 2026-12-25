@@ -368,7 +368,8 @@ The memory budget is an admission calculation for image buffers and codec work,
 not an OS/process heap quota. Defaults allow up to 50 MiB input and
 output, 12000-pixel dimensions, 25 million pixels, 64 container images and
 640 MiB admitted work per operation; the tightest bound wins. A 32-transform
-limit also applies. Container frame/page counts and aggregate image areas are
+limit also applies, and a JPEG may have at most 100 scans; encoders write about ten
+for a progressive photo. Container frame/page counts and aggregate image areas are
 checked before decoding. Input bytes include the source and all declared layer
 results, conservatively counting repeated layer references separately. Readers
 stop after the remaining input allowance plus one overflow-detection byte. Layer

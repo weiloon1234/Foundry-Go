@@ -9,6 +9,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
+	"github.com/weiloon1234/Foundry-Go/internal/funcalias"
 )
 
 const tableProblem = "table is declared by hand"
@@ -32,7 +33,7 @@ type Analysis struct {
 	Context        context.Context
 	Info           *types.Info
 	Files          *token.FileSet
-	aliases        map[types.Object][]ast.Expr
+	aliases        funcalias.Index
 	manifestCache  *manifestCache
 	nameParameters map[declarationFunction][]int
 }
@@ -42,92 +43,16 @@ func NewAnalysis(info *types.Info, files *token.FileSet) *Analysis {
 		Context:       context.Background(),
 		Info:          info,
 		Files:         files,
-		aliases:       make(map[types.Object][]ast.Expr),
+		aliases:       make(funcalias.Index),
 		manifestCache: newManifestCache(),
 	}
 }
 
-func (a *Analysis) Index(file *ast.File) {
-	if a.Context != nil && a.Context.Err() != nil {
-		return
-	}
-	ast.Inspect(file, func(n ast.Node) bool {
-		if a.Context != nil && a.Context.Err() != nil {
-			return false
-		}
-		switch n := n.(type) {
-		case *ast.ValueSpec:
-			if len(n.Names) == len(n.Values) {
-				for i, id := range n.Names {
-					if obj := a.Info.ObjectOf(id); obj != nil {
-						a.aliases[obj] = append(a.aliases[obj], n.Values[i])
-					}
-				}
-			}
-		case *ast.AssignStmt:
-			if len(n.Lhs) == len(n.Rhs) {
-				for i, left := range n.Lhs {
-					if id, ok := left.(*ast.Ident); ok {
-						if obj := a.Info.ObjectOf(id); obj != nil {
-							a.aliases[obj] = append(a.aliases[obj], n.Rhs[i])
-						}
-					}
-				}
-			}
-		}
-		return true
-	})
-}
+func (a *Analysis) Index(file *ast.File) { a.aliases.Add(a.Context, a.Info, file) }
 
-// Function resolves direct references, import aliases, dot imports, and
-// function values whose assignments all select the same function.
+// Function is the function that expr names, see funcalias.Index.
 func (a *Analysis) Function(expr ast.Expr) *types.Func {
-	return a.function(expr, make(map[types.Object]bool))
-}
-
-func (a *Analysis) function(expr ast.Expr, seen map[types.Object]bool) *types.Func {
-	if a.Context != nil && a.Context.Err() != nil {
-		return nil
-	}
-	switch e := expr.(type) {
-	case *ast.CallExpr:
-		if len(e.Args) == 1 && a.Info.Types[e.Fun].IsType() {
-			if typ := a.Info.TypeOf(e); typ != nil {
-				if _, ok := typ.Underlying().(*types.Signature); ok {
-					return a.function(e.Args[0], seen)
-				}
-			}
-		}
-	case *ast.ParenExpr:
-		return a.function(e.X, seen)
-	case *ast.IndexExpr:
-		return a.function(e.X, seen)
-	case *ast.IndexListExpr:
-		return a.function(e.X, seen)
-	case *ast.SelectorExpr:
-		fn, _ := a.Info.ObjectOf(e.Sel).(*types.Func)
-		return fn
-	case *ast.Ident:
-		object := a.Info.ObjectOf(e)
-		if fn, ok := object.(*types.Func); ok {
-			return fn
-		}
-		if object == nil || seen[object] {
-			return nil
-		}
-		seen[object] = true
-		defer delete(seen, object)
-		var fn *types.Func
-		for _, value := range a.aliases[object] {
-			next := a.function(value, seen)
-			if next == nil || (fn != nil && fn != next) {
-				return nil
-			}
-			fn = next
-		}
-		return fn
-	}
-	return nil
+	return a.aliases.Function(a.Context, a.Info, expr)
 }
 
 func isDeclarationFunction(fn *types.Func) bool {
@@ -337,9 +262,10 @@ func (a *Analysis) filePackage(file *ast.File) *types.Package {
 	return nil
 }
 
-// CheckPackage checks all syntax files of one package for low-level table declarations.
+// CheckPackage checks all syntax files of one package for low-level table declarations
+// and dropped builder results.
 func (a *Analysis) CheckPackage(syntax []*ast.File) []diagnostic.Diagnostic {
-	var result []diagnostic.Diagnostic
+	result := a.discardedResults(syntax)
 	var defineCalls []defineCall
 	nameParameters := a.nameParameters
 	if nameParameters == nil {

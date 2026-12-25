@@ -6312,6 +6312,34 @@
         "events": []
       },
       {
+        "id": "notices",
+        "name": "notices",
+        "room": {
+          "name": "room",
+          "type": "int64",
+          "syntax": "integer",
+          "required": false,
+          "repeated": false
+        },
+        "private": false,
+        "owned_rooms": false,
+        "replay": {
+          "messages": 0,
+          "bytes": 0,
+          "ttl": 0
+        },
+        "events": [
+          {
+            "id": "changed",
+            "name": "changed",
+            "direction": "server_to_client",
+            "dynamic": false,
+            "accepted_acknowledgement": false,
+            "payload": "string"
+          }
+        ]
+      },
+      {
         "id": "updates",
         "name": "updates",
         "room": {

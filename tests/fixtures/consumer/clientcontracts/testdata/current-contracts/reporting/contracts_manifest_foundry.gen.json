@@ -226,6 +226,11 @@
           "name": "request",
           "type": "github.com/weiloon1234/Foundry-Go/datatable.Request",
           "required": true
+        },
+        {
+          "name": "time_zone",
+          "type": "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/temporal.ZoneName]",
+          "required": false
         }
       ]
     },
@@ -591,6 +596,11 @@
       "format": "date_time"
     },
     {
+      "id": "github.com/weiloon1234/Foundry-Go/temporal.ZoneName",
+      "kind": "string",
+      "nullable": false
+    },
+    {
       "id": "github.com/weiloon1234/Foundry-Go/value.Nullable[github.com/weiloon1234/Foundry-Go/decimal.Decimal]",
       "kind": "alias",
       "nullable": true,
@@ -601,6 +611,12 @@
       "kind": "alias",
       "nullable": true,
       "element": "string"
+    },
+    {
+      "id": "github.com/weiloon1234/Foundry-Go/value.Optional[github.com/weiloon1234/Foundry-Go/temporal.ZoneName]",
+      "kind": "alias",
+      "nullable": false,
+      "element": "github.com/weiloon1234/Foundry-Go/temporal.ZoneName"
     },
     {
       "id": "go:16e835e6349558afbd479c09a2594198a865b078bc0752db56616a0a9e011e4b",
@@ -953,6 +969,13 @@
           "type": "string",
           "syntax": "text",
           "required": true,
+          "repeated": false
+        },
+        {
+          "name": "time_zone",
+          "type": "github.com/weiloon1234/Foundry-Go/temporal.ZoneName",
+          "syntax": "text",
+          "required": false,
           "repeated": false
         }
       ],

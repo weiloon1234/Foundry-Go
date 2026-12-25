@@ -56,9 +56,12 @@ paths under `deploy/bin/`. The build takes those files from Git, so a file that 
   install journal records a boot ID, the first resume after a server reboot reads
   the runtime state of preexisting units and services again before it runs package
   commands. It still compares their configuration with the first record, and
-  ignores transient units. Within one boot the recorded runtime state stays in
-  force, so a refused restart of a running service stays refused; with such a
-  journal, reboot the server and run the action again.
+  ignores transient units. Within one boot, a service that started or restarted
+  during the installation is refused once with `package_service_changed`, and the
+  message names every such service. Check them, then run the action again: it goes on
+  from the state it finds then. A running service that stopped, or one that failed,
+  stays refused until it runs again or the server is rebooted, and a changed unit
+  configuration until it is restored.
 - **Artifacts:** `version` is a single path component. `platforms` maps
   `linux-amd64` and/or `linux-arm64` to an HTTPS `url` and 64-hex `sha256` of the
   download, or a [release source](host-capabilities-service-files.md#release-carried-artifacts). Declared URLs cannot

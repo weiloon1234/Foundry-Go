@@ -20,32 +20,36 @@ type Frame struct {
 // String returns the function name and file location.
 func (f Frame) String() string { return f.Function + " " + f.File + ":" + strconv.Itoa(f.Line) }
 
-// Note is one framework fault found in a failure's error graph. Messages come
-// from framework-owned fault constructors, which never format causes.
+// Note is one fault found in a failure's error graph. The message comes from a
+// framework-owned fault constructor, which never formats causes. For a bare Code
+// and for a fault that the application created, Message repeats the code.
 type Note struct {
 	// Code is the classification of this fault, the value errors.Is matches.
 	Code Code `json:"code"`
-	// Message is the fault's safe text; for a bare Code in the graph it repeats the code.
+	// Message is the fault's safe text, or the code again where that text is not the framework's own.
 	Message string `json:"message"`
 }
 
 // Attribute is a framework-owned, redaction-safe classification such as a
 // database error code or an HTTP error code.
 type Attribute struct {
-	// Key names the classification, such as "http_code", "database_code", "database_operation" or "database_outcome".
+	// Key names the classification, such as "http_code", "database_code", "database_sqlstate", "database_condition",
+	// "database_operation" or "database_outcome".
 	Key string `json:"key"`
 	// Value is the framework's identifier for Key, never application error text.
 	Value string `json:"value"`
 }
 
 // Diagnostic is a bounded, redacted failure summary that is safe to log and to
-// export to error reporters. It contains dynamic Go type names, framework fault
-// notes, framework attributes and contained-panic frames. It never contains
+// export to error reporters. It contains dynamic Go type names, fault notes,
+// framework attributes and contained-panic frames. It never contains
 // arbitrary Error() text, payloads, credentials or recovered panic values.
 type Diagnostic struct {
 	// Types holds the Go type names of the errors found in the failure's graph, at most 16.
 	Types []string `json:"types,omitempty"`
-	// Faults holds the framework faults found in the graph, at most 8.
+	// Faults holds the faults found in the graph, at most 8: the framework's own, and those of the application by
+	// their code only. An application's fault with the code Panicked, or with a code that the framework does not
+	// define, is left out.
 	Faults []Note `json:"faults,omitempty"`
 	// Attributes holds the classifications that framework errors in the graph contributed, at most 16.
 	Attributes []Attribute `json:"attributes,omitempty"`

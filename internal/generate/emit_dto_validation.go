@@ -20,12 +20,13 @@ type dtoValidationField struct {
 // Business rules stay ordinary Go functions with explicit dependencies; field
 // selectors and wire names are generated automatically from the same source.
 func (e *emitter) emitDTOValidation(declaration dtoDeclaration) {
-	e.emitTransportValidation(declaration.name, declaration.typ, declaration.position, declaration.properties, declaration.fieldHelp, "JSON", "property")
+	e.emitTransportValidation(declaration.name, declaration.typ, declaration.position, declaration.properties, declaration.fieldHelp, "JSON", func(int) string { return "JSON property" })
 }
 
 // emitTransportValidation derives typed fields from already discovered transport
-// metadata, preserving one selector/naming implementation for DTOs and forms.
-func (e *emitter) emitTransportValidation(name string, root types.Type, position token.Position, properties []jsonshape.Property[types.Type], help []fieldHelp, wireLabel, fieldLabel string) {
+// metadata, preserving one selector/naming implementation for every transport.
+// fieldLabel says what the property at an index is on the wire.
+func (e *emitter) emitTransportValidation(name string, root types.Type, position token.Position, properties []jsonshape.Property[types.Type], help []fieldHelp, wireLabel string, fieldLabel func(int) string) {
 	validation := ""
 	if len(properties) != 0 {
 		validation = e.useNamed(framework+"/validation", "foundryvalidation")
@@ -66,8 +67,8 @@ func (e *emitter) emitTransportValidation(name string, root types.Type, position
 	e.line("// %sValidationFieldSet retains concrete DTO and value types for validation.", name)
 	e.line("// Example: %s%s()", fieldNames, args)
 	e.line("type %s%s struct {", setName, params)
-	for _, field := range fields {
-		e.line("// %s validates the declared %s %s %q.", field.name, wireLabel, fieldLabel, field.wire)
+	for i, field := range fields {
+		e.line("// %s validates the declared %s %q.", field.name, fieldLabel(i), field.wire)
 		e.emitFieldHelp(field.help)
 		if len(field.guards) != 0 {
 			e.line("// Optional preserves absence through a nil embedded pointer.")

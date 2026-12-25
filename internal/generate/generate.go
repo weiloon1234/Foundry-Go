@@ -12,6 +12,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkinfo"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -30,11 +31,16 @@ type Options struct {
 	listExports exportLister
 }
 
+// Report and Recovery stay in this package because the v1 signatures of
+// plugin/assets and plugin/scaffold name them.
 type Report struct {
 	Written, Removed []string
 	// Stale explains each difference found by a check, without file contents.
 	Stale []StaleFile
 }
+
+// Recovery reports whether an interrupted publication was kept or rolled back.
+type Recovery publication.Recovery
 
 // StaleFile is one generation-owned or managed target that differs.
 type StaleFile struct {
@@ -92,26 +98,27 @@ func Generate(ctx context.Context, options Options) (result Report, resultErr er
 
 func finishGeneration(ctx context.Context, options Options, graph *packageGraph, writes []packageWrite) (Report, error) {
 	var report Report
-	plan, err := combineWrites(graph.root, writes)
+	targets := publicationWrites(writes)
+	plan, err := publication.Combine(graph.root, targets)
 	if err != nil {
 		return report, err
 	}
-	for _, name := range sortedNames(plan.changes) {
+	for _, name := range sortedNames(plan.Changes) {
 		report.Stale = append(report.Stale, StaleFile{Path: name, Reason: staleReason(name, plan)})
-		if filepath.Base(name) == manifestName {
+		if filepath.Base(name) == frameworkinfo.GenerationManifest {
 			continue
 		}
-		if plan.changes[name] == nil {
+		if plan.Changes[name] == nil {
 			report.Removed = append(report.Removed, name)
 		} else {
 			report.Written = append(report.Written, name)
 		}
 	}
-	if len(plan.changes) == 0 || options.Check {
+	if len(plan.Changes) == 0 || options.Check {
 		// No publication rechecks the tree under its lock; verify the inputs
 		// did not change while this result was prepared.
-		for _, write := range writes {
-			if err := checkInput(write.input, write.plan); err != nil {
+		for _, target := range targets {
+			if err := publication.Check(target.Package, target.Plan); err != nil {
 				return report, err
 			}
 		}
@@ -119,13 +126,13 @@ func finishGeneration(ctx context.Context, options Options, graph *packageGraph,
 			return report, err
 		}
 	}
-	if len(plan.changes) == 0 {
+	if len(plan.Changes) == 0 {
 		return report, nil
 	}
 	if options.Check {
 		return report, staleError(graph.scope.display(graph.root), report.Stale)
 	}
-	if err := publishBatch(ctx, graph.root, writes, graph.checkSourceTree, nil); err != nil {
+	if err := publication.Publish(ctx, graph.root, targets, graph.checkSourceTree, nil); err != nil {
 		return Report{}, err
 	}
 	return report, nil
@@ -160,21 +167,21 @@ func staleError(root string, stale []StaleFile) error {
 	return safeerror.Join("check failed", failures...)
 }
 
-func staleReason(name string, plan writePlan) StaleReason {
-	before, after := plan.before[name], plan.changes[name]
+func staleReason(name string, plan publication.Plan) StaleReason {
+	before, after := plan.Before[name], plan.Changes[name]
 	switch {
-	case filepath.Base(name) == manifestName:
+	case filepath.Base(name) == frameworkinfo.GenerationManifest:
 		return StaleManifest
 	case after == nil:
 		return StaleObsolete
-	case !before.exists:
+	case !before.Exists:
 		return StaleMissing
 	}
-	withComments, err := sameGoTokens(before.data, after, true)
+	withComments, err := sameGoTokens(before.Data, after, true)
 	if err == nil && withComments {
 		return StaleFormatting
 	}
-	withoutComments, err := sameGoTokens(before.data, after, false)
+	withoutComments, err := sameGoTokens(before.Data, after, false)
 	if err == nil && withoutComments {
 		return StaleComments
 	}
@@ -245,7 +252,7 @@ func prepareRecovery(ctx context.Context, options Options) (*generationTree, err
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectAncestorPublication(dir); err != nil {
+	if err := publication.RejectAncestor(dir); err != nil {
 		return nil, err
 	}
 	tree, err := walkGenerationTree(ctx, dir, options.Recursive)
@@ -255,11 +262,11 @@ func prepareRecovery(ctx context.Context, options Options) (*generationTree, err
 	recovered := false
 	// Parents sort before descendants; a root graph journal is recovered first.
 	for _, path := range sortedNames(tree.dirs) {
-		if _, err := os.Lstat(filepath.Join(path, lockName)); err == nil {
+		if _, err := os.Lstat(filepath.Join(path, publication.LockName)); err == nil {
 			if options.Check {
 				return nil, fmt.Errorf("generation publication is active or interrupted; retry after it completes or run foundry generate --recover --dir %s", path)
 			}
-			if _, err := Recover(ctx, path); err != nil {
+			if _, err := publication.Recover(ctx, path); err != nil {
 				return nil, err
 			}
 			recovered = true

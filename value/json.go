@@ -54,14 +54,17 @@ func NewJSON[T any](input T) (JSON[T], error) {
 // Unknown/duplicate keys, missing required struct fields, invalid Unicode, the
 // character U+0000 and nulls in non-nullable fields fail. Optional, omitempty and
 // omitzero fields may be absent. Custom unmarshalers own the schema inside their
-// representation.
+// representation. The error of a document whose shape does not fit T names the declared
+// member, such as $.settings.theme. It names no member when a Go type itself refuses its
+// value: a number that the type cannot hold, or a value that its own decoder does not
+// accept. It never contains a key or a value of the document.
 func ParseJSON[T any](text string) (JSON[T], error) {
 	if len(text) == 0 || len(text) > JSONMaxBytes {
 		return JSON[T]{}, invalidJSON()
 	}
 	snapshot, err := jsonwire.ParseSnapshot[T]([]byte(text), func(canonical string, node any) error {
-		if err := validateJSONShape(node, reflect.TypeFor[T](), 0); err != nil {
-			return err
+		if mismatch := validateJSONShape(node, reflect.TypeFor[T](), 0); mismatch != nil {
+			return mismatch.failure()
 		}
 		_, err := decodeJSON[T](canonical)
 		return err
@@ -69,12 +72,14 @@ func ParseJSON[T any](text string) (JSON[T], error) {
 	return JSON[T](snapshot), err
 }
 
+const invalidJSONText = "invalid typed JSON value or schema"
+
 func invalidJSONCause(err error) error {
-	return safeerror.WrapFault(fault.Invalid, "invalid typed JSON value or schema", safeerror.Diagnostic("JSON codec failed", err))
+	return safeerror.WrapFault(fault.Invalid, invalidJSONText, safeerror.Diagnostic("JSON codec failed", err))
 }
 
 func invalidJSON() error {
-	return safeerror.NewFault(fault.Invalid, "invalid typed JSON value or schema")
+	return safeerror.NewFault(fault.Invalid, invalidJSONText)
 }
 
 // IsZero reports whether the JSON document is uninitialized.

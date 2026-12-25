@@ -60,6 +60,11 @@ func ProtectPasswordLogin(resolver foundation.Resolver, protectionKey foundation
 }
 ```
 
+`WithLockout` counts sign-ins only. An application that asks for the current password,
+for example before a password change, also adds
+[`WithConfirmationLockout`](password-hashing.md): otherwise an access token that is
+open for a few minutes is enough to guess the password.
+
 Resolve the store key from [configured Redis declarations](redis.md#recipe-credential-stores)
 during composition. Request quotas use their separate rate-limit key.
 

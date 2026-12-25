@@ -3,6 +3,7 @@ package callback
 import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"reflect"
 )
@@ -68,15 +69,8 @@ func ErrorAsResult(err error, target any) (bool, error) {
 	if failed != nil || !matched {
 		return false, failed
 	}
-	value := temporary.Elem()
-	if value.Kind() == reflect.Interface && !value.IsNil() {
-		value = value.Elem()
-	}
-	switch value.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
-		if value.IsNil() {
-			return false, safeerror.WrapFault(fault.Internal, "error inspection returned a nil detail", err)
-		}
+	if nilvalue.Is(temporary.Elem().Interface()) {
+		return false, safeerror.WrapFault(fault.Internal, "error inspection returned a nil detail", err)
 	}
 	slot.Elem().Set(temporary.Elem())
 	return true, nil

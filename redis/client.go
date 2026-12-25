@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/admission"
 	"github.com/weiloon1234/Foundry-Go/internal/frameworkadapter"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/startretry"
 	"github.com/weiloon1234/Foundry-Go/pubsub"
 )
 
@@ -34,6 +36,8 @@ type Client struct {
 	raw   *driver.Client
 
 	mu            sync.Mutex
+	logger        *slog.Logger
+	cancelStart   context.CancelFunc
 	started       bool
 	closing       bool
 	startDone     chan struct{}
@@ -97,8 +101,9 @@ func (c *Client) leave() {
 	}
 }
 
-// Start checks connectivity once. The first caller owns that attempt; concurrent
-// callers can cancel their wait. A failed start is terminal for this instance.
+// Start checks connectivity and repeats the check for Config.StartupTimeout while Redis is
+// away or still loads its data. The first caller owns that attempt; concurrent callers can
+// cancel their wait. A failed start is terminal for this instance.
 func (c *Client) Start(ctx context.Context) error {
 	if err := c.valid(ctx); err != nil {
 		return err
@@ -134,12 +139,21 @@ func (c *Client) Start(ctx context.Context) error {
 	c.mu.Unlock()
 	defer c.leave()
 	raw := driver.NewClient(c.config.options())
+	starting, cancel := context.WithCancel(ctx)
+	defer cancel()
 	c.mu.Lock()
 	c.raw = raw
+	c.cancelStart = cancel
+	if c.closing {
+		cancel()
+	}
+	logger := c.logger
 	c.mu.Unlock()
-	attempt, cancel := context.WithTimeout(ctx, c.config.ConnectTimeout)
-	err := classify(attempt, raw.Ping(attempt).Err())
-	cancel()
+	err := startretry.Check{
+		Budget: c.config.StartupTimeout, Timeout: c.config.ConnectTimeout,
+		Connect:  func(ctx context.Context) error { return raw.Ping(ctx).Err() },
+		Classify: classify, Transient: transientStartFailure, Record: startupLog(ctx, logger),
+	}.Run(starting)
 	if err != nil {
 		err = safeerror.Join("operation failed", err, classify(context.Background(), raw.Close()))
 	}
@@ -147,8 +161,8 @@ func (c *Client) Start(ctx context.Context) error {
 	if err != nil {
 		c.raw = nil
 	}
-	if err == nil && c.closing {
-		err = safeerror.NewFault(fault.Closed, "Redis client closed during startup")
+	if c.closing {
+		err = safeerror.Join("operation failed", safeerror.NewFault(fault.Closed, "Redis client closed during startup"), err)
 	}
 	c.startErr = err
 	c.ready.Store(err == nil)
@@ -206,6 +220,9 @@ func (c *Client) Close(ctx context.Context) error {
 	if !c.closing {
 		c.closing = true
 		close(c.stopping)
+		if c.cancelStart != nil {
+			c.cancelStart()
+		}
 		previous := c.owners.Or(closingBit)
 		for sub := range c.subscriptions {
 			sub.stop(pubsub.ErrClosed)

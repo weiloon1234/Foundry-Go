@@ -101,6 +101,13 @@ uses the current route scope and page size. Default links are relative. Select
 `PublicLinks` with [approved public origins](http-public-urls.md) for absolute URLs.
 `pagination.URL(endpoint, ctx, path, filters, request)` follows the same typed declarations and policies.
 
+In the generated client, `cursorQuery` turns a link into query fields of its
+operation, so a page keeps its own filters and never parses the URL:
+`client.ordersList({ query: { ...filters, ...cursorQuery("ordersList", page.links.next) } })`.
+It uses the parameter names of the operation's `CursorConfig` and throws for a link
+without a cursor. For a null link it gives `undefined`, and the call then reads the first
+page. So ask for the next page only while `page.links.next` is not null.
+
 The [ORM cursor contract](model-pagination.md#typed-transport-boundary) owns token
 format and consistency rules. Tokens include ordered key values and are neither
 credentials nor encrypted data. Choose order fields suitable for transport, and

@@ -1602,7 +1602,7 @@ class RebootMeasurementTests(unittest.TestCase):
         with self.assertRaisesRegex(vm.Failure, "boot_coordinator_failed"):
             vm.check_reboot_status({"problems": [{"code": "boot_coordinator_failed", "instance_id": "i"}]})
 
-    def run_reboot(self, states, journal=None):
+    def run_reboot(self, states, journal=None, reserved="8080,55432,56379\n"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             run = vm.Run(root, root, "operator")
@@ -1614,6 +1614,8 @@ class RebootMeasurementTests(unittest.TestCase):
                 order.append(name)
                 if name.endswith("-units") and name != "reboot-journal-units":
                     return 0, snapshots.pop(0)
+                if name == "reboot-reserved-ports":
+                    return 0, reserved
                 return 0, journal or self.JOURNAL if name == "reboot-journal-units" else "running\n"
             def healthy(label, version):
                 order.append("healthy-" + label)
@@ -1636,6 +1638,10 @@ class RebootMeasurementTests(unittest.TestCase):
                                  "reboot-after-units", "reboot-journal-units", "healthy-reboot"])
         self.assertLess(order.index("reboot-journal-units"), order.index("healthy-reboot"))
         self.assertTrue(any(line.startswith("PASS real reboot: feature instance came up by itself") for line in order))
+
+    def test_a_database_port_that_is_not_reserved_after_the_boot_fails_the_step(self):
+        with self.assertRaisesRegex(vm.Failure, "not reserved after a reboot"):
+            self.run_reboot([self.state(), self.state("boot-2", invocation="2")], reserved="8080\n")
 
     def test_an_unchanged_boot_id_fails_the_step_before_status_is_consulted(self):
         with self.assertRaisesRegex(vm.Failure, "boot ID did not change"):

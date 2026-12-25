@@ -185,7 +185,7 @@ func checkDocs(ctx context.Context, dir, goBinary string, build frameworkinfo.Bu
 		}
 		parsed, err := docrefs.Parse(cache, rel, data)
 		refs = append(refs, parsed...)
-		failures = append(failures, err, checker.Check(rel, data))
+		failures = append(failures, err, checker.Check(rel, data), checkGuideLinks(rel, data, selected))
 	}
 	failures = append(failures, checkBindings(ctx, root, goBinary, names, cache), docrefs.CheckReferences(filepath.Join(selected.Dir, "docs", "guides"), refs))
 	return diagnostic.Annotate(safeerror.Join("documentation check failed", failures...), func() diagnostic.Skills { return docrefs.SkillIndex(refs) })
@@ -301,11 +301,11 @@ func documentationModule(dir string) (string, error) {
 	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", safeerror.Wrap("docs check --dir must name an existing application directory", err)
+		return "", safeerror.Wrap("--dir must name an existing application directory", err)
 	}
 	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
-		return "", safeerror.New(fmt.Sprintf("docs check --dir must name an existing application directory"))
+		return "", safeerror.New("--dir must name an existing application directory")
 	}
 	for {
 		if info, err := os.Stat(filepath.Join(root, "go.mod")); err == nil && info.Mode().IsRegular() {
@@ -315,7 +315,7 @@ func documentationModule(dir string) (string, error) {
 		}
 		parent := filepath.Dir(root)
 		if parent == root {
-			return "", safeerror.New(fmt.Sprintf("docs check requires an application Go module; select it with --dir"))
+			return "", safeerror.New("no application Go module was found; select it with --dir")
 		}
 		root = parent
 	}

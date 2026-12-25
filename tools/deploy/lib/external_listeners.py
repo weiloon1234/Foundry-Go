@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import ipaddress
 import re
 
-from contracts import DeployError, PREFIX, REDIS_UNIT, contract_int, contract_name, contract_object, require
+from contracts import DeployError, PREFIX, REDIS_UNIT, contract_int, contract_name, contract_object, exact_object, require
 from firewall import PUBLIC_PORTS
 
 MAX_LISTENERS, MAX_ADDRESSES = 32, 16
@@ -49,10 +49,7 @@ class ExternalListener:
 
     @classmethod
     def parse(cls, name, value):
-        try:
-            contract_object(value, ("service", "transport", "addresses"), ("port", "port_range"))
-        except DeployError:
-            value = {}
+        exact_object(value, ("service", "transport", "addresses"), ("port", "port_range"), "declaration", "invalid_profile")
         if ("port" in value) == ("port_range" in value):
             _refuse("declare service, transport, addresses and either port or port_range.")
         service, transport, addresses = value["service"], value["transport"], value["addresses"]

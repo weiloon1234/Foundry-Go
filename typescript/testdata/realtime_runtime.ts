@@ -1,9 +1,9 @@
 // Scenarios of typescript/realtime_runtime_test.go. This text is appended to the
 // generated module (the runtime is inlined there), so every name below is a
 // module-scope name of that module: all of them start with t_. The transport is
-// in memory: no server, no sockets; timing is never asserted, only counts and
-// order. The manifest has two channels: "updates" (history, optional room) and
-// "chat" (no history).
+// in memory: no server, no sockets (openRealtimeSocket gets a fake WebSocket);
+// timing is never asserted, only counts and order. The manifest has two
+// channels: "updates" (history, optional room) and "chat" (no history).
 
 type t_Frame = Record<string, unknown>;
 type t_Updates = ReturnType<Realtime["channels"]["updates"]>;
@@ -497,7 +497,7 @@ async function t_runtimeRefusesWhatTheTypesRefuse(): Promise<void> {
 // ---- followRealtime ------------------------------------------------------------
 
 class t_Timers {
-  readonly created: { readonly ms: number; readonly handle: unknown }[] = [];
+  readonly created: { readonly ms: number; readonly handle: unknown; readonly callback: () => void }[] = [];
   readonly fired = new Set<unknown>();
   private readonly live = new Set<unknown>();
   private random = Math.random;
@@ -508,7 +508,7 @@ class t_Timers {
   install(): void {
     Reflect.set(globalThis, "setTimeout", (callback: () => void, ms?: number) => {
       const handle: unknown = t_realSetTimeout(() => { this.live.delete(handle); this.fired.add(handle); callback(); }, (ms ?? 0) <= this.compressBelow ? 1 : ms);
-      this.created.push({ ms: ms ?? 0, handle }); this.live.add(handle);
+      this.created.push({ ms: ms ?? 0, handle, callback }); this.live.add(handle);
       return handle;
     });
     Reflect.set(globalThis, "clearTimeout", (handle: never) => { this.live.delete(handle); t_realClearTimeout(handle); });
@@ -520,7 +520,9 @@ class t_Timers {
     Reflect.set(globalThis, "clearTimeout", t_realClearTimeout);
     Reflect.set(Math, "random", this.random);
   }
-  outstanding(): number { return this.live.size; }
+  outstanding(ms?: number): number { return ms === undefined ? this.live.size : this.created.filter(timer => timer.ms === ms && this.live.has(timer.handle)).length; }
+  // Fires the pending timers of this length at once.
+  runNow(ms: number): void { for (const timer of this.created) if (timer.ms === ms && this.live.has(timer.handle)) { t_realClearTimeout(timer.handle as never); this.live.delete(timer.handle); this.fired.add(timer.handle); timer.callback(); } }
   // Timers whose delay is below a bound, in creation order: the spacing and backoff waits.
   waits(below: number): number[] { return this.created.filter(timer => timer.ms < below).map(timer => timer.ms); }
   didFire(ms: number): boolean { return this.created.some(timer => timer.ms === ms && this.fired.has(timer.handle)); }
@@ -1500,6 +1502,654 @@ async function t_followerBackoffMaxDefaultsToAtLeastBase(): Promise<void> {
   });
 }
 
+// ---- shareRealtime ---------------------------------------------------------------
+
+// Compares without narrowing the type of a count that changes later.
+function t_same(actual: number, expected: number): boolean { return actual === expected; }
+// One follower of the room of "chat" with what it saw. Its handler and callbacks can be replaced per scenario.
+interface t_Part { readonly heard: string[]; subscribed: number; denied: number; readonly stop: () => void }
+interface t_PartSettings {
+  heard?: (payload: string) => unknown;
+  onSubscribed?: () => unknown;
+  onDenied?: () => void;
+  attach?: () => void;
+}
+function t_part(live: RealtimeShare<Realtime>, room: string, settings: t_PartSettings = {}): t_Part {
+  const part = { heard: [] as string[], subscribed: 0, denied: 0, stop: () => {} };
+  part.stop = live.follow({
+    channel: realtime => realtime.channels.chat(room),
+    attach: chat => { chat.on.said(payload => { part.heard.push(payload); return settings.heard?.(payload) as void; }); settings.attach?.(); },
+    onSubscribed: () => { part.subscribed++; return settings.onSubscribed?.() as void; },
+    onDenied: () => { part.denied++; settings.onDenied?.(); },
+  });
+  return part;
+}
+function t_say(wire: t_Wire, room: string, n: number): void {
+  wire.push({ type: "event", channel: "chat", room, event: "said", message_id: t_id(n), payload: "m" + n });
+}
+function t_refuse(wire: t_Wire, frame: t_Frame, code: string): void {
+  wire.push({ type: "error", id: frame.id, ...t_scope(frame), code });
+}
+// What a healthy server answers; a scenario overrides single frames.
+function t_answerLive(wire: t_Wire, frame: t_Frame): void {
+  if (frame.action === "subscribe") t_answer(wire, frame, "fresh");
+  else wire.push({ type: "unsubscribed", id: frame.id, ...t_scope(frame) });
+}
+function t_unsubscribes(wire: t_Wire): t_Frame[] { return wire.sent.filter(frame => frame.action === "unsubscribe"); }
+function t_liveNet(): t_Net { const net = new t_Net(); net.reply = t_answerLive; return net; }
+
+class t_Session {
+  current = "signed-in"; versions = 1;
+  readonly listeners = new Set<() => void>();
+  status(): string { return this.current; }
+  version(): number { return this.versions; }
+  subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  change(status: string): void { this.versions++; this.current = status; for (const listener of [...this.listeners]) listener(); }
+}
+
+// Each wait has its own length, so that a scenario can name the timer it means.
+const t_shareTimes = { timeouts: { connect: 80_001, idle: 80_002, stable: 80_003 }, backoff: { base: 1, max: 4 } };
+interface t_Shared { readonly net: t_Net; readonly live: RealtimeShare<Realtime>; readonly errors: string[] }
+function t_share(net: t_Net, settings: Partial<RealtimeShareOptions<Realtime>> = {}): t_Shared {
+  const errors: string[] = [];
+  return { net, errors, live: shareRealtime<Realtime>({ open: signal => net.open(signal), onError: error => { errors.push(t_code(error)); }, ...t_shareTimes, ...settings }) };
+}
+// Runs a scenario with spied timers; when every follower has stopped, the idle wait must leave nothing behind.
+async function t_sharing(scenario: (timers: t_Timers) => Promise<t_Shared>, session?: t_Session): Promise<void> {
+  const timers = new t_Timers(), unhandled = t_watchUnhandled();
+  timers.install();
+  try {
+    const { net } = await scenario(timers);
+    timers.runNow(80_002);
+    await t_until(() => timers.outstanding() === 0, "every timer is gone: " + timers.outstanding(), 1500);
+    t_check(net.allClosed(), "a socket was left open");
+    t_check((session?.listeners.size ?? 0) === 0, "a listener was left on the session");
+    t_check(unhandled.seen.length === 0, "a rejection was left unhandled: " + unhandled.seen.map(t_code).join());
+  } finally { timers.restore(); unhandled.stop(); }
+}
+
+async function t_followersShareOneConnectionAndOneSubscriptionForEachRoom(): Promise<void> {
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet()), { net, live, errors } = shared;
+    const first = t_part(live, "a"), second = t_part(live, "b"), same = t_part(live, "a");
+    await t_until(() => first.subscribed === 1 && second.subscribed === 1 && same.subscribed === 1, "all are subscribed");
+    const wire = net.wire(0);
+    t_check(t_same(net.opens, 1) && wire.subscribes().map(frame => frame.room).join() === "a,b", "one connection, one subscribe for each room: " + net.opens + " " + wire.subscribes().map(frame => frame.room).join());
+    const late = t_part(live, "a"), other = t_part(live, "c");
+    t_check(late.subscribed === 0, "a late follower is told after follow returned");
+    t_say(wire, "a", 1);
+    await t_until(() => late.subscribed === 1 && other.subscribed === 1, "late followers join the open connection");
+    t_check(t_same(net.opens, 1) && wire.subscribes().map(frame => frame.room).join() === "a,b,c", "a room that is subscribed needs no second subscribe");
+    t_say(wire, "a", 2); t_say(wire, "b", 3);
+    t_check(first.heard.join() === "m1,m2" && same.heard.join() === "m1,m2" && late.heard.join() === "m1,m2" && second.heard.join() === "m3" && other.heard.length === 0, "each event reaches the followers of its room, also between the join and onSubscribed: " + late.heard.join());
+    // One follower of a shared room leaves: its handlers end at once, and the room stays for the others.
+    first.stop(); first.stop();
+    t_say(wire, "a", 4);
+    await t_flush();
+    t_check(first.heard.join() === "m1,m2" && same.heard.join() === "m1,m2,m4" && t_unsubscribes(wire).length === 0, "a stopped follower hears nothing more, the others go on");
+    same.stop(); late.stop();
+    await t_until(() => t_unsubscribes(wire).length === 1, "the last follower of a room unsubscribes it");
+    t_check(t_unsubscribes(wire)[0]?.room === "a", "the room without a follower");
+    // The room can be followed again, on a new subscription.
+    const again = t_part(live, "a");
+    await t_until(() => again.subscribed === 1, "a room that was left is subscribed again");
+    t_say(wire, "a", 5);
+    t_check(again.heard.join() === "m5" && t_same(net.opens, 1) && errors.length === 0, "on the same connection: " + errors.join());
+    for (const part of [second, other, again]) part.stop();
+    return shared;
+  });
+}
+
+async function t_theConnectionOutlivesARemountAndClosesAfterTheIdleTime(): Promise<void> {
+  await t_sharing(async timers => {
+    const shared = t_share(t_liveNet()), { net, live } = shared;
+    const first = t_part(live, "a");
+    await t_until(() => first.subscribed === 1, "subscribed");
+    first.stop();
+    const second = t_part(live, "a"); // a React remount
+    await t_until(() => second.subscribed === 1, "the remounted part is subscribed");
+    t_check(t_same(net.opens, 1) && net.wire(0).subscribes().length === 1 && t_unsubscribes(net.wire(0)).length === 0 && timers.outstanding(80_002) === 0, "a remount asks the server for nothing and ends the idle wait");
+    second.stop();
+    await t_until(() => t_unsubscribes(net.wire(0)).length === 1, "the room is left");
+    t_check(net.wire(0).closeCalls === 0, "the connection waits for the next page");
+    const third = t_part(live, "b");
+    await t_until(() => third.subscribed === 1, "the next page uses it");
+    t_check(t_same(net.opens, 1), "without a second connection");
+    third.stop();
+    timers.runNow(80_002);
+    await t_until(() => net.wire(0).closeCalls === 1, "closed after the idle time");
+    const fourth = t_part(live, "b");
+    await t_until(() => fourth.subscribed === 1, "a later follower connects again");
+    t_check(t_same(net.opens, 2), "on a new connection");
+    fourth.stop();
+    return shared;
+  });
+}
+
+async function t_aFollowerThatLeavesWhileConnectingOrSubscribingIsNeverCalled(): Promise<void> {
+  await t_sharing(async timers => {
+    const net = t_liveNet(); net.plan = () => "hang";
+    const shared = t_share(net), part = t_part(shared.live, "a");
+    t_check(t_same(net.opens, 1), "connecting");
+    part.stop();
+    t_check(!t_at(net.signals, 0).aborted, "a remount can still use the attempt");
+    timers.runNow(80_002);
+    t_check(t_at(net.signals, 0).aborted, "after the idle time the attempt is aborted");
+    net.late.forEach(release => release());
+    await t_until(() => net.wires.length === 1 && net.wire(0).closeCalls === 1, "a connection that opens too late is closed");
+    t_check(part.subscribed === 0 && net.wire(0).sent.length === 0, "and never used");
+    return shared;
+  });
+  await t_sharing(async () => {
+    const net = t_liveNet(); let held: t_Frame | undefined;
+    net.reply = (wire, frame) => { if (frame.action === "subscribe" && frame.room === "a" && !held) held = frame; else t_answerLive(wire, frame); };
+    const shared = t_share(net), stays = t_part(shared.live, "b"), leaves = t_part(shared.live, "a");
+    await t_until(() => stays.subscribed === 1 && held !== undefined, "room a waits for its answer");
+    leaves.stop();
+    await t_flush();
+    const wire = net.wire(0);
+    t_check(wire.closeCalls === 0 && t_unsubscribes(wire).length === 0, "leaving aborts nothing: an abort would close the connection of the others");
+    t_answer(wire, held!, "fresh");
+    await t_until(() => t_unsubscribes(wire).length === 1, "the room is left after its answer");
+    t_check(leaves.subscribed === 0 && t_unsubscribes(wire)[0]?.room === "a", "the follower that left is not told");
+    t_say(wire, "b", 1);
+    t_check(stays.heard.join() === "m1" && t_same(net.opens, 1), "the other one goes on");
+    stays.stop();
+    return shared;
+  });
+  // Joining a room while its unsubscribe is unanswered: the subscribe waits for that answer.
+  await t_sharing(async () => {
+    const net = t_liveNet(); let held: t_Frame | undefined;
+    net.reply = (wire, frame) => { if (frame.action === "unsubscribe" && !held) held = frame; else t_answerLive(wire, frame); };
+    const shared = t_share(net), first = t_part(shared.live, "a");
+    await t_until(() => first.subscribed === 1, "subscribed");
+    first.stop();
+    await t_until(() => held !== undefined, "the unsubscribe is unanswered");
+    const second = t_part(shared.live, "a"), third = t_part(shared.live, "a");
+    third.stop();
+    await t_flush();
+    t_check(second.subscribed === 0 && net.wire(0).subscribes().length === 1, "no second subscribe yet");
+    t_answerLive(net.wire(0), held!);
+    await t_until(() => second.subscribed === 1, "subscribed after the answer");
+    t_say(net.wire(0), "a", 1);
+    t_check(second.heard.join() === "m1" && third.subscribed === 0 && net.wire(0).subscribes().length === 2 && shared.errors.length === 0, "with its handlers: " + second.heard.join() + " " + shared.errors.join());
+    second.stop();
+    return shared;
+  });
+}
+
+async function t_aFollowerThatAnotherOneStopsIsNeverCalled(): Promise<void> {
+  const rooms = (net: t_Net): string => net.wire(0).subscribes().map(frame => frame.room).join();
+  // Stopped by the attach of another follower while the open connection takes them one after the other.
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet()); let attached = 0;
+    const first = t_part(shared.live, "a", { attach: () => { second.stop(); } }), second = t_part(shared.live, "b", { attach: () => { attached++; } });
+    await t_until(() => first.subscribed === 1, "subscribed");
+    await t_flush();
+    t_check(attached === 0 && second.subscribed === 0 && rooms(shared.net) === "a", "the stopped follower is not joined: " + rooms(shared.net));
+    first.stop();
+    return shared;
+  });
+  // Stopped by onError, which runs inside that loop when an attach throws.
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet(), { onError: () => { first.stop(); second.stop(); } }); let attached = 0;
+    const first = t_part(shared.live, "a", { attach: () => { throw new Error("attach threw"); } }), second = t_part(shared.live, "b", { attach: () => { attached++; } });
+    await t_flush();
+    t_check(attached === 0 && second.subscribed === 0 && rooms(shared.net) === "", "nobody is joined after the error: " + rooms(shared.net));
+    return shared;
+  });
+  // Stopped by the onDenied of another follower when the person is refused.
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet(), { open: () => Promise.reject(new APIError(403, "refused", undefined)) });
+    const first = t_part(shared.live, "a", { onDenied: () => { second.stop(); } }), second = t_part(shared.live, "b"), third = t_part(shared.live, "c");
+    await t_until(() => first.denied === 1 && third.denied === 1, "the person is refused");
+    t_check(second.denied === 0, "a stopped follower is not told of the refusal");
+    return shared;
+  });
+  // Stopped by its own channel function.
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet()); let calls = 0, stop = (): void => {};
+    stop = shared.live.follow({ channel: realtime => { stop(); return realtime.channels.chat("a"); }, attach: () => { calls++; }, onSubscribed: () => { calls++; } });
+    await t_flush();
+    t_check(calls === 0 && rooms(shared.net) === "", "neither attach nor onSubscribed runs");
+    return shared;
+  });
+}
+
+// The manifest allows four rooms on a connection and four handlers for one event of a room.
+async function t_aRoomThatWasLeftGivesItsPlaceToTheNext(): Promise<void> {
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet()), { net, live, errors } = shared;
+    for (const room of ["a", "b", "c", "d", "e", "f"]) {
+      const part = t_part(live, room);
+      await t_until(() => part.subscribed === 1, "subscribed to " + room);
+      part.stop();
+      await t_until(() => t_unsubscribes(net.wire(0)).at(-1)?.room === room, room + " is left");
+      await t_flush();
+    }
+    t_check(errors.length === 0 && t_same(net.opens, 1), "six rooms in turn fit on one connection: " + errors.join());
+    const parts = ["a", "a", "a", "a", "a"].map(room => t_part(live, room));
+    await t_until(() => parts[3]?.subscribed === 1, "four followers share the room");
+    t_check(errors[0] === "capacity_exceeded" && parts.map(part => part.subscribed).join() === "1,1,1,1,0", "the follower beyond the limit is reported: " + errors[0] + " " + parts.map(part => part.subscribed).join());
+    parts[0]?.stop();
+    await t_until(() => parts[4]?.subscribed === 1, "it joins when a place is free");
+    for (const part of parts) part.stop();
+    return shared;
+  });
+}
+
+async function t_aRefusedUnsubscribeKeepsTheRoomForTheNextFollower(): Promise<void> {
+  await t_sharing(async () => {
+    const net = t_liveNet(); let refusals = 0;
+    net.reply = (wire, frame) => { if (frame.action === "unsubscribe" && refusals++ === 0) t_refuse(wire, frame, "unavailable"); else t_answerLive(wire, frame); };
+    const shared = t_share(net), first = t_part(shared.live, "a");
+    await t_until(() => first.subscribed === 1, "subscribed");
+    first.stop();
+    await t_until(() => refusals === 1, "the unsubscribe is refused");
+    await t_flush();
+    const second = t_part(shared.live, "a");
+    await t_until(() => second.subscribed === 1 || shared.errors.length > 0, "the room is followed again");
+    t_say(net.wire(0), "a", 1);
+    t_check(net.wire(0).subscribes().length === 1 && second.heard.join() === "m1" && shared.errors.length === 0, "on the subscription that the server kept: " + second.heard.join() + " " + shared.errors.join());
+    second.stop();
+    await t_until(() => t_unsubscribes(net.wire(0)).length === 2, "the room is left in the end");
+    return shared;
+  });
+}
+
+async function t_aRefusedChannelEndsItsFollowersAndLeavesTheOthersAlone(): Promise<void> {
+  await t_sharing(async () => {
+    const net = t_liveNet();
+    net.reply = (wire, frame) => { if (frame.action === "subscribe" && frame.room === "secret") t_refuse(wire, frame, "forbidden"); else t_answerLive(wire, frame); };
+    const shared = t_share(net), allowed = t_part(shared.live, "a"), refused = t_part(shared.live, "secret"), too = t_part(shared.live, "secret");
+    await t_until(() => allowed.subscribed === 1 && refused.denied === 1 && too.denied === 1, "both followers of the refused room are told");
+    const wire = net.wire(0);
+    t_check(refused.subscribed === 0 && wire.subscribes().filter(frame => frame.room === "secret").length === 1, "one subscribe asked");
+    wire.drop();
+    await t_until(() => allowed.subscribed === 2, "reconnected");
+    t_say(net.wire(1), "a", 1);
+    t_check(allowed.heard.join() === "m1" && net.wire(1).subscribes().map(frame => frame.room).join() === "a", "nobody asks for the refused room again");
+    t_check(refused.denied === 1 && shared.errors.join() === "forbidden,forbidden,closed", "each error is reported: " + shared.errors.join());
+    refused.stop(); too.stop(); allowed.stop();
+    return shared;
+  });
+}
+
+async function t_aRefusedPersonEndsEveryFollower(): Promise<void> {
+  for (const status of [401, 403]) {
+    await t_sharing(async timers => {
+      const net = t_liveNet(), refusal = new APIError(status, "refused", undefined);
+      const shared = t_share(net, { open: signal => net.opens === 1 ? (net.opens++, Promise.reject(refusal)) : net.open(signal) });
+      const first = t_part(shared.live, "a"), second = t_part(shared.live, "b");
+      await t_until(() => first.subscribed === 1 && second.subscribed === 1, "subscribed");
+      net.wire(0).drop();
+      await t_until(() => first.denied === 1 && second.denied === 1, status + " of the ticket call ends all");
+      t_check(t_same(net.opens, 2) && timers.outstanding(5) === 0, "nothing asks again");
+      t_check(shared.errors.join() === "closed,API request failed", "the refusal is reported once: " + shared.errors.join());
+      const later = t_part(shared.live, "a");
+      await t_until(() => later.subscribed === 1, "a later follower asks again");
+      later.stop();
+      return shared;
+    });
+  }
+  // onError stops the follower that was refused: the refusal is about the person all the same.
+  await t_sharing(async () => {
+    const net = t_liveNet();
+    net.reply = (wire, frame) => { if (frame.room === "b" && frame.action === "subscribe") t_refuse(wire, frame, "unauthenticated"); else t_answerLive(wire, frame); };
+    const shared = t_share(net, { onError: () => { second.stop(); } }), first = t_part(shared.live, "a"), second = t_part(shared.live, "b");
+    await t_until(() => first.denied === 1, "the other follower ends");
+    t_check(second.denied === 0 && t_same(net.opens, 1) && net.wire(0).closeCalls === 1, "the connection is closed");
+    return shared;
+  });
+  await t_sharing(async () => {
+    const net = t_liveNet();
+    net.reply = (wire, frame) => { if (frame.room === "b" && frame.action === "subscribe") t_refuse(wire, frame, "unauthenticated"); else t_answerLive(wire, frame); };
+    const shared = t_share(net), first = t_part(shared.live, "a"), second = t_part(shared.live, "b");
+    await t_until(() => first.denied === 1 && second.denied === 1, "unauthenticated ends all");
+    t_check(t_same(net.opens, 1) && net.wire(0).closeCalls === 1 && shared.errors.join() === "unauthenticated", "the connection is closed: " + shared.errors.join());
+    return shared;
+  });
+}
+
+async function t_aSessionChangeEndsTheConnectionAtOnce(): Promise<void> {
+  const session = new t_Session();
+  await t_sharing(async () => {
+    const net = t_liveNet(); net.plan = index => index === 0 ? "hang" : "ok";
+    const shared = t_share(net, { session }), part = t_part(shared.live, "a");
+    t_check(t_same(net.opens, 1), "connecting for the first account");
+    session.change("signed-in");
+    t_check(t_at(net.signals, 0).aborted && t_same(net.opens, 2), "a change during the connect aborts it and connects for the new account at once");
+    await t_until(() => part.subscribed === 1, "subscribed for the new account");
+    net.late.forEach(release => release());
+    await t_until(() => net.wires.length === 2 && t_at(net.wires, 1).closeCalls === 1, "the connection of the first account is closed when it opens late");
+    // The change is known to the session before its listeners hear of it, as when another tab signs in.
+    session.versions++;
+    t_say(net.wire(1), "a", 1);
+    t_check(part.heard.length === 0 && net.wire(1).closeCalls === 1 && t_same(net.opens, 3), "an event of the earlier account reaches no handler");
+    await t_until(() => part.subscribed === 2, "subscribed again");
+    t_say(net.wire(2), "a", 2);
+    t_check(part.heard.join() === "m2", "events of the new account do");
+    session.change("signed-out");
+    t_check(net.wire(2).closeCalls === 1 && t_same(net.opens, 3), "signing out closes the connection and opens none");
+    const joined = t_part(shared.live, "b");
+    t_check(t_same(net.opens, 3), "nobody connects while signed out");
+    session.change("signed-in");
+    await t_until(() => part.subscribed === 3 && joined.subscribed === 1, "the followers come back with the next sign-in");
+    t_check(t_same(net.opens, 4) && part.denied === 0 && shared.errors.length === 0, "a session change is no error: " + shared.errors.join());
+    part.stop(); joined.stop();
+    return shared;
+  }, session);
+  // The version changes without an event while the ticket call runs, and again while a follower waits to ask once more.
+  await t_sharing(async timers => {
+    const net = t_liveNet(); net.plan = index => index === 0 ? "hang" : "ok";
+    net.reply = (wire, frame, index) => { if (index === 1 && frame.action === "subscribe") t_refuse(wire, frame, "unavailable"); else t_answerLive(wire, frame); };
+    const shared = t_share(net, { session, backoff: { base: 80_004, max: 80_004 } }), part = t_part(shared.live, "a");
+    session.versions++;
+    net.late.forEach(release => release());
+    await t_until(() => shared.errors.length === 1, "the connection of the new account refuses once");
+    t_check(net.wire(0).sent.length === 0 && net.wire(0).closeCalls === 1, "nothing is sent on the connection of the earlier account");
+    session.versions++;
+    timers.runNow(80_004);
+    await t_until(() => part.subscribed === 1, "subscribed for the newest account");
+    t_check(net.wire(1).subscribes().length === 1 && net.wire(1).closeCalls === 1 && t_same(net.opens, 3), "a retry asks for the session first");
+    t_check(shared.errors.join() === "unavailable", "neither change is an error: " + shared.errors.join());
+    part.stop();
+    return shared;
+  }, session);
+  // The refusal that ends the session belongs to the session: the followers wait for the next sign-in.
+  await t_sharing(async () => {
+    const net = t_liveNet();
+    const shared = t_share(net, { session, open: signal => {
+      if (net.opens > 0) return net.open(signal);
+      net.opens++; session.current = "signed-out"; return Promise.reject(new APIError(401, "refused", undefined));
+    } }), part = t_part(shared.live, "a");
+    await t_flush();
+    t_check(part.denied === 0 && t_same(net.opens, 1), "nobody is refused while signed out");
+    session.change("signed-in");
+    await t_until(() => part.subscribed === 1, "subscribed after the sign-in");
+    part.stop();
+    return shared;
+  }, session);
+  // A refusal that belongs to the earlier account ends nobody.
+  await t_sharing(async () => {
+    const net = t_liveNet(), refusal = t_gate();
+    const shared = t_share(net, { session, open: async signal => {
+      if (net.opens > 0) return net.open(signal);
+      net.opens++; await refusal.promise; throw new APIError(401, "refused", undefined);
+    } }), part = t_part(shared.live, "a");
+    session.versions++; refusal.release();
+    await t_until(() => part.subscribed === 1, "the new account is asked");
+    t_check(part.denied === 0 && shared.errors.length === 0, "the late refusal is ignored: " + shared.errors.join());
+    part.stop();
+    return shared;
+  }, session);
+  // onError signs out, or in again, when the person is refused: the followers belong to the next sign-in and nobody is refused.
+  for (const refused of ["open", "subscribe"]) for (const next of ["signed-out", "signed-in"]) {
+    await t_sharing(async () => {
+      const net = t_liveNet(); let changed = false;
+      net.reply = (wire, frame, index) => { if (refused === "subscribe" && index === 0 && frame.action === "subscribe") t_refuse(wire, frame, "unauthenticated"); else t_answerLive(wire, frame); };
+      const shared = t_share(net, {
+        session,
+        open: signal => refused === "open" && net.opens === 0 ? (net.opens++, Promise.reject(new APIError(401, "refused", undefined))) : net.open(signal),
+        onError: () => { changed = true; session.change(next); },
+      }), first = t_part(shared.live, "a"), second = t_part(shared.live, "b");
+      await t_until(() => changed, "the refusal is reported");
+      await t_flush();
+      if (next === "signed-out") {
+        t_check(t_same(net.opens, 1), "nobody connects while signed out");
+        session.change("signed-in");
+      }
+      t_check(first.denied === 0 && second.denied === 0, "nobody is refused after " + refused + " and " + next);
+      await t_until(() => first.subscribed === 1 && second.subscribed === 1, "both are subscribed for the next sign-in");
+      t_check(t_same(net.opens, 2), "one connection for it");
+      first.stop(); second.stop();
+      return shared;
+    }, session);
+  }
+}
+
+async function t_everyFollowerReadsAgainAfterAServerRestart(): Promise<void> {
+  await t_sharing(async timers => {
+    timers.pinned = 0.5; timers.compressBelow = 3000;
+    const net = t_liveNet(); net.plan = index => index === 1 || index === 2 ? "fail" : "ok";
+    const shared = t_share(net, { backoff: { base: 1000, max: 2500 } }), first = t_part(shared.live, "a"), second = t_part(shared.live, "b");
+    await t_until(() => first.subscribed === 1 && second.subscribed === 1, "subscribed");
+    net.wire(0).drop();
+    await t_until(() => first.subscribed === 2 && second.subscribed === 2, "subscribed after the restart");
+    t_check(t_same(net.opens, 4) && timers.waits(3000).join() === "500,1000,1250", "each wait is random within a delay that doubles up to the maximum: " + timers.waits(3000).join());
+    t_check(shared.errors.join() === "closed,open 1,open 2", "each failure is reported once: " + shared.errors.join());
+    t_say(net.wire(3), "a", 1); t_say(net.wire(3), "b", 2);
+    t_check(first.heard.join() === "m1" && second.heard.join() === "m2", "the handlers are on the new connection");
+    // Only a connection that stayed open resets the delay.
+    net.wire(3).drop();
+    await t_until(() => first.subscribed === 3, "back again");
+    t_check(timers.waits(3000)[3] === 1250, "a connection that closes early keeps the delay: " + timers.waits(3000).join());
+    timers.runNow(80_003);
+    net.wire(4).drop();
+    await t_until(() => first.subscribed === 4, "and again");
+    t_check(timers.waits(3000)[4] === 500, "a stable one starts over: " + timers.waits(3000).join());
+    first.stop(); second.stop();
+    return shared;
+  });
+}
+
+async function t_theWaitTheServerAskedForComesBeforeTheBackoff(): Promise<void> {
+  // Maintenance can announce an hour and end sooner, so a loop asks again after a minute.
+  const refused = [new APIError(429, "rate_limited", undefined, 45), new APIError(503, "unavailable", undefined, 3600)];
+  // The jitter makes these waits uneven; the runtime's own timeouts are whole seconds.
+  const waits = (timers: t_Timers): string => timers.waits(70_000).filter(ms => ms % 1000 !== 0).join();
+  await t_sharing(async timers => {
+    timers.compressBelow = 70_000;
+    const net = t_liveNet();
+    const shared = t_share(net, { open: signal => net.opens < refused.length ? Promise.reject(refused[net.opens++]) : net.open(signal) }), part = t_part(shared.live, "a");
+    await t_until(() => part.subscribed === 1, "connected after the wait");
+    t_check(waits(timers) === "45001,60002", "the wait of the server and the jitter on top: " + waits(timers));
+    part.stop();
+    return shared;
+  });
+  await t_following(async timers => {
+    timers.compressBelow = 70_000;
+    const net = new t_Net(), open = net.open;
+    net.open = signal => net.opens < refused.length ? Promise.reject(refused[net.opens++]) : open(signal);
+    const run = t_start(net, { ...t_fast, timeouts: { connect: 80_001, subscribe: 80_002, load: 80_003, settle: 80_004, stable: 80_005 }, load: async current => { if (current.loads === 1) throw new APIError(503, "overloaded", undefined, 7); } });
+    await t_until(() => run.handle?.isSynced === true, "synced on the fourth attempt");
+    t_check(waits(timers) === "45001,60002,7004", "followRealtime waits as long as the ticket call and the load ask for: " + waits(timers));
+    return { net, run };
+  });
+  // A wait beyond what a timer can hold must not become none.
+  const longest = retryDelay({ base: 2_147_483_647, max: 2_147_483_647 }).next(Object.assign(new Error(), { retryAfterSeconds: 1e9 }));
+  t_check(longest >= 60_000 && longest <= 2_147_483_647, "a wait is capped, not lost");
+  t_check(retryDelay({ base: 1, max: 1 }).next(Object.assign(new Error(), { retryAfterSeconds: Number.NaN })) <= 1, "only a number counts");
+}
+
+async function t_aFailureInAFollowerIsReportedAndStopsNothing(): Promise<void> {
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet()), { net, live, errors } = shared;
+    const broken = t_part(live, "a", { heard: payload => { if (payload === "m1") throw new Error("handler threw"); return Promise.reject(new Error("handler rejected")); }, onSubscribed: () => { throw new Error("read failed"); } });
+    const healthy = t_part(live, "a", { onSubscribed: () => Promise.reject(new Error("read rejected")) });
+    await t_until(() => broken.subscribed === 1 && healthy.subscribed === 1, "subscribed");
+    t_say(net.wire(0), "a", 1); t_say(net.wire(0), "a", 2);
+    await t_flush();
+    t_check(healthy.heard.join() === "m1,m2" && broken.heard.join() === "m1,m2", "every event reaches every handler");
+    t_check([...errors].sort().join() === "handler rejected,handler threw,read failed,read rejected", "the errors of the application are passed on unchanged: " + errors.join());
+    broken.stop(); healthy.stop();
+    return shared;
+  });
+  // attach throws: what it registered in the shared room is removed, and it runs again after a wait on the same connection.
+  await t_sharing(async () => {
+    const shared = t_share(t_liveNet()); let attached = 0;
+    const other = t_part(shared.live, "a"), part = t_part(shared.live, "a", { attach: () => { if (++attached === 1) throw new Error("attach threw"); } });
+    await t_until(() => part.subscribed === 1 && other.subscribed === 1, "subscribed at the second try");
+    t_say(shared.net.wire(0), "a", 1);
+    t_check(part.heard.join() === "m1" && other.heard.join() === "m1" && t_same(shared.net.opens, 1) && shared.errors.join() === "attach threw", "one handler is registered: " + part.heard.join() + " " + shared.errors.join());
+    part.stop(); other.stop();
+    return shared;
+  });
+  // attach throws while the room of the page before is still being left: that answer decides for the next follower too.
+  await t_sharing(async () => {
+    const net = t_liveNet(), held: t_Frame[] = [];
+    net.reply = (wire, frame) => { if (frame.action === "unsubscribe" && held.length === 0) held.push(frame); else t_answerLive(wire, frame); };
+    const shared = t_share(net, { backoff: { base: 80_004, max: 80_004 } }), before = t_part(shared.live, "a");
+    await t_until(() => before.subscribed === 1, "subscribed");
+    before.stop();
+    await t_until(() => held.length === 1, "the room is being left");
+    const broken = t_part(shared.live, "a", { attach: () => { throw new Error("attach threw"); } }), healthy = t_part(shared.live, "a");
+    await t_flush();
+    t_check(healthy.subscribed === 0, "the subscription that the server is ending counts for nobody");
+    t_answerLive(net.wire(0), t_at(held, 0));
+    await t_until(() => healthy.subscribed === 1, "subscribed after the answer");
+    t_check(net.wire(0).sent.map(frame => frame.action).join() === "subscribe,unsubscribe,subscribe" && shared.errors.join() === "attach threw", "the room is asked for again: " + net.wire(0).sent.map(frame => frame.action).join() + " " + shared.errors.join());
+    broken.stop(); healthy.stop();
+    return shared;
+  });
+  // A faulty observer.
+  await t_sharing(async () => {
+    const net = t_liveNet(); net.plan = index => index === 0 ? "fail" : "ok"; net.brokenListen = index => index === 1;
+    const shared = t_share(net, { onError: () => { throw new Error("observer throws"); } }), part = t_part(shared.live, "a");
+    await t_until(() => part.subscribed === 1, "an observer that throws stops nothing");
+    part.stop();
+    return shared;
+  });
+}
+
+async function t_aFailedSubscribeIsTriedAgainOnTheSameConnection(): Promise<void> {
+  await t_sharing(async timers => {
+    timers.compressBelow = 3000;
+    const net = t_liveNet(); let refusals = 0;
+    net.reply = (wire, frame) => { if (frame.action === "subscribe" && frame.room === "a" && refusals++ < 2) t_refuse(wire, frame, "unavailable"); else t_answerLive(wire, frame); };
+    const shared = t_share(net, { backoff: { base: 100, max: 1000 } }), busy = t_part(shared.live, "a"), healthy = t_part(shared.live, "b");
+    await t_until(() => busy.subscribed === 1, "subscribed at the third try");
+    t_check(t_same(net.opens, 1) && healthy.subscribed === 1 && timers.waits(3000).join() === "100,200", "the others keep their connection: " + timers.waits(3000).join());
+    t_check(shared.errors.join() === "unavailable,unavailable" && busy.denied === 0, "each failure is reported: " + shared.errors.join());
+    busy.stop(); healthy.stop();
+    return shared;
+  });
+  // The connection drops while a follower waits to ask again: that wait ends with its connection.
+  await t_sharing(async timers => {
+    const net = t_liveNet();
+    net.reply = (wire, frame, index) => { if (index === 0 && frame.action === "subscribe") t_refuse(wire, frame, "unavailable"); else t_answerLive(wire, frame); };
+    const shared = t_share(net, { backoff: { base: 80_004, max: 80_004 } }), part = t_part(shared.live, "a");
+    await t_until(() => timers.outstanding(80_004) === 1, "the follower waits");
+    net.wire(0).drop();
+    await t_until(() => shared.errors.length === 2, "the connection stopped");
+    t_check(timers.outstanding(80_004) === 1, "only the reconnect waits");
+    timers.runNow(80_004);
+    await t_until(() => part.subscribed === 1, "subscribed on the next connection");
+    t_check(net.wire(0).subscribes().length === 1 && net.wire(1).subscribes().length === 1 && shared.errors.join() === "unavailable,closed", "one subscribe on each: " + shared.errors.join());
+    part.stop();
+    return shared;
+  });
+}
+
+async function t_theShareBoundsTheConnectAndReportsWhyAConnectionStopped(): Promise<void> {
+  await t_sharing(async () => {
+    const net = t_liveNet(); net.plan = index => index === 0 ? "hang" : "ok"; net.brokenListen = index => index === 1;
+    const shared = t_share(net, { timeouts: { ...t_shareTimes.timeouts, connect: 3 } }), part = t_part(shared.live, "a");
+    await t_until(() => part.subscribed === 1, "subscribed on the third attempt");
+    t_check(t_at(net.signals, 0).aborted && shared.errors.join() === "connect_timeout,listen_failed", "each attempt reports its one reason: " + shared.errors.join());
+    net.late.forEach(release => release());
+    net.wire(2).push({ type: "bogus" });
+    await t_until(() => part.subscribed === 2, "back after a protocol violation");
+    t_check(shared.errors.at(-1) === "malformed", "the reason of the runtime is passed on: " + shared.errors.join());
+    part.stop();
+    return shared;
+  });
+  const refused: readonly (readonly [string, Partial<RealtimeShareOptions<Realtime>>, string])[] = [
+    ["connect 0", { timeouts: { connect: 0 } }, "timeout"], ["idle 0", { timeouts: { idle: 0 } }, "timeout"], ["stable 1.5", { timeouts: { stable: 1.5 } }, "timeout"],
+    ["base 0", { backoff: { base: 0 } }, "backoff"], ["max below base", { backoff: { base: 10, max: 5 } }, "backoff"],
+  ];
+  for (const [name, settings, code] of refused) t_check(t_throws(() => { t_share(t_liveNet(), settings); }) === code, name + ": refused with " + code);
+}
+
+// ---- openRealtimeSocket ------------------------------------------------------------
+
+class t_Socket extends EventTarget {
+  static last: t_Socket | undefined;
+  readonly OPEN = 1;
+  readyState = 0; closeCalls = 0; binaryType = "blob"; live = 0;
+  readonly protocol = realtimeSubprotocol; readonly sent: string[] = [];
+  constructor(readonly url: URL, readonly offered: string[]) { super(); t_Socket.last = this; }
+  override addEventListener(...input: Parameters<EventTarget["addEventListener"]>): void { this.live++; super.addEventListener(...input); }
+  override removeEventListener(...input: Parameters<EventTarget["removeEventListener"]>): void { this.live--; super.removeEventListener(...input); }
+  send(text: string): void { this.sent.push(text); }
+  close(): void { this.closeCalls++; this.readyState = 3; }
+  open(): void { this.readyState = 1; this.dispatchEvent(new Event("open")); }
+}
+async function t_onPage(href: string | undefined, scenario: () => Promise<void>): Promise<void> {
+  const before = ["location", "WebSocket"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  Object.defineProperty(globalThis, "location", { configurable: true, value: href === undefined ? undefined : new URL(href) });
+  Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: t_Socket });
+  t_Socket.last = undefined;
+  try { await scenario(); }
+  finally { for (const [name, value] of before) { Reflect.deleteProperty(globalThis, name); if (value) Object.defineProperty(globalThis, name, value); } }
+}
+function t_socket(): t_Socket { const socket = t_Socket.last; t_check(socket !== undefined, "no socket was created"); return socket; }
+
+async function t_theBrowserSocketKeepsTheTicketAtTheOriginOfThePage(): Promise<void> {
+  await t_onPage("https://admin.example.test/admin/", async () => {
+    for (const url of ["//other.example.test/socket", "http://admin.example.test/socket", "https://admin.example.test:8443/socket", "https://user@admin.example.test/socket", "https://:pass@admin.example.test/socket", "wss://admin.example.test/socket", "blob:https://admin.example.test/socket", "javascript:0", "https://["])
+      t_check(await t_rejects(() => openRealtimeSocket(url, "ticket")) === "url" && t_Socket.last === undefined, url + " is refused before a socket exists");
+    t_check(await t_rejects(() => openRealtimeSocket("/socket", "no ticket")) === "ticket" && t_Socket.last === undefined, "a value that is no ticket is refused");
+    const aborted = AbortSignal.abort(new Error("left"));
+    t_check(await t_rejects(() => openRealtimeSocket("/socket", "ticket", aborted)) === "left" && t_Socket.last === undefined, "an aborted signal opens nothing");
+    for (const [url, opened] of [["/socket?a=1", "wss://admin.example.test/socket?a=1"], ["https://admin.example.test/socket", "wss://admin.example.test/socket"], ["socket", "wss://admin.example.test/admin/socket"]] as const) {
+      const opening = openRealtimeSocket(url, "ticket"); t_socket().open(); await opening;
+      t_check(t_socket().url.href === opened && t_socket().offered.join() === realtimeProtocols("ticket").join(), url + " opens " + t_socket().url.href);
+    }
+    const plain = openRealtimeSocket("/socket", undefined); t_socket().open(); await plain;
+    t_check(t_socket().offered.join() === realtimeSubprotocol, "without a ticket only the subprotocol is offered");
+  });
+  await t_onPage("http://localhost:3000/", async () => {
+    const opening = openRealtimeSocket("/socket", "ticket"); t_socket().open(); await opening;
+    t_check(t_socket().url.href === "ws://localhost:3000/socket", "http becomes ws");
+  });
+  await t_onPage(undefined, async () => { t_check(await t_rejects(() => openRealtimeSocket("/socket", "ticket")) === "url", "outside a page there is no origin"); });
+}
+
+async function t_theBrowserSocketRejectsOnceAndLeavesNoListener(): Promise<void> {
+  await t_onPage("https://admin.example.test/", async () => {
+    for (const failure of ["error", "close"]) {
+      const opening = t_rejects(() => openRealtimeSocket("/socket", "ticket", new AbortController().signal)), socket = t_socket();
+      socket.dispatchEvent(new Event(failure)); socket.dispatchEvent(new Event("close"));
+      t_check(await opening === "connect_failed" && t_same(socket.closeCalls, 1) && socket.live === 0, failure + ": one rejection, closed once, no listener: " + socket.live);
+    }
+    const controller = new AbortController(), listeners = t_spyListeners(controller.signal), opening = t_rejects(() => openRealtimeSocket("/socket", "ticket", controller.signal)), socket = t_socket();
+    controller.abort(new Error("left"));
+    socket.dispatchEvent(new Event("open")); socket.dispatchEvent(new Event("error"));
+    t_check(await opening === "left" && t_same(socket.closeCalls, 1) && socket.live === 0 && listeners() === 0, "an abort rejects with its reason and closes the socket");
+  });
+}
+
+async function t_theBrowserSocketForwardsFramesUnchanged(): Promise<void> {
+  await t_onPage("https://admin.example.test/", async () => {
+    const controller = new AbortController(), listeners = t_spyListeners(controller.signal), opening = openRealtimeSocket("/socket", "ticket", controller.signal), socket = t_socket();
+    socket.open();
+    const transport = await opening, received: (string | Uint8Array)[] = []; let closed = 0;
+    t_check(listeners() === 0 && socket.live === 0 && socket.binaryType === "arraybuffer", "opening leaves no listener");
+    const detach = transport.listen(frame => { received.push(frame); }, () => { closed++; });
+    socket.dispatchEvent(new MessageEvent("message", { data: "{}" }));
+    socket.dispatchEvent(new MessageEvent("message", { data: Uint8Array.of(123, 125).buffer }));
+    const bytes = received[1];
+    t_check(received[0] === "{}" && bytes instanceof Uint8Array && bytes.join() === "123,125", "text stays text and binary frames are bytes");
+    transport.send("frame");
+    t_check(socket.sent.join() === "frame" && transport.protocol === realtimeSubprotocol, "send and the negotiated protocol");
+    controller.abort();
+    t_check(t_same(socket.closeCalls, 0), "the signal covers only the opening");
+    detach(); socket.dispatchEvent(new Event("close"));
+    t_check(closed === 0 && socket.live === 0, "detach removes every listener");
+    transport.close();
+    t_check(t_same(socket.closeCalls, 1), "close closes the socket");
+    const again = openRealtimeSocket("/socket", "ticket"), gone = t_socket();
+    gone.open(); const late = await again; gone.readyState = 3;
+    t_check((await createRealtime(late).closed).code === "closed" && gone.live === 0, "a socket that closed before it was listened to is reported as closed");
+  });
+}
+
+async function t_createRealtimeClosesATransportItRefuses(): Promise<void> {
+  const wire = new t_Wire(); Reflect.set(wire, "protocol", "other");
+  t_check(t_throws(() => { createRealtime(wire); }) !== "" && wire.closeCalls === 1, "a transport with another protocol is closed: nobody else holds it");
+}
+
 export const t_scenarios: Readonly<Record<string, () => Promise<void>>> = {
   t_freshIsUnsyncedUntilTheTokenIsSynced,
   t_resyncAnswerWithoutHeadHasNoPosition,
@@ -1549,6 +2199,24 @@ export const t_scenarios: Readonly<Record<string, () => Promise<void>>> = {
   t_followerKeepsRunningWhenTheObserverThrowsOrRejects,
   t_unsubscribeAndAFailedSubscribeSettlePendingWaits,
   t_followerBackoffMaxDefaultsToAtLeastBase,
+  t_followersShareOneConnectionAndOneSubscriptionForEachRoom,
+  t_theConnectionOutlivesARemountAndClosesAfterTheIdleTime,
+  t_aFollowerThatLeavesWhileConnectingOrSubscribingIsNeverCalled,
+  t_aFollowerThatAnotherOneStopsIsNeverCalled,
+  t_aRoomThatWasLeftGivesItsPlaceToTheNext,
+  t_aRefusedUnsubscribeKeepsTheRoomForTheNextFollower,
+  t_aRefusedChannelEndsItsFollowersAndLeavesTheOthersAlone,
+  t_aRefusedPersonEndsEveryFollower,
+  t_aSessionChangeEndsTheConnectionAtOnce,
+  t_everyFollowerReadsAgainAfterAServerRestart,
+  t_theWaitTheServerAskedForComesBeforeTheBackoff,
+  t_aFailureInAFollowerIsReportedAndStopsNothing,
+  t_aFailedSubscribeIsTriedAgainOnTheSameConnection,
+  t_theShareBoundsTheConnectAndReportsWhyAConnectionStopped,
+  t_theBrowserSocketKeepsTheTicketAtTheOriginOfThePage,
+  t_theBrowserSocketRejectsOnceAndLeavesNoListener,
+  t_theBrowserSocketForwardsFramesUnchanged,
+  t_createRealtimeClosesATransportItRefuses,
 };
 
 // Runs the named scenarios (all when none is named) one after the other and

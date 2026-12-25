@@ -118,9 +118,9 @@ func renderComponentScaffold(pkg string, options ScaffoldOptions) (string, error
 			return renderGuardedEndpoint(pkg, options), nil
 		}
 		request, response := endpointContracts(options)
-		body, bodyType, status, contracts := "foundryhttp.EmptyBody()", "foundryhttp.NoBody", 200, response
+		body, bodyType, status := "foundryhttp.EmptyBody()", "foundryhttp.NoBody", 200
 		if request != "" {
-			body, bodyType, contracts = routecontract.HelperName(request, "Body")+"()", request, request+" and "+response
+			body, bodyType = routecontract.HelperName(request, "Body")+"()", request
 		}
 		if options.Method == "POST" {
 			status = 201
@@ -134,24 +134,19 @@ import (
 	foundryhttp %q
 )
 
-// %sRoute is the stable identity, method and path of this endpoint.
 var %sRoute = foundryhttp.DefineRoute(foundryhttp.RouteSpec{ID: %q, Method: foundryhttp.%s, Access: foundryhttp.Public}, foundryhttp.StaticPath(%q))
 
-// %sEndpoint connects the route to the generated %s contracts.
-// Use Guarded access with an authentication transport for signed-in callers.
 func %sEndpoint() foundryhttp.Endpoint[foundryhttp.NoPath, foundryhttp.NoQuery, %s, %s] {
 	return foundryhttp.DefineEndpoint(%sRoute, foundryhttp.EmptyQuery(), %s, %s(%d))
 }
 
-// Handle%s performs the domain work. Register %sEndpoint().Handle(Handle%s)
-// with the application router.
 func Handle%s(ctx context.Context, input foundryhttp.Input[foundryhttp.NoPath, foundryhttp.NoQuery, %s]) (%s, error) {
 	return %s{}, fault.New(fault.Invalid, %q)
 }
 `, pkg, framework+"/fault", framework+"/http",
-			options.Name, options.Name, options.ID, options.Method, options.Path,
-			options.Name, contracts, options.Name, bodyType, response, options.Name, body, routecontract.HelperName(response, "Response"), status,
-			options.Name, options.Name, options.Name, options.Name, bodyType, response, response, "endpoint "+options.ID+" has not been implemented"), nil
+			options.Name, options.ID, options.Method, options.Path,
+			options.Name, bodyType, response, options.Name, body, routecontract.HelperName(response, "Response"), status,
+			options.Name, bodyType, response, response, "endpoint "+options.ID+" has not been implemented"), nil
 	case EnumScaffold:
 		var cases strings.Builder
 		for _, value := range options.Cases {
@@ -159,15 +154,12 @@ func Handle%s(ctx context.Context, input foundryhttp.Input[foundryhttp.NoPath, f
 		}
 		return fmt.Sprintf(`package %s
 
-// %s is a closed set of values. Run foundry generate to create its
-// validation, JSON and database codecs.
-//
 //foundry:enum
 type %s string
 
 const (
 %s)
-`, pkg, options.Name, options.Name, cases.String()), nil
+`, pkg, options.Name, cases.String()), nil
 	case MiddlewareScaffold:
 		return fmt.Sprintf(`package %s
 
@@ -177,17 +169,14 @@ import (
 	foundryhttp %q
 )
 
-// %sMiddleware wraps routes or scopes that list it. Its constructor runs once
-// during router assembly; the wrapper must stay synchronous.
 func %sMiddleware() foundryhttp.Middleware {
 	return foundryhttp.DefineMiddleware(%q, func(next stdhttp.Handler) (stdhttp.Handler, error) {
 		return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-			// Inspect the request or wrap w here, then continue the chain.
 			next.ServeHTTP(w, r)
 		}), nil
 	})
 }
-`, pkg, framework+"/http", options.Name, options.Name, options.ID), nil
+`, pkg, framework+"/http", options.Name, options.ID), nil
 	case RuleScaffold:
 		return fmt.Sprintf(`package %s
 
@@ -198,29 +187,23 @@ import (
 	%q
 )
 
-// %sRule is a typed server validation rule. Compose it with generated
-// validation fields; change string to the validated value type.
 func %sRule() validation.Rule[string] {
 	return validation.Custom[string](validation.Spec{ID: %q, Message: "The value is invalid."}, func(ctx context.Context, value string) (bool, error) {
-		// Return false for invalid input; an error means the check itself failed.
 		return false, fault.New(fault.Invalid, %q)
 	})
 }
-`, pkg, framework+"/fault", framework+"/validation", options.Name, options.Name, options.ID, "rule "+options.ID+" has not been implemented"), nil
+`, pkg, framework+"/fault", framework+"/validation", options.Name, options.ID, "rule "+options.ID+" has not been implemented"), nil
 	case EventScaffold:
 		return fmt.Sprintf(`package %s
 
 import %q
 
-// %s is the owned payload of the %s event. Add exported JSON fields.
 type %s struct{}
 
-// %sTopic declares the event name and payload version. Declare its listeners
-// with %sTopic().Declare(...) and dispatch through the application events bus.
 func %sTopic() events.Topic[%s] {
 	return events.Define[%s](%q, 1)
 }
-`, pkg, framework+"/events", options.Name, options.ID, options.Name, options.Name, options.Name, options.Name, options.Name, options.Name, options.ID), nil
+`, pkg, framework+"/events", options.Name, options.Name, options.Name, options.Name, options.ID), nil
 	case ListenerScaffold:
 		return fmt.Sprintf(`package %s
 
@@ -231,16 +214,14 @@ import (
 	%q
 )
 
-// %sListener reacts to %s events. Declare it with %sTopic().Declare.
 func %sListener() events.Listener[%s] {
 	return events.Listen[%s](%q, Handle%s)
 }
 
-// Handle%s must respect ctx and return before its dispatch finishes.
 func Handle%s(ctx context.Context, event %s) error {
 	return fault.New(fault.Invalid, %q)
 }
-`, pkg, framework+"/events", framework+"/fault", options.Name, options.Event, options.Event, options.Name, options.Event, options.Event, options.ID, options.Name, options.Name, options.Name, options.Event, "listener "+options.ID+" has not been implemented"), nil
+`, pkg, framework+"/events", framework+"/fault", options.Name, options.Event, options.Event, options.ID, options.Name, options.Name, options.Event, "listener "+options.ID+" has not been implemented"), nil
 	case PolicyScaffold:
 		return fmt.Sprintf(`package %s
 
@@ -250,25 +231,21 @@ import (
 	%q
 )
 
-// %sPolicy decides whether an authenticated %s may act on a %s. It denies
-// until implemented; an evaluation error never grants access.
 func %sPolicy() auth.Policy[%s, %s] {
 	return auth.DefinePolicy[%s, %s](%q, func(ctx context.Context, subject %s, resource %s) (bool, error) {
 		return false, nil
 	})
 }
-`, pkg, framework+"/auth", options.Name, options.Subject, options.Resource, options.Name, options.Subject, options.Resource, options.Subject, options.Resource, options.ID, options.Subject, options.Resource), nil
+`, pkg, framework+"/auth", options.Name, options.Subject, options.Resource, options.Subject, options.Resource, options.ID, options.Subject, options.Resource), nil
 	case NotificationScaffold:
 		return fmt.Sprintf(`package %s
 
 import %q
 
-// %sNotification declares the versioned payload contract of the %s
-// notification. Bind it to recipients and channels during assembly.
 func %sNotification() notifications.Definition[%sPayload] {
 	return notifications.Define[%sPayload](%q, 1, %sPayloadJSON())
 }
-`, pkg, framework+"/notifications", options.Name, options.ID, options.Name, options.Name, options.Name, options.ID, options.Name), nil
+`, pkg, framework+"/notifications", options.Name, options.Name, options.Name, options.ID, options.Name), nil
 	}
 	return "", fmt.Errorf("unsupported component scaffold")
 }

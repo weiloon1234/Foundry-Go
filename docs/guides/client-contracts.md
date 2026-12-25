@@ -5,17 +5,17 @@
 
 - Export: [Registered contracts](#recipe-export-contracts), [Standalone JSON Schema](#recipe-type-json-schema)
 - Require: [A label on every validated field](#recipe-required-labels)
-- Inspect access: [Guard alternatives and OpenAPI](#recipe-guard-contracts)
+- Inspect access: [Guard alternatives and OpenAPI](#recipe-guard-contracts), [Validation bounds in OpenAPI](#recipe-openapi-bounds)
 - Select: [Portal surfaces](#recipe-select-surfaces)
 - Decode: [Received values](#recipe-received-values), [Schema handles](#recipe-schema-handles)
 - Label: [Enum metadata](#recipe-enum-labels)
 - Localize: [Client options and catalog locales](#recipe-localized-client), [Message formatting](#recipe-browser-messages)
 - Configure: [Public browser environment](#recipe-public-environment)
 - Coordinate credentials: [Session locks and failures](#recipe-session-coordination)
-- Inspect fields: [Descriptors](client-descriptors.md#recipe-field-descriptors)
+- Inspect fields: [Descriptors](client-descriptors.md#recipe-field-descriptors), [Validation bounds in OpenAPI](#recipe-openapi-bounds)
 - Consume: [Portal entries](#recipe-portal-entries)
 - Encode: [Typed request headers](#recipe-request-headers), [Precision, presence and locales](#recipe-wire-values)
-- Connect: [Fetch transport](#recipe-fetch-transport), [Realtime lifetime](#recipe-realtime-lifecycle)
+- Connect: [Fetch transport](#recipe-fetch-transport), [Upload progress](#recipe-upload-progress), [Realtime lifetime](#recipe-realtime-lifecycle), [Resume after a lost connection](#recipe-realtime-resume), [Shared connection for hints](#recipe-realtime-share)
 - Sign in: [Auth declarations](#recipe-declare-portal-session), [Portal sessions](#recipe-portal-session)
 - Query tables: [Generated bindings](#recipe-table-bindings)
 - Handle errors: [Operation narrowing](http-application-errors.md#recipe-client-narrowing)
@@ -290,6 +290,13 @@ The embedded manifest is a projection (`manifest.Manifest.Project`) containing:
 - the application-wide locales, enums, permissions, public browser settings and
   explicit schemas.
 
+Every entry describes all messages, because routes do not tell which texts a
+portal shows. At run time the client reads only the plural rule of a message, so
+a bundler leaves all other message definitions out of an application that uses
+neither `manifestJSON` nor `contractMetadata()`. The generated client never
+contains the texts themselves: import only the catalogue files that a portal
+shows.
+
 Metadata-only tables remain available in the full manifest; a selected surface
 retains a table only through an explicit operation binding.
 
@@ -370,6 +377,29 @@ schema; an example that fails its contract makes the endpoint invalid. OpenAPI
 publishes them as the media type `example`. `openapi.Options.Servers` adds
 server entries: absolute `http`/`https` URLs without credentials, query or
 fragment, or paths such as `/api`.
+
+<a id="recipe-openapi-bounds"></a>
+## Validation bounds in OpenAPI
+
+OpenAPI states the plain bounds of the operation's own rules as standard keywords,
+so Swagger UI and other generators see them: `Min` and `Max` as `minimum` and
+`maximum`, `MinLength`, `MaxLength`, `MaxBytes` and `Password` as `minLength` and
+`maxLength`, `MinItems` and `MaxItems` as `minItems` and `maxItems`, and
+`NonBlank` as `minLength` 1. They stand beside the `$ref` of a parameter, a form
+field or a property of a request DTO, also for list items and nested DTOs. The
+page size of a paginated list gets the limits of its configuration.
+
+A property of a request DTO has no such keyword when the DTO also appears
+elsewhere in the document, such as in a response, or when the operations that send
+it do not all have the same bounds for the whole DTO: one component describes
+every place that refers to it. Declare a separate request DTO when partners need
+the limits. Conditional rules, decimal bounds and your own rules are never
+keywords, and neither are bounds of a value whose URL or form text has a custom
+syntax (`http.DescribeURL`): that text can be longer or shorter than the value. An
+operation with a preparation hook (`http.PrepareEndpoint`) has bounds for its path
+parameters only: its rules judge the query, header and body values that the hook
+returns, which can differ from what was sent. `x-foundry-validation` on the
+operation always holds the complete rules.
 
 ## Ownership, checking and recovery
 
@@ -586,10 +616,11 @@ export function isValidationFailure(error: unknown): boolean {
 
 Error codes defined in the manifest are transformed to PascalCase keys (e.g. `validation_failed` → `ValidationFailed`). If two error codes in the manifest collide on the same PascalCase key, code generation fails with a conflict error.
 
-Typed details use per-operation error unions and `isOperationError`; see the
-[compiled narrowing example](http-application-errors.md#client-narrowing). A portal
-exports the guard when it contains detailed errors or strict operations. Shared
-code that imports the guard must select an entry that provides it.
+Each operation has the union of its errors at `Operations[...]["error"]`, and
+`isOperationError` narrows a caught error to it. Every entry exports the guard for its
+own operations. See [client narrowing](http-application-errors.md#recipe-client-narrowing),
+also for code that handles the errors of any operation. The client has checked
+`error.response` before it throws an `APIError`, so do not test its fields by hand.
 
 ### Strict operation errors
 
@@ -604,10 +635,9 @@ selected portal's projection. It does not become a direct handler error.
 OpenAPI describes the legal wire codes at each HTTP status and omits content
 for HEAD. Shared statuses admit the headers their producers can send. For
 example, an idempotent 503 can carry `Retry-After` from overload, idempotency or
-maintenance, or omit it. Maintenance can advertise 86,400 seconds.
-`APIError.retryAfterSeconds` exposes supported hints of one through 300
-seconds. Applications that need longer hints can retain the header in their
-transport adapter.
+maintenance, or omit it. `APIError.retryAfterSeconds` has the wait in seconds,
+from 1 through 86,400, which is the longest that rate limits, sign-in locks and
+maintenance can ask for. It is `undefined` without the header or with another value.
 
 Generated TypeScript uses each operation's legal status/code combinations for
 both decoding and `isOperationError` narrowing. A valid body-bearing error
@@ -807,6 +837,7 @@ TypeScript contract generation names types with human-readable, deterministic id
   - `map[K]V` → `Map_<K>_<V>` (e.g., `Map_Int64_String`, `Map_Status_String`)
   - `i18n.LocaleMap[V]` → `LocaleMap_<V>` (e.g., `LocaleMap_String`)
   - `value.Nullable[T]` → `Nullable_<T>`
+- **Form, multipart and query inputs**: they have no exported name. Name one yourself beside the call: `type ProfileUpload = Operations["uploadsProfile"]["request"]["body"]`.
 - **Reserved Primitives**: When Go primitive wrappers clash with reserved global types, deterministic names apply (e.g., `GoString` for Go `string`, `GoError` for Go `error`).
 - **Digest names as last resort**: A type gets a digest name when no readable name can be used: each candidate collides, is reserved or is over 64 bytes, or the type is unnamed and none can be derived from its shape or holder, as for a `[]byte` or `any` field or an anonymous struct that a field holds through a pointer, `value.Optional`, `value.Nullable`, an unnamed map or a nested slice.
 
@@ -869,6 +900,11 @@ The transport owns network I/O, credentials and cancellation. Use the optional
 `fetchTransport` exported by every generated client entry when Fetch and Web
 Streams are available.
 
+The doc comment of each `API` method, which an editor shows on hover, states the
+HTTP method, the path, who may call it and the error codes that the application
+declares for it, for example
+`PUT /pages/{page}. Guard admin with scope and permission pages.manage. Errors: pages.slug_taken.`
+
 <a id="recipe-fetch-transport"></a>
 ### Connect Fetch
 
@@ -882,14 +918,56 @@ export function browserClient() {
 }
 ```
 
+<a id="recipe-upload-progress"></a>
+### Show upload progress
+
+Fetch cannot tell how much of a request was sent. Pass `onUploadProgress` to the
+call, and `fetchTransport` sends this one request with `XMLHttpRequest`:
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/fetch-transport.ts#upload-progress -->
+```typescript
+type ProfileUpload = Operations["uploadsProfile"]["request"]["body"];
+
+export function uploadProfile(api: API, body: ProfileUpload, bar: HTMLProgressElement): Promise<UploadReply> {
+  return api.uploadsProfile({ body }, {
+    onUploadProgress: ({ sent, total }) => {
+      bar.max = total;
+      bar.value = sent;
+    },
+  });
+}
+```
+
+`total` is the size of the whole request body in bytes. A multipart body includes
+its framing, so `total` is a little more than the size of the file. `sent` goes from
+0 to `total`. The server still has to answer after that, so wait for the promise
+before you show success. If the access token had to be renewed, the request is sent
+again and `sent` starts at 0 again. An error that the callback throws is reported to
+the page like any error of an event listener, and the upload goes on.
+
+The result, its limits, the errors, `signal` and the credentials are the same as
+without the callback. The callback is never called, and the request still works:
+
+- for a JSON, form or stream body; only a multipart body, a `Blob` and raw bytes report;
+- for an operation that answers with a file, an event stream or a redirect;
+- with `credentials: "omit"`;
+- where `XMLHttpRequest` does not exist, for example in Node.js or a service worker.
+
+Show a bar without a value until the first call. For an upload to another origin the
+browser always sends a CORS preflight when progress is reported, so that origin must
+allow it. A custom transport receives the callback as `HTTPRequest.onUploadProgress`,
+with the response limit in `maxResponseBytes`, and may ignore both.
+
 ### Transport behavior
 
 `fetchTransport: HTTPTransport` forwards the method, headers, body, abort signal
 and credentials. It sets `duplex: "half"` only for a `ReadableStream` request
-body. Responses stream without buffering or decoding. Iteration cancels the
-reader and releases its lock on exit. `close()` cancels an active reader, or an
-unlocked response body before iteration; the iterator releases an active reader's
-lock when it exits. A response without a body yields no chunks.
+body. Responses stream without buffering or decoding. The exception is an upload
+with `onUploadProgress`: the browser collects its whole answer first, up to the
+response limit. Iteration cancels the reader and releases its lock on exit.
+`close()` cancels an active reader, or an unlocked response body before iteration;
+the iterator releases an active reader's lock when it exits. A response without a
+body yields no chunks.
 
 `ClientOptions.requestTimeoutMs` sets the Fetch time limit from sending a request
 to receiving response headers. The default is 30,000 milliseconds; `0` disables
@@ -951,7 +1029,8 @@ according to the exported access metadata; the SDK never stores login secrets.
 Use the server's CSRF policy for cookie-authenticated writes. Optional auth and
 required permissions remain explicit metadata, not client-side access grants.
 
-Unknown/custom URL syntax requires an explicit `urlCodecs` adapter. Built-in
+Unknown/custom URL syntax requires an explicit `urlCodecs` adapter, except that of
+[cursors](http-cursor-pagination.md), which are sent as the server wrote them. Built-in
 path/query codecs validate width, enum cases, room identity, cardinality and
 escaping. Signed operations require `signedURL` obtained from the server; the
 SDK checks the declared origin/path/domain query and preserves the signed URL's
@@ -996,7 +1075,9 @@ with `for await`; the response closes when iteration ends, or call `close()`.
 Event data decodes tolerantly within `limits.Response`. Framing follows
 `EventSource` (comments ignored, CR/LF/CRLF lines, an unterminated final event
 discarded). The SDK does not reconnect; pass the last `id` as a `last-event-id`
-call header to resume. A HEAD operation using this response contract closes the
+call header to resume. The loop also ends without an error when the server
+[ends the stream before it stops](http-streams.md#server-sent-events), so an
+end does not prove that the stream is complete. A HEAD operation using this response contract closes the
 response and returns `undefined`.
 
 A raw request body (`RawRequestBody`) takes `{ data, mediaType }`. `data` is a
@@ -1023,11 +1104,20 @@ another page model.
 ## Realtime lifecycle
 
 `createRealtime(transport, options)` accepts an already-open connection whose
-negotiated protocol equals exported `realtimeSubprotocol`. An adapter supplies
-`send(text)`, `listen(receive, closed)` returning a detach function, and `close()`.
-Forward raw string/byte messages unchanged. Browser cookies are established by
-ordinary HTTP authentication; the WebSocket adapter must honor the server's
-origin and authentication policy.
+negotiated protocol equals exported `realtimeSubprotocol`, and closes one that
+negotiated another. `openRealtimeSocket` opens it in a browser. The kind of channel
+decides who owns the connection:
+
+| The channel | Use |
+| --- | --- |
+| keeps no history: its event is a hint, and the page then reads by HTTP | [`shareRealtime`](#recipe-realtime-share), one connection for all such channels of a page |
+| keeps history (`WithReplay`) | [`followRealtime`](#recipe-realtime-resume), one connection for each channel |
+| has presence members, or the page publishes events | `createRealtime` on a connection of its own, as below |
+
+Another environment supplies its own adapter: `protocol`, `send(text)`,
+`listen(receive, closed)` returning a detach function, and `close()`. Forward raw
+string/byte messages unchanged. Browser cookies are established by ordinary HTTP
+authentication; an adapter must honor the server's origin and authentication policy.
 
 Manifest version 14 carries realtime protocol 2, and `realtimeSubprotocol` is
 `foundry.v2`. Regenerate the client with the same framework pin.
@@ -1036,7 +1126,7 @@ Manifest version 14 carries realtime protocol 2, and `realtimeSubprotocol` is
 A browser that authenticates with bearer tokens cannot set `Authorization` on a
 WebSocket. Fetch a single-use ticket from the application's guarded ticket
 endpoint (a generated operation like any other) for every connect and
-reconnect, and offer it with the generated `realtimeProtocols(ticket)`:
+reconnect, and pass it to `openRealtimeSocket(url, ticket, signal)`:
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/realtime-lifecycle.ts#realtime-connection -->
 ```typescript
@@ -1047,16 +1137,8 @@ export async function withRealtimeConnection(
   use: (realtime: sdk.Realtime) => Promise<void>,
   onError: (error: Error) => void,
 ): Promise<void> {
-  signal.throwIfAborted();
-  const ticket = await issueTicket(signal);
-  const transport = await openBrowserSocket(url, ticket, signal);
-  let realtime: sdk.Realtime;
-  try {
-    realtime = sdk.createRealtime(transport, { onError });
-  } catch (error) {
-    transport.close();
-    throw error;
-  }
+  const transport = await sdk.openRealtimeSocket(url, await issueTicket(signal), signal);
+  const realtime = sdk.createRealtime(transport, { onError });
   try {
     await use(realtime);
   } finally {
@@ -1065,7 +1147,19 @@ export async function withRealtimeConnection(
 }
 ```
 
-`realtimeProtocols()` without a ticket returns only `realtimeSubprotocol`; an
+The ticket is a credential, so `url` is a path such as `/ws` or an `http` or `https`
+URL of the page's own origin, and `openRealtimeSocket` makes it `ws` or `wss`.
+Another origin, a `ws:` or `wss:` URL and a URL with a user or password are refused
+with `RealtimeError("url")` before a socket exists. Pass `undefined` as the ticket
+when a cookie signs the connection in or its channels are public. A socket that does
+not open rejects once with `RealtimeError("connect_failed")`, and an abort of the
+signal rejects with its reason and closes the socket. The signal covers only the
+opening. `shareRealtime` and `followRealtime` bound that wait; in a call of your own,
+pass a signal that does, for example
+`AbortSignal.any([signal, AbortSignal.timeout(10_000)])`.
+
+An adapter of your own offers `realtimeProtocols(ticket)`. Without a ticket it
+returns only `realtimeSubprotocol`; an
 empty or non-token ticket throws `RealtimeError("ticket")`. The ticket travels in
 `Sec-WebSocket-Protocol`, never the URL, and the server negotiates only
 `realtimeSubprotocol`. `issueTicket` calls the application's guarded generated
@@ -1143,77 +1237,6 @@ to close the connection; local disposal cannot release an active subscription.
 Do not abort a protocol operation just to remove one room: an in-flight abort
 closes the shared connection.
 
-The browser transport used above forwards text and binary frames without JSON
-parsing. It bounds the opening handshake to ten seconds and removes temporary
-listeners on success, error, timeout or cancellation. The supplied signal covers
-ticket acquisition and opening; the application callback owns the connected lifetime.
-
-<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/realtime-lifecycle.ts#browser-realtime-transport -->
-```typescript
-async function openBrowserSocket(
-  url: string,
-  ticket: string,
-  signal: AbortSignal,
-): Promise<sdk.RealtimeTransport> {
-  signal.throwIfAborted();
-  const native = new WebSocket(url, sdk.realtimeProtocols(ticket));
-  native.binaryType = "arraybuffer";
-  await new Promise<void>((resolve, reject) => {
-    const cleanup = () => {
-      clearTimeout(timer);
-      native.removeEventListener("open", opened);
-      native.removeEventListener("error", failed);
-      native.removeEventListener("close", failed);
-      signal.removeEventListener("abort", aborted);
-    };
-    const opened = () => {
-      cleanup();
-      resolve();
-    };
-    const failed = () => {
-      cleanup();
-      native.close();
-      reject(new Error("Realtime connection did not open"));
-    };
-    const aborted = () => {
-      cleanup();
-      native.close();
-      reject(signal.reason);
-    };
-    const timer = setTimeout(failed, 10_000);
-    native.addEventListener("open", opened);
-    native.addEventListener("error", failed);
-    native.addEventListener("close", failed);
-    signal.addEventListener("abort", aborted, { once: true });
-    if (signal.aborted) aborted();
-  });
-  return {
-    protocol: native.protocol,
-    send: (text) => native.send(text),
-    close: () => native.close(),
-    listen(receive, closed) {
-      if (native.readyState !== WebSocket.OPEN) {
-        closed();
-        return () => {};
-      }
-      const message = (event: MessageEvent<unknown>) => {
-        if (typeof event.data === "string") receive(event.data);
-        else if (event.data instanceof ArrayBuffer) receive(new Uint8Array(event.data));
-        else closed();
-      };
-      native.addEventListener("message", message);
-      native.addEventListener("close", closed);
-      native.addEventListener("error", closed);
-      return () => {
-        native.removeEventListener("message", message);
-        native.removeEventListener("close", closed);
-        native.removeEventListener("error", closed);
-      };
-    },
-  };
-}
-```
-
 The example names come from the independent consumer fixture; your registrations
 determine your methods. Owned private rooms require an explicit subject key.
 Presence exposes only the registered member DTO, a public member identifier and
@@ -1231,8 +1254,97 @@ and HTTP stays the truth. `createRealtime` does not reconnect or retry; an abort
 or timed-out in-flight operation closes the connection so it cannot leave an
 untracked server subscription. `close()` rejects pending operations and releases
 timers, listeners and handles. Dispose unused room handles to release their
-capacity. For a new connection without the loop, create a new client and resume
-from the position or deliberately request replay.
+capacity. For a new connection without one of the loops below, create a new client
+and resume from the position or deliberately request replay.
+
+<a id="recipe-realtime-share"></a>
+### One connection for the hints of a page: `shareRealtime`
+
+A channel without history says that something changed, and the page then reads its
+state by HTTP. `shareRealtime` owns one connection for all such channels of a page,
+because the server limits the connections of an account and of an address. Create it
+once, outside the components:
+
+<!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/realtime-lifecycle.ts#realtime-share -->
+```typescript
+export function connectPage(
+  url: string,
+  session: TokenSession,
+  issueTicket: (signal: AbortSignal) => Promise<string>,
+  onError: (error: Error) => void,
+): sdk.RealtimeShare<sdk.Realtime> {
+  return sdk.shareRealtime({
+    session,
+    onError,
+    open: async (signal) =>
+      sdk.createRealtime(await sdk.openRealtimeSocket(url, await issueTicket(signal), signal)),
+  });
+}
+
+export function followNotices(
+  live: sdk.RealtimeShare<sdk.Realtime>,
+  roomID: sdk.Int64,
+  refetch: () => void,
+  hide: () => void,
+): () => void {
+  return live.follow({
+    channel: (realtime) => realtime.channels.notices(roomID),
+    attach: (room) => {
+      room.on.changed(refetch);
+    },
+    onSubscribed: refetch,
+    onDenied: hide,
+  });
+}
+```
+
+A component calls `follow` when it appears and the returned function when it goes,
+for example as the cleanup of a React effect:
+
+- The connection opens with the first follower and closes `timeouts.idle` (5,000 ms)
+  after the last one stopped, so a page change or a remount keeps it. A follower that
+  joins later is subscribed on the open connection. Followers of the same channel and
+  room share one subscription, and the room is unsubscribed when its last follower stops.
+- One connection carries at most `limits.subscriptions` channels and rooms, which is
+  `MaxSubscriptions` of the server (64 by default), and a room at most as many handlers
+  for one event. A follower beyond that is told nothing: `onError` receives
+  `capacity_exceeded`, and the follower tries again until a place is free. So follow
+  once for a list, not once for each of its rows.
+- `attach` registers the `on.*` handlers before every subscribe. `onSubscribed` runs
+  after every successful subscribe, so also after a reconnect: read the state there,
+  because the events of the gap are lost. An event that arrives between the subscribe
+  and `onSubscribed` reaches its handler, which can therefore run first.
+- After the returned function is called, the follower's handlers and callbacks never
+  run again.
+- A refused channel (`forbidden`) ends its followers with `onDenied` and leaves the
+  others alone. A refused person ends all of them: a 401 or 403 of `open`, or
+  `unauthenticated`. Nothing asks again for a follower that ended; call `follow` again
+  when the person may have gained access.
+- With `session`, a [token session](#recipe-portal-session), the connection belongs to
+  one sign-in. When the session's version changes, it closes, an event of the earlier
+  account no longer reaches a handler, and the followers are subscribed again for the
+  next sign-in. Nothing connects while signed out. A follower stays when the account
+  changes. If its room or its callbacks belong to one account, stop it yourself and
+  follow again. Without `session`, stop the followers yourself when the account changes.
+- A failed connection is tried again after a random time up to `backoff.base` (10,000
+  ms), then up to twice as long each time until `backoff.max` (60,000 ms), so the tabs
+  of a restarted server do not return in one moment. A connection that stayed open for
+  `timeouts.stable` (60,000 ms) starts again at `base`. When `open` rejects with an
+  error that carries `retryAfterSeconds`, such as the `APIError` of a 429, that wait
+  comes first and the random time on top. It counts up to a minute, because
+  maintenance can announce hours and end sooner.
+- `timeouts.connect` (15,000 ms) bounds `open`. The server's `operation_ms` limit bounds
+  each subscribe. A subscribe that fails for another reason than a refusal, such as
+  `unavailable`, is tried again on the same connection.
+
+`onError` receives every failure. An error that `open`, a handler, `attach` or
+`onSubscribed` threw arrives unchanged. A refused subscribe and the reason a connection
+stopped arrive as a `RealtimeError`. An error that `onError` throws itself is ignored.
+Do not pass the same `onError` to `createRealtime` too, or it sees one failure twice. A
+change of the session and the closing of an idle connection are no errors.
+
+The compiler refuses a channel with history, which has `followRealtime`, and a presence
+channel, whose member list belongs to the answer of one subscribe.
 
 <a id="recipe-realtime-resume"></a>
 ### Subscribe results, resume and `followRealtime`
@@ -1299,7 +1411,10 @@ promise must cover its work, because the position moves when the promise settles
 `followRealtime` owns the reconnect loop for one channel with history: it opens a
 connection, subscribes with the safe position (a fresh start sends `replay: 0`,
 since the load is the source of truth), loads while events wait, closes the socket on
-every path and reconnects after a jittered, doubling backoff:
+every path and reconnects after a jittered, doubling backoff. When `open` or `load`
+rejects with an error that carries `retryAfterSeconds`, such as the `APIError` of a 429,
+the next attempt waits at least that long, or a minute when it names more, because
+maintenance can announce hours and end sooner:
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/realtime-lifecycle.ts#realtime-follow -->
 ```typescript
@@ -1316,15 +1431,8 @@ export function keepUpdatesSynced(
     signal,
     onError,
     load: refetch,
-    open: async (attempt) => {
-      const transport = await openBrowserSocket(url, await issueTicket(attempt), attempt);
-      try {
-        return sdk.createRealtime(transport, { onError });
-      } catch (error) {
-        transport.close();
-        throw error;
-      }
-    },
+    open: async (attempt) =>
+      sdk.createRealtime(await sdk.openRealtimeSocket(url, await issueTicket(attempt), attempt), { onError }),
     channel: (realtime) => realtime.channels.updates(roomID),
     attach: (room) => {
       room.on.updated(apply);
@@ -1503,6 +1611,10 @@ A packaged client can expose that symbol through its own `./auth` entry; the
 package name and subpath are application choices. Show localized failure copy
 without exposing storage details.
 
+While the server gives no answer, `restoreSession()` rejects with that error,
+`status()` stays `unknown` and subscribers are not notified. The person is not signed
+out: offer another try then, not the sign-in page.
+
 Use the login DTO's JSON keys for credentials. This example follows the
 [client-contract consumer](../../tests/fixtures/consumer/clientcontracts/browser_auth.go),
 whose `Email` field has `json:"login_id"` and whose surface declares
@@ -1517,12 +1629,22 @@ cookie. A session coalesces concurrent renewals in a tab, uses Web Locks to
 serialize renewal and login/logout cookie writes across tabs of its guard, and
 shares access-token transitions over BroadcastChannel. Without Web Locks,
 serialization covers only the current tab, so a tab that loads while another tab
-is renewing reports signed-out until that tab shares the new token. An unknown
-refresh outcome signs out every tab of the guard and is never resent.
+is renewing reports signed-out until that tab shares the new token. When that renewal
+gets no answer, the next call of the loading tab asks the server itself.
 
-Renewal's `refreshTimeoutMs` includes lock acquisition. An aborted queued wait
-sends nothing and leaves no uncertain transition; a later call can renew again.
-Once refresh starts, an abort still records uncertainty and signs out. See
+Of the answers to a renewal, only a 401 of the refresh route ends the session, in every
+tab of the guard. A renewal without such an answer (offline, a time-out, a 429 of a rate
+limit, a 502 during a restart, a 503 during maintenance) rejects the call that needed the
+token with that error and keeps the session: the next call asks the server again. A refresh cookie is
+single-use, so a cookie that the lost renewal used up is answered with 401 then. An
+operation whose route declares no authentication is sent without a token instead, so a
+public page also loads while the session cannot renew. A
+sign-in or sign-out without an answer stays signed out until the next sign-in. When
+`signOut()` rejects, the server can still have the session: say so on the page that
+follows, and offer `signOut()` again. It is safe to repeat.
+
+Renewal's `refreshTimeoutMs` includes lock acquisition; a renewal that takes
+longer rejects with a `TimeoutError`. See
 [portal renewal waits](browser-sessions.md#generated-portal-renewal-waits) for
 custom lock obligations and granted-work ownership.
 
@@ -1552,23 +1674,25 @@ in-memory token and invalidates pending profiles even when old metadata remains
 readable. That session requires a successful local credential publication before
 it can adopt credentials again. Applications own error presentation and disposal.
 
-Browser coordination defaults to localStorage and stores only revision, identity
-and status metadata, never tokens. Storage access is deferred until an operation
+Browser coordination defaults to localStorage and stores only revision, identity,
+status and the `renewal` mark, never tokens. Storage access is deferred until an operation
 needs it, so constructing a portal or token session and reading page status work
 when the browser denies storage. Getter, read or write denial rejects credential
 operations (including sign-in and refresh/restoration) with the auth runtime's
 exported `SessionCoordinationError`. It clears in-memory bearer tokens and
 invalidates pending profiles, with no storage values or underlying error details
 in the error. Denial never falls back to independent browser tab state; a
-successful local credential publication is required to recover.
+successful local credential publication is required to recover. A stored record that
+is no transition has to be removed from localStorage first; a sign-in does not
+replace it.
 
 Custom coordination must provide synchronous
 shared reads and writes under the same credential lock. Custom read/write failures
 use the same redacted `SessionCoordinationError` and clear local credentials. Direct synchronous
 `signIn`/`signOut` calls do not acquire that lock; custom integrations should use
-`runCredentials` around server credential changes. Shared uncertainty prevents
-other tabs from retrying a possibly changed cookie, including tabs without
-messages. Outside a browser, default coordination is session-owned memory.
+`runCredentials` around server credential changes. An `uncertain` record without
+`renewal` keeps every tab, also one without messages, from renewing with a cookie that
+an unanswered sign-in or sign-out may have changed. Outside a browser, default coordination is session-owned memory.
 
 <a id="recipe-public-environment"></a>
 ## Public browser configuration
@@ -1761,6 +1885,12 @@ export function localizedClient(transport: sdk.HTTPTransport, messages: sdk.Vali
   return { api, locale, supported };
 }
 ```
+
+A browser reports a tag such as `en-GB` or `zh-TW`, which is seldom a supported
+locale itself. `sdk.matchLocale(tag)` returns the supported locale that the server
+selects for the same tag, or `undefined`; see
+[locale resolution](localization.md). Do not compare the first letters of a tag:
+`zh-TW` needs `zh-Hant`, not `zh`.
 
 Application helpers such as `clientOptions(translations)` may wrap these options;
 they are not generated SDK functions. Formatting locale is independent of the

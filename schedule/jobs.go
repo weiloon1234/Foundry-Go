@@ -11,6 +11,10 @@ import (
 
 // JobTarget preserves definition routing. Each occurrence becomes a stable
 // queue execution ID; retention must cover the recovery/catch-up window.
+//
+// The schedule's run ends when the queue has accepted the job, so
+// Options.WithoutOverlap and Options.Timeout cover only the dispatch. Use
+// jobs.WithoutOverlapping to keep two runs of the job itself apart.
 func JobTarget[P any](dispatcher *jobs.Dispatcher, definition jobs.Definition[P], build func(context.Context, Invocation) (P, error)) (Handler, error) {
 	if dispatcher == nil {
 		return nil, safeerror.NewFault(fault.Invalid, "schedule job target requires dispatcher")
@@ -27,6 +31,7 @@ func JobTarget[P any](dispatcher *jobs.Dispatcher, definition jobs.Definition[P]
 // ConnectionJobTarget routes each dispatch through connection: an empty queue
 // selects its configured default queue and a nonempty one selects that queue.
 // The bound job and explicit options retain the concrete payload type throughout.
+// As with JobTarget, WithoutOverlap and Timeout cover only the dispatch.
 func ConnectionJobTarget[P any](connection *jobs.Connection, definition jobs.Definition[P], queue jobs.Queue, build func(context.Context, Invocation) (P, error)) (Handler, error) {
 	bound, err := definition.On(connection)
 	if err != nil {

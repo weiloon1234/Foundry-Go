@@ -1,8 +1,6 @@
 package http
 
 import (
-	"fmt"
-
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/authscope"
 	"github.com/weiloon1234/Foundry-Go/internal/httpaccess"
@@ -116,12 +114,11 @@ func (b authenticationBinding[M]) withAccess(rule AccessRule[M]) authenticationB
 	return b
 }
 
-// accessRefusal is the registration refusal of an absent or invalid access rule,
-// located by the route's method, pattern and ID.
-func (b authenticationBinding[M]) accessRefusal(method Method, pattern string, id RouteID) error {
-	route := fmt.Sprintf("%s %s (%s)", method, pattern, id)
+// accessRefusal is the registration refusal of an absent or invalid access rule. Its
+// callers name the route.
+func (b authenticationBinding[M]) accessRefusal(method Method) error {
 	if b.accessError != nil {
-		return safeerror.Prefix(route, b.accessError)
+		return b.accessError
 	}
 	message := ""
 	// An undefined guard has no credential kind; its own validation refuses it.
@@ -144,5 +141,5 @@ func (b authenticationBinding[M]) accessRefusal(method Method, pattern string, i
 	if message == "" {
 		return nil
 	}
-	return safeerror.Prefix(route, safeerror.NewFault(fault.Invalid, message))
+	return safeerror.NewFault(fault.Invalid, message)
 }

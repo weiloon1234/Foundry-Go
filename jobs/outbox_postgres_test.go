@@ -263,14 +263,17 @@ func TestWorkflowOutboxPublishesCommittedGroupAtomically(t *testing.T) {
 	}
 	build := func() jobs.Workflow {
 		var steps []jobs.Step
-		for range 2 {
+		for range 3 {
 			pending, err := definition.Capture(t.Context(), payload{Labels: map[string]string{}}, jobs.Options[payload]{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			steps = append(steps, pending.Step())
 		}
-		group, err := jobs.NewChain(steps...)
+		group, err := jobs.NewChain(steps[:2]...)
+		if err == nil {
+			group, err = group.WithCatch(steps[2])
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,6 +301,10 @@ func TestWorkflowOutboxPublishesCommittedGroupAtomically(t *testing.T) {
 	}
 	if found, err := committed.Status(t.Context(), dispatcher); err != nil || !found.IsSet() {
 		t.Fatal("committed workflow not accepted", err)
+	}
+	catch, _ := committed.Envelope().Catch().Get()
+	if found, err := dispatcher.Inspect(t.Context(), "default", catch.ID()); err != nil || !found.IsSet() {
+		t.Fatal("the catch job was not accepted with its workflow", err)
 	}
 	if found, err := rolledBack.Status(t.Context(), dispatcher); err != nil || found.IsSet() {
 		t.Fatal("rolled-back workflow was published", err)

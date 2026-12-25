@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"flag"
-	"fmt"
 	"io"
+	"strings"
+	"unicode"
 
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
+	"github.com/weiloon1234/Foundry-Go/validation"
 )
 
 // ExitCode is a process exit status.
@@ -68,6 +70,8 @@ func Status(err error) ExitCode {
 // Report writes an execution error once and returns its process exit code. The
 // application's main function owns os.Exit and signal handling. A write failure
 // or a misbehaving custom Error method is itself a failed report.
+// Below a rejected input (*validation.Errors) it writes one line for each issue: the
+// path, the rule and its approved message, never the value.
 // Report is an intentional operator-facing presentation boundary: it calls the
 // supplied error's Error method inside callback isolation. It does not promise
 // runtime report redaction; callers choose the error text they present.
@@ -79,8 +83,41 @@ func Report(output io.Writer, err error) ExitCode {
 	if output == nil {
 		return Failure
 	}
-	if report := callback.Isolated("report CLI result", func() error { _, writeErr := fmt.Fprintln(output, err.Error()); return writeErr }); report != nil {
+	if report := callback.Isolated("report CLI result", func() error {
+		_, writeErr := io.WriteString(output, err.Error()+"\n"+rejectedInput(err))
+		return writeErr
+	}); report != nil {
 		return Failure
 	}
 	return code
+}
+
+// rejectedInput lists the issues of a validation failure, which its error text leaves out.
+func rejectedInput(err error) string {
+	rejected, found, _ := errorgraph.As[*validation.Errors](err)
+	if !found || rejected == nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, issue := range rejected.Issues() {
+		path := issue.Path
+		if path == "" {
+			path = "input"
+		}
+		line := path + ": " + string(issue.Code)
+		if issue.Message != "" {
+			line += " - " + issue.Message
+		}
+		// A path and a message can hold a submitted map key, which must not control the terminal.
+		text.WriteString("  " + strings.Map(func(r rune) rune {
+			if unicode.IsPrint(r) {
+				return r
+			}
+			return '?'
+		}, line) + "\n")
+	}
+	if rejected.Truncated() {
+		text.WriteString("  (more issues omitted)\n")
+	}
+	return text.String()
 }

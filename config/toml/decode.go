@@ -4,6 +4,8 @@
 package toml
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"sort"
@@ -39,8 +41,10 @@ type Options struct {
 // implicit timezone. Non-finite floats and excessive nesting are rejected.
 //
 // The result is a file layer, not validated settings: Schema.Load still applies
-// typed field decoders and validation. Errors return an empty layer. Error
-// formatting omits input values; unwrap-accessible parser/I/O causes may contain
+// typed field decoders and validation. Errors return an empty layer. An error
+// names the line and column of a syntax error, or the full name of a setting
+// that the schema does not declare and the declared name it may have meant.
+// Error formatting omits input values; unwrap-accessible parser/I/O causes may contain
 // sensitive input and must not be logged. Decode does not close the reader.
 func Decode[T any](reader io.Reader, schema *config.Schema[T], options Options) (config.Values, error) {
 	if reader == nil || schema == nil || strings.TrimSpace(options.Name) == "" {
@@ -62,17 +66,29 @@ func Decode[T any](reader io.Reader, schema *config.Schema[T], options Options) 
 	}
 	var document map[string]any
 	if err := parser.Unmarshal(data, &document); err != nil {
-		return config.Values{}, safeerror.WrapFault(fault.Invalid, "cannot parse TOML configuration from "+options.Name, err)
+		return config.Values{}, safeerror.WrapFault(fault.Invalid, "cannot parse TOML configuration from "+options.Name+syntaxProblem(err), err)
 	}
 	normalized, err := normalize(document, 0)
 	if err != nil {
-		return config.Values{}, safeerror.WrapFault(fault.Invalid, "invalid TOML configuration in "+options.Name, err)
+		return config.Values{}, safeerror.Prefix("invalid TOML configuration in "+options.Name, err)
 	}
-	values, err := config.DecodeObject(normalized.(map[string]any), schema, options.Name)
-	if err != nil {
-		return config.Values{}, safeerror.WrapFault(fault.Invalid, "invalid TOML configuration in "+options.Name, err)
+	return config.DecodeObject(normalized.(map[string]any), schema, options.Name)
+}
+
+// syntaxProblem says where the document cannot be read, and whether it defines a name
+// twice. It takes only the position from the parser: the parser's text quotes the
+// document.
+func syntaxProblem(err error) string {
+	var located *parser.DecodeError
+	if !errors.As(err, &located) {
+		return ""
 	}
-	return values, nil
+	line, column := located.Position()
+	position := fmt.Sprintf(" at line %d, column %d", line, column)
+	if len(located.Key()) > 0 {
+		return position + ": this setting or section is already defined above"
+	}
+	return position
 }
 
 func normalize(value any, depth int) (any, error) {

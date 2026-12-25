@@ -125,9 +125,11 @@ boundary trims outer spaces and tabs, accepts ASCII plus interior tabs, and
 applies the same scalar codecs as query values without URL unescaping.
 Use a concrete text codec for an application-specific value grammar.
 
-Use `ValidateHeaders(endpoint, rules...)` for semantic rules and canonical wire
-names in handwritten `validation.DefineField` selectors. It validates `Q` under
-the `headers` location. Keep query rules in `ValidateQuery`. Missing, malformed
+Use `ValidateHeaders(endpoint, rules...)` for semantic rules. It validates `Q` under
+the `headers` location. Keep query rules in `ValidateQuery`. Take the selectors from
+the generated `<Name>ValidationFields()` of a [`//foundry:query` struct](model-generation.md);
+a handwritten `validation.DefineField` takes the declared parameter name or the
+canonical header name, which becomes the path of its issues. Missing, malformed
 or oversized headers produce 400 issues at `/headers/<Canonical-Name>`;
 semantic rules retain the usual 422 response. See
 [header limits and lifecycle](http-requests.md#declared-request-header-limits).

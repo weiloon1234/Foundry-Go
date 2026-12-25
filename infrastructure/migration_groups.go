@@ -7,6 +7,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/database/migrate"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 )
@@ -65,7 +66,7 @@ func (s DatabaseSettings) MigrationGroups(targets ...MigrationTarget) ([]Migrati
 		}
 		connection, ok := s.Connections[name]
 		if !ok {
-			return nil, safeerror.NewFault(fault.Missing, "migration target database is not configured")
+			return nil, namedservice.Unknown("a migration target", name, settingPath(SettingsConfigKeys().Database.Connections))
 		}
 		endpoint := connection.migrationEndpoint(target.Schema)
 		if !sqlname.Valid(endpoint.schema) {

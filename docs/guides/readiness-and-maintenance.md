@@ -111,6 +111,11 @@ Both representations send `Vary: Accept` and configured `Retry-After`; HTML adds
 Content Security Policy permitting only the built-in style by its SHA-256 hash.
 HEAD sends headers only.
 
+A pause signs nobody out. While it lasts, a
+[generated portal session](client-contracts.md#recipe-session-coordination) that needs
+a new access token rejects the call with the 503 and keeps its session. Open portals
+go on with the first call after `up`, also in a tab that was loaded during the pause.
+
 For a selected strict operation, the kernel sends the mapped `unavailable`
 code at 503 even when a browser requests HTML. The JSON contains only the
 declared field. Operator text and request IDs stay out of the body. A pause

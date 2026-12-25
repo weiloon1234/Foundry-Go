@@ -145,7 +145,7 @@ type BeforeContext[M any, K comparable] struct {
 // from that hook must use an ordinary transactional outbox or after-commit hook.
 type Hook[M any, K comparable] struct {
 	// Before, when set, runs before the upload is recorded or stored, with the metadata of the bytes to be stored.
-	// An error, panic or Goexit refuses the upload. Slot Accepts checks do not call it.
+	// An error, panic or Goexit refuses the upload. Accepts does not call it.
 	// A hook needs Before or AfterStored.
 	Before func(context.Context, BeforeContext[M, K]) error
 	// AfterStored, when set, receives the publishing transaction and the attachment, without variants, before commit.

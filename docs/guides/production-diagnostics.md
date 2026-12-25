@@ -37,9 +37,11 @@ gate is serving. `diagnostics.Route` never creates a public route.
 
 Production diagnostics never include error text. `http.failure_text.enabled`
 (`settings.HTTP.FailureText.Enabled`, off by default) adds the error chain's
-messages, bounded to 4 KiB, to the request log record of a server failure, for
-local diagnosis. It never reaches the response, the request observation,
-telemetry or error reporters. `Build` refuses it unless the namespace environment
+messages, bounded to 4 KiB, as `error_text` to the log record of a request's
+server failure, a job attempt that failed in a worker and a failed scheduled run,
+for local diagnosis. A worker or scheduler process uses it with `http.enabled` off. It never
+reaches the response, the queue, observations, telemetry or error reporters.
+`Build` refuses it in every process unless the namespace environment
 is exactly `development` or `testing`, and no other key overrides that. See
 [see why a request failed](isolated-http-tests.md#recipe-failure-cause).
 
@@ -84,6 +86,39 @@ The diagnostics HTTP adapter allows `Config.MaxConcurrent` simultaneous
 operations: 8 with `diagnostics.DefaultConfig()`, 64 at most. A zero `Config` is
 refused. Exhaustion returns 503 without blocking. Probe slots,
 recorder series/queues and HTTP connection/request ceilings have separate bounds.
+
+## Find the process that holds a lock
+
+This query names the PostgreSQL session that a waiting one waits for. Run it as a
+superuser or as a member of `pg_read_all_stats`; another role sees the details of its own
+sessions only:
+
+```sql
+SELECT waiting.pid AS waiting_pid, holding.pid AS holding_pid,
+       holding.usename, holding.datname, holding.application_name, holding.client_port,
+       holding.state, now() - holding.xact_start AS transaction_age
+FROM pg_stat_activity AS waiting
+CROSS JOIN LATERAL unnest(pg_blocking_pids(waiting.pid)) AS blocker (pid)
+JOIN pg_stat_activity AS holding ON holding.pid = blocker.pid;
+```
+
+On a server of the deploy tools, `usename` and `datname` name the project and the
+environment, because each has its own role and database. `client_port` leads to the
+process. On the machine where the application runs, with the port in place of `54321`:
+
+```sh
+sudo ss -tnp 'sport = :54321'
+```
+
+The output ends with the name and `pid` of the process. `systemctl status PID` then names
+its unit, such as the server, the worker or the scheduler.
+
+`services.database.slow_query_threshold` logs each statement that takes at least this long.
+When application code started it, `call_site` names the file and line. The setting applies to
+every connection that has no `slow_query_threshold` of its own. On a managed server set it with
+`ACTION=config`, for example `APP__SERVICES__DATABASE__SLOW_QUERY_THRESHOLD=1s`: the deploy tools
+write the connections themselves. See
+[statement instrumentation](database-runtime.md#statement-instrumentation).
 
 ## Access during maintenance
 

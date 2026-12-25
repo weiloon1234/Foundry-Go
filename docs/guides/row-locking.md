@@ -3,10 +3,80 @@
 <a id="agent-entry"></a>
 ## Agent entry
 
+- [Lock, then check related rows](#recipe-lock-then-check)
+- [Refuse a stale edit](#recipe-refuse-stale-edit)
 - [Lock and write](#recipe-lock-models)
 - [Choose a waiting policy](#recipe-lock-waiting)
 - [Lock joined records](#recipe-lock-joins)
 - [Assign table lock policies](#recipe-lock-policies)
+
+<a id="recipe-lock-then-check"></a>
+## Lock, then check related rows
+
+Use this order for a rule such as "delete it only when nothing refers to it" or "take it only when it is free". Lock the row by its key in one statement, and ask about the related rows in the next one.
+
+`Document` is the application's model with soft deletion, `Documents` its generated table and `DocumentLinks` its relation to tags:
+
+<!-- compiled-source: tests/fixtures/consumer/tenantqueries/locking.go#lock-then-check -->
+```go
+// DeleteUntaggedDocument deletes a document only when it has no tags, and otherwise returns database.NotFound.
+func DeleteUntaggedDocument(ctx context.Context, db *database.DB, id model.ID[Document]) error {
+	return db.Transaction(ctx, func(tx *database.Tx) error {
+		// The lock comes first. It waits for every transaction that is adding a tag to this document.
+		if _, err := orm.RequireLocked(ctx, tx, orm.Lock(Documents.Query().Where(orm.Eq(Documents.Key(), id)))); err != nil {
+			return err
+		}
+		// This statement starts after the wait, so its filter sees the tags that they committed.
+		untagged := Documents.Query().Where(orm.Not(orm.Has(DocumentLinks)))
+		_, err := orm.Delete(ctx, tx, untagged, Documents.Key(), id)
+		return err
+	})
+}
+```
+
+One statement cannot do both. A filter that reads other tables (`orm.Has`, a subquery) is judged as of the start of its statement. When the statement then waits for the row, PostgreSQL does not look at the other table again, so `orm.Delete`, `orm.Update` or `orm.RequireLocked` with only the filter can act on an old answer.
+
+To claim the row instead of writing it, run `orm.Require` with the same filter as the second statement, and then write the claim in the same transaction.
+
+- Use `orm.Lock`, not `orm.ForNoKeyUpdate`: inserting a child row holds `FOR KEY SHARE` on its parent, and only `FOR UPDATE` waits for it.
+- A row that refers to the parent without a foreign key and without locking it is never excluded.
+- A foreign key accepts a new row for a soft-deleted parent. Code that adds a related row must therefore read the parent with `orm.ForShare` first, in the same transaction. `orm.Attach` does this itself.
+- Keep the default isolation, READ COMMITTED. Under REPEATABLE READ the second statement sees the snapshot of the first one, so it finds nothing new.
+- For "take the next free row", keep the state in a column of the row itself, such as a nullable `claimed_by`. PostgreSQL judges the row's own columns again after a wait, so a second `orm.FirstLocked` gets another row. A unique constraint on the column that refers to the row also prevents a second claim.
+
+<a id="recipe-refuse-stale-edit"></a>
+## Refuse a stale edit
+
+Two people open the same form, and both save it. A row lock only puts the two saves in order: the second one still overwrites the first. Send `updated_at` with the record, let the form send it back unchanged, and compare it under the lock:
+
+<!-- compiled-source: tests/fixtures/consumer/tenantqueries/locking.go#refuse-stale-edit -->
+```go
+// ErrDocumentChanged says that the document was saved again after the form had read it.
+var ErrDocumentChanged = errors.New("document changed after it was read")
+
+// RenameDocument saves a form. seen is the UpdatedAt of the document that the form showed.
+func RenameDocument(ctx context.Context, db *database.DB, id model.ID[Document], seen time.Time, title string) (Document, error) {
+	var saved Document
+	err := db.Transaction(ctx, func(tx *database.Tx) error {
+		current, err := orm.RequireLocked(ctx, tx, orm.Lock(Documents.Query().Where(orm.Eq(Documents.Key(), id))))
+		if err != nil {
+			return err
+		}
+		if !current.UpdatedAt.Equal(seen) {
+			return ErrDocumentChanged
+		}
+		saved, err = orm.Update(ctx, tx, Documents.Query(), Documents.Key(), id, orm.Set(Documents.Title, title))
+		return err
+	})
+	return saved, err
+}
+```
+
+- `UpdatedAt` is the [managed update time](model-timestamps.md) of the model. Compare it for equality, because a server clock can go back.
+- `temporal.DateTime` keeps the microseconds of PostgreSQL in JSON. Keep the text as it came: a JavaScript `Date` drops them, and then a correct save is refused too.
+- Answer the error as 409 with [`http.TranslateErrors`](http-application-errors.md#recipe-translate-errors), or with [typed details](http-application-errors.md#recipe-error-details) when the form should show the current record.
+- A save that changes only related rows must also update this row, because nothing else changes its `updated_at`.
+- When only some changes should count, add an `int64` column to the model for this, compare that one instead, and raise it with `orm.Increment` in the same update.
 
 <a id="recipe-lock-models"></a>
 ## Lock a model and write

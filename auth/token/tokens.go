@@ -317,8 +317,10 @@ func (t *Tokens[M, K]) issue(ctx context.Context, proof auth.Proof[M, K], option
 
 // Refresh consumes one renewable secret atomically. Reuse of a consumed secret
 // revokes the entire family, including a concurrent successful successor. Clients
-// must serialize refresh and reauthenticate after an uncertain/failed outcome;
-// the framework never retries or returns partial credentials.
+// must serialize refresh. After a failed or uncertain outcome they may present the
+// same secret again: an unused one refreshes, and a consumed one revokes the family,
+// so the client must authenticate again. The framework never retries or returns
+// partial credentials.
 func (t *Tokens[M, K]) Refresh(ctx context.Context, raw secret.String) (Issued[M, K], error) {
 	if err := t.Validate(); err != nil {
 		return Issued[M, K]{}, err

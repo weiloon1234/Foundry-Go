@@ -16,7 +16,9 @@ import (
 // shared hasher. Use a password-specific lockout.DefineLogin declaration: its
 // client-aware limits stop one source from locking a victim out for everyone.
 // Single-key lockout.Define throttles are rejected here. MFA/recovery use
-// separate policies so successful password verification cannot clear them.
+// separate policies so successful password verification cannot clear them. It
+// does not cover Confirm: an application that asks for the current password
+// adds WithConfirmationLockout.
 func (l *PasswordLogin[M, K, I]) WithLockout(throttle lockout.Throttle[I]) (*PasswordLogin[M, K, I], error) {
 	if err := l.Validate(); err != nil {
 		return nil, err

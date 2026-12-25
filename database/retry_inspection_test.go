@@ -47,6 +47,7 @@ func TestRetryInspectsAllOutcomesWithoutEscaping(t *testing.T) {
 		{"unknown sibling", errors.Join(rolledBack, &Error{detail: Detail{Code: QueryFailed}, outcome: Unknown}), 1},
 		{"commit unknown code", errors.Join(rolledBack, CommitUnknown), 1},
 		{"no confirmed rollback", errors.Join(rolledBack, &Error{detail: Detail{Code: Deadlock}, outcome: NoCommit}), 1},
+		{"independent transaction that never began", errors.Join(rolledBack, notCommitted(failure("begin", Unavailable))), 3},
 		{"panic", errors.Join(rolledBack, &retryInspectionFailure{inspect: func() { panic("private") }}), 1},
 		{"goexit", errors.Join(rolledBack, &retryInspectionFailure{inspect: runtime.Goexit}), 1},
 		{"cycle", errors.Join(rolledBack, &retryInspectionFailure{inspect: func() {}, cycle: true}), 1},

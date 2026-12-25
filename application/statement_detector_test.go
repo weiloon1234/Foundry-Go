@@ -33,8 +33,13 @@ func TestStatementDetectorConfiguration(t *testing.T) {
 	}
 	s.HTTP.StatementDetector.Limits.MaxShapes = 1
 	s.HTTP.Enabled = false
+	opts, middleware, _, err = prepareStatementDetector(s, logger)
+	if err != nil || len(opts) != 0 || len(middleware) != 0 {
+		t.Fatal("the setting of the HTTP server stops a worker", err)
+	}
+	s.HTTP.StatementDetector.AllowNonDevelopment = false
 	if _, _, _, err = prepareStatementDetector(s, logger); err == nil {
-		t.Fatal("request detector without HTTP")
+		t.Fatal("a worker accepted the setting in production")
 	}
 }
 

@@ -14,7 +14,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/errorgraph"
 	"github.com/weiloon1234/Foundry-Go/internal/extensionstore"
+	"github.com/weiloon1234/Foundry-Go/internal/filename"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
+	"github.com/weiloon1234/Foundry-Go/internal/upload"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/storage"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -188,10 +190,66 @@ func (c Collection[M, K]) storePrepared(ctx context.Context, m *Manager, owner m
 	return id, release, err
 }
 
+// Accepts reports whether file satisfies the collection's policy, using the same
+// filename, size and byte-detected media checks as Add and Replace, including
+// image inspection under an image plan, without storage or database work. It
+// returns false for a refused file and an error only when checking fails. Image
+// transformation limits and the number of files are checked by the write, which
+// stays authoritative. A localized collection needs no chosen locale here.
+//
+// Wrap it in validation.Custom with an application rule ID, so that a refused
+// file answers as a validation issue of its form field instead of failing the write.
+//
+// Example: Documents.Accepts(ctx, manager, file)
+func (c Collection[M, K]) Accepts(ctx context.Context, m *Manager, file FileSource) (bool, error) {
+	if err := c.checkRegistered(m); err != nil {
+		return false, err
+	}
+	return c.acceptsFile(ctx, m, file)
+}
+
+// acceptsFile is Accepts for a collection that the caller knows as registered.
+func (c Collection[M, K]) acceptsFile(ctx context.Context, m *Manager, file FileSource) (bool, error) {
+	if file == nil {
+		return false, invalid()
+	}
+	policy := c.definition.policy
+	if !validFilename(filename.StripInvisible(file.Name())) {
+		return false, nil
+	}
+	// Admission covers capture, inspection and actual cleanup.
+	accepted := false
+	err := m.runUpload(ctx, policy, "attachment acceptance", func(ctx context.Context) error {
+		_, err := withFile(ctx, file, func(input Upload) (struct{}, error) {
+			candidate, err := prepareInput(ctx, m, policy, input, false)
+			if err != nil {
+				var cleanup *upload.CleanupError
+				if matched, inspectionErr := callback.ErrorAsResult(err, &cleanup); matched || inspectionErr != nil {
+					return struct{}{}, joinFailures(err, inspectionErr)
+				}
+				var readFailure *upload.ReadError
+				if matched, inspectionErr := callback.ErrorAsResult(err, &readFailure); matched || inspectionErr != nil {
+					return struct{}{}, joinFailures(err, inspectionErr)
+				}
+				if callback.ErrorIs(err, fault.Invalid) || callback.ErrorIs(err, storage.LimitExceeded) {
+					return struct{}{}, nil
+				}
+				return struct{}{}, err
+			}
+			err = candidate.body.close()
+			accepted = err == nil
+			return struct{}{}, err
+		})
+		return err
+	})
+	return accepted, err
+}
+
 // Prepared is an upload read, checked and stored for one owner's collection
 // but not yet published. Publish it with ReplaceIn or AddIn inside a
 // transaction that begins after Prepare returned, within StoredGrace;
-// otherwise ReconcilePending reclaims it. Discard reclaims it at once.
+// otherwise ReconcilePending reclaims it. Discard reclaims it without waiting for
+// StoredGrace; a CleanupGrace still applies.
 type Prepared[M any, K comparable] struct {
 	operation  OperationID
 	collection Name
@@ -291,7 +349,11 @@ func (c Collection[M, K]) publishPrepared(ctx context.Context, tx *database.Tx, 
 }
 
 // Discard reclaims a prepared upload that will not be published, instead of
-// leaving it to ReconcilePending. A published upload is refused and kept.
+// leaving it to ReconcilePending. A published upload is refused with fault.Conflict and
+// kept. It decides by the state of the upload in the database and first waits for a
+// transaction that still publishes it, for CleanupTimeout at most, so it is safe after an
+// unknown commit too.
+// With a CleanupGrace, ReconcilePending deletes the stored file after that time.
 func (c Collection[M, K]) Discard(ctx context.Context, m *Manager, prepared Prepared[M, K]) error {
 	if err := c.check(m); err != nil {
 		return err
@@ -309,6 +371,32 @@ func (c Collection[M, K]) Discard(ctx context.Context, m *Manager, prepared Prep
 		_, err := m.reconcile(cleanupCtx, id, false)
 		return err
 	})
+}
+
+// DiscardOnRollback ends a write that publishes prepared with AddIn or ReplaceIn. err
+// is what its transaction returned. When err shows that nothing was committed, the
+// upload is discarded at once, even after ctx ended; with a CleanupGrace,
+// ReconcilePending deletes the stored file after that time. In every other case, such as
+// an unknown commit, the upload is not discarded; call Discard or leave it to
+// ReconcilePending. The result is err, joined with a failure to discard. A nil err or
+// a zero prepared upload does nothing.
+func (c Collection[M, K]) DiscardOnRollback(ctx context.Context, m *Manager, prepared Prepared[M, K], err error) error {
+	return discardOnRollback(ctx, prepared, err, func(ctx context.Context) error { return c.Discard(ctx, m, prepared) })
+}
+
+// discardOnRollback decides for collections and slot handles alike. Discard itself
+// refuses a published upload, so an application error that hides a commit loses no file.
+func discardOnRollback[M any, K comparable](ctx context.Context, prepared Prepared[M, K], err error, discard func(context.Context) error) error {
+	if err == nil || prepared.IsZero() {
+		return err
+	}
+	if ctx == nil {
+		return joinFailures(err, invalid())
+	}
+	if outcome := transactionOutcome(err); outcome != database.RolledBack && outcome != database.NoCommit {
+		return err
+	}
+	return joinFailures(err, discard(context.WithoutCancel(ctx)))
 }
 
 func (c Collection[M, K]) checkPrepared(ctx context.Context, m *Manager, prepared Prepared[M, K]) error {

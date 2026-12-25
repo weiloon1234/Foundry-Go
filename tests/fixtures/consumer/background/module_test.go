@@ -16,6 +16,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/jobs/memory"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/model"
+	jobstest "github.com/weiloon1234/Foundry-Go/testkit/jobs"
 )
 
 type welcomeSender struct{ calls chan model.ID[models.User] }
@@ -59,25 +60,16 @@ func TestWorkerKernelRunsConsumerHandlerWithTypedService(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("worker kernel did not execute")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		found, err := background.WelcomeJob.Inspect(t.Context(), dispatcher, receipt.ID, "")
-		if err != nil {
+	// doc-example:begin await-job
+	jobstest.AwaitState(t, background.WelcomeJob, dispatcher, receipt.ID, "", jobs.Succeeded)
+	// doc-example:end await-job
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
-		if record, ok := found.Get(); ok && record.State == jobs.Succeeded {
-			cancel()
-			select {
-			case err := <-done:
-				if err != nil && !errors.Is(err, context.Canceled) {
-					t.Fatal(err)
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("worker kernel did not drain")
-			}
-			return
-		}
-		time.Sleep(time.Millisecond)
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker kernel did not drain")
 	}
-	t.Fatal("worker did not acknowledge")
 }

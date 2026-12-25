@@ -33,10 +33,11 @@ from urllib.parse import urlsplit
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from contracts import (BACKUP_POLICY, BACKUP_JITTER_SECONDS, DeployError, POSTGRES_PORT,
+from contracts import (BACKUP_FRESH_SECONDS, BACKUP_POLICY, BACKUP_JITTER_SECONDS, DeployError, POSTGRES_PORT,
                        Deployment, DeploymentSelection, ReleaseDeclaration, RuntimeResolution,
-                       canonical_digest, check_path, contract_object, instance_paths, is_feature,
-                       normalize_backup_repository, now, parse_env, read_json, record_document, require, valid_uuid)
+                       canonical_digest, check_path, contract_object, instance_paths, is_feature, keeps_real_data,
+                       normalize_backup_repository, now, parse_env, read_json, record_document, require, runtime_storage,
+                       shared_backup_access, valid_uuid)
 from host import Host
 import packages
 import postgres
@@ -576,7 +577,7 @@ def _database_phase(host, path, operation, kind, *, reconcile=False, database_la
     else:
         inventory = _info(host)
         recent = [item for item in inventory if item.get("type") in ("full", "diff") and not item.get("error")
-                  and 0 <= time.time() - item.get("timestamp", {}).get("stop", 0) < 24 * 3600]
+                  and 0 <= time.time() - item.get("timestamp", {}).get("stop", 0) < BACKUP_FRESH_SECONDS]
         if kind == "recovery" and recent:
             label = max(recent, key=lambda item: item["timestamp"]["stop"])["label"]
         else:
@@ -712,6 +713,24 @@ def initial_backup(host: Host, entry: dict) -> list[str]:
         except (DeployError, OSError, ValueError):
             pass
         return ["backup_missing"]
+
+
+def archive_migrated_release(host: Host, entry: dict) -> list[str]:
+    """Archive the recovery material again after a deploy with a migration.
+
+    Its recovery point was taken while the release before it ran, so that key archive names the earlier release.
+    A recovery of the migrated database needs the new one. The next scheduled backup archives it too.
+    """
+    state = host.load_state(entry)
+    recorded = {**entry.get("backup", {}), **state.get("backup", {})}.get("keys") or {}
+    selected = entry["deployment_selection"]["admission"]["deployment_sha256"]
+    if not (state.get("last_attempt") or {}).get("backup") or recorded.get("deployment_sha256") == selected:
+        return []
+    try:
+        archive_keys(host, entry)
+    except Exception:  # The release is public, so nothing here may change its outcome.
+        return ["key_archive_outdated"]
+    return []
 
 
 def reconcile_backup(host: Host, entry: dict, operation: str, database_label=None) -> dict:
@@ -1162,6 +1181,29 @@ def _stage_settings(host, registry, entry, cluster, *, on_first_create=None):
     _write_private(host, existing_instance, record)
 
 
+def shared_access(host, registry, entry, *, repository=None, values=None):
+    """Ways from this instance to the backups, with its selected or other values and with the installed or another key."""
+    if not keeps_real_data(registry, entry) or not host.paths.p(REPOSITORY).exists():
+        return []
+    if values is None:
+        values, _ = runtime_config.read_runtime_environment(host, entry)
+    storage = runtime_storage(values, lambda value: runtime_config._read_value_file(host, entry, value))
+    return shared_backup_access(repository or _repository_settings(host), storage)
+
+
+def refuse_shared_access(host, registry, entry, values, updated):
+    """Refuse a configuration that opens a way to the backups. The report names one that is open already."""
+    found = shared_access(host, registry, entry, values=updated)
+    known = {code for code, _ in shared_access(host, registry, entry, values=values)} if found else ()
+    for code, detail in found:
+        require(code in known, code, detail)
+
+
+def _recoverable(entry):
+    """Whether there is something to archive. A feature instance has nothing before its first release."""
+    return not is_feature(entry) or "deployment_selection" in entry
+
+
 def rotate_keys(host, registry, entry, repository):
     """Replace only shared repository access keys; never move or rekey backups."""
     from runtime_config import update_bootstrap_secrets
@@ -1181,6 +1223,13 @@ def rotate_keys(host, registry, entry, repository):
                 "backup_destination_conflict", "Key rotation cannot change the backup endpoint, region or bucket.")
         require(prior.get("host_id") == registry["host_id"] and prior.get("cluster_token") == cluster["ownership_token"],
                 "backup_ownership", "The backup repository belongs to another host or cluster.")
+        for item in registry["instances"].values():
+            try:
+                found = shared_access(host, registry, item, repository=repository)
+            except (DeployError, OSError, ValueError):
+                continue  # Unreadable settings of one instance must not keep an old key in use. The report names them.
+            for code, detail in found:
+                require(code != "backup_key_shared", code, item["name"] + ": " + detail)  # The bucket cannot change here.
         updated = {**prior, **{key: repository[key] for key in ("access_key_id", "secret_access_key")}}
         configured = [item for item in registry["instances"].values() if _instance_settings_path(host, item).exists()]
         affected = [item for item in registry["instances"].values()
@@ -1197,13 +1246,16 @@ def rotate_keys(host, registry, entry, repository):
             host.owned_write(path, original, mode=0o600,
                              owner=postgres.cluster_owner(), group=postgres.cluster_owner())
             raise DeployError("backup_keys_rotation_failed", "Backup key verification or publication failed; previous settings were restored.") from None
-        archives = {}
-        try:
-            for item in configured:
+        # The new key is in use for the whole server, so one instance must not keep the others from their archive.
+        archives, failed = {}, []
+        for item in filter(_recoverable, configured):
+            try:
                 archives[item["profile"]["instance_id"]] = archive_keys(host, item)
-        except (DeployError, OSError):
-            raise DeployError("backup_keys_archive_failed", "Backup keys were replaced; recovery archive refresh is incomplete. Inspect ACTION=status before retrying.") from None
+            except (DeployError, OSError, ValueError):
+                failed.append(item["name"])
         host.journal(registry)
+        require(not failed, "backup_keys_archive_failed", "Backup keys were replaced; recovery archive refresh is incomplete for "
+                + ", ".join(sorted(failed)) + ". Inspect ACTION=status before retrying.")
         return {"ok": True, "key_archives": archives}
 
 
@@ -1219,12 +1271,14 @@ def rotate_recipients(host, registry, entry, recipients):
         except (DeployError, OSError):
             _write_private(host, path, prior)
             raise
+        result = {"ok": True}
         try:
-            receipt = archive_keys(host, entry)
-        except (DeployError, OSError):
+            if _recoverable(entry):
+                result["key_archive"] = archive_keys(host, entry)
+        except (DeployError, OSError, ValueError):
             raise DeployError("backup_recipients_archive_failed", "Recipients were replaced; the fresh archive is incomplete. Inspect ACTION=status before retrying.") from None
         host.journal(registry, entry)
-        return {"ok": True, "key_archive": receipt}
+        return result
 
 
 def _configuration(host, cluster, repository, *, work=None):

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	cachefile "github.com/weiloon1234/Foundry-Go/cache/file"
 	cachepg "github.com/weiloon1234/Foundry-Go/cache/postgres"
@@ -21,8 +22,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/namedservice"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
 	"github.com/weiloon1234/Foundry-Go/logging"
@@ -93,7 +94,7 @@ type Option func(*options) error
 // WithClock sets the infrastructure clock, rejecting nil.
 func WithClock(source clock.Clock) Option {
 	return func(o *options) error {
-		if credential.IsNil(source) {
+		if nilvalue.Is(source) {
 			return safeerror.NewFault(fault.Invalid, "infrastructure clock is nil")
 		}
 		o.clock = source
@@ -126,7 +127,7 @@ func WithCredentials(name credentials.Name, provider credentials.Provider) Optio
 		if err := name.Validate(); err != nil {
 			return err
 		}
-		if credential.IsNil(provider) {
+		if nilvalue.Is(provider) {
 			return safeerror.NewFault(fault.Invalid, "cloud credential provider is nil")
 		}
 		if _, ok := o.credentials[name]; ok {
@@ -221,37 +222,55 @@ func (p *Plan) Register(builder *foundation.Builder) *foundation.Builder {
 	return builder.Register(p.Providers()...)
 }
 func keys[K ~string, V any](values map[K]V) []K { return slices.Sorted(maps.Keys(values)) }
-func selection[N namedservice.Name, V any](field config.Key[Settings, N], selected N, values map[N]V) error {
+
+// settingPath spells a setting as application.Settings holds it, and so as a
+// configuration file names it below the application's own section.
+func settingPath[V any](field config.Key[Settings, V]) string { return "services." + field.Name() }
+
+// located puts the setting that a check looked at before the check's own text,
+// unless that text names it already. Every check is one of the framework, so its
+// text holds no configured value.
+func located(setting string, err error) error {
+	if err == nil || setting == "" || strings.Contains(err.Error(), setting) {
+		return err
+	}
+	return safeerror.Owned(setting+": "+err.Error(), err)
+}
+
+func selection[N namedservice.Name, V any, M ~map[N]V](field config.Key[Settings, N], collection config.Key[Settings, M], selected N, values M) error {
 	if len(values) > namedservice.MaxEntries {
-		return safeerror.NewFault(fault.Invalid, "too many named services for "+field.Name())
+		return safeerror.NewFault(fault.Invalid, "too many entries in "+settingPath(collection))
 	}
 	if len(values) == 0 {
 		return nil
 	}
 	if err := selected.Validate(); err != nil {
-		return safeerror.WrapFault(fault.Invalid, "invalid default service selection for "+field.Name(), err)
+		return located(settingPath(field), err)
 	}
 	if _, ok := values[selected]; !ok {
-		return safeerror.NewFault(fault.Missing, "default service for "+field.Name()+" is not configured")
+		return namedservice.Unknown(settingPath(field), selected, settingPath(collection))
 	}
 	for _, name := range keys(values) {
 		if err := name.Validate(); err != nil {
-			return safeerror.WrapFault(fault.Invalid, "invalid named service for "+field.Name(), err)
+			return located(settingPath(collection), err)
 		}
 	}
 	return nil
 }
-func (p *Plan) validate() error {
+func (p *Plan) validate() (err error) {
 	s := &p.settings
+	// place is the setting that the current check looks at.
+	var place string
+	defer func() { err = located(place, err) }()
 	if err := s.Namespace.Validate(); err != nil {
 		return err
 	}
 	fields := SettingsConfigKeys()
 	for _, err := range []error{
-		selection(fields.Database.Default, s.Database.Default, s.Database.Connections),
-		selection(fields.Redis.Default, s.Redis.Default, s.Redis.Connections),
-		selection(fields.Storage.Default, s.Storage.Default, s.Storage.Disks),
-		selection(fields.Cache.Default, s.Cache.Default, s.Cache.Stores),
+		selection(fields.Database.Default, fields.Database.Connections, s.Database.Default, s.Database.Connections),
+		selection(fields.Redis.Default, fields.Redis.Connections, s.Redis.Default, s.Redis.Connections),
+		selection(fields.Storage.Default, fields.Storage.Disks, s.Storage.Default, s.Storage.Disks),
+		selection(fields.Cache.Default, fields.Cache.Stores, s.Cache.Default, s.Cache.Stores),
 	} {
 		if err != nil {
 			return err
@@ -261,30 +280,48 @@ func (p *Plan) validate() error {
 	if len(s.Database.Connections) > 0 && (remaining <= 0 || remaining > 65536) {
 		return safeerror.NewFault(fault.Invalid, "invalid total database connection budget")
 	}
+	if s.Database.SlowQueryThreshold < 0 {
+		return safeerror.NewFault(fault.Invalid, settingPath(fields.Database.SlowQueryThreshold)+" must not be negative")
+	}
 	for _, name := range keys(s.Database.Connections) {
 		c := s.Database.Connections[name]
+		connection := settingPath(fields.Database.Connections) + "." + string(name)
+		place = connection + ".primary"
+		if err := c.Primary.Config().Validate(); err != nil {
+			return err
+		}
+		if c.ReadEnabled {
+			place = connection + ".read"
+			if err := c.Read.Config().Validate(); err != nil {
+				return err
+			}
+		}
+		place = connection
 		if err := c.Validate(); err != nil {
 			return err
 		}
 		if c.MaxConnections > remaining {
-			return safeerror.NewFault(fault.Invalid, "database connections exceed total budget")
+			return safeerror.NewFault(fault.Invalid, "max_connections of all connections exceed "+settingPath(fields.Database.MaxConnections))
 		}
 		remaining -= c.MaxConnections
 	}
+	place = ""
 	remaining = s.Redis.MaxConnections
 	if len(s.Redis.Connections) > 0 && (remaining <= 0 || remaining > 65536) {
 		return safeerror.NewFault(fault.Invalid, "invalid total Redis connection budget")
 	}
 	for _, name := range keys(s.Redis.Connections) {
 		c := s.Redis.Connections[name]
+		place = settingPath(fields.Redis.Connections) + "." + string(name)
 		if err := c.Validate(); err != nil {
 			return err
 		}
 		if c.MaxConnections > remaining || c.MaxSubscriptions > remaining-c.MaxConnections {
-			return safeerror.NewFault(fault.Invalid, "Redis connections exceed total budget")
+			return safeerror.NewFault(fault.Invalid, "max_connections and max_subscriptions of all connections exceed "+settingPath(fields.Redis.MaxConnections))
 		}
 		remaining -= c.MaxConnections + c.MaxSubscriptions
 	}
+	place = ""
 	if len(s.Credentials)+len(p.options.credentials) > namedservice.MaxEntries {
 		return safeerror.NewFault(fault.Invalid, "too many credential sources")
 	}
@@ -292,6 +329,7 @@ func (p *Plan) validate() error {
 		if err := name.Validate(); err != nil {
 			return err
 		}
+		place = settingPath(fields.Credentials) + "." + string(name)
 		if err := s.Credentials[name].Validate(); err != nil {
 			return err
 		}
@@ -299,6 +337,7 @@ func (p *Plan) validate() error {
 			return safeerror.NewFault(fault.Duplicate, "cloud credential source is duplicated")
 		}
 	}
+	place = ""
 	for name := range p.options.rehearsal.Disks() {
 		disk, ok := s.Storage.Disks[name]
 		if ok && disk.Driver != CompatibleDisk {
@@ -307,6 +346,7 @@ func (p *Plan) validate() error {
 	}
 	for _, name := range keys(s.Storage.Disks) {
 		disk := s.Storage.Disks[name]
+		place = settingPath(fields.Storage.Disks) + "." + string(name)
 		if err := disk.Config.Validate(); err != nil {
 			return err
 		}
@@ -331,7 +371,7 @@ func (p *Plan) validate() error {
 				if provider == nil {
 					c, ok := s.Credentials[disk.Cloud.Credentials]
 					if !ok {
-						return safeerror.NewFault(fault.Missing, "storage credential source is not configured")
+						return namedservice.Unknown(place+".cloud.credentials", disk.Cloud.Credentials, settingPath(fields.Credentials))
 					}
 					if (disk.Driver == R2Disk || disk.Driver == CompatibleDisk) && c.Mode == credentials.Chain {
 						return safeerror.NewFault(fault.Invalid, "R2 and S3-compatible disks require explicit non-chain credentials")
@@ -349,11 +389,12 @@ func (p *Plan) validate() error {
 				return err
 			}
 		default:
-			return safeerror.NewFault(fault.Invalid, "unsupported storage driver")
+			return safeerror.NewFault(fault.Invalid, "driver must be local, s3, r2 or s3_compatible")
 		}
 	}
 	for _, name := range keys(s.Cache.Stores) {
 		c := s.Cache.Stores[name]
+		place = settingPath(fields.Cache.Stores) + "." + string(name)
 		c.Config.Namespace = p.namespace(c.Config.Namespace, string(name))
 		if c.Leases.Namespace == (keyspace.Namespace{}) {
 			c.Leases.Namespace = c.Config.Namespace
@@ -373,7 +414,7 @@ func (p *Plan) validate() error {
 			}
 			r, ok := s.Redis.Connections[c.Redis]
 			if !ok {
-				return safeerror.NewFault(fault.Missing, "cache Redis connection is not configured")
+				return namedservice.Unknown(place+".redis", c.Redis, settingPath(fields.Redis.Connections))
 			}
 			if c.Config.MaxValueBytes > r.MaxValueBytes {
 				return safeerror.NewFault(fault.Invalid, "cache exceeds Redis value bound")
@@ -388,14 +429,14 @@ func (p *Plan) validate() error {
 				c.Database = s.Database.Default
 			}
 			if _, ok := s.Database.Connections[c.Database]; !ok {
-				return safeerror.NewFault(fault.Missing, "cache database connection is not configured")
+				return namedservice.Unknown(place+".database", c.Database, settingPath(fields.Database.Connections))
 			}
 			f := c.postgresConfig(p.options.clock, p.options.logger)
 			if err := f.Validate(); err != nil {
 				return err
 			}
 		default:
-			return safeerror.NewFault(fault.Invalid, "unsupported cache driver")
+			return safeerror.NewFault(fault.Invalid, "driver must be null, memory, redis, file or postgres")
 		}
 		if c.Require.DistributedFills {
 			if c.Driver != RedisCache {
@@ -413,6 +454,7 @@ func (p *Plan) validate() error {
 		}
 		s.Cache.Stores[name] = c
 	}
+	place = ""
 	return p.validateSupporting()
 }
 func (c CacheSettings) fileConfig(source clock.Clock, logger *slog.Logger) cachefile.Config {
@@ -459,7 +501,7 @@ func WithMailDriver(name MailDriver, driver email.Driver) Option {
 		if err := namedservice.Validate(string(name)); err != nil {
 			return err
 		}
-		if builtInMailDriver(name) || credential.IsNil(driver) {
+		if builtInMailDriver(name) || nilvalue.Is(driver) {
 			return safeerror.NewFault(fault.Invalid, "custom mail driver requires a distinct name and instance")
 		}
 		if _, ok := o.mailDrivers[name]; ok {

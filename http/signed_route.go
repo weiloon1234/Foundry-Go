@@ -83,6 +83,10 @@ func SignedRoutePattern[P any](r SignedRoute[P]) string { return RoutePattern(r.
 
 // ValidateSignedRoute checks the route and signer and rejects TRACE routes.
 func ValidateSignedRoute[P any](r SignedRoute[P]) error {
+	return refusedRoute(r.route.spec, r.route.path.pattern, signedRouteValidate(r))
+}
+
+func signedRouteValidate[P any](r SignedRoute[P]) error {
 	if r.err != nil {
 		return r.err
 	}

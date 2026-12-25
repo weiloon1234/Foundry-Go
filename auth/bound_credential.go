@@ -48,7 +48,9 @@ func (b Binder[B]) Bind(bound B) (BoundCredential, error) {
 
 // BindStrategy extends a strategy to verify the bound credentials its returned
 // Binder creates. Request secrets are verified exactly as before. A bound
-// credential from any other binder is unauthenticated.
+// credential from any other binder is unauthenticated. For a guard that accepts
+// only bound credentials, pass a strategy whose verifier returns
+// Unauthenticated: it refuses every presented secret.
 func BindStrategy[M, K, B any](strategy Strategy[M, K], verify func(context.Context, B) (value.Optional[Proof[M, K]], error)) (Strategy[M, K], Binder[B]) {
 	id := &binderID{}
 	strategy.bindable = true

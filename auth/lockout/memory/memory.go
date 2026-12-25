@@ -11,7 +11,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/auth/lockout"
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/ratewindow"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
@@ -47,7 +47,7 @@ type Backend struct {
 
 // New creates a bounded in-memory authority using source as its clock.
 func New(maxEntries int, source clock.Clock) (*Backend, error) {
-	if maxEntries < 1 || credential.IsNil(source) {
+	if maxEntries < 1 || nilvalue.Is(source) {
 		return nil, safeerror.NewFault(fault.Invalid, "memory lockout needs bounded capacity and a clock")
 	}
 	return &Backend{clock: source, capacity: maxEntries, entries: make(map[lockout.Key]entry)}, nil

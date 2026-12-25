@@ -1,12 +1,12 @@
 package temporal
 
 import (
-	"reflect"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/clock"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 )
 
@@ -25,15 +25,8 @@ func Now(source clock.Clock) (DateTime, error) {
 }
 
 func validateClock(source clock.Clock) error {
-	if source == nil {
+	if nilvalue.Is(source) {
 		return safeerror.NewFault(fault.Invalid, "application clock is required")
-	}
-	v := reflect.ValueOf(source)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
-		if v.IsNil() {
-			return safeerror.NewFault(fault.Invalid, "application clock is required")
-		}
 	}
 	return nil
 }

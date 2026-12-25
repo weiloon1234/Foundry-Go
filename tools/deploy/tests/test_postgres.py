@@ -667,6 +667,23 @@ work_mem = '4MB'
         self.assertTrue(all("fixture-private" not in args for args, _ in calls))
         self.assertEqual({"localhost", "127.0.0.1", "::1"}, {args[args.index("-h") + 1] for args, _ in calls})
 
+    def test_a_port_that_postgresql_does_not_hold_is_not_a_wrong_credential(self):
+        self.claimed(port=55439)
+        refused = subprocess.CompletedProcess([], 2, "", "connection refused")
+        for listening, code, address in (("[::1]:55439", "postgres_port_unavailable", "127.0.0.1"),
+                                         ("127.0.0.1:55439", "postgres_port_unavailable", "::1"),
+                                         ("127.0.0.1:55439 [::1]:55439", "provision_conflict", None)):
+            rows = "".join(f"LISTEN 0 128 {item} 0.0.0.0:*\n" for item in listening.split())
+            with self.subTest(listening=listening), patch.object(postgres, "_probe", return_value=refused), \
+                    patch.object(self.host, "run", return_value=subprocess.CompletedProcess([], 0, rows, "")), \
+                    self.assertRaises(DeployError) as raised:
+                postgres._verify_pg_password(self.host, self.registry, self.entry, {"database_password": "fixture-private"})
+            self.assertEqual(code, raised.exception.code)
+            if address:
+                self.assertIn("does not listen on port 55439 of " + address + ".", str(raised.exception))
+                self.assertIn("systemctl restart postgresql@", str(raised.exception))
+                self.assertNotIn("credential", str(raised.exception))
+
     def test_network_failure_is_not_evidence_of_authorization_denial(self):
         self.claimed()
         results = [subprocess.CompletedProcess([], 0, "1\n", ""), subprocess.CompletedProcess([], 2, "", "connection refused")]

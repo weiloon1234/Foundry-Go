@@ -26,6 +26,7 @@ type Batch struct {
 	dir             string
 	root            *os.Root
 	identity        fs.FileInfo
+	owner           *os.File
 	names           map[string]struct{}
 	readers         map[*Reader]struct{}
 	closeErr        error
@@ -90,8 +91,9 @@ func (b *Batch) create(ctx context.Context) (*os.File, string, error) {
 			return nil, "", safeerror.Join("operation failed", err, closeErr, removeErr)
 		}
 		b.dir, b.root, b.identity = dir, root, identity
+		b.hold()
 	}
-	name := "part-" + rand.Text()
+	name := partPrefix + rand.Text()
 	file, err := b.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, "", err
@@ -174,6 +176,10 @@ func (b *Batch) cleanup() error {
 		}
 		failures = append(failures, b.root.Close())
 		b.root = nil
+	}
+	if b.owner != nil {
+		failures = append(failures, b.owner.Close())
+		b.owner = nil
 	}
 	if len(b.names) == 0 && b.dir != "" {
 		identity, err := os.Lstat(b.dir)

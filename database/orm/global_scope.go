@@ -28,10 +28,13 @@ func Scope[M any, K comparable](table Table[M, K], name string, resolve func(con
 			if err != nil {
 				return nil, lifecore.Failure("model global scope failed", err)
 			}
+			if p.err != nil {
+				return nil, p.err
+			}
 			if p.owner == nil || p.owner != table.core {
 				return nil, invalid("global scope predicate belongs to a different table declaration")
 			}
-			return querycore.PredicateNode(p.expression), p.err
+			return querycore.PredicateNode(p.expression), nil
 		}
 	}
 	return GlobalScope[M]{owner: table.core, definition: definition}

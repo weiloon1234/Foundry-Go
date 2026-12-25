@@ -32,6 +32,11 @@ func TestPostgresJSONPredicatesAndProjections(t *testing.T) {
 				t.Fatal("unexpected JSON filter count", count, test.count, err)
 			}
 		}
+		for tag, want := range map[string]int64{"go": 2, "db": 2, "g": 0, `"go"`: 0} {
+			if count, err := orm.Count(t.Context(), tx, jsonqueries.TaggedDocuments(tag)); err != nil || count != want {
+				t.Fatal("list element", tag, count, want, err)
+			}
+		}
 		if err := checkSnapshotKind(t, tx, original); err != nil {
 			return err
 		}

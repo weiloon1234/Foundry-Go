@@ -241,8 +241,8 @@ func TestANamespaceWithoutHistoryLoadsByAPlainEvalThatRotatesNothing(t *testing.
 	if !slices.Equal(hook.commands, []string{"evalsha", "eval"}) {
 		t.Fatalf("the gate-off load is a plain EVAL: %v", hook.commands)
 	}
-	if got := hook.calls[1][1].(string); !strings.HasPrefix(got, "-- foundry websocket namespace "+key.String()+" history=0\n") || len(hook.calls[1]) != 3+2+5 {
-		t.Fatalf("gate-off arguments are today's four plus the gate: %v", hook.calls[1][2:])
+	if got := hook.calls[1][1].(string); !strings.HasPrefix(got, "-- foundry websocket namespace "+key.String()+" history=0\n") || len(hook.calls[1]) != 3+2+6 {
+		t.Fatalf("the check of a namespace without history sends the gate and the topic: %v", hook.calls[1][2:])
 	}
 }
 

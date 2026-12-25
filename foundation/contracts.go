@@ -4,7 +4,7 @@ package foundation
 
 import (
 	"context"
-	"reflect"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -14,10 +14,12 @@ import (
 // ProviderID identifies an application module or plugin contribution.
 type ProviderID string
 
-// TaskID identifies an owned background operation within its provider scope.
+// TaskID identifies an owned background operation within its provider scope. It
+// must not be empty or contain spaces or control characters.
 type TaskID string
 
-// ResourceID identifies an owned cleanup within its provider scope.
+// ResourceID identifies an owned cleanup within its provider scope. It must not be
+// empty or contain spaces or control characters.
 type ResourceID string
 
 // KernelKind selects one of the framework's five runtime kernels.
@@ -127,16 +129,8 @@ func validName(name string) bool {
 	return true
 }
 
-func nilValue(value any) bool {
-	if value == nil {
-		return true
-	}
-	rv := reflect.ValueOf(value)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	}
-	return false
+func invalidName(kind, name string, owner ProviderID) string {
+	return "invalid " + kind + " ID " + strconv.Quote(name) + " of provider " + string(owner) + ": it must not be empty or contain spaces or control characters"
 }
 
 // invoke isolates extension panics. Panic payloads are deliberately not included

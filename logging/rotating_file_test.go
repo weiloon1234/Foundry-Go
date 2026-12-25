@@ -39,7 +39,7 @@ func logArchives(t *testing.T, f *rotatingFile) []logArchive {
 		t.Fatal(err)
 	}
 	defer dir.Close()
-	archives, err := f.readArchives(dir)
+	archives, err := readArchives(dir, f.name)
 	if err != nil {
 		t.Fatal(err)
 	}

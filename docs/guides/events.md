@@ -39,7 +39,10 @@ func DispatchCreated(ctx context.Context, bus *events.Bus, id model.ID[models.Pl
 
 Wrong payloads and model-owned IDs fail Go compilation. Converting a topic to
 another payload owner is also rejected. Payload DTOs are independent of persisted
-models: choose the fields to publish, and keep credentials out of them.
+models: choose the fields to publish, and keep credentials out of them. JSON holds
+only `[REDACTED]` for a credential type such as `secret.String`, so declaring a topic
+fails when JSON would write such a field of its payload. Publish an ID and load the
+credential in the listener.
 
 ## Application assembly and listeners
 

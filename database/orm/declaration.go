@@ -179,7 +179,7 @@ type CheckedTable interface{ ormError() error }
 func Check(tables ...CheckedTable) error {
 	var errs []error
 	for _, t := range tables {
-		if t == nil || reflect.ValueOf(t).Kind() == reflect.Pointer && reflect.ValueOf(t).IsNil() {
+		if ormcore.NilDescriptor(t) {
 			errs = append(errs, safeerror.New("orm: missing table"))
 		} else {
 			errs = append(errs, callback.Isolated("validate ORM declaration", func() error { return t.ormError() }))

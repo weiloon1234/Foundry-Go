@@ -5,12 +5,19 @@
 
 - [Match inner rows](#recipe-correlate-rows)
 - [Select a correlated scalar](#recipe-correlated-scalar)
+- [Rows with or without a related row, by a declared relation](model-relationship-filters.md#recipe-filter-by-relation)
 
 ## Overview
 
 `rows.Correlate(outer, inner)` explicitly permits an inner SELECT to reference
 its outer row. Lift each side through `rows.OuterScope` and `rows.InnerScope`;
 `expr.At` then constructs operands in the combined correlation scope.
+
+When one key equals another, declare the relation instead: `orm.Has(relation)`
+[filters by its rows](model-relationship-filters.md#recipe-filter-by-relation), and
+`expr.RelatedValue` [selects a count or a sum](model-aggregates.md) of them. Use
+`rows.Correlate` to match several columns, to compare with something else than equality,
+or to refer to a joined outer source.
 
 <a id="recipe-correlate-rows"></a>
 ## Find users with matching orders

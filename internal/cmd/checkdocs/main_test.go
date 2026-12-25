@@ -115,6 +115,13 @@ func TestRepositoryChecks(t *testing.T) {
 			wantError: "go.mod: no go directive",
 		},
 		{
+			name: "release section without what needs a look",
+			change: func(t *testing.T, root string) {
+				writeTestFile(t, root, "CHANGELOG.md", "# Changelog\n\n## v1.7.0 — 2027-01-02\n\nText only.\n")
+			},
+			wantError: "CHANGELOG.md:3: [changelog-shape] section v1.7.0: does not say what needs a look",
+		},
+		{
 			name: "remote links fragments and fenced examples",
 			change: func(t *testing.T, root string) {
 				writeTestFile(t, root, "README.md", "# Section\n\n[Go](https://go.dev/)\n[Section](#section)\n```markdown\n[Example](not-created.md)\n```\n~~~markdown\n[Example](also-not-created.md)\n~~~\n")

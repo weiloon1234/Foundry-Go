@@ -10,7 +10,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/foundation"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/internal/generate"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/plugin/assets"
 	"github.com/weiloon1234/Foundry-Go/plugin/manifest"
@@ -89,7 +89,8 @@ func (s *Scaffold[T]) Publish(ctx context.Context, dir string, input T, check bo
 	if err != nil {
 		return Report{}, err
 	}
-	return generate.PublishDistribution(ctx, dir, s.info, files, check)
+	report, err := publication.PublishDistribution(ctx, dir, s.info, files, check)
+	return Report{Written: report.Written, Removed: report.Removed}, err
 }
 
 var declarations = foundation.NewCollection[manifest.Distribution]("plugin.scaffolds")

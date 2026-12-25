@@ -110,7 +110,7 @@ func TestInsertRejectsInvalidConflictAndEmptyBatchContracts(t *testing.T) {
 			}
 		}
 	}
-	if _, err := compileTransferBatch(d.Query(), [][]Assignment[insertTransferModel]{valid, {}}, nil); !errors.Is(err, fault.Missing) {
+	if _, err := compileTransferBatch(d.Query(), [][]Assignment[insertTransferModel]{valid, {}}, nil); !errors.Is(err, fault.Missing) || !strings.HasSuffix(err.Error(), "model creation requires field "+d.core.model.Table+".name") {
 		t.Fatal("missing later row", err)
 	}
 	if _, err := compileTransferBatch(d.Query().Where(Eq(d.Name, "scope")), nil, nil); !errors.Is(err, fault.Invalid) {

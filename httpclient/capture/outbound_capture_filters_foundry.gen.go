@@ -8,6 +8,7 @@ import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	httpclient "github.com/weiloon1234/Foundry-Go/httpclient"
 	temporal "github.com/weiloon1234/Foundry-Go/temporal"
+	foundryvalidation "github.com/weiloon1234/Foundry-Go/validation"
 	foundryvalue "github.com/weiloon1234/Foundry-Go/value"
 	sync "sync"
 )
@@ -36,4 +37,86 @@ var foundryOutboundCaptureFiltersDescriptor = sync.OnceValue(func() foundryhttp.
 		foundryhttp.OptionalQueryParam[OutboundCaptureFilters, int32]("status", foundryhttp.URLType("int32", foundryhttp.IntegerQuery[int32]()), func(query *OutboundCaptureFilters) *foundryvalue.Optional[int32] { return &query.Status }),
 		foundryhttp.OptionalQueryParam[OutboundCaptureFilters, temporal.DateTime]("until", foundryhttp.TextQuery[temporal.DateTime, *temporal.DateTime](), func(query *OutboundCaptureFilters) *foundryvalue.Optional[temporal.DateTime] { return &query.Until }),
 	)
+})
+
+// OutboundCaptureFiltersValidationFieldSet retains concrete DTO and value types for validation.
+// Example: OutboundCaptureFiltersValidationFields()
+type OutboundCaptureFiltersValidationFieldSet struct {
+	// Client validates the declared query parameter "client".
+	//
+	// Client matches the client name exactly.
+	//
+	Client foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[httpclient.Name]]
+	// From validates the declared query parameter "from".
+	From foundryvalidation.Field[OutboundCaptureFilters, temporal.DateTime]
+	// Host validates the declared query parameter "host".
+	//
+	// Host matches the stored host exactly, including a port when the URL had one.
+	//
+	Host foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[string]]
+	// Method validates the declared query parameter "method".
+	Method foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[string]]
+	// Operation validates the declared query parameter "operation".
+	//
+	// Operation keeps the attempts of one call.
+	//
+	Operation foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[OperationID]]
+	// Problems validates the declared query parameter "problems".
+	//
+	// Problems keeps attempts that did not complete or answered 400 or above.
+	//
+	Problems foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[bool]]
+	// RequestID validates the declared query parameter "request_id".
+	//
+	// RequestID keeps calls made while handling one inbound request.
+	//
+	RequestID foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[attribution.RequestID]]
+	// Result validates the declared query parameter "result".
+	Result foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[OutboundResult]]
+	// Status validates the declared query parameter "status".
+	Status foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[int32]]
+	// Until validates the declared query parameter "until".
+	Until foundryvalidation.Field[OutboundCaptureFilters, foundryvalue.Optional[temporal.DateTime]]
+}
+
+// OutboundCaptureFiltersValidationFields returns typed field descriptors.
+// Example: OutboundCaptureFiltersValidationFields()
+// Compose rules with these fields; parameter names and selectors are generated.
+func OutboundCaptureFiltersValidationFields() OutboundCaptureFiltersValidationFieldSet {
+	return *foundryOutboundCaptureFiltersValidationFields()
+}
+
+var foundryOutboundCaptureFiltersValidationFields = sync.OnceValue(func() *OutboundCaptureFiltersValidationFieldSet {
+	return &OutboundCaptureFiltersValidationFieldSet{
+		Client: foundryvalidation.DefineField("client", func(input OutboundCaptureFilters) foundryvalue.Optional[httpclient.Name] {
+			return input.Client
+		}),
+		From: foundryvalidation.DefineField("from", func(input OutboundCaptureFilters) temporal.DateTime {
+			return input.From
+		}),
+		Host: foundryvalidation.DefineField("host", func(input OutboundCaptureFilters) foundryvalue.Optional[string] {
+			return input.Host
+		}),
+		Method: foundryvalidation.DefineField("method", func(input OutboundCaptureFilters) foundryvalue.Optional[string] {
+			return input.Method
+		}),
+		Operation: foundryvalidation.DefineField("operation", func(input OutboundCaptureFilters) foundryvalue.Optional[OperationID] {
+			return input.Operation
+		}),
+		Problems: foundryvalidation.DefineField("problems", func(input OutboundCaptureFilters) foundryvalue.Optional[bool] {
+			return input.Problems
+		}),
+		RequestID: foundryvalidation.DefineField("request_id", func(input OutboundCaptureFilters) foundryvalue.Optional[attribution.RequestID] {
+			return input.RequestID
+		}),
+		Result: foundryvalidation.DefineField("result", func(input OutboundCaptureFilters) foundryvalue.Optional[OutboundResult] {
+			return input.Result
+		}),
+		Status: foundryvalidation.DefineField("status", func(input OutboundCaptureFilters) foundryvalue.Optional[int32] {
+			return input.Status
+		}),
+		Until: foundryvalidation.DefineField("until", func(input OutboundCaptureFilters) foundryvalue.Optional[temporal.DateTime] {
+			return input.Until
+		}),
+	}
 })

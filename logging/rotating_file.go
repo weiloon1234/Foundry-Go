@@ -105,6 +105,10 @@ func openRotatingFile(path string, policy RotationConfig, now time.Time, zone *t
 	return f, nil
 }
 
+// errLogFileChanged reports a file that another process rotated or replaced
+// while it was being opened.
+var errLogFileChanged = safeerror.Sentinel(fault.Invalid, "log destination changed while opening")
+
 // The parent directory is operator-owned. Root confines symlink resolution;
 // Lstat plus identity checks reject existing links and destination substitutions.
 func regularLogFile(root *os.Root, name string, flags int) (*os.File, error) {
@@ -122,7 +126,7 @@ func regularLogFile(root *os.Root, name string, flags int) (*os.File, error) {
 	opened, statErr := file.Stat()
 	after, pathErr := root.Lstat(name)
 	if statErr != nil || pathErr != nil || !opened.Mode().IsRegular() || !after.Mode().IsRegular() || !os.SameFile(opened, after) || (before != nil && !os.SameFile(before, opened)) {
-		return nil, safeerror.Join("operation failed", safeerror.NewFault(fault.Invalid, "log destination changed while opening"), statErr, pathErr, file.Close())
+		return nil, safeerror.Join("operation failed", errLogFileChanged, statErr, pathErr, file.Close())
 	}
 	return file, nil
 }
@@ -305,8 +309,9 @@ type logArchive struct {
 	time time.Time
 }
 
-func (f *rotatingFile) archiveTime(name string) (time.Time, bool) {
-	value, ok := strings.CutPrefix(name, f.name+".foundry-")
+// archiveTime reads the rotation time from the archive name of the active file.
+func archiveTime(active, name string) (time.Time, bool) {
+	value, ok := strings.CutPrefix(name, active+".foundry-")
 	if !ok || len(value) != len(archiveTimeFormat)+1+32+len(".log") || !strings.HasSuffix(value, ".log") || value[len(archiveTimeFormat)] != '-' {
 		return time.Time{}, false
 	}
@@ -318,12 +323,8 @@ func (f *rotatingFile) archiveTime(name string) (time.Time, bool) {
 }
 
 func (f *rotatingFile) prune(now time.Time) error {
-	dir, err := f.root.Open(".")
+	archives, err := listArchives(f.root, f.name)
 	if err != nil {
-		return safeerror.WrapFault(fault.Internal, "cannot inspect log archives", err)
-	}
-	archives, readErr := f.readArchives(dir)
-	if err := safeerror.Join("operation failed", readErr, dir.Close()); err != nil {
 		return safeerror.WrapFault(fault.Internal, "cannot inspect log archives", err)
 	}
 	slices.SortFunc(archives, func(a, b logArchive) int { return strings.Compare(b.name, a.name) })
@@ -338,7 +339,17 @@ func (f *rotatingFile) prune(now time.Time) error {
 	return nil
 }
 
-func (f *rotatingFile) readArchives(dir *os.File) ([]logArchive, error) {
+// listArchives lists the archives of the active file, in directory order.
+func listArchives(root *os.Root, active string) ([]logArchive, error) {
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	archives, err := readArchives(dir, active)
+	return archives, safeerror.Join("operation failed", err, dir.Close())
+}
+
+func readArchives(dir *os.File, active string) ([]logArchive, error) {
 	var archives []logArchive
 	count := 0
 	for {
@@ -348,7 +359,7 @@ func (f *rotatingFile) readArchives(dir *os.File) ([]logArchive, error) {
 			return nil, safeerror.NewFault(fault.Invalid, "log directory exceeds entry limit")
 		}
 		for _, entry := range entries {
-			timestamp, match := f.archiveTime(entry.Name())
+			timestamp, match := archiveTime(active, entry.Name())
 			if match && entry.Type().IsRegular() {
 				archives = append(archives, logArchive{entry.Name(), timestamp})
 			}

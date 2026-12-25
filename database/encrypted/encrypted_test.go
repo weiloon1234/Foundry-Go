@@ -13,6 +13,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/lifecycle"
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
+	"github.com/weiloon1234/Foundry-Go/secret"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
 
@@ -185,5 +186,70 @@ func TestChangeDetectionComparesEncryptedPlaintext(t *testing.T) {
 	created, err := lifecycle.CompareField(encrypted.TextCodec(), value.Optional[encrypted.Text]{}, value.Set(encrypted.NewText("unsealed")), true)
 	if err != nil || !created.Changed() {
 		t.Fatal("creation needs no binding to compare", err)
+	}
+}
+
+// wrappedSecret has an encoder of its own that keeps the content.
+type wrappedSecret struct{ token secret.String }
+
+func (w wrappedSecret) MarshalText() ([]byte, error) { return []byte(w.token.Reveal()), nil }
+func (w *wrappedSecret) UnmarshalText(text []byte) error {
+	w.token = secret.New(string(text))
+	return nil
+}
+
+func TestJSONRefusesFieldsThatEncodeOnlyAsTheRedactionMarker(t *testing.T) {
+	token := secret.New("real token")
+	type embedded struct{ secret.String }
+	type Account struct {
+		Name     string
+		Password secret.String
+	}
+	refused := map[string]error{}
+	_, refused["field"] = encrypted.NewJSON(struct{ Token secret.String }{token})
+	_, refused["root"] = encrypted.NewJSON(token)
+	_, refused["pointer"] = encrypted.NewJSON(struct{ Token *secret.String }{&token})
+	_, refused["optional"] = encrypted.NewJSON(struct {
+		Token value.Optional[value.Nullable[secret.String]] `json:",omitzero"`
+	}{value.Set(value.Of(token))})
+	_, refused["list"] = encrypted.NewJSON(value.List[secret.String]{token})
+	_, refused["map"] = encrypted.NewJSON(map[string][1]secret.String{"a": {token}})
+	_, refused["interface"] = encrypted.NewJSON(map[string]any{"a": token})
+	_, refused["embedded"] = encrypted.NewJSON(struct{ Token embedded }{embedded{token}})
+	_, refused["key"] = encrypted.NewJSON(map[secret.String]int{token: 1})
+	_, refused["embedded pointer"] = encrypted.NewJSON(struct{ *Account }{&Account{Password: token}})
+	for name, err := range refused {
+		if !errors.Is(err, fault.Invalid) || !strings.Contains(err.Error(), "use a string field") || strings.Contains(err.Error(), "real token") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	type kept struct {
+		Token   string
+		Wrapped wrappedSecret
+		Missing value.Optional[secret.String] `json:",omitzero"`
+		Ignored secret.String                 `json:"-"`
+		private secret.String
+	}
+	stored, err := encrypted.NewJSON(kept{Token: "[REDACTED]", Wrapped: wrappedSecret{token}, Ignored: token, private: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := stored.Decode()
+	if err != nil || read.Token != "[REDACTED]" || read.Wrapped.token.Reveal() != "real token" {
+		t.Fatal("ordinary text or an encoder that keeps the content was refused or changed", err)
+	}
+	// JSON writes neither a credential that an outer field hides nor one behind a nil embedded pointer.
+	if _, err := encrypted.NewJSON(struct {
+		Account
+		Password string
+	}{Account{"[REDACTED]", token}, "public"}); err != nil {
+		t.Error("hidden credential:", err)
+	}
+	if _, err := encrypted.NewJSON(struct {
+		*Account
+		Note string
+	}{nil, "[REDACTED]"}); err != nil {
+		t.Error("nil embedded pointer:", err)
 	}
 }

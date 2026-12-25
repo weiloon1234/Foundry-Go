@@ -205,3 +205,59 @@ func TestSessionPruneExpiredDrainsBatches(t *testing.T) {
 		t.Fatal("invalid prune bounds accepted")
 	}
 }
+
+// The cap counts the sessions of one member, and a revocation ends only the
+// sessions of the member that it names.
+func TestSessionCapacityAndRevocationStayWithinTheSubject(t *testing.T) {
+	s := prepare(t)
+	for _, limit := range []auth.LimitPolicy{auth.RejectNew, auth.EvictOldest} {
+		config := s.config
+		config.Limit = limit
+		store, err := session.NewStore(s.backend, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions, err := session.New(store, "members.web", s.provider, "web.session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		issued := map[int64][]secret.String{}
+		// The oldest session belongs to member 8. A cap that counts the sessions of
+		// member 7 too ends it with the last issue.
+		for _, id := range []int64{8, 7, 7, 8} {
+			s.clock.Advance(time.Second)
+			issued[id] = append(issued[id], issue(t, sessions, id, auth.Authenticated, false).Secret())
+		}
+		expect := func(id int64, live ...bool) {
+			t.Helper()
+			count := 0
+			for i, credential := range issued[id] {
+				_, err := authenticate(t, sessions, credential)
+				if live[i] && err != nil || !live[i] && !errors.Is(err, auth.Unauthenticated) {
+					t.Fatal("wrong state of a session", limit, id, i, err)
+				}
+				if live[i] {
+					count++
+				}
+			}
+			if listed, err := sessions.List(t.Context(), member{ID: id}.reference()); err != nil || len(listed) != count {
+				t.Fatal("wrong list of sessions", limit, id, len(listed), err)
+			}
+		}
+		expect(7, true, true)
+		expect(8, true, true)
+		if count, err := sessions.RevokeOthers(scoped(t, sessions, issued[7][1])); err != nil || count != 1 {
+			t.Fatal(limit, count, err)
+		}
+		expect(7, false, true)
+		expect(8, true, true)
+		if count, err := sessions.RevokeAll(t.Context(), member{ID: 7}.reference()); err != nil || count != 1 {
+			t.Fatal(limit, count, err)
+		}
+		expect(7, false, false)
+		expect(8, true, true)
+		if count, err := sessions.RevokeAll(t.Context(), member{ID: 8}.reference()); err != nil || count != 2 {
+			t.Fatal(limit, count, err)
+		}
+	}
+}

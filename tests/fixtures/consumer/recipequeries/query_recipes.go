@@ -3,6 +3,7 @@ package recipequeries
 
 import (
 	"context"
+	"time"
 
 	"foundry.test/consumer/models"
 	office "foundry.test/consumer/officequeries"
@@ -12,9 +13,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/orm/expr"
 	"github.com/weiloon1234/Foundry-Go/database/orm/rows"
 	"github.com/weiloon1234/Foundry-Go/model"
+	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
-type rankedAlias struct{}
 type employeeAlias struct{}
 type officeAlias struct{}
 type countAlias struct{}
@@ -92,6 +93,41 @@ func batchLookup(ctx context.Context, db database.Executor, employees []office.E
 	// doc-example:end recipe-batch-lookup
 }
 
+func batchLookupWithDeleted(ctx context.Context, db database.Executor, ids []model.ID[office.Office]) (map[model.ID[office.Office]]office.Office, error) {
+	// doc-example:begin recipe-batch-lookup-query
+	offices := office.Offices
+	return orm.FindManyFrom(ctx, db, offices.Query().WithTrashed(), offices.Key(), ids)
+	// doc-example:end recipe-batch-lookup-query
+}
+
+type payroll struct{ Employees, Unpaid, WellPaid int64 }
+
+func countPayroll(ctx context.Context, db database.Executor) (payroll, error) {
+	// doc-example:begin recipe-several-counts
+	var counts payroll
+	salary := office.Employees.Salary
+	total, err := rows.CountEach(ctx, db, office.Employees.Query(),
+		rows.CountWhere(&counts.Unpaid, expr.ModelPredicate(orm.Eq(salary, 0))),
+		rows.CountWhere(&counts.WellPaid, expr.ModelPredicate(orm.Gte(salary, 20))))
+	counts.Employees = total
+	return counts, err
+	// doc-example:end recipe-several-counts
+}
+
+// doc-example:begin recipe-counts-in-a-loop
+// countPaidAtLeast returns, for each amount, how many employees are paid that much or more.
+func countPaidAtLeast(ctx context.Context, db database.Executor, amounts []int64) ([]int64, error) {
+	counts := make([]int64, len(amounts))
+	counters := make([]rows.Counter[office.Employee], len(amounts))
+	for i, amount := range amounts {
+		counters[i] = rows.CountWhere(&counts[i], expr.ModelPredicate(orm.Gte(office.Employees.Salary, amount)))
+	}
+	_, err := rows.CountEach(ctx, db, office.Employees.Query(), counters...)
+	return counts, err
+}
+
+// doc-example:end recipe-counts-in-a-loop
+
 func groupedCounts(ctx context.Context, db database.Executor) (map[models.Status]int64, error) {
 	// doc-example:begin recipe-grouped-counts
 	u := models.Users
@@ -124,4 +160,45 @@ func history(ctx context.Context, db database.Executor) ([]office.Employee, erro
 	query := rows.SelectRecord(joined, rows.LeftScope(joined, rows.Scope(employees)))
 	return rows.ReadRecord(query).All(ctx, db)
 	// doc-example:end recipe-history-of-deleted
+}
+
+func hiresPerDay(ctx context.Context, db database.Executor, dates temporal.Service, count int) ([]dayCount, error) {
+	// doc-example:begin recipe-rows-per-day
+	today, err := dates.Today()
+	if err != nil {
+		return nil, err
+	}
+	first, err := today.AddDays(1 - count)
+	if err != nil {
+		return nil, err
+	}
+	zone, err := expr.LoadTimeZone(string(dates.TimeZone()))
+	if err != nil {
+		return nil, err
+	}
+	e := office.Employees
+	start := time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, dates.Location())
+	day := expr.DateOf(expr.LocalAt(expr.Value(e.HiredAt), zone))
+	query := rows.GroupBy(rows.Select(rows.From(e.Query().Where(orm.Gte(e.HiredAt, start))), dayCounts,
+		rows.MapSelected(dayCounts.Day, expr.AsSelected(day)),
+		rows.MapSelected(dayCounts.Count, expr.AsSelected(expr.Count[office.Employee]()))),
+		expr.Group(day))
+	stored, err := rows.Read(query).All(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[temporal.Date]int64, len(stored))
+	for _, row := range stored {
+		counts[row.Day] = row.Count
+	}
+	days := make([]dayCount, count)
+	for i := range days {
+		date, err := first.AddDays(i)
+		if err != nil {
+			return nil, err
+		}
+		days[i] = dayCount{Day: date, Count: counts[date]}
+	}
+	return days, nil
+	// doc-example:end recipe-rows-per-day
 }

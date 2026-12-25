@@ -64,6 +64,7 @@ const (
 	// classification, including an undeclared application code; the cause is never sent.
 	InternalError ErrorCode = "internal_error"
 	// Unavailable is the 503 response "Service unavailable"; the framework uses it while draining or in maintenance and when a dependency such as a file source, authentication backend or rate-limit store fails.
+	// A handler's database.Unavailable answers it when the failed operation wrote nothing: it reports database.NoCommit, as every operation without a connection does, or database.RolledBack, or the request is GET or HEAD. Otherwise it stays InternalError.
 	Unavailable ErrorCode = "unavailable"
 )
 
@@ -193,11 +194,11 @@ type ErrorResponse struct {
 }
 
 func errorResponse(ctx context.Context, err error) (ErrorResponse, error) {
-	payload, _, failure := classifyErrorResponse(ctx, err, nil, nil)
+	payload, _, failure := classifyErrorResponse(ctx, err, false, nil, nil)
 	return payload, failure
 }
 
-func classifyErrorResponse(ctx context.Context, err error, presenter *errorPresenter, strict *strictResponse) (ErrorResponse, *DetailedError, error) {
+func classifyErrorResponse(ctx context.Context, err error, reads bool, presenter *errorPresenter, strict *strictResponse) (ErrorResponse, *DetailedError, error) {
 	if strict != nil && err == strict.outcome && strict.outcome != nil {
 		d := strict.outcome.definition
 		return ErrorResponse{Status: d.Status, Code: d.Code, Message: d.Message, RequestID: RequestID(ctx)}, nil, nil
@@ -250,6 +251,8 @@ func classifyErrorResponse(ctx context.Context, err error, presenter *errorPrese
 				}
 			} else if mapped, found := authenticationCode(err); found {
 				code = mapped
+			} else if databaseUnavailable(err, reads) {
+				code = Unavailable
 			}
 		}
 		return nil
@@ -321,7 +324,8 @@ func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challen
 	if presenterErr != nil {
 		logRouteFailure(r, "HTTP message presenter lookup failed", presenterErr)
 	}
-	payload, detailed, classificationErr := classifyErrorResponse(r.Context(), err, presenter, strict)
+	reads := r.Method == stdhttp.MethodGet || r.Method == stdhttp.MethodHead
+	payload, detailed, classificationErr := classifyErrorResponse(r.Context(), err, reads, presenter, strict)
 	var body []byte
 	var preparationErr error
 	if strict == nil {
@@ -420,6 +424,7 @@ func writeError(w stdhttp.ResponseWriter, r *stdhttp.Request, err error, challen
 	if strict != nil {
 		return strict.writeBody(w, r, payload.Status, payload.Code)
 	}
+	recordErrorCode(r.Context(), payload.Code)
 	w.WriteHeader(payload.Status)
 	if r.Method == stdhttp.MethodHead {
 		return nil

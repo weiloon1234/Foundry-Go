@@ -17,6 +17,12 @@ import (
 
 func prepareFeatureSettings(s Settings, source clock.Clock) (FeatureSettings, error) {
 	f := s.Features
+	if connections := s.Services.Database.Connections; len(connections) > 0 {
+		// The features below take the default connection, so a wrong one is named here and not as theirs.
+		if _, ok := connections[s.Services.Database.Default]; !ok {
+			return f, namedservice.Unknown("services.database.default", s.Services.Database.Default, "services.database.connections")
+		}
+	}
 	if f.Telemetry.Enabled {
 		if f.Telemetry.Database == "" {
 			f.Telemetry.Database = s.Services.Database.Default
@@ -71,10 +77,15 @@ func prepareFeatureSettings(s Settings, source clock.Clock) (FeatureSettings, er
 			*target.connection = s.Services.Database.Default
 		}
 		if _, ok := s.Services.Database.Connections[*target.connection]; !ok {
-			return f, safeerror.NewFault(fault.Missing, "feature database is not configured")
+			return f, namedservice.Unknown(target.name+".database", *target.connection, "services.database.connections")
 		}
 		if !sqlname.Valid(*target.schema) {
-			return f, safeerror.NewFault(fault.Invalid, "feature requires a valid PostgreSQL schema")
+			place := target.name
+			// A feature without a schema of its own took that of its connection.
+			if taken := s.Services.Database.Connections[*target.connection].Primary.Schema; taken != "" && taken == *target.schema && target.connection.Validate() == nil {
+				place = "services.database.connections." + string(*target.connection) + ".primary.schema"
+			}
+			return f, safeerror.NewFault(fault.Invalid, place+" requires a valid PostgreSQL schema")
 		}
 	}
 	if f.Auth.Sessions.Enabled || f.Auth.Tokens.Enabled {
@@ -97,7 +108,7 @@ func prepareFeatureSettings(s Settings, source clock.Clock) (FeatureSettings, er
 			return f, safeerror.NewFault(fault.Invalid, "browser auth requires bounded named guard policies")
 		}
 		if _, ok := f.Auth.Browser.Guards[f.Auth.Browser.Default]; !ok {
-			return f, safeerror.NewFault(fault.Missing, "default browser guard is not configured")
+			return f, namedservice.Unknown("features.auth.browser.default", f.Auth.Browser.Default, "features.auth.browser.guards")
 		}
 		cookies := make(map[string]bool)
 		for name, policy := range f.Auth.Browser.Guards {
@@ -169,7 +180,7 @@ func prepareFeatureSettings(s Settings, source clock.Clock) (FeatureSettings, er
 		}
 		for name, destination := range f.Outbox.Jobs {
 			if _, ok := s.Services.Jobs.Connections[name]; !ok {
-				return f, safeerror.NewFault(fault.Missing, "outbox job connection is not configured")
+				return f, namedservice.Unknown("features.outbox.jobs", name, "services.jobs.connections")
 			}
 			if err := destination.Validate(); err != nil {
 				return f, err

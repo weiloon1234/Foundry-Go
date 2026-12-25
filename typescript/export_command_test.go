@@ -68,7 +68,7 @@ func TestExportCommandPublishesFromApplicationSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(sdk), "   * Read notes *\\/ safely\n   * @deprecated\n") {
+	if !strings.Contains(string(sdk), "   * Read notes *\\/ safely\n   *\n   * GET /notes. Public.\n   * @deprecated\n") {
 		t.Fatal("operation documentation is missing or can close its comment")
 	}
 	// The command has no form adapter flags.

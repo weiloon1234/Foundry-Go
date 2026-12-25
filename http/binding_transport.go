@@ -4,7 +4,8 @@ import (
 	"context"
 
 	"github.com/weiloon1234/Foundry-Go/fault"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
+	"github.com/weiloon1234/Foundry-Go/internal/routecontract"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -51,9 +52,16 @@ func (t BindingTransport[P, Q, B, R]) HandleBound(bind Binding[P, Q, B, R]) Rout
 		return InvalidRouteRegistration(err)
 	}
 	if bind == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "endpoint requires a binding"))
+		return missingBinding(t.describe)
 	}
 	return t.bind(bind)
+}
+
+// missingBinding takes the route from the transport's description: AfterValidation wraps
+// the binding, so its transport cannot see that it is missing.
+func missingBinding(describe func() (EndpointInfo, error)) RouteRegistration {
+	info, _ := describe()
+	return InvalidRouteRegistration(routecontract.Refused(string(info.Route.Method), info.Route.Path, string(info.Route.ID), safeerror.NewFault(fault.Invalid, "endpoint requires a binding")))
 }
 
 // AuthenticatedBindingTransport exposes the explicit pre-validation binding stage.
@@ -87,7 +95,7 @@ func (t AuthenticatedBindingTransport[P, Q, B, S, R]) HandleBound(bind Authentic
 		return InvalidRouteRegistration(err)
 	}
 	if bind == nil {
-		return InvalidRouteRegistration(safeerror.NewFault(fault.Invalid, "endpoint requires a binding"))
+		return missingBinding(t.describe)
 	}
 	return t.bind(bind)
 }
@@ -155,7 +163,7 @@ func ForSignedOptionalBinding[P, Q, B, S, R any](endpoint SignedAuthenticatedEnd
 
 // AfterValidation adapts a handler transport to run binding after its validation stage.
 func AfterValidation[P, Q, B, R any](transport HandlerTransport[P, Q, B, R]) BindingTransport[P, Q, B, R] {
-	if credential.IsNil(transport) {
+	if nilvalue.Is(transport) {
 		return BindingTransport[P, Q, B, R]{}
 	}
 	return BindingTransport[P, Q, B, R]{
@@ -177,7 +185,7 @@ func AfterValidation[P, Q, B, R any](transport HandlerTransport[P, Q, B, R]) Bin
 // AfterAuthenticatedValidation adapts a handler transport to run binding after its
 // validation and authentication stages.
 func AfterAuthenticatedValidation[P, Q, B, S, R any](transport AuthenticatedHandlerTransport[P, Q, B, S, R]) AuthenticatedBindingTransport[P, Q, B, S, R] {
-	if credential.IsNil(transport) {
+	if nilvalue.Is(transport) {
 		return AuthenticatedBindingTransport[P, Q, B, S, R]{}
 	}
 	return AuthenticatedBindingTransport[P, Q, B, S, R]{

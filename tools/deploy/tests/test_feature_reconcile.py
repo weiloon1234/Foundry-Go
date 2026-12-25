@@ -1,5 +1,5 @@
 """ACTION=reconcile after an operation that ended in any phase: publish what it had reviewed, start nothing."""
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 import io
 import json
 import os
@@ -8,12 +8,14 @@ import subprocess
 import uuid
 from unittest.mock import Mock, patch
 
+from test_contracts import storage_fixture
 from test_feature_wiring import (TOOLS, FeatureWiringFixture, admission, c, edge, feature_network, lifecycle, manager,
                                  operations, release, services, shared_directories, upgrades)
 import feature_maintenance
 import report
 import runtime_config
 from acceptance_steps import REFUSED, Steps, unmigrated
+from test_release import backup_repository, configure_scheduled_backup
 
 LIVE, FAILED, CORRECTED = (f"2026111{day}T000000Z-abcdef12" for day in (6, 7, 8))
 SECRET, TOKEN = "FOUNDRY_SERVICE_SECRET__RELAY_TOKEN", "APP__TEST__TOKEN"
@@ -77,7 +79,8 @@ class ReconcileFixture(FeatureWiringFixture):
         self.enterContext(patch.object(self.host, "run", side_effect=command))
         self.enterContext(patch.object(release, "migration_status",
                                        side_effect=lambda host, entry, path, **options: path.name == version and not applied))
-        self.enterContext(patch.object(release, "backup_database", return_value="dump"))
+        self.enterContext(patch.object(release.backup, "recovery_point", return_value="dump"))
+        self.enterContext(patch.object(release.backup, "archive_migrated_release", return_value=[]))
 
     def command(self, *words, **options):
         """One failing application command."""
@@ -269,9 +272,6 @@ class FailedDeployTests(ReconcileFixture):
     def test_unit_installation(self):
         self.failed_step("redis", failing(lifecycle, "install_units"))
 
-    def test_backup(self):
-        self.failed_step("backup", failing(release, "backup_database"))
-
     def test_migration(self):
         self.failed_step("migration", self.command("migrate"))
 
@@ -289,6 +289,271 @@ class FailedDeployTests(ReconcileFixture):
 
     def test_start(self):
         self.failed_step("health", failing(self.host, "start"))
+
+
+class RecoveryPointTests(ReconcileFixture):
+    """The recovery point before a migration is taken while the release before it still serves."""
+
+    def pending(self):
+        self.live(public=True)
+        self.migrating(FAILED)
+        self.build(FAILED, public=True)
+        return dict(self.host.running), len(self.host.commands)
+
+    def unchanged(self, running, commands):
+        self.assertEqual(self.host.running, running)
+        self.assertFalse([command for command in self.host.commands[commands:] if {"stop", "migrate", "db:seed"} & set(command)])
+        self.assertEqual((self.state()["status"], self.state()["current"]["version"]), ("healthy", LIVE))
+        self.published(LIVE)
+
+    def test_a_failed_recovery_point_keeps_the_site_open(self):
+        before = self.pending()
+        for phase, owner, name in (("backup", release.backup, "recovery_point"), ("validation", release, "migration_status")):
+            with self.subTest(name):
+                with patch.object(feature_network, "withdraw", side_effect=AssertionError("the site was closed")):
+                    detail = self.failed_deploy(failing(owner, name))
+                self.unchanged(*before)
+                self.assertEqual((self.attempt()["phase"], self.attempt()["outcome"], self.owner()), (phase, "failed", "complete"))
+                self.assertEqual("Nothing was stopped or switched." in detail, phase == "backup")
+                self.assertNotIn("ACTION=reconcile", detail)
+                self.refused("operation_reconcile_unavailable", "reconcile", confirm=True)
+        # Every command works at once, and the same release follows when the repository answers again.
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.published(FAILED)
+
+    def test_an_interrupted_recovery_point_keeps_the_site_open(self):
+        running, commands = self.pending()
+        with failing(release.backup, "recovery_point", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.deploy(operation_id=str(uuid.uuid4()))
+        self.assertEqual((self.attempt()["phase"], self.attempt()["outcome"]), ("backup", "running"))
+        self.observable()
+        self.assertIn("ACTION=reconcile", self.refused("operation_cleanup_pending", "restart"))
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["version"], result["release_unfinished"]), ("healthy", LIVE, False))
+        self.unchanged(running, commands)
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.state()["previous"]["version"], LIVE)
+
+    def test_a_cleanup_after_an_interrupted_recovery_point_stops_nothing(self):
+        # The time limit of the operation ends its executor, and systemd runs the cleanup.
+        running, commands = self.pending()
+        with failing(release.backup, "recovery_point", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.deploy(operation_id=str(uuid.uuid4()))
+        pin = self.host.operation_pin
+        with patch.dict(os.environ, INVOCATION_ID=pin["invocation_id"]):
+            self.assertEqual(operations.run("operation-cleanup", pin), 0)
+        self.assertEqual((self.owner(), self.host.running), ("closed", running))
+        self.request("reconcile", confirm=True)
+        self.unchanged(running, commands)
+
+    def test_a_reboot_during_the_recovery_point(self):
+        self.pending()
+        with failing(release.backup, "recovery_point", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.deploy(operation_id=str(uuid.uuid4()))
+        self.reboot(refusal="operation_cleanup_pending")
+        self.assertFalse(self.host.running)
+        result = self.request("reconcile", confirm=True)
+        self.assertEqual((result["status"], result["version"], result["release_unfinished"]), ("stopped", LIVE, False))
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.published(LIVE)
+
+    def test_only_the_migration_and_the_seeding_run_while_the_site_is_closed(self):
+        self.pending()
+        steps, run = [], self.host.run
+        def command(args, **options):
+            steps.extend({"migrate:status", "migrate", "db:seed"} & set(args))
+            return run(args, **options)
+        def step(name):
+            return lambda *arguments, **options: steps.append(name) or original[name](*arguments, **options)
+        original = {"close": feature_network.close, "recovery point": lambda *arguments: "dump"}
+        with patch.object(self.host, "run", side_effect=command), patch.object(feature_network, "close", side_effect=step("close")), \
+                patch.object(release.backup, "recovery_point", side_effect=step("recovery point")):
+            self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(steps[steps.index("recovery point"):], ["recovery point", "close", "migrate", "db:seed"])
+
+    def end(self, role):
+        """A role ends by itself, and systemd waits before it starts it again."""
+        unit, process = next((unit, value[0]) for unit, value in self.host.running.items() if value[2].role == role)
+        del self.host.running[unit]
+        self.host.proc(process.pid, process.invocation_id, alive=False)
+        self.host.owned_write(self.host.paths.p("/sys/fs/cgroup/system.slice/" + unit + "/cgroup.procs"), "")
+        self.host.starting = unit
+
+    def refused_start(self):
+        """systemd starts the ended role again, and the open operation refuses it."""
+        unit, self.host.starting = self.host.starting, None
+        with redirect_stderr(io.StringIO()) as refused, self.assertRaises(c.DeployError):
+            self.host.start(unit)
+        self.assertIn("operation_cleanup_pending", refused.getvalue())
+
+    def failed_start(self):
+        """systemd gives the ended role up."""
+        unit, self.host.starting = self.host.starting, None
+        self.host.failed.add(unit)
+
+    @contextmanager
+    def during(self, *steps, error=None):
+        def point(*arguments):
+            for step in steps:
+                step()
+            if error:
+                raise error
+            return "dump"
+        with patch.object(release.backup, "recovery_point", side_effect=point):
+            yield
+
+    def ends(self, role, error=None):
+        return self.during(lambda: self.end(role), self.refused_start, error=error)
+
+    def test_a_role_that_ends_during_a_failed_recovery_point_is_reported(self):
+        self.pending()
+        with self.ends("http", c.DeployError("injected_failure", "Injected.")):
+            detail = self.failed_deploy(nullcontext())
+        self.assertIn("But http ended meanwhile", detail)
+        self.assertIn("Run ACTION=restart first.", detail)
+        self.assertEqual((self.state()["status"], self.attempt()["outcome"], self.owner()), ("degraded", "failed", "complete"))
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def test_a_role_that_ends_during_the_recovery_point_starts_with_the_new_release(self):
+        self.pending()
+        with self.ends("http"):
+            self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+        self.published(FAILED)
+
+    def test_a_role_that_waits_for_its_restart_starts_with_the_new_release(self):
+        self.pending()
+        self.end("http")
+        with self.during(self.refused_start):
+            self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+        self.published(FAILED)
+
+    def test_a_role_that_waits_for_its_restart_before_a_failed_recovery_point_is_reported(self):
+        self.pending()
+        self.end("relay")
+        kept = dict(self.host.running)
+        with self.during(self.refused_start, error=c.DeployError("injected_failure", "Injected.")):
+            detail = self.failed_deploy(nullcontext())
+        self.assertIn("But relay ended meanwhile", detail)
+        self.assertEqual((self.state()["status"], self.attempt()["outcome"], self.owner()), ("degraded", "failed", "complete"))
+        # A restart of this role alone keeps the site open.
+        self.assertEqual(self.request("restart", role="relay")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+        self.assertLessEqual(kept.items(), self.host.running.items())
+
+    def test_a_role_that_still_waits_for_its_restart_when_the_recovery_point_fails_is_reported(self):
+        self.pending()
+        with self.during(lambda: self.end("http"), error=c.DeployError("injected_failure", "Injected.")):
+            detail = self.failed_deploy(nullcontext())
+        self.assertIn("But http ended meanwhile", detail)
+        self.assertEqual((self.state()["status"], self.attempt()["outcome"]), ("failed", "failed"))
+        self.host.starting = None  # The start came before the operation was closed.
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_role_that_ends_during_an_interrupted_recovery_point_needs_a_restart(self):
+        self.pending()
+        with self.ends("http", PowerLoss()), self.assertRaises(PowerLoss):
+            self.deploy(operation_id=str(uuid.uuid4()))
+        self.assertEqual((self.request("reconcile", confirm=True)["status"], self.running()), ("degraded", {"relay", "worker"}))
+        self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def growing(self):
+        """The next release adds a copy and leaves the first one running."""
+        self.live(artifact_kind="none")
+        self.migrating(FAILED)
+        self.build(FAILED, artifact_kind="none", worker=True, scheduler=False, copies=2)
+
+    def test_a_deploy_that_changes_some_roles_after_a_reboot_starts_every_role(self):
+        self.growing()
+        with failing(release.backup, "recovery_point", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.deploy(operation_id=str(uuid.uuid4()))
+        self.reboot(refusal="operation_cleanup_pending")
+        self.assertEqual(self.request("reconcile", confirm=True)["status"], "stopped")
+        self.assertEqual(self.deploy()["status"], "healthy")
+        self.assertEqual(self.running(), {"http", "relay", "worker"})
+
+    def test_a_role_that_the_deploy_does_not_change_ends_during_the_recovery_point(self):
+        self.growing()
+        for state, status, steps in (("inactive", "degraded", (self.refused_start,)), ("failed", "failed", (self.failed_start,)),
+                                     ("activating", "failed", ())):
+            with self.subTest(state):
+                with self.during(lambda: self.end("relay"), *steps):
+                    detail = self.refused("stale_plan", "activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+                self.assertIn("Nothing was stopped or switched. But relay ended meanwhile", detail)
+                self.assertEqual((self.state()["status"], self.running(), self.owner()), (status, {"http", "worker"}, "complete"))
+                self.host.starting = None
+                self.assertEqual(self.request("restart")["status"], "healthy")
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def test_a_role_that_the_deploy_does_not_change_fails_before_a_stop_without_a_recovery_point(self):
+        self.growing()
+        def pending(*arguments, **options):
+            self.end("relay")
+            self.failed_start()
+            return False
+        with patch.object(release, "migration_status", side_effect=pending):
+            self.refused("stale_plan", "activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
+        self.assertEqual((self.running(), self.owner()), ({"http", "worker"}, "complete"))
+        # The next review sees the failed role, and its deploy starts it.
+        self.assertEqual(self.deploy()["status"], "healthy")
+
+    def test_a_first_release_with_a_migration_takes_no_recovery_point(self):
+        self.build(FAILED)
+        self.bootstrap()
+        self.migrating(FAILED)
+        with patch.object(release.backup, "recovery_point") as point:
+            self.assertEqual(self.deploy()["status"], "healthy")
+        point.assert_not_called()
+        self.assertTrue(any("migrate" in command for command in self.host.commands))
+
+    def test_a_deploy_without_a_migration_takes_no_recovery_point(self):
+        self.live()
+        self.build(FAILED)
+        with patch.object(release.backup, "recovery_point") as point:
+            self.assertEqual(self.deploy()["status"], "healthy")
+        point.assert_not_called()
+
+    def archived(self, upload=None):
+        """Deploy a migration against a repository; return the release of every key archive and the warnings."""
+        self.live()
+        configure_scheduled_backup(self.host, *self.host.require_identity(self.project, self.registered()["profile"]))
+        with patch.object(release.backup, "initial_backup", return_value=[]):
+            self.build(FAILED)
+            pending = patch.object(release, "migration_status", side_effect=lambda host, entry, path, **options: path.name == FAILED)
+            names, snapshot = [], release.backup._feature_snapshot
+            def archive(host, entry, files):
+                value = snapshot(host, entry, files)
+                names.append(value["deployment"]["release"])
+                return value
+            with pending, backup_repository(self.host, None, None), patch.object(release.backup, "_feature_snapshot", side_effect=archive), \
+                    patch.object(release.backup, "_admin", return_value=Mock(stdout="0/1\n")), \
+                    patch.object(release.backup, "upload_archive", side_effect=upload):
+                result = self.deploy()
+        self.assertEqual(result["status"], "healthy")
+        # The bundle of this fixture is not an installed one, so the retention of old releases always warns here.
+        return names, [warning for warning in result.get("warnings", []) if warning != "retention_incomplete"]
+
+    def test_the_newest_key_archive_names_the_release_that_accepts_the_database(self):
+        self.assertEqual(self.archived(), ([LIVE, FAILED], []))
+        entry, state = self.registered(), self.state()
+        recorded = state["backup"]
+        self.assertEqual(recorded["database"]["restore_point"], "foundry_" + uuid.UUID(self.attempt()["operation_id"]).hex)
+        self.assertEqual(recorded["last_complete_id"], self.attempt()["operation_id"])
+        self.assertEqual(recorded["keys"]["deployment_sha256"], entry["deployment_selection"]["admission"]["deployment_sha256"])
+        self.assertNotEqual(recorded["database"]["deployment_sha256"], recorded["keys"]["deployment_sha256"])
+        self.assertEqual(release.backup.archive_migrated_release(self.host, entry), [])
+
+    def test_a_failed_later_archive_changes_no_deploy(self):
+        names, warnings = self.archived(upload=[None, c.DeployError("command_failed", "private-canary")])
+        self.assertEqual((names, warnings), ([LIVE, FAILED], ["key_archive_outdated"]))
+        self.assertEqual(self.request("status")["state"]["status"], "healthy")
 
 
 class NextReleaseTests(ReconcileFixture):
@@ -574,6 +839,15 @@ class ConfigurationTests(ReconcileFixture):
         self.assertFalse((self.store().durable / "configuration-hold.json").exists())
         self.assertEqual(self.configure(TOKEN, "third")["status"], "healthy")
 
+    def test_a_change_keeps_the_record_of_its_key_archive(self):
+        self.live()
+        configure_scheduled_backup(self.host, *self.host.require_identity(self.project, self.registered()["profile"]))
+        with backup_repository(self.host):
+            self.assertEqual(self.request("config-set", secrets={"configuration": {TOKEN: "new-canary"}}, confirm=True)["status"], "healthy")
+        keys = self.state()["backup"]["keys"]
+        self.assertEqual((keys["status"], keys["deployment_sha256"]),
+                         ("complete", self.registered()["deployment_selection"]["admission"]["deployment_sha256"]))
+
     def test_the_release_before_it_can_follow_a_stored_setting(self):
         self.live()
         self.build(FAILED, copies=2)
@@ -665,6 +939,35 @@ class ConfigurationTests(ReconcileFixture):
         self.assertEqual(self.host.running, running)
         self.assertEqual(self.request("status")["state"]["status"], "healthy")
         self.configure(TOKEN, "new-canary")
+
+    def test_a_configuration_that_opens_a_way_to_the_backups_is_refused_before_it_is_recorded(self):
+        self.live()
+        backup, state, revision = release.backup, self.state(), self.registered()["configuration_revision"]
+        directory = self.host.paths.instance_config(self.registered()["name"])
+        key, credentials = "APP__SERVICES__CREDENTIALS", json.dumps(storage_fixture()["credentials"])
+        def installed(access):
+            backup._write_private(self.host, self.host.paths.p(backup.REPOSITORY), {
+                "endpoint": "https://backup.example.invalid", "region": "auto", "bucket": "backups",
+                "access_key_id": access, "secret_access_key": "backup-secret", "cipher_pass": "c" * 48})
+        self.host.owned_write(directory / "cloud.secret", credentials, mode=0o640)
+        def files():
+            return {path: path.read_bytes() for path in directory.rglob("*") if path.is_file()}
+        before = files()
+        installed("canary-access")
+        # The fixture is a test instance, whose backups are nobody's data.
+        with patch.object(backup, "keeps_real_data", return_value=True):
+            for changes in ({key: credentials}, {key + "_FILE": str(directory / "cloud.secret")}):
+                self.refused("backup_key_shared", "config-set", secrets={"configuration": changes}, confirm=True)
+                self.assertEqual((self.state(), self.registered()["configuration_revision"]), (state, revision))
+                self.assertEqual(self.store().cleanup_records().keys() - {state["last_attempt"]["operation_id"]}, set())
+                self.assertEqual(before, files())
+            # Another setting opens no way. Neither does this key when the backups have one of their own.
+            self.configure(TOKEN, "new-canary")
+            installed("own-access")
+            with patch.object(release, "configuration_names", return_value={TOKEN, key, "APP__SERVICES__STORAGE__DISKS"}), \
+                    patch.object(release, "probe_storage"):
+                self.configure(key, credentials)
+        self.assertEqual((self.setting(TOKEN), self.setting(key)), ("new-canary", credentials))
 
     def test_a_configuration_hold_does_not_survive_a_later_release(self):
         self.live()
@@ -1055,6 +1358,82 @@ class InterruptedOperationTests(ReconcileFixture):
         self.assertEqual(self.request("restart")["status"], "healthy")
         self.assertEqual(self.running(), {"http", "relay", "worker"})
 
+    def stopped_before_a_boot_without_nginx(self, **options):
+        self.live(**options)
+        self.request("stop")
+        self.reboot(refusal="boot_nginx_unavailable", nginx=False)
+
+    def test_a_change_of_one_role_of_a_stopped_instance_after_a_boot_without_nginx_names_the_step_before_it(self):
+        self.stopped_before_a_boot_without_nginx()
+        for action in ("restart", "stop"):
+            self.assertIn("plain ACTION=stop", self.refused("admission_pending", action, role="relay"))
+        self.assertEqual((self.request("stop")["status"], self.running()), ("stopped", set()))
+        self.request("restart", role="relay")
+        self.assertEqual(self.running(), {"relay"})
+
+    def test_a_pause_of_a_stopped_instance_after_a_boot_without_nginx(self):
+        self.stopped_before_a_boot_without_nginx()
+        for action, paused in (("down", True), ("up", False)):
+            self.request(action, confirm=True)
+            self.assertEqual((self.host.maintenance_down, self.running()), (paused, set()))
+
+    def paused_with_a_stopped_http_role(self):
+        self.live(worker=False)
+        self.request("stop", role="http")
+        self.request("down", confirm=True)
+
+    def ends_the_pause(self):
+        self.assertEqual((self.request("up", confirm=True)["status"], self.running()), ("degraded", {"relay"}))
+
+    def test_the_end_of_a_pause_after_a_boot_without_nginx_starts_only_what_it_held(self):
+        self.paused_with_a_stopped_http_role()
+        self.reboot(refusal="boot_nginx_unavailable", nginx=False)
+        self.ends_the_pause()
+
+    def ends_the_pause_at_the_second_try(self, **boot):
+        self.paused_with_a_stopped_http_role()
+        self.reboot(**boot)
+        with failing(self.host, "start"), redirect_stderr(io.StringIO()):
+            self.refused("injected_failure", "up", confirm=True)
+        self.ends_the_pause()
+
+    def test_the_end_of_a_pause_can_be_repeated_after_a_failed_start(self):
+        self.ends_the_pause_at_the_second_try(refusal=None)
+
+    def test_the_end_of_a_pause_can_be_repeated_after_a_failed_start_and_a_boot_without_nginx(self):
+        self.ends_the_pause_at_the_second_try(refusal="boot_nginx_unavailable", nginx=False)
+
+    def test_an_interrupted_pause_after_a_boot_without_nginx_can_be_repeated(self):
+        self.stopped_before_a_boot_without_nginx()
+        with failing(admission.AdmissionStore, "commit", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.request("down", confirm=True)
+        self.request("reconcile", confirm=True)
+        self.request("down", confirm=True)
+        self.assertEqual((self.host.maintenance_down, self.running()), (True, set()))
+
+    def test_an_interrupted_end_of_a_pause_can_be_repeated_after_the_next_boot(self):
+        self.paused_with_a_stopped_http_role()
+        self.reboot(refusal=None)
+        with failing(self.host, "start", error=PowerLoss()), self.assertRaises(PowerLoss):
+            self.request("up", confirm=True)
+        self.reboot(refusal="admission_pending")
+        self.request("reconcile", confirm=True)
+        self.ends_the_pause()
+
+    def test_a_pause_that_stops_no_role_works_after_a_boot_without_nginx(self):
+        self.stopped_before_a_boot_without_nginx(maintenance="serve", worker=False)
+        self.request("down", confirm=True)
+        self.assertTrue(self.host.maintenance_down)
+        self.request("up", confirm=True)
+        self.assertFalse(self.host.maintenance_down)
+        self.assertEqual(self.running(), set())
+
+    def test_a_service_secret_of_a_stopped_instance_after_a_boot_without_nginx(self):
+        self.stopped_before_a_boot_without_nginx(secrets=True, configuration={SECRET: "bootstrap-canary"})
+        self.assertEqual((self.configure(SECRET, "corrected-canary")["status"], self.running()), ("stopped", set()))
+        self.request("restart", role="relay")
+        self.assertEqual(self.running(), {"relay"})
+
     def test_a_stopped_role_stays_stopped_after_a_reboot(self):
         self.live()
         self.request("stop", role="relay")
@@ -1072,6 +1451,21 @@ class InterruptedOperationTests(ReconcileFixture):
         self.build(CORRECTED)
         self.assertEqual(self.deploy()["status"], "healthy")
         self.assertEqual(self.running(), {"http", "relay", "scheduler"})
+
+    def copy_after_a_boot_without_nginx(self):
+        """The next release adds a second relay and changes no other unit."""
+        self.reboot(refusal="boot_nginx_unavailable", nginx=False)
+        self.build(CORRECTED, artifact_kind="none", worker=True, scheduler=False, copies=2)
+        return self.deploy()["status"], {(identity.role, identity.ordinal) for _, _, identity in self.host.running.values()}
+
+    def test_a_deploy_that_changes_some_roles_after_a_boot_without_nginx_starts_every_role(self):
+        self.live(artifact_kind="none")
+        self.assertEqual(self.copy_after_a_boot_without_nginx(), ("healthy", {("http", 1), ("relay", 1), ("relay", 2), ("worker", 1)}))
+
+    def test_a_deploy_that_changes_some_roles_after_a_boot_without_nginx_keeps_a_stopped_role(self):
+        self.live(artifact_kind="none")
+        self.request("stop", role="relay")
+        self.assertEqual(self.copy_after_a_boot_without_nginx(), ("degraded", {("http", 1), ("relay", 2), ("worker", 1)}))
 
     def rebooted_with_only_held_roles(self):
         """Boot had nothing to start: the pause holds the only role that is enabled."""

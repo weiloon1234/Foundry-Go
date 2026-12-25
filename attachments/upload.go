@@ -64,6 +64,24 @@ type capturedBody struct {
 func (b capturedBody) open(ctx context.Context) (io.ReadCloser, error) { return b.file.Open(ctx) }
 func (b capturedBody) close() error                                    { return b.batch.Close() }
 
+// requestFile is an upload that its request already holds complete, counted and
+// hashed on disk. A large policy stores it from there instead of from a second copy.
+// The request owns the file and withFile its reader; the disk still verifies the
+// stored bytes against the digest.
+type requestFile struct {
+	*upload.Reader
+	file upload.File
+}
+
+// open rereads the one reader that the caller opened, since a request limits them.
+// The copy that this replaces was independent of the request, so its reader is too.
+func (f requestFile) open(context.Context) (io.ReadCloser, error) {
+	f.Detach()
+	_, err := f.Seek(0, io.SeekStart)
+	return io.NopCloser(f.Reader), err
+}
+func (requestFile) close() error { return nil }
+
 func prepare(ctx context.Context, m *Manager, policy Policy, input Upload) (prepared, error) {
 	return prepareInput(ctx, m, policy, input, true)
 }
@@ -82,6 +100,9 @@ func prepareInput(ctx context.Context, m *Manager, policy Policy, input Upload, 
 		return prepared{}, err
 	}
 	if policy.MaxBytes > MaxBufferedBytes || policy.MaxStoredBytes > MaxBufferedBytes {
+		if source, ok := input.Source.(requestFile); ok {
+			return prepareFile(ctx, m, policy, input, source.file, source, transform)
+		}
 		return prepareCaptured(ctx, m, policy, input, transform, func(batch *upload.Batch) (upload.File, error) {
 			return batch.Capture(ctx, input.Source, input.OriginalName, string(input.ContentType))
 		})
@@ -121,20 +142,36 @@ func prepareCaptured(ctx context.Context, m *Manager, policy Policy, input Uploa
 		}
 		return prepared{}, err
 	}
+	result, err = prepareFile(ctx, m, policy, input, file, capturedBody{batch: batch, file: file}, transform)
+	if err != nil {
+		return prepared{}, err
+	}
+	_, stored := result.body.(capturedBody)
+	owned = !stored
+	return result, nil
+}
+
+// prepareFile checks one complete file and stores it from body, except that an image
+// transform keeps its own output in memory.
+func prepareFile(ctx context.Context, m *Manager, policy Policy, input Upload, file upload.File, body preparedBody, transform bool) (prepared, error) {
+	if file.Size() > inputMaximum(policy) {
+		return prepared{}, storageFailure(storage.LimitExceeded, storage.PutOperation, storage.Unchanged, nil)
+	}
 	checksum := storage.SHA256(file.SHA256())
+	var result prepared
 	if file.Size() <= MaxBufferedBytes {
 		// Exact allocation avoids ReadAll growth near the in-memory ceiling.
-		reader, err := file.Open(ctx)
+		reader, err := body.open(ctx)
 		if err != nil {
 			return prepared{}, err
 		}
-		body := make([]byte, int(file.Size()))
-		_, readErr := io.ReadFull(reader, body)
+		content := make([]byte, int(file.Size()))
+		_, readErr := io.ReadFull(reader, content)
 		if err := joinFailures(readErr, reader.Close()); err != nil {
 			return prepared{}, err
 		}
 		input.ContentType = hintOf(file)
-		result, err = prepareBytes(ctx, m, policy, input, body, checksum, transform)
+		result, err = prepareBytes(ctx, m, policy, input, content, checksum, transform)
 		if err != nil {
 			return prepared{}, err
 		}
@@ -148,8 +185,7 @@ func prepareCaptured(ctx context.Context, m *Manager, policy Policy, input Uploa
 		}
 		result = prepared{info: UploadInfo{OriginalName: input.OriginalName, MediaType: storage.MediaType(media), Size: file.Size()}, properties: input.Properties, digest: checksum}
 	}
-	result.body = capturedBody{batch: batch, file: file}
-	owned = false
+	result.body = body
 	return result, nil
 }
 
@@ -207,7 +243,7 @@ func prepareBytes(ctx context.Context, m *Manager, policy Policy, input Upload, 
 }
 
 // acceptMedia detects media from bytes and applies the policy's acceptance,
-// inspecting image input under an image plan. Uploads and slot Accepts share
+// inspecting image input under an image plan. Uploads and Accepts share
 // it, so request validation and writes agree. A client hint may specialize
 // generic text (for example to text/csv) only when the policy accepts that
 // specialization; otherwise the byte-detected type stands.

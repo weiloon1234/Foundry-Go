@@ -14,7 +14,7 @@ func TestFormatRulesUseDeclaredParserSemantics(t *testing.T) {
 		rule           validation.Rule[string]
 		valid, invalid []string
 	}{
-		{"email", validation.Email[string](), []string{"member@example.test", `"quoted local"@example.test`}, []string{"", " Member@example.test", "Member <member@example.test>", "<member@example.test>", "member(comment)@example.test", "a@example.test,b@example.test"}},
+		{"email", validation.Email[string](), []string{"member@example.test", `"quoted local"@example.test`, "josé@例え.jp"}, []string{"", "member\u200b@example.test", "\ufeffmember@example.test", "mem\u00adber@example.test", "member\u3164@example.test", "member\ufe0f@example.test", "\"quoted\u200d\"@example.test", " Member@example.test", "Member <member@example.test>", "<member@example.test>", "member(comment)@example.test", "a@example.test,b@example.test"}},
 		{"url", validation.URL[string](), []string{"https://example.test/path?q=x", "http://127.0.0.1:8080/"}, []string{"/relative", "javascript:alert(1)", "https:///missing-host", "https://example.test:bad/"}},
 		{"ip", validation.IP[string](), []string{"127.0.0.1", "2001:db8::1"}, []string{"example.test", "127.0.0.1/24", "fe80::1%eth0"}},
 		{"ipv4", validation.IPv4[string](), []string{"127.0.0.1"}, []string{"::1", "127.0.0.999"}},

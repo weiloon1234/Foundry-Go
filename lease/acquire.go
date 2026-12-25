@@ -44,10 +44,13 @@ func (l Leases[K]) acquireGuard(ctx, lifetime context.Context, key K, ttl, wait 
 	return g, ok, err
 }
 
-// With runs an owned callback while automatically renewing. It returns whether
-// the callback ran, plus callback/loss/cleanup errors. Cancellation or renewal
-// uncertainty cancels the supplied context; return promptly when it is canceled.
-// With always waits for the callback's actual exit before releasing its slot.
+// With runs an owned callback and renews the lease every third of ttl. It returns
+// whether the callback ran, plus callback/loss/cleanup errors. A renewal that
+// fails is tried again while the last confirmed ttl lasts, so a short outage of
+// the backend does not end the work. The supplied context is canceled when that
+// time ends, at once when the backend answers that the lease has another owner
+// or none, and on caller cancellation; return promptly then. With always waits
+// for the callback's actual exit before releasing its slot.
 func (l Leases[K]) With(ctx context.Context, key K, ttl, wait time.Duration, fn func(context.Context) error) (bool, error) {
 	return l.withLifetime(ctx, nil, key, ttl, wait, fn)
 }
@@ -146,7 +149,7 @@ func (l Leases[K]) acquire(ctx, lifetime context.Context, key K, ttl, wait time.
 		if err != nil {
 			// The authority may have applied a command whose response was lost. Make one
 			// owner-conditional cleanup attempt; expiry bounds any unknown remaining key.
-			return nil, false, safeerror.Join("operation failed", l.closedWait(ctx, err), l.manager.releaseOwner(address, owner))
+			return nil, false, safeerror.Join("operation failed", l.closedWait(ctx, err), l.manager.releaseOwner(address, owner, ttl))
 		}
 		if ok {
 			if lifetime != nil {
@@ -227,8 +230,12 @@ func (m *Manager) command(ctx context.Context, fn func(context.Context) (bool, e
 	}
 	return ok, nil
 }
-func (m *Manager) releaseOwner(key Key, owner Owner) error {
+
+// releaseOwner makes the one cleanup attempt of an owner whose lease lasts ttl.
+func (m *Manager) releaseOwner(key Key, owner Owner, ttl time.Duration) error {
 	_, err := m.command(context.Background(), func(ctx context.Context) (bool, error) { return m.backend.LeaseRelease(ctx, key, owner) })
-	m.cleanupError(err)
+	if err != nil {
+		m.cleanupError(err, ttl)
+	}
 	return err
 }

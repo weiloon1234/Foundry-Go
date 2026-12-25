@@ -30,6 +30,9 @@ A v1 release does not:
   (`minimum_host_generation` and `minimum_client_generation` in
   `tools/deploy/protocol.json`).
 
+A minor release may add keywords to the OpenAPI document that state what the server
+already enforces; its change note says so.
+
 The tooling refuses a removed, renamed or re-signatured exported declaration
 (`removal-on-stable-line`, `signature-change-on-stable-line`; see
 [retired names](guides/developer-tooling-and-testing.md#retired-names)). A
@@ -60,9 +63,11 @@ A correction fixes behaviour that was wrong: lost or silently changed data, a
 security exposure, unbounded work, or a result that contradicts its guide. A
 correction may refuse input or a call that an earlier release accepted with a
 wrong result. It ships in a patch or minor release. Its changelog entry starts
-with `Input rejection.`, `Behaviour change.`, `Security fix.` or
-`Data-loss fix.`, and names what is refused and what to use instead. A
-correction never removes a declaration.
+with `Input rejection.`, `Behaviour change.`, `Security fix.`, `Data-loss fix.`
+or `Blocked server fix.`, and names what is refused and what to use instead. A
+step that a project has to take starts with `Upgrade step.`. All of these stand
+in the [list that `foundry upgrade` prints](release-checklist.md#changelog-section).
+A correction never removes a declaration.
 
 ### Development and support
 
@@ -388,11 +393,12 @@ not inferred from a synthetic packaging candidate version.
 | Infrastructure Redis inventory | Use `Plan.RedisKeys` for deployment ACL inventory. |
 | Outbox records | Preserve captured bytes, IDs and destinations across retries. An ambiguous publish is reconciled using the same captured pending operation. |
 | Deploy tools generation | `tools/deploy/protocol.json` owns the tool generation (20) and the floor for hosts and clients (20). A host below the floor is refused by `tools_upgrade_floor` and is recreated and recovered from backups; a client below the floor is refused by `client_too_old` and pins a current framework release. A deployment selection keeps its stored `minimum_generation` field, which only recovery compares with a generation (an archive whose stored value is above the host tools generation is refused with `host_upgrade_required`). |
-| Application/database schema | Use reviewed forward migrations with compatible expansion/backfill before contraction. No automatic destructive synchronization or reset. Framework-owned migrations (sessions, tokens, outbox, idempotency, audit, settings/extensions, translations, countries, notifications, attachments, job archive, outbound webhooks, MFA, account challenges, PostgreSQL cache, persisted telemetry, inbound webhook and outbound HTTP captures) must be applied before the release that reads them serves traffic; application boot never applies them. Down migrations are optional and run only through `migrate rollback --step N --confirm`. `app.RunDatabaseCommand` keeps each schema target's history in `<schema>.schema_migrations`, as the PostgreSQL testkit does; it does not read history that a hand-built `DefaultPostgresConfig` runner wrote to `foundry_ops.schema_migrations`, so keep that runner for such a deployment. |
+| Application/database schema | Use reviewed forward migrations with compatible expansion/backfill before contraction. No automatic destructive synchronization or reset. Framework-owned migrations (sessions, tokens, outbox, idempotency, audit, settings/extensions, translations, countries, notifications, attachments, job archive, outbound webhooks, MFA, account challenges, PostgreSQL cache, persisted telemetry, inbound webhook and outbound HTTP captures) must be applied before the release that reads them serves traffic; application boot never applies them. A payload type of a JSON column is part of the schema although no migration names it: add a property as an optional one, and set it only in the release after ([steps](guides/json-models.md#recipe-change-stored-json)). Down migrations are optional and run only through `migrate rollback --step N --confirm`. `app.RunDatabaseCommand` keeps each schema target's history in `<schema>.schema_migrations`, as the PostgreSQL testkit does; it does not read history that a hand-built `DefaultPostgresConfig` runner wrote to `foundry_ops.schema_migrations`, so keep that runner for such a deployment. |
 | Model extension slots | Native handles declare slot names explicitly; `DefineORMOwner` takes an owner name and `OwnerOptions.StorageModel`. Preserve both names before renaming a Go field or a table; otherwise existing translations, metadata and files are hidden, not deleted. `translations`, `metadata` and `attachments` `undeclared` commands report stored names no slot declares. |
 | Encrypted model fields | Opt-in native encrypted-column declarations retain their concrete plaintext and ciphertext types. Keep every key that encrypted stored values in `Encryption.Previous`: removing it makes those rows unreadable. Values are bound to table, column and primary key, so renaming either or rewriting a key needs re-encryption. |
 | Browser refresh cookies | Opt-in: `TokenCookieResponse`, `RefreshTokenCookie`, `RefreshTokenCookieLogout` and `ClearRefreshCookie` add a cookie transport beside the unchanged JSON transport for the same guard. Endpoint metadata, the manifest and OpenAPI gain an optional `refresh_cookie` description (with `optional` for a cookie logout); existing operations export as before. `Tokens.LogoutRefresh` requires the backend to implement `token.RefreshRevocationBackend`, which the PostgreSQL backend does; a custom backend without it fails with `fault.Invalid`. |
 | Client message formatting | Additive: entries export `catalogTranslations`, `formatText`, `formatMessage`, `CatalogMessageKey` and `CatalogMessageArguments`. The last two names are reserved, so a schema with exactly that name receives a qualified TypeScript name. |
+| Browser realtime connections | Additive: a client with channels exports `openRealtimeSocket`, `shareRealtime`, `RealtimeShare`, `RealtimeShareOptions`, `RealtimeFollower` and `RealtimeLiveHandle`. The four type names are reserved in every client, so a schema with exactly one of them receives a qualified TypeScript name. |
 | Generated TypeScript layout | `contracts:export` publishes `<prefix>_runtime_foundry.gen.ts` and `<prefix>_runtime_realtime_foundry.gen.ts`. Commit and serve both with the client entry that imports them. Compare `manifestJSON` as parsed JSON. `typescript.Render` returns one self-contained module. `typescript.ExportCommand` accepts optional `Surface` values. |
 | Per-guard token lifetimes | `token.New` and `application.NewTokenGuard` accept variadic `token.Option` values. A guard without a lifetime override issues with the store's lifetimes. Issued families retain their stored lifetimes. |
 | Token refresh history | Refresh keeps the current and previous generation rows and moves older consumed refresh digests to `foundry_token_consumed_refreshes`. A rollback to an earlier release keeps valid tokens working but loses reuse detection for digests already moved. |

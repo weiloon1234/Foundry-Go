@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 func TestHTTPHelperSelection(t *testing.T) {
@@ -183,7 +185,7 @@ func TestTestCollisionInputsAreGuarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, dir, "helper_test.go", "package sample\nfunc SaveBody(){}\n")
-	if err := publishBatch(t.Context(), dir, writes, graph.checkSourceTree, nil); err == nil || !strings.Contains(err.Error(), "helper_test.go changed") {
+	if err := publication.Publish(t.Context(), dir, publicationWrites(writes), graph.checkSourceTree, nil); err == nil || !strings.Contains(err.Error(), "helper_test.go changed") {
 		t.Fatalf("changed test source was not guarded: %v", err)
 	}
 	if len(generatedSnapshot(t, dir)) != 0 {

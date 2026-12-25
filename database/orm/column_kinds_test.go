@@ -2,12 +2,14 @@ package orm
 
 import (
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/auth/password"
+	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"github.com/weiloon1234/Foundry-Go/temporal"
 	"github.com/weiloon1234/Foundry-Go/value"
@@ -124,6 +126,50 @@ func TestJSONContainmentUsesSharedCompiler(t *testing.T) {
 	var unbound NullableJSON[kindRecord, string]
 	if _, err = Compile(r.Query().Where(ContainsDocument(unbound, v))); err == nil {
 		t.Fatal("unbound nullable JSON accepted")
+	}
+}
+
+type tagName string
+type tagNames []tagName
+
+var errTagLabel = errors.New("label has no JSON form")
+
+type tagLabel struct{ Text string }
+
+func (tagLabel) MarshalJSON() ([]byte, error) { return nil, errTagLabel }
+
+type tagRecord struct {
+	ID     int64
+	Tags   value.JSON[tagNames]
+	Maybe  value.Nullable[value.JSON[[]string]]
+	Labels value.JSON[[]tagLabel]
+}
+type tagFields struct {
+	Table[tagRecord, int64]
+	Tags   JSON[tagRecord, tagNames]
+	Maybe  NullableJSON[tagRecord, []string]
+	Labels JSON[tagRecord, []tagLabel]
+}
+
+func TestContainsElementAsksForOneListElement(t *testing.T) {
+	r := Define("tag_records", func(b Builder[tagRecord], m *tagRecord) tagFields {
+		return tagFields{TableOf(b, &m.ID), JSONOf(b, &m.Tags), NullableJSONOf(b, &m.Maybe), JSONOf(b, &m.Labels)}
+	})
+	s, err := Compile(r.Query().Where(ContainsElement(r.Tags, "new"), ContainsElement(r.Maybe, `a"b`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(s.SQL(), " @> ") != 2 || !reflect.DeepEqual(s.Arguments(), []any{`["new"]`, true, `["a\"b"]`, true}) {
+		t.Fatal(s.SQL(), s.Arguments())
+	}
+	if _, err := Compile(r.Query().Where(Not(ContainsElement(r.Tags, "\xff")))); !errors.Is(err, fault.Invalid) || strings.Contains(err.Error(), "different table") {
+		t.Fatal("element without a JSON form", err)
+	}
+	if _, err := Compile(r.Query().Where(ContainsElement(r.Labels, tagLabel{}))); !errors.Is(err, errTagLabel) {
+		t.Fatal("cause of the failed encoding lost", err)
+	}
+	if _, err := Compile(r.Query().Where(ContainsElement(JSON[tagRecord, tagNames]{}, "new"))); !errors.Is(err, fault.Invalid) {
+		t.Fatal("unbound column", err)
 	}
 }
 

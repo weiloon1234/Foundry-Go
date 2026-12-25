@@ -51,3 +51,16 @@ func TestNamedDefaultIdentityAndFrozenSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownNamesTheSettingAndPrintsOnlyServiceNames(t *testing.T) {
+	for selected, want := range map[name]string{
+		"reporting":         `missing: features.audit.database selects "reporting", which is not in services.database.connections`,
+		"private value\n\"": "missing: features.audit.database does not select an entry of services.database.connections",
+		"":                  "missing: features.audit.database does not select an entry of services.database.connections",
+	} {
+		err := namedservice.Unknown("features.audit.database", selected, "services.database.connections")
+		if err.Error() != want || !errors.Is(err, fault.Missing) {
+			t.Fatalf("got  %v\nwant %s", err, want)
+		}
+	}
+}

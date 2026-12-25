@@ -96,7 +96,7 @@ func (d redisStore[T]) resolve(p *Plan) (resolvedRedisStore, error) {
 	if err := namedservice.Validate(d.key.Name()); err != nil {
 		return resolvedRedisStore{}, err
 	}
-	connection, err := p.redisReference(d.connection)
+	connection, err := p.redisReference("the declared Redis store "+d.key.Name(), d.connection)
 	if err != nil {
 		return resolvedRedisStore{}, err
 	}

@@ -240,8 +240,9 @@ func (r *Router) presentationWriter(w stdhttp.ResponseWriter, req *stdhttp.Reque
 func (p *preparedErrorPresentation) writeBody(w stdhttp.ResponseWriter, req *stdhttp.Request, status int, code ErrorCode) error {
 	body := p.bodies[code]
 	if body == nil {
-		status, body = stdhttp.StatusInternalServerError, p.bodies[InternalError]
+		status, code, body = stdhttp.StatusInternalServerError, InternalError, p.bodies[InternalError]
 	}
+	recordErrorCode(req.Context(), code)
 	w.WriteHeader(status)
 	if req.Method == stdhttp.MethodHead {
 		return nil

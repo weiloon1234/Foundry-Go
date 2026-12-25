@@ -3,6 +3,7 @@ package storing
 import (
 	"context"
 	"io"
+	"path/filepath"
 
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/storage"
@@ -29,6 +30,16 @@ func StoreAndCopy(ctx context.Context, disk *storage.Disk, input io.Reader, dest
 }
 
 // doc-example:end store-and-open
+
+// doc-example:begin save-local-file
+// LocalVideo saves an object for a program that reads files, such as ffmpeg.
+func LocalVideo(ctx context.Context, disk *storage.Disk, key storage.ObjectKey, folder string) (string, error) {
+	path := filepath.Join(folder, "intro.mp4")
+	_, err := disk.SaveFile(ctx, key, path, storage.ReadOptions{})
+	return path, err
+}
+
+// doc-example:end save-local-file
 
 // doc-example:begin deferred-storage-errors
 func AuthorizedStream(disk *storage.Disk, key storage.ObjectKey, authorize func(context.Context) error) foundryhttp.Stream {

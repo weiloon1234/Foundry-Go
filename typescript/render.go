@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/contract/manifest"
@@ -25,10 +26,12 @@ import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/i18n"
 	"github.com/weiloon1234/Foundry-Go/idempotency"
+	"github.com/weiloon1234/Foundry-Go/internal/blanktext"
 	"github.com/weiloon1234/Foundry-Go/internal/contractname"
-	"github.com/weiloon1234/Foundry-Go/internal/generate"
 	"github.com/weiloon1234/Foundry-Go/internal/httpheader"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/localetag"
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/websocket"
 	"golang.org/x/text/currency"
@@ -40,7 +43,7 @@ var runtimeSources embed.FS
 
 // maxOutputBytes shares the artifact publisher's bound, which admits a module
 // embedding the largest accepted manifest.
-const maxOutputBytes = generate.MaxArtifactBytes
+const maxOutputBytes = publication.MaxArtifactBytes
 
 // publicNumberPattern is shared by fallback checks and the emitted validator.
 // It admits JavaScript decimal/scientific notation and unsigned radix integers,
@@ -109,7 +112,7 @@ func Render(source *manifest.Manifest) ([]byte, error) {
 		return nil, err
 	}
 	r := renderer{document: document, naming: names}
-	fmt.Fprintf(&r.out, "%s\n// Requires ES2022 and DOM transport types; no runtime package imports.\n\n", generate.ArtifactHeader)
+	fmt.Fprintf(&r.out, "%s\n// Requires ES2022 and DOM transport types; no runtime package imports.\n\n", publication.Header)
 	r.out.WriteString(preamble(false))
 	texts, err := runtimeTexts()
 	if err != nil {
@@ -168,7 +171,9 @@ func preamble(module bool) string {
 	fmt.Fprintf(&out, "export const manifestVersion = %d as const;\n", manifest.Version)
 	fmt.Fprintf(&out, "const runtimePolicy: RuntimePolicy = { maxDepth: %d, decimalDigits: %d, metadataBytes: %d, messageBytes: %d, maxMessages: %d, semanticBytes: %d, requestHeaderBytes: %s };\n", contract.MaxJSONDepth, decimal.MaxDigits, manifest.MaxBytes, i18n.MaxTextBytes, i18n.MaxMessages, identifier.MaxSemanticBytes, quote(requestHeaderBytes()))
 	fmt.Fprintf(&out, "const semanticPattern = /* @__PURE__ */ new RegExp(%s);\n", quote(identifier.SemanticPattern))
+	fmt.Fprintf(&out, "const blankPattern = /* @__PURE__ */ new RegExp(%s, \"u\");\n", quote(blanktext.Pattern()))
 	fmt.Fprintf(&out, "const idempotencyKeyPattern = %s;\n", quote(idempotency.KeyPattern(idempotency.MaxKeyBytes)))
+	fmt.Fprintf(&out, "const cursorTypes = %s;\n", quote(cursorTypes))
 	defaults, _ := json.Marshal(foundryhttp.DefaultEndpointLimits().Response)
 	fmt.Fprintf(&out, "const defaultJSONLimits: JSONLimits = /* @__PURE__ */ Object.freeze(%s);\n", defaults)
 	kinds := make([]string, 0, len(contract.PresentationKinds()))
@@ -200,13 +205,16 @@ func (r *renderer) body(source *manifest.Manifest) error {
 	if err := json.Compact(&compact, data); err != nil {
 		return safeerror.WrapFault(fault.Internal, "manifest JSON is not compactable", err)
 	}
-	literal, _ := json.Marshal(compact.String())
+	embedded, err := embeddedManifest(r.document, compact.String())
+	if err != nil {
+		return err
+	}
 	runtimeDoc := "loadRuntimeDocument()"
 	if hasStrictErrors(r.document) {
 		r.strictErrors()
 		runtimeDoc = "{ ...loadRuntimeDocument(), strictErrors }"
 	}
-	fmt.Fprintf(&r.out, "\nexport const manifestJSON = %s;\nlet runtimeDocumentCache: %s | undefined;\nfunction runtimeDocument(): RuntimeDocument { return runtimeDocumentCache ??= %s; }\nlet contractsCache: %s | undefined;\nfunction contracts(): WireCodec { return contractsCache ??= new WireCodec(runtimeDocument().types); }\n\n", literal, r.ref("RuntimeDocument"), runtimeDoc, r.ref("WireCodec"))
+	fmt.Fprintf(&r.out, "\n%s\nlet runtimeDocumentCache: %s | undefined;\nfunction runtimeDocument(): RuntimeDocument { return runtimeDocumentCache ??= %s; }\nlet contractsCache: %s | undefined;\nfunction contracts(): WireCodec { return contractsCache ??= new WireCodec(runtimeDocument().types); }\n\n", embedded, r.ref("RuntimeDocument"), runtimeDoc, r.ref("WireCodec"))
 	if err := r.types(); err != nil {
 		return err
 	}
@@ -214,6 +222,7 @@ func (r *renderer) body(source *manifest.Manifest) error {
 		return err
 	}
 	r.descriptors()
+	r.cursors()
 	if err := r.tables(); err != nil {
 		return err
 	}
@@ -224,6 +233,48 @@ func (r *renderer) body(source *manifest.Manifest) error {
 	}
 	r.realtime()
 	return nil
+}
+
+// embeddedManifest declares manifestJSON, the whole compact document, and runtimeJSON, the same document for the
+// runtime itself. Of a message definition the runtime reads only the plural, so its text leaves out every other
+// definition. What both texts share stands once, and a bundler drops the rest from an application that uses neither
+// manifestJSON nor contractMetadata.
+func embeddedManifest(document manifest.Document, whole string) (string, error) {
+	if document.Locales != nil {
+		locales := *document.Locales
+		single := func(definition i18n.MessageDefinition) bool { return definition.Plural == "" }
+		locales.Messages = slices.DeleteFunc(slices.Clone(locales.Messages), single)
+		locales.FrontendMessages = slices.DeleteFunc(slices.Clone(locales.FrontendMessages), single)
+		document.Locales = &locales
+	}
+	data, err := json.Marshal(document)
+	if err != nil {
+		return "", safeerror.WrapFault(fault.Internal, "manifest JSON is not encodable", err)
+	}
+	reduced := string(data)
+	if reduced == whole {
+		return "export const manifestJSON = " + quote(whole) + ";\nfunction runtimeJSON(): string { return manifestJSON; }", nil
+	}
+	start, end := 0, 0
+	for reduced[start] == whole[start] {
+		start++
+	}
+	for end < min(len(reduced), len(whole))-start && reduced[len(reduced)-1-end] == whole[len(whole)-1-end] {
+		end++
+	}
+	// Each part is a literal of its own, so no cut may divide a character.
+	for !utf8.RuneStart(whole[start]) {
+		start--
+	}
+	for end > 0 && !utf8.RuneStart(whole[len(whole)-end]) {
+		end--
+	}
+	middle := func(text string) string { return quote(text[start : len(text)-end]) }
+	return fmt.Sprintf(`const manifestStart = %s;
+const manifestEnd = %s;
+/** The compact JSON of this entry's manifest. A build that uses neither this text nor contractMetadata leaves its message definitions out. */
+export const manifestJSON: string = /* @__PURE__ */ [manifestStart, %s, manifestEnd].join("");
+function runtimeJSON(): string { return manifestStart + %s + manifestEnd; }`, quote(whole[:start]), quote(whole[len(whole)-end:]), middle(whole), middle(reduced)), nil
 }
 
 // messages types each declared catalog message's arguments from its parameter
@@ -785,14 +836,19 @@ func (r *renderer) types() error {
 	fmt.Fprintf(&r.out, "/** The locale catalog's supported locales; any string when none is exported. */\nexport type Locale = %s;\n", locales)
 	// A frozen literal of its own: importing it never loads the embedded manifest.
 	catalog := "undefined"
+	scripts := []byte("{}")
 	if r.document.Locales != nil {
+		tags := make([]string, 0, len(r.document.Locales.Supported))
 		supported := make([]string, 0, len(r.document.Locales.Supported))
 		for _, locale := range r.document.Locales.Supported {
+			tags = append(tags, string(locale))
 			supported = append(supported, quote(string(locale)))
 		}
+		scripts, _ = json.Marshal(localetag.Scripts(tags))
 		catalog = fmt.Sprintf("/* @__PURE__ */ Object.freeze({ default: %s, supported: /* @__PURE__ */ Object.freeze([%s] as const) })", quote(string(r.document.Locales.Default)), strings.Join(supported, ", "))
 	}
 	fmt.Fprintf(&r.out, "/** The exported catalog's default and supported locales, without parsing the manifest; undefined when no catalog is exported. */\nexport const catalogLocales: { readonly default: Locale; readonly supported: readonly Locale[] } | undefined = %s;\n", catalog)
+	fmt.Fprintf(&r.out, "// The script a language implies, and the regions that imply another one; see matchLocale.\nconst localeScripts: Readonly<Record<string, string>> = %s;\n", scripts)
 	fmt.Fprintf(&r.out, "/** Input keyed by supported locales; descriptors bind its entries with at() and element(). Received values keep string keys. */\nexport type LocaleMap<V> = Readonly<Partial<Record<Locale, V>>> & { readonly [%s]?: never };\n\n", r.ref("localeKeyed"))
 	enumsByID := make(map[contract.TypeID]enum.Definition, len(r.document.Enums))
 	for _, def := range r.document.Enums {
@@ -920,11 +976,12 @@ func (r *renderer) renderEnumConst(typeName string, typ contract.Type, def enum.
 
 var topLevelValueNames = map[string]bool{
 	"manifestVersion": true, "runtimePolicy": true, "defaultJSONLimits": true,
-	"manifestJSON": true, "catalogLocales": true, "createClient": true,
+	"manifestJSON": true, "manifestStart": true, "manifestEnd": true, "runtimeJSON": true, "catalogLocales": true, "matchLocale": true, "createClient": true,
 	"validateRequest": true, "isOperationError": true, "operation": true, "schema": true,
 	"decodeContract": true, "decodeReceived": true, "encodeContract": true,
 	"contractValue": true, "formatMessage": true, "formatFrontendMessage": true, "createRealtime": true,
-	"realtimeProtocols": true, "realtimeSubprotocol": true, "followRealtime": true,
+	"realtimeProtocols": true, "realtimeSubprotocol": true, "openRealtimeSocket": true,
+	"followRealtime": true, "shareRealtime": true,
 	"schemas": true, "ErrorCode": true,
 	"API": true, "UnknownEnumValue": true, "JSONNumber": true,
 	"ContractError": true, "ResponseContractError": true,
@@ -1068,7 +1125,6 @@ func (r *renderer) http() error {
 	for _, name := range []string{"HTTPTransport", "ClientOptions", "CallOptions", "createHTTPInvoker", "ValidationReport"} {
 		r.ref(name)
 	}
-	detailed := slices.ContainsFunc(r.document.Errors, func(def foundryhttp.ErrorDefinition) bool { return def.DetailsType != "" })
 	seen := make(map[string]string, len(r.document.Errors))
 	type errEntry struct {
 		key  string
@@ -1093,8 +1149,7 @@ func (r *renderer) http() error {
 	}
 	r.out.WriteString("} as const);\nexport type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];\n")
 	fmt.Fprintf(&r.out, "\nexport type ErrorResponse = %s;\n", r.receivedName(r.document.ErrorType))
-	typedErrors := detailed || hasStrictErrors(r.document)
-	if detailed || typedErrors && slices.ContainsFunc(r.document.HTTP, func(op manifest.Operation) bool { return op.ErrorVariants == nil }) {
+	if slices.ContainsFunc(r.document.HTTP, func(op manifest.Operation) bool { return op.ErrorVariants == nil }) {
 		r.out.WriteString("export interface OperationErrorVariants {\n")
 		for _, def := range r.document.Errors {
 			details := ""
@@ -1111,30 +1166,30 @@ func (r *renderer) http() error {
 		for i, code := range op.Errors {
 			codes[i] = quote(string(code))
 		}
-		errorType := ""
+		errorType := "OperationErrorVariants[Operations[" + quote(op.Name) + "][\"errorCode\"]]"
 		if op.ErrorVariants != nil {
 			tuples := "(typeof strictErrors)[" + quote(op.Name) + "][\"variants\"][number]"
 			codes = []string{tuples + "[1]"}
-			errorType = "; readonly error: strictErrorVariant<" + r.receivedName(op.ErrorVariants.Shape) + ", " + quote(op.ErrorVariants.Field) + ", " + tuples + ">"
+			errorType = "strictErrorVariant<" + r.receivedName(op.ErrorVariants.Shape) + ", " + quote(op.ErrorVariants.Field) + ", " + tuples + ">"
 			if op.Route.Method == foundryhttp.HEAD {
-				errorType = "; readonly error: never"
+				errorType = "never"
 			}
-		} else if typedErrors {
-			errorType = "; readonly error: OperationErrorVariants[" + strings.Join(codes, " | ") + "]"
 		}
-		fmt.Fprintf(&r.out, "  readonly %s: { readonly request: %s; readonly response: %s; readonly errorCode: %s%s };\n", quote(op.Name), r.request(op), r.response(op), strings.Join(codes, " | "), errorType)
+		fmt.Fprintf(&r.out, "  readonly %s: { readonly request: %s; readonly response: %s; readonly errorCode: %s; readonly error: %s };\n", quote(op.Name), r.request(op), r.response(op), strings.Join(codes, " | "), errorType)
 	}
 	r.out.WriteString("}\n")
-	if typedErrors {
-		fmt.Fprintf(&r.out, `/** Narrow a caught API error to this entry's declared operation variants. */
+	fmt.Fprintf(&r.out, `/**
+ * Reports whether a caught error is an answer that this operation declares. It
+ * types the error's code, status and response; "instanceof APIError" leaves the
+ * response untyped. It never matches a HEAD operation, whose answer has no body.
+ */
 export function isOperationError<K extends keyof Operations>(operation: K, error: unknown): error is Operations[K]["error"] {
   return %s(runtimeDocument(), contracts(), operation, error);
 }
 `, r.ref("matchesOperationError"))
-	}
 	r.out.WriteString("export interface API {\n")
 	for _, op := range r.document.HTTP {
-		r.out.WriteString(documentationComment(op.Route.Documentation))
+		r.out.WriteString(operationComment(op))
 		fmt.Fprintf(&r.out, "  %s(request: Operations[%s][\"request\"], options?: CallOptions): Promise<Operations[%s][\"response\"]>;\n", quote(op.Name), quote(op.Name), quote(op.Name))
 	}
 	r.out.WriteString("}\nexport type Client = API;\nexport function createClient(transport: HTTPTransport, options: ClientOptions = {}): API {\n  const engine = createHTTPInvoker(runtimeDocument(), transport, options);\n  return Object.freeze({\n")
@@ -1159,17 +1214,31 @@ const (
 	resumableHandlerDoc   = "Runs once per event, one event at a time, only while synced. A replayed event may already be reflected (after a resubscribe, or a broadcast first received through another room): make the handler idempotent. Return a promise that covers all of its work, because the position moves when it settles; pass info.signal to the work it starts."
 )
 
+// openRealtimeSocketSource binds the runtime's socket adapter to this client's subprotocols.
+const openRealtimeSocketSource = `/**
+ * Opens a browser WebSocket for createRealtime. url is a path or an http or https URL of the page's own
+ * origin; any other rejects with a RealtimeError of code "url", because the ticket is a credential. Fetch a
+ * fresh ticket for every call; pass undefined when a cookie signs the connection in or its channels are public.
+ * Rejects with "connect_failed" when the socket does not open, and with the signal's reason when signal
+ * aborts, which also closes the socket. Without a signal only the browser limits the wait.
+ */
+export async function openRealtimeSocket(url: string, ticket: string | undefined, signal?: AbortSignal): Promise<RealtimeTransport> {
+  return openRealtimeTransport(url, realtimeProtocols(ticket), signal);
+}
+`
+
 func (r *renderer) realtime() {
 	if r.document.Realtime == nil {
 		return
 	}
-	for _, name := range []string{"RealtimeError", "RealtimeTransport", "RealtimeOptions", "CallOptions", "createRealtimeEngine"} {
+	for _, name := range []string{"RealtimeError", "RealtimeTransport", "RealtimeOptions", "CallOptions", "createRealtimeEngine", "openRealtimeTransport", "sharedRealtimeRoom"} {
 		r.ref(name)
 	}
 	fmt.Fprintf(&r.out, "\nexport const realtimeSubprotocol = %s;\n", quote(r.document.Realtime.Protocol.Subprotocol))
 	// A browser cannot set Authorization on a WebSocket; a single-use ticket
 	// travels as one extra subprotocol entry, never in the URL.
 	fmt.Fprintf(&r.out, "/** Sec-WebSocket-Protocol entries for a new connection, with an optional single-use handshake ticket. Fetch a fresh ticket for every connect and reconnect. */\nexport function realtimeProtocols(ticket?: string): string[] {\n  if (ticket === undefined) return [realtimeSubprotocol];\n  if (!/^[!#$%%&'*+.^_`|~0-9A-Za-z-]+$/.test(ticket)) throw new RealtimeError(\"ticket\");\n  return [realtimeSubprotocol, %s + ticket];\n}\n", quote(r.document.Realtime.Protocol.TicketPrefix))
+	r.out.WriteString(openRealtimeSocketSource)
 	for _, channel := range r.document.Realtime.Channels {
 		name := "Channel_" + contractname.Symbol(string(channel.ID))
 		presence := "never"
@@ -1238,7 +1307,7 @@ func (r *renderer) realtime() {
 		if history {
 			fmt.Fprintf(&r.out, "        subscribe: (options?: %s) => bound.subscribe(options) as Promise<%s<%s>>,\n", r.ref("RealtimeResumableSubscribeOptions"), r.ref("RealtimeResumableSubscribeResult"), presence)
 		} else {
-			fmt.Fprintf(&r.out, "        subscribe: (options?: %s) => bound.subscribe(options) as Promise<%s<%s>>,\n", r.ref("SubscribeOptions"), r.ref("RealtimeSubscribeResult"), presence)
+			fmt.Fprintf(&r.out, "        [sharedRealtimeRoom]: bound.key,\n        subscribe: (options?: %s) => bound.subscribe(options) as Promise<%s<%s>>,\n", r.ref("SubscribeOptions"), r.ref("RealtimeSubscribeResult"), presence)
 		}
 		r.out.WriteString("        unsubscribe: (options?: CallOptions) => bound.unsubscribe(options),\n        dispose: () => bound.dispose(),\n")
 		if history {
@@ -1272,36 +1341,114 @@ func (r *renderer) realtime() {
 	r.out.WriteString("  }) });\n}\n")
 }
 
-// documentationComment renders route documentation as an indented TSDoc block.
-// Text cannot close the comment early.
-func documentationComment(documentation *foundryhttp.RouteDocumentation) string {
-	if documentation == nil {
-		return ""
-	}
+// operationComment renders the doc comment of one API method: the route's own
+// documentation, then one line with the route, who may call it and the error
+// codes the application declares for it. The framework's own codes are left out:
+// the built-in ones, which every operation has, and those of idempotency. Text
+// cannot close the comment early.
+func operationComment(op manifest.Operation) string {
 	var lines []string
-	if documentation.Summary != "" {
-		lines = append(lines, documentation.Summary)
-	}
-	if documentation.Description != "" {
-		if len(lines) != 0 {
-			lines = append(lines, "")
+	deprecated := false
+	if documentation := op.Route.Documentation; documentation != nil {
+		if documentation.Summary != "" {
+			lines = append(lines, documentation.Summary, "")
 		}
-		lines = append(lines, strings.Split(documentation.Description, "\n")...)
+		if documentation.Description != "" {
+			lines = append(append(lines, strings.Split(documentation.Description, "\n")...), "")
+		}
+		deprecated = documentation.Deprecated
 	}
-	if documentation.Deprecated {
+	contract := fmt.Sprintf("%s %s. %s.", op.Route.Method, op.Route.Path, operationAccess(op))
+	if codes := applicationErrors(op); len(codes) != 0 {
+		contract += " Errors: " + strings.Join(codes, ", ") + "."
+	}
+	lines = append(lines, contract)
+	if deprecated {
 		lines = append(lines, "@deprecated")
 	}
-	if len(lines) == 0 {
-		return ""
+	for i, line := range lines {
+		lines[i] = strings.ReplaceAll(strings.ReplaceAll(line, "*/", "*\\/"), "\t", "  ")
+	}
+	if len(lines) == 1 {
+		return "  /** " + lines[0] + " */\n"
 	}
 	var result strings.Builder
 	result.WriteString("  /**\n")
 	for _, line := range lines {
-		line = strings.ReplaceAll(strings.ReplaceAll(line, "*/", "*\\/"), "\t", "  ")
 		result.WriteString(strings.TrimRight("   * "+line, " ") + "\n")
 	}
 	result.WriteString("   */\n")
 	return result.String()
+}
+
+// operationAccess says who may call an operation, for example "Guard admin with
+// scope and permission pages.manage". Alternatives are joined by "or"; each
+// needs all of its names.
+func operationAccess(op manifest.Operation) string {
+	access := "Public"
+	if authentication := op.Route.Authentication; authentication != nil {
+		access = "Guard " + string(authentication.Guard)
+		if authentication.Optional {
+			access += ", optional"
+		}
+		for i, alternative := range operationAlternatives(op) {
+			if i == 0 {
+				access += " with "
+			} else {
+				access += " or "
+			}
+			scopes, permissions := nameList(alternative.RequiredScopes), nameList(alternative.RequiredPermissions)
+			switch {
+			case scopes == permissions:
+				access += "scope and permission " + scopes
+			case permissions == "":
+				access += "scope " + scopes
+			case scopes == "":
+				access += "permission " + permissions
+			default:
+				access += "scope " + scopes + " and permission " + permissions
+			}
+		}
+	}
+	if op.Route.SignedURL != nil {
+		access += ", signed URL"
+	}
+	return access
+}
+
+func nameList[N ~string](names []N) string {
+	list := make([]string, len(names))
+	for i, name := range names {
+		list[i] = string(name)
+	}
+	return strings.Join(list, ", ")
+}
+
+// applicationErrors lists the codes an operation can answer with that are
+// neither built in nor codes of the framework's idempotency, sorted.
+func applicationErrors(op manifest.Operation) []string {
+	framework := []foundryhttp.ErrorCode{
+		foundryhttp.ErrorCode(idempotency.BadKey), foundryhttp.ErrorCode(idempotency.Mismatch), foundryhttp.ErrorCode(idempotency.InProgress),
+		foundryhttp.ErrorCode(idempotency.Capacity), foundryhttp.ErrorCode(idempotency.Unavailable),
+	}
+	for _, definition := range foundryhttp.ErrorDefinitions() {
+		framework = append(framework, definition.Code)
+	}
+	codes := op.Errors
+	if op.ErrorVariants != nil {
+		codes = nil
+		for _, variant := range op.ErrorVariants.Variants {
+			codes = append(codes, variant.Code)
+		}
+	}
+	var own []string
+	for _, code := range codes {
+		if !slices.Contains(framework, code) {
+			own = append(own, string(code))
+		}
+	}
+	slices.Sort(own)
+	return slices.Compact(own)
 }
 
 // requestHeaderBytes derives the portable byte alphabet from the HTTP owner.

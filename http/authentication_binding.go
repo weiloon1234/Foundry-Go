@@ -86,9 +86,9 @@ func authenticationWithPermissions[M any](b authenticationBinding[M], required .
 	b.requiredPermissions = slices.Clone(required)
 	return b
 }
-func authenticationValidate[M any](b authenticationBinding[M], access Access, optional bool, method Method, pattern string, id RouteID) error {
+func authenticationValidate[M any](b authenticationBinding[M], access Access, optional bool, method Method) error {
 	if !optional {
-		if err := b.accessRefusal(method, pattern, id); err != nil {
+		if err := b.accessRefusal(method); err != nil {
 			return err
 		}
 	}
@@ -179,14 +179,15 @@ func authenticationMiddleware[M any](b authenticationBinding[M], optional bool) 
 				return attribution.WithContext(ctx, origin)
 			}
 		}
-		if b.requiredScopes != nil {
-			if _, err := b.guard.RequireScopes(ctx, *b.requiredScopes); err != nil {
-				return nil, err
-			}
-		}
 		attributed, err := b.guard.WithAttribution(ctx)
 		if err != nil {
 			return nil, err
+		}
+		recordActor(attributed)
+		if b.requiredScopes != nil {
+			if _, err := b.guard.RequireScopes(attributed, *b.requiredScopes); err != nil {
+				return nil, err
+			}
 		}
 		for _, permission := range b.requiredPermissions {
 			if err := permission.Authorize(attributed, b.guard); err != nil {

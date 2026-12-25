@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/weiloon1234/Foundry-Go/internal/emaildiag"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"reflect"
 	"slices"
 	"sync/atomic"
@@ -41,20 +42,11 @@ func compose(rotate bool, transports []email.Driver) (*Driver, error) {
 		return nil, emaildiag.Failure(email.Construction)
 	}
 	for i, transport := range transports {
-		if transport == nil || isNil(transport) || slices.ContainsFunc(transports[:i], func(other email.Driver) bool { return sameDriver(other, transport) }) {
+		if nilvalue.Is(transport) || slices.ContainsFunc(transports[:i], func(other email.Driver) bool { return sameDriver(other, transport) }) {
 			return nil, emaildiag.Failure(email.Construction)
 		}
 	}
 	return &Driver{transports: slices.Clone(transports), rotate: rotate}, nil
-}
-
-func isNil(value any) bool {
-	r := reflect.ValueOf(value)
-	switch r.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return r.IsNil()
-	}
-	return false
 }
 
 // sameDriver rejects composing one pointer transport twice; functions and

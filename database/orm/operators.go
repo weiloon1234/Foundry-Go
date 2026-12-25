@@ -124,7 +124,8 @@ func appendOptionalAssignment[M, V, I, P any, K AnyColumnKind, R ColumnRole](dst
 	return append(dst, Assignment[M]{owner: c.stored.core.owner, core: querycore.MutationAssignment{Field: querycore.FieldRef{Table: c.stored.core.owner.model.Table, Column: c.stored.core.metadata.Name}, AssignmentValue: c.input(input)}})
 }
 
-// SetIfPresent appends an assignment only when v is set, preserving omitted-field semantics on partial updates.
+// SetIfPresent returns dst with an assignment added when v is set, and dst unchanged when v is
+// omitted, so a partial update keeps the stored value of an omitted field. Assign the result.
 // Example: sets = orm.SetIfPresent(sets, Users.Name, input.Name).
 func SetIfPresent[M, V, I, P any, K AnyColumnKind, R ColumnRole](dst []Assignment[M], c ColumnHandle[M, V, I, P, K, R], v value.Optional[I]) []Assignment[M] {
 	if v.IsSet() {
@@ -149,8 +150,9 @@ func SetNullable[M, V, I, P any, K NullableColumnKind, R ColumnRole](c ColumnHan
 	return nullAssignment[M, V, K](c.stored)
 }
 
-// SetNullableIfPresent is SetNullable for a partial update: an omitted v appends
-// nothing, a supplied null writes SQL NULL and a supplied value is assigned.
+// SetNullableIfPresent is SetNullable for a partial update. It returns dst with an assignment
+// added when v is set: a supplied null writes SQL NULL and a supplied value is assigned. An
+// omitted v leaves dst unchanged. Assign the result.
 // Example: sets = orm.SetNullableIfPresent(sets, Users.Nickname, input.Nickname).
 func SetNullableIfPresent[M, V, I, P any, K NullableColumnKind, R ColumnRole](dst []Assignment[M], c ColumnHandle[M, V, I, P, K, R], v value.Optional[value.Nullable[I]]) []Assignment[M] {
 	if nullable, present := v.Get(); present {
@@ -159,9 +161,24 @@ func SetNullableIfPresent[M, V, I, P any, K NullableColumnKind, R ColumnRole](ds
 	return dst
 }
 
-// ContainsDocument tests JSONB containment (@>) on a JSON column. Example: orm.ContainsDocument(Records.Settings, subset).
+// ContainsDocument tests JSONB containment (@>) on a JSON column. ContainsElement asks for one element of a list.
+// Example: orm.ContainsDocument(Records.Settings, subset).
 func ContainsDocument[M, V, I, P any, K JSONColumnKind, R ColumnRole](c ColumnHandle[M, V, I, P, K, R], v V) Predicate[M] {
 	return jsonContainment[M](c.stored, querycore.JsonContainsOperation, v)
+}
+
+// ContainsElement tests whether the JSON list in a column holds element, and a GIN index on
+// the column serves it like ContainsDocument. Text, numbers and other single values must be
+// equal; an element that is an object or a list itself matches by containment, so an object
+// with more properties matches too. For any of several elements use Or.
+// Example: orm.ContainsElement(Admins.Permissions, PermissionManage).
+func ContainsElement[M any, S ~[]E, E, I, P any, K JSONColumnKind, R ColumnRole](c ColumnHandle[M, value.JSON[S], I, P, K, R], element E) Predicate[M] {
+	document, err := value.NewJSON(S{element})
+	predicate := ContainsDocument(c, document)
+	if err != nil {
+		predicate.err = err
+	}
+	return predicate
 }
 
 // ContainedByDocument tests reverse JSONB containment (<@) on a JSON column. Example: orm.ContainedByDocument(Records.Settings, superset).
@@ -175,12 +192,16 @@ func IsJSONNull[M, V, I, P any, K JSONColumnKind, R ColumnRole](c ColumnHandle[M
 }
 
 // Increment adds a strictly positive amount to an adjustable numeric column in the UPDATE statement.
+// With AtMost, a write of one model that would pass the bound changes nothing and returns
+// ErrBoundExceeded as fault.Conflict.
 // Example: orm.Increment(Orders.TotalCents, 100, orm.AtMost[int64](1000)).
 func Increment[M any, V NumberValue, I, P any, K NumberColumnKind, R AdjustableRole](c ColumnHandle[M, V, I, P, K, R], amount V, bound ...Bound[V]) Assignment[M] {
 	return adjustment[M](c.stored, amount, false, bound)
 }
 
 // Decrement subtracts a strictly positive amount from an adjustable numeric column in the UPDATE statement.
+// With AtLeast, a write of one model that would pass the bound changes nothing and returns
+// ErrBoundExceeded as fault.Conflict.
 // Example: orm.Decrement(Orders.TotalCents, 50, orm.AtLeast[int64](0)).
 func Decrement[M any, V NumberValue, I, P any, K NumberColumnKind, R AdjustableRole](c ColumnHandle[M, V, I, P, K, R], amount V, bound ...Bound[V]) Assignment[M] {
 	return adjustment[M](c.stored, amount, true, bound)

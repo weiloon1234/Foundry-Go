@@ -9,15 +9,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
 	t.Parallel()
-	if !automaticRecovery {
+	if runtime.GOOS == "windows" {
 		t.Skip("advisory recovery adapter not implemented on this OS")
 	}
 	for _, scenario := range []struct {
@@ -54,7 +57,7 @@ func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
 				t.Fatalf("crash helper: %q %v", line, err)
 			}
 			// Recovery must reject an active publisher, even after a file is visible.
-			if _, err := Recover(t.Context(), dir); err == nil {
+			if _, err := publication.Recover(t.Context(), dir); err == nil {
 				t.Fatal("recovery entered an active publisher")
 			}
 			if err := cmd.Process.Kill(); err != nil {
@@ -62,6 +65,13 @@ func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
 			}
 			if err := cmd.Wait(); err == nil {
 				t.Fatal("helper was not terminated")
+			}
+			interrupted := generatedSnapshot(t, dir)
+			if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err == nil {
+				t.Fatal("check accepted interrupted publication")
+			}
+			if !reflect.DeepEqual(interrupted, generatedSnapshot(t, dir)) {
+				t.Fatal("check performed recovery")
 			}
 			if scenario.automatic {
 				if _, err := Generate(t.Context(), Options{Dir: dir}); err != nil {
@@ -71,7 +81,7 @@ func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				recovery, err := Recover(t.Context(), dir)
+				recovery, err := publication.Recover(t.Context(), dir)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -92,7 +102,7 @@ func TestRecoveryAfterForcedProcessTermination(t *testing.T) {
 			if err != nil || info.Mode().Perm() != 0604 {
 				t.Fatalf("file mode not preserved: %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(dir, lockName)); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(filepath.Join(dir, publication.LockName)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("recovery retained unfinished staging")
 			}
 		})
@@ -117,7 +127,7 @@ func TestPublicationCrashHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	err = publishBatch(t.Context(), g.root, writes, g.checkSourceTree, func(from, to string) error {
+	err = publication.Publish(t.Context(), g.root, publicationWrites(writes), g.checkSourceTree, func(from, to string) error {
 		err := os.Rename(from, to)
 		if err != nil {
 			return err
@@ -135,145 +145,9 @@ func TestPublicationCrashHelper(t *testing.T) {
 	t.Fatal("helper reached end without forced termination")
 }
 
-func TestRecoveryRefusesChangedTargetsAndDamagedBackups(t *testing.T) {
-	t.Parallel()
-	if !automaticRecovery {
-		t.Skip("advisory recovery adapter not implemented on this OS")
-	}
-	for _, scenario := range []string{"edited", "mode", "symlink", "backup"} {
-		t.Run(scenario, func(t *testing.T) {
-			dir := t.TempDir()
-			original := []byte(generatedHeader + "\npackage sample\n")
-			write(t, dir, "user_foundry.gen.go", string(original))
-			before := snapshotFile(t, dir, "user_foundry.gen.go")
-			plan := writePlan{changes: map[string][]byte{"user_foundry.gen.go": append(append([]byte{}, original...), []byte("// next\n")...), manifestName: []byte("manifest")}, before: map[string]oldFile{"user_foundry.gen.go": before, manifestName: {}}}
-			if err := prepareStaging(dir, plan); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(filepath.Join(dir, lockName, "new-user_foundry.gen.go"), filepath.Join(dir, "user_foundry.gen.go")); err != nil {
-				t.Fatal(err)
-			}
-			switch scenario {
-			case "edited":
-				write(t, dir, "user_foundry.gen.go", "user's edit")
-			case "mode":
-				if err := os.Chmod(filepath.Join(dir, "user_foundry.gen.go"), before.mode^0o200); err != nil {
-					t.Fatal(err)
-				}
-			case "symlink":
-				if err := os.Remove(filepath.Join(dir, "user_foundry.gen.go")); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink("models.go", filepath.Join(dir, "user_foundry.gen.go")); err != nil {
-					t.Fatal(err)
-				}
-			case "backup":
-				write(t, filepath.Join(dir, lockName), "old-user_foundry.gen.go", "damaged backup")
-			}
-			if _, err := Recover(t.Context(), dir); err == nil {
-				t.Fatal("unsafe recovery accepted")
-			}
-			if _, err := os.Stat(filepath.Join(dir, lockName, journalName)); err != nil {
-				t.Fatal("failed recovery lost journal")
-			}
-			if scenario == "edited" {
-				data, err := os.ReadFile(filepath.Join(dir, "user_foundry.gen.go"))
-				if err != nil || string(data) != "user's edit" {
-					t.Fatal("user edit overwritten")
-				}
-			}
-		})
-	}
-}
-
-func TestRecoveryBeforeJournalAndUnsafeJournal(t *testing.T) {
-	t.Parallel()
-	if !automaticRecovery {
-		t.Skip("advisory recovery adapter not implemented on this OS")
-	}
-	dir := t.TempDir()
-	lock := filepath.Join(dir, lockName)
-	if err := os.Mkdir(lock, 0700); err != nil {
-		t.Fatal(err)
-	}
-	write(t, lock, stagingProtocol, "1\n")
-	write(t, lock, "new-user_foundry.gen.go", "unpublished")
-	if result, err := Recover(t.Context(), dir); err != nil || !result.Found || result.Kept || result.RolledBack {
-		t.Fatalf("unpublished recovery: %+v %v", result, err)
-	}
-	if _, err := decodeJournal([]byte(`{"version":2,"guards":["."],"files":{"../escape.go":{"before":{},"after":{}}}}`)); err == nil || !strings.Contains(err.Error(), "unsafe journal target") {
-		t.Fatal("unsafe journal path accepted")
-	}
-}
-
-func TestRecoveryRestoresDeletedAndRemovesNewOutputs(t *testing.T) {
-	t.Parallel()
-	if !automaticRecovery {
-		t.Skip("advisory recovery adapter not implemented on this OS")
-	}
-	dir := t.TempDir()
-	original := []byte(generatedHeader + "\npackage sample\n")
-	write(t, dir, "deleted_foundry.gen.go", string(original))
-	deleted := snapshotFile(t, dir, "deleted_foundry.gen.go")
-	plan := writePlan{guards: []string{"."}, changes: map[string][]byte{"created_foundry.gen.go": original, "deleted_foundry.gen.go": nil, manifestName: []byte("new manifest")}, before: map[string]oldFile{"created_foundry.gen.go": {}, "deleted_foundry.gen.go": deleted, manifestName: {}}}
-	if err := prepareStaging(dir, plan); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Join(dir, lockName, "new-created_foundry.gen.go"), filepath.Join(dir, "created_foundry.gen.go")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, "deleted_foundry.gen.go")); err != nil {
-		t.Fatal(err)
-	}
-	before := generatedSnapshot(t, dir)
-	if _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); err == nil {
-		t.Fatal("check accepted interrupted publication")
-	}
-	if !reflect.DeepEqual(before, generatedSnapshot(t, dir)) {
-		t.Fatal("check performed recovery")
-	}
-	result, err := Recover(t.Context(), dir)
-	if err != nil || !result.RolledBack {
-		t.Fatalf("recovery: %+v, %v", result, err)
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, "deleted_foundry.gen.go")); err != nil || string(data) != string(original) {
-		t.Fatal("deleted output not restored")
-	}
-	if state(snapshotFile(t, dir, "deleted_foundry.gen.go")) != state(deleted) {
-		t.Fatal("deleted output permissions not restored")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "created_foundry.gen.go")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("new output not removed")
-	}
-}
-
-func TestRollbackPreservesConcurrentEdits(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	original := []byte(generatedHeader + "\npackage sample\n")
-	write(t, dir, "user_foundry.gen.go", string(original))
-	plan := writePlan{changes: map[string][]byte{"user_foundry.gen.go": append(append([]byte{}, original...), []byte("// new\n")...), manifestName: []byte("manifest")}, before: map[string]oldFile{"user_foundry.gen.go": snapshotFile(t, dir, "user_foundry.gen.go"), manifestName: {}}}
-	calls := 0
-	err := publishWithRename(t.Context(), &packageInput{dir: dir}, plan, func(from, to string) error {
-		calls++
-		if calls == 2 {
-			write(t, dir, "user_foundry.gen.go", "concurrent edit")
-			return errors.New("publish failed")
-		}
-		return os.Rename(from, to)
-	})
-	if err == nil || !strings.Contains(err.Error(), "rollback refuses changed target") {
-		t.Fatalf("error = %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "user_foundry.gen.go"))
-	if err != nil || string(data) != "concurrent edit" {
-		t.Fatal("rollback overwrote an edit")
-	}
-}
-
 func TestRecoveryPreservesUnsupportedJournals(t *testing.T) {
 	t.Parallel()
-	if !automaticRecovery {
+	if runtime.GOOS == "windows" {
 		t.Skip("recovery adapter unavailable")
 	}
 	for _, data := range []string{
@@ -282,16 +156,13 @@ func TestRecoveryPreservesUnsupportedJournals(t *testing.T) {
 		`{"version":999,"guards":["."],"files":{"models.go":{}}}`,
 		`{"version":2,"guards":["."],"files":{"models.go":{}},"unknown":true}`,
 	} {
-		if _, err := decodeJournal([]byte(data)); err == nil {
-			t.Fatal("unsupported journal decoded")
-		}
 		dir := fixture(t, "package sample\ntype User struct{ Email string }\n")
 		before := snapshotFile(t, dir, "models.go")
-		staging := filepath.Join(dir, lockName)
+		staging := filepath.Join(dir, publication.LockName)
 		if err := os.Mkdir(staging, 0700); err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(staging, journalName)
+		path := filepath.Join(staging, "journal.json")
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -300,13 +171,14 @@ func TestRecoveryPreservesUnsupportedJournals(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, run := range []func() error{
-			func() error { _, err := Recover(t.Context(), dir); return err },
+			func() error { _, err := publication.Recover(t.Context(), dir); return err },
 			func() error { _, err := Generate(t.Context(), Options{Dir: dir}); return err },
+			func() error { _, err := Generate(t.Context(), Options{Dir: dir, Check: true}); return err },
 		} {
 			if err := run(); err == nil {
 				t.Fatal("unsupported journal accepted")
 			}
-			if state(snapshotFile(t, dir, "models.go")) != state(before) {
+			if publication.State(snapshotFile(t, dir, "models.go")) != publication.State(before) {
 				t.Fatal("source changed")
 			}
 			for name, want := range map[string]string{path: data, backup: "staged original"} {

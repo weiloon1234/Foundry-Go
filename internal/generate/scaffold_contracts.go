@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+
+	"github.com/weiloon1234/Foundry-Go/internal/publication"
 )
 
 // scaffoldWithContracts creates the DTOs a component uses, generates their
@@ -34,11 +36,11 @@ func scaffoldWithContracts(ctx context.Context, options ScaffoldOptions) (string
 		targets = append(targets, snake(name)+"_"+string(DTOScaffold)+".go")
 	}
 	for _, target := range targets {
-		old, err := readFile(filepath.Join(options.Dir, target))
+		old, err := publication.ReadFile(filepath.Join(options.Dir, target))
 		if err != nil {
 			return "", err
 		}
-		if old.exists {
+		if old.Exists {
 			return "", fmt.Errorf("scaffold target %s already exists; existing files are never overwritten", target)
 		}
 	}

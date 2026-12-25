@@ -109,10 +109,11 @@ INSTALLED_REQUIRED_FILES = frozenset({
 # A candidate ships all of these. The first missing module or template would otherwise fail after the upgrade.
 REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {
     "lib/boot_admission.py", "lib/disposable.py", "lib/external_listeners.py", "lib/payload_inventory.py", "lib/rehearsal_storage.py",
-    "lib/release_retention.py", "lib/release_review.py", "lib/start_check.py", "lib/unix_socket_probe.py",
+    "lib/release_retention.py", "lib/release_review.py", "lib/reserved_ports.py", "lib/start_check.py", "lib/unix_socket_probe.py",
     "server/templates/foundry-certbot-renew.service", "server/templates/foundry-certbot-renew.timer",
     "server/templates/foundry-postgresql-apt.conf", "server/templates/foundry-postgresql-dpkg-hook.sh",
-    "server/templates/foundry-postgresql.service",
+    "server/templates/foundry-ports.service", "server/templates/foundry-postgresql.service",
+    "server/templates/nginx-restarting.conf",
 }
 
 
@@ -482,7 +483,7 @@ def _check_feature_request(registry, request, action):
     topology = request.get("topology")
     requested = (isinstance(profile, dict) and profile.get("schema") == FEATURE_PROFILE_SCHEMA
                  or isinstance(topology, dict) and topology.get("schema") == TOPOLOGY_SCHEMA)
-    supported = {"reconcile", "inspect", "backup-configure", "backup-run", "restore-drill", "recover-plan", "recover-apply", "down", "up", "rollback", "release-plan", "config-set", "bootstrap-plan", "bootstrap-apply", "activate", "restart", "stop", "status", "logs", "migrate-status", "sync", "config-keys", "report"}
+    supported = {"reconcile", "inspect", "backup-configure", "backup-run", "backup-keys-rotate", "backup-recipients-rotate", "restore-drill", "recover-plan", "recover-apply", "down", "up", "rollback", "release-plan", "config-set", "bootstrap-plan", "bootstrap-apply", "activate", "restart", "stop", "status", "logs", "migrate-status", "sync", "config-keys", "report"}
     if requested and action in (supported - READ_ACTIONS) | {"recover-plan"}:
         if isinstance(topology, dict) and topology.get("schema") == TOPOLOGY_SCHEMA:
             from topology import parse_topology
@@ -553,15 +554,15 @@ def tool_migrations(host, source, bundle, registry=None):
     from operations import check_runtime
     from feature_network import boot_migration
     import postgres
+    import reserved_ports
     check_runtime(host, source)
     steps = []
     migration = boot_migration(host, source, bundle)
     if migration:
         steps.append(migration)
     if registry is not None:
-        hook = postgres.dpkg_hook_migration(host, registry)
-        if hook:
-            steps.append(hook)
+        steps.extend(step for step in (postgres.dpkg_hook_migration(host, registry),
+                                       reserved_ports.migration(host, registry)) if step)
     return steps
 
 
@@ -761,11 +762,12 @@ def install_tools(host, registry: dict, tools_dir: Path, allow_upgrade: bool = F
     from operations import check_runtime
     from feature_network import advance_boot
     import postgres
+    import reserved_ports
     check_runtime(host, destination)
     advance_boot(host, destination, digest)
-    reviewed_hook = next((step for step in journal.get("migration_steps", [])
-                          if isinstance(step, dict) and step.get("kind") == "postgres_dpkg_hook"), None)
-    postgres.install_dpkg_hook(host, registry, reviewed=reviewed_hook, require_reviewed=allow_upgrade)
+    steps = {step.get("kind"): step for step in journal.get("migration_steps", []) if isinstance(step, dict)}
+    postgres.install_dpkg_hook(host, registry, reviewed=steps.get("postgres_dpkg_hook"), require_reviewed=allow_upgrade)
+    reserved_ports.install(host, registry, reviewed=steps.get(reserved_ports.STEP), require_reviewed=allow_upgrade)
     _select(host, digest)
     registry["tools"] = target_record
     _save_registry(host, registry)

@@ -16,8 +16,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/encryption"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/httpclient"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/identifier"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlname"
 	"github.com/weiloon1234/Foundry-Go/internal/sqlscope"
@@ -168,7 +168,7 @@ func New(dependencies Dependencies, config Config) (*Service, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	if dependencies.DB == nil || credential.IsNil(dependencies.Clock) {
+	if dependencies.DB == nil || nilvalue.Is(dependencies.Clock) {
 		return nil, invalid()
 	}
 	if err := dependencies.Keys.Validate(); err != nil {

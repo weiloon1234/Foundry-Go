@@ -34,17 +34,22 @@ func (c Calendar) Hourly(id ID, handler Handler) (Declaration, error) {
 	return Hourly(id, c.zone, handler)
 }
 
-// Daily declares an occurrence at local midnight.
+// Daily declares an occurrence at local midnight. Some zones change the clock at
+// midnight: it does not run where the clock skips midnight, and runs twice where
+// midnight occurs twice. Use DailyAt with a time such as 03:00 there.
 func (c Calendar) Daily(id ID, handler Handler) (Declaration, error) {
 	return Daily(id, c.zone, handler)
 }
 
-// Weekly declares an occurrence at local midnight each Monday.
+// Weekly declares an occurrence at local midnight each Monday. A midnight that the
+// clock skips or repeats has the effect that [Calendar.Daily] describes.
 func (c Calendar) Weekly(id ID, handler Handler) (Declaration, error) {
 	return Weekly(id, c.zone, handler)
 }
 
-// Monthly declares an occurrence at local midnight on the first of each month.
+// Monthly declares an occurrence at local midnight on the first of each month. A
+// midnight that the clock skips or repeats has the effect that [Calendar.Daily]
+// describes.
 func (c Calendar) Monthly(id ID, handler Handler) (Declaration, error) {
 	return Monthly(id, c.zone, handler)
 }

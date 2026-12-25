@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/weiloon1234/Foundry-Go/database"
@@ -103,26 +104,34 @@ func TestRequestHeaderIdempotencyReplayPostgres(t *testing.T) {
 	}
 }
 
+// The identities are constants of v1.6.0. Computed from the present declarations, they would follow
+// every change of the description and hide that stored submissions no longer match.
 func TestRequestHeaderFreeIdempotencyV1CompatibilityPostgres(t *testing.T) {
+	t.Run("empty body", func(t *testing.T) {
+		assertV1SubmissionReplays(t, EmptyBody(), "", "null", "e36761d877f5d8b0762d968f67e2c2f6e4e2cd1002116615299c16b0011ecb8c")
+	})
+	t.Run("form body", func(t *testing.T) {
+		type order struct{ Item string }
+		form := FormBody(DefineQuery(QueryParam("item", StringQuery[string](), func(o *order) *string { return &o.Item })))
+		assertV1SubmissionReplays(t, form, "item=book", `"item=book"`, "81fda953e3852a1051987b85a7738c4e8fd5798283a5d3a686dbb165f1e9b7ed")
+	})
+}
+
+func assertV1SubmissionReplays[B any](t *testing.T, body Body[B], sent, fingerprinted, identity string) {
+	t.Helper()
 	store, _ := requestHeaderReplayStore(t)
 	route := DefineRoute(RouteSpec{ID: "runtime.headers.legacy", Method: POST, Access: Public}, StaticPath("/legacy"))
-	e := DefineEndpoint(route, EmptyQuery(), EmptyBody(), EmptyResponse(204))
+	e := DefineEndpoint(route, EmptyQuery(), body, EmptyResponse(204))
 	definition := idempotency.Definition{ID: "legacy", Version: 1}
 	adapted := Idempotent(e, store, definition)
 	info, err := InspectIdempotent(adapted)
 	if err != nil || info.Idempotency.Fingerprint != "prepared-path-query-body-v1" {
 		t.Fatal("v1 metadata changed", err)
 	}
-	// Seed using the pre-header identity and exact bytes. Replaying through the
+	// Seed using the v1 identity and exact bytes. Replaying through the
 	// current endpoint proves both the fingerprint and stored contract agree.
-	identity := wireDigest(struct {
-		Path        []PathParameterInfo
-		Query       []QueryParameterInfo
-		Body        *PayloadInfo
-		Preparation bool
-	}{info.Path, info.Query, info.Body, info.Preparation})
-	legacy := idempotency.DefineInput(identity, func(context.Context, Input[NoPath, NoQuery, NoBody], int) ([]byte, error) {
-		return []byte(`{"path":"/legacy","query":"","body":null}`), nil
+	legacy := idempotency.DefineInput(identity, func(context.Context, Input[NoPath, NoQuery, B], int) ([]byte, error) {
+		return []byte(`{"path":"/legacy","query":"","body":` + fingerprinted + `}`), nil
 	})
 	operation, err := idempotency.Define(store, definition, legacy, idempotentEndpointOutputEncoding(adapted))
 	if err != nil {
@@ -136,20 +145,23 @@ func TestRequestHeaderFreeIdempotencyV1CompatibilityPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = operation.Run(t.Context(), scope, key, Input[NoPath, NoQuery, NoBody]{}, func(context.Context, *database.Tx, Input[NoPath, NoQuery, NoBody]) (NoContent, error) {
+	_, err = operation.Run(t.Context(), scope, key, Input[NoPath, NoQuery, B]{}, func(context.Context, *database.Tx, Input[NoPath, NoQuery, B]) (NoContent, error) {
 		return NoContent{}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err := NewRouter(adapted.Handle(func(context.Context, Input[NoPath, NoQuery, NoBody]) (idempotency.Scope, error) { return scope, nil }, func(context.Context, *database.Tx, Input[NoPath, NoQuery, NoBody]) (NoContent, error) {
+	router, err := NewRouter(adapted.Handle(func(context.Context, Input[NoPath, NoQuery, B]) (idempotency.Scope, error) { return scope, nil }, func(context.Context, *database.Tx, Input[NoPath, NoQuery, B]) (NoContent, error) {
 		t.Error("legacy replay ran handler")
 		return NoContent{}, nil
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("POST", "/legacy", nil)
+	r := httptest.NewRequest("POST", "/legacy", strings.NewReader(sent))
+	if sent != "" {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	r.Header.Set("Idempotency-Key", "legacy-header-free-0001")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, r)

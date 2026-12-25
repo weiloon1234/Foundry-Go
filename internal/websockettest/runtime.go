@@ -17,6 +17,7 @@ import (
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/keyspace"
+	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/pubsub"
 	client "github.com/weiloon1234/Foundry-Go/testkit/websocket"
 	ws "github.com/weiloon1234/Foundry-Go/websocket"
@@ -297,6 +298,35 @@ func Run(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace) {
 		must(t, previous.hub.Stop(ctx))
 		serve(t, after, nil, b, cluster).dial(t, false).subscribe(t, "next", added.ID(), room("1"), nil)
 	})
+	t.Run("changed_channels_start_after_a_stop", func(t *testing.T) {
+		channel := ws.Public[RoomOwner]("kept", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+		added := ws.Public[RoomOwner]("added", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+		cluster := config("replaced")
+		cluster.ConnectionTTL = 30 * time.Second // serve waits three seconds for a start.
+		previous := serve(t, registry(t, ws.Register(channel)), nil, b, cluster)
+		previous.dial(t, false).subscribe(t, "live", channel.ID(), room("1"), nil)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		must(t, previous.hub.Stop(ctx))
+		serve(t, registry(t, ws.Register(channel), ws.Register(added)), nil, b, cluster).dial(t, false).subscribe(t, "next", added.ID(), room("1"), nil)
+	})
+	t.Run("a_start_survives_a_publisher_of_another_policy", func(t *testing.T) {
+		channel := ws.Public[RoomOwner]("kept", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+		added := ws.Public[RoomOwner]("added", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
+		cluster := config("taken")
+		worker, err := ws.NewPublisher(registry(t, ws.Register(channel)), localConfig(), b, cluster)
+		must(t, err)
+		t.Cleanup(func() { must(t, worker.Close(context.Background())) })
+		id, err := model.NewIDAt[ws.Connection](time.Now())
+		must(t, err)
+		// Nobody listens yet when the hub subscribes, so a worker of the previous release takes the namespace back.
+		backend := &beforeSubscribeBackend{ClusterBackend: b, call: sync.OnceFunc(func() {
+			if err := ws.DisconnectConnection(t.Context(), worker, id); err != nil {
+				t.Error(err)
+			}
+		})}
+		serve(t, registry(t, ws.Register(channel), ws.Register(added)), nil, backend, cluster).dial(t, false).subscribe(t, "next", added.ID(), room("1"), nil)
+	})
 	t.Run("backend_callback_cannot_wait_for_its_hub", func(t *testing.T) {
 		channel := ws.Public[RoomOwner]("cycle", ws.DefineRooms(foundryhttp.IntegerPath[int64]()))
 		backend := &selfWaitBackend{ClusterBackend: b, result: make(chan error, 1)}
@@ -360,6 +390,17 @@ func Run(t *testing.T, b ws.ClusterBackend, namespace keyspace.Namespace) {
 		}
 	})
 
+}
+
+// beforeSubscribeBackend runs call between the check and the subscription of a hub.
+type beforeSubscribeBackend struct {
+	ws.ClusterBackend
+	call func()
+}
+
+func (b *beforeSubscribeBackend) Subscribe(ctx context.Context, channels []pubsub.Channel, limits pubsub.Limits) (pubsub.Stream, error) {
+	b.call()
+	return b.ClusterBackend.Subscribe(ctx, channels, limits)
 }
 
 type selfWaitBackend struct {

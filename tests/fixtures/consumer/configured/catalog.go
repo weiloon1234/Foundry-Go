@@ -30,6 +30,20 @@ func CatalogApplication(ctx context.Context, deployment application.Settings, fi
 
 // doc-example:end configured-catalog
 
+// doc-example:begin catalog-trees
+func TranslatedApplication(deployment application.Settings, messages []i18n.MessageDefinition, shared, backend fs.FS) *application.Builder {
+	return application.New(deployment).Features(func(application.Services) (application.FeatureDeclarations, error) {
+		selection := deployment.Features.Locales
+		locales, err := i18n.NewLocaleSet(selection.Default, selection.Locales...)
+		if err != nil {
+			return application.FeatureDeclarations{}, err
+		}
+		return application.CatalogDeclarations(context.Background(), locales, messages, shared, backend)
+	})
+}
+
+// doc-example:end catalog-trees
+
 // doc-example:begin load-message-catalog
 func LoadMessages(ctx context.Context, files fs.FS, locales i18n.LocaleCatalog) (*i18n.Catalog, error) {
 	return message.Load(ctx, files, locales, i18n.CatalogOptions{}, localization.CartArgsMessage().Registration())

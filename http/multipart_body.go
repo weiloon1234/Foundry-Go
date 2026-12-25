@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	stdhttp "net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -207,8 +208,11 @@ func multipartReadParts[B any](d Multipart[B], r *stdhttp.Request, reader *multi
 		if declaration.kind == MultipartFile {
 			file, err := batch.Capture(r.Context(), content, filename, header.Get("Content-Type"))
 			if err != nil {
-				switch safeerror.UnwrapOwned(err).(type) {
+				switch failure := safeerror.UnwrapOwned(err).(type) {
 				case *upload.LimitError:
+					if failure.Kind == upload.FileBytes {
+						return multipartPartTooLarge(declaration.info, input.counts[index], err)
+					}
 					return PayloadTooLarge.WithCause(err)
 				case *upload.ReadError:
 					return source.failure(err)
@@ -222,13 +226,17 @@ func multipartReadParts[B any](d Multipart[B], r *stdhttp.Request, reader *multi
 		if declaration.kind == MultipartJSON && !jsonRequestMedia(header) || declaration.kind == MultipartText && !multipartTextMedia(header) {
 			return endpointInputError(r.Context(), "body", multipartIssue(queryIssuePath(name), contract.TypeIssue))
 		}
-		ceiling := min(limits.Multipart.FieldBytes, remainingFields)
+		partLimit := limits.Multipart.FieldBytes
 		if declaration.kind == MultipartJSON {
-			ceiling = min(ceiling, limits.Body.Bytes)
+			partLimit = min(partLimit, limits.Body.Bytes)
 		}
+		ceiling := min(partLimit, remainingFields)
 		data, err := io.ReadAll(io.LimitReader(part, int64(ceiling)+1))
 		if err != nil {
 			return source.failure(err)
+		}
+		if len(data) > partLimit {
+			return multipartPartTooLarge(declaration.info, input.counts[index], nil)
 		}
 		if len(data) > ceiling {
 			return PayloadTooLarge.WithCause(nil)
@@ -243,6 +251,17 @@ func multipartReadParts[B any](d Multipart[B], r *stdhttp.Request, reader *multi
 			input.values[name] = append(input.values[name], multipartValue{data: data})
 		}
 	}
+}
+
+// multipartPartTooLarge refuses one part that is larger than the endpoint
+// allows for a single part, naming it by the pointer its validation issues use.
+// Limits of the whole request blame no part.
+func multipartPartTooLarge(info QueryParameterInfo, count int, cause error) error {
+	path := "/body" + queryIssuePath(info.Name)
+	if info.Repeated {
+		path += "/" + strconv.Itoa(count-1)
+	}
+	return responseFailure(PayloadTooLarge, cause, []contract.Issue{{Path: path, Code: contract.LengthIssue}})
 }
 
 func multipartRequestMedia(header stdhttp.Header) (string, bool) {

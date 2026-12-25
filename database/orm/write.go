@@ -23,12 +23,20 @@ func Insert[M any, K comparable](ctx context.Context, tx database.Transactor, t 
 	return writeOne[M](ctx, tx, newQuery(t.core), querycore.InsertModel, as)
 }
 
-// UpdateAll patches every matching row. Example: orm.UpdateAll(ctx, tx, Orders.Query().Where(orm.Eq(Orders.TotalCents, 0)), orm.Set(Orders.TotalCents, 1)).
+// UpdateAll patches every matching row with one statement and returns their number.
+// It runs no per-model hooks, observers or audit. When the model has any, or a wrapper
+// of the executor cannot prove that there are none, the call is refused with
+// fault.Invalid before any SQL; wrap the query in WithoutModelHooks to accept that.
+// Example: orm.UpdateAll(ctx, tx, Orders.Query().Where(orm.Eq(Orders.TotalCents, 0)), orm.Set(Orders.TotalCents, 1)).
 func UpdateAll[M any](ctx context.Context, tx database.Transactor, q Query[M], as ...Assignment[M]) (int64, error) {
 	return writeAll(ctx, tx, q.state, querycore.UpdateModel, as)
 }
 
-// DeleteAll removes matching rows, respecting soft deletion. Example: orm.DeleteAll(ctx, tx, Orders.Query().Where(orm.Eq(Orders.ID, id))).
+// DeleteAll removes matching rows with one statement, respecting soft deletion, and
+// returns their number. It runs no per-model hooks, observers or audit. When the model
+// has any, or a wrapper of the executor cannot prove that there are none, the call is
+// refused with fault.Invalid before any SQL; wrap the query in WithoutModelHooks to
+// accept that. Example: orm.DeleteAll(ctx, tx, Orders.Query().Where(orm.Eq(Orders.ID, id))).
 func DeleteAll[M any](ctx context.Context, tx database.Transactor, q Query[M]) (int64, error) {
 	return writeAll[M](ctx, tx, q.state, querycore.DeleteModel, nil)
 }
@@ -609,6 +617,10 @@ func insertMany[M any](ctx context.Context, writer database.Transactor, q queryS
 		}
 		p.batch[i] = item.assignments
 	}
+	p, err = p.withAssigned(policy)
+	if err != nil {
+		return nil, err
+	}
 	if len(rows) == 0 {
 		_, err := p.compile()
 		return []M{}, err
@@ -695,7 +707,8 @@ func Restore[M any, K comparable](ctx context.Context, tx database.Transactor, t
 	return writeOne[M](ctx, tx, t.Query().Where(Eq(t.Key(), key)).state, querycore.RestoreModel, nil)
 }
 
-// ForceDeleteAll physically deletes matching rows within the selected scope.
+// ForceDeleteAll physically deletes matching rows within the selected scope. It runs no
+// per-model hooks, observers or audit, and is refused under the same conditions as DeleteAll.
 func ForceDeleteAll[M any](ctx context.Context, tx database.Transactor, q Query[M], soft SoftDeletable[M]) (int64, error) {
 	if err := checkSoftDelete(soft.capability, q.state.table); err != nil {
 		return 0, err

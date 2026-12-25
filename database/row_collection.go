@@ -20,8 +20,11 @@ func (r *Rows) FoundryCollect(seal sqlowner.CollectionSeal, ctx context.Context,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	probe := r.probe
+	r.probe.waiting = &r.slow
 	defer func() {
 		err = safeerror.Join("operation failed", err, r.close())
+		r.slow.flush(probe)
 		if err != nil {
 			count = 0
 		}

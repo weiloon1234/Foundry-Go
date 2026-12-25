@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
@@ -97,6 +98,15 @@ type containedTLSConn struct {
 	*tls.Conn
 	raw      net.Conn
 	boundary *tlsBoundary
+}
+
+// SyscallConn shows the pool the socket, so that it replaces an idle connection that the
+// server has closed before it sends a command there. Without this method it takes every
+// idle TLS connection for a live one. This is safe only with protocol 2, where the pool
+// peeks at the socket and drops a connection that has unread bytes. With protocol 3 it
+// would then read the TLS stream to look for a push message, and could wait there for ever.
+func (c *containedTLSConn) SyscallConn() (syscall.RawConn, error) {
+	return c.raw.(syscall.Conn).SyscallConn()
 }
 
 // Read receives TLS bytes, closing the underlying connection and sealing errors after a contained failure.

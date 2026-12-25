@@ -28,6 +28,8 @@ func Upsert[M any](ctx context.Context, writer database.Transactor, q Query[M], 
 
 // UpsertMany applies one reusable policy to a bounded atomic batch. Skipped rows
 // are absent; RETURNING order is not an input-row mapping. Per-model callbacks are skipped.
+// Rows are written in the order that you pass: sort them by the conflict key, or concurrent
+// batches with the same keys can deadlock; database.Retry repeats a call that did.
 // Example: orm.UpsertMany(ctx,db,Users.Query(),policy,[][]orm.Assignment[User]{{orm.Set(Users.Email, "ada@example.test")}}).
 func UpsertMany[M any](ctx context.Context, writer database.Transactor, q Query[M], policy Conflict[M], rows [][]Assignment[M]) ([]M, error) {
 	return insertMany(ctx, writer, q.state, rows, &policy.state)
@@ -49,6 +51,49 @@ func (p writePlan) withConflict(policy *conflictPolicy) (writePlan, error) {
 		err = p.validateConflict(&c)
 	}
 	return p, err
+}
+
+// withAssigned completes a DoUpdateAssigned policy for the planned rows. A column that only
+// some rows assign is refused: the statement would update the other rows with its default.
+func (p writePlan) withAssigned(policy *conflictPolicy) (writePlan, error) {
+	if policy == nil || !policy.core.Assigned {
+		return p, nil
+	}
+	if len(p.batch) == 0 {
+		p.conflict = nil // Nothing is inserted, so nothing can conflict.
+		return p, nil
+	}
+	kept := map[string]bool{p.query.table.model.Primary: true}
+	if timestamps := p.query.table.model.Timestamps; timestamps != nil {
+		kept[timestamps.Created], kept[timestamps.Updated] = true, true
+	}
+	for _, key := range policy.core.Keys {
+		if field, ok := key.(querycore.FieldRef); ok {
+			kept[field.Column] = true
+		}
+	}
+	assigned := make(map[string]int, len(p.query.table.columns))
+	for _, row := range p.batch {
+		for _, assignment := range row {
+			assigned[assignment.Field.Column]++
+		}
+	}
+	complete := *policy
+	complete.core.Assigned = false
+	for _, column := range p.query.table.columns {
+		name := column.metadata.Name
+		if kept[name] || assigned[name] == 0 {
+			continue
+		}
+		if assigned[name] != len(p.batch) {
+			return p, invalid("DoUpdateAssigned requires every row to assign the same columns, and only some rows assign " + name + "; assign it in every row or list the columns with DoUpdate")
+		}
+		complete.core.Updates = append(complete.core.Updates, querycore.ConflictUpdate{Field: querycore.FieldRef{Table: p.query.table.model.Table, Column: name}, Incoming: true})
+	}
+	if len(complete.core.Updates) == 0 {
+		return p, invalid("DoUpdateAssigned has no column to update, because the rows assign only conflict keys, the primary key or managed timestamps; use DoNothing or DoUpdate")
+	}
+	return p.withConflict(&complete)
 }
 
 func (p writePlan) compilerQuery() querycore.QueryCore {

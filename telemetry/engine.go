@@ -12,8 +12,8 @@ import (
 	"github.com/weiloon1234/Foundry-Go/diagnostics"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
-	"github.com/weiloon1234/Foundry-Go/internal/credential"
 	"github.com/weiloon1234/Foundry-Go/internal/errordiag"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"github.com/weiloon1234/Foundry-Go/model"
 	"github.com/weiloon1234/Foundry-Go/observability"
@@ -72,7 +72,7 @@ type Engine struct {
 // A collector has exactly one Engine/storage
 // owner, including when that owner is closed. Apply Migrations separately.
 func New(c *Collector, deps Dependencies, config Config) (*Engine, error) {
-	if c == nil || deps.DB == nil || deps.Recorder == nil || credential.IsNil(deps.Clock) {
+	if c == nil || deps.DB == nil || deps.Recorder == nil || nilvalue.Is(deps.Clock) {
 		return nil, invalid("telemetry requires a collector, database, recorder and clock")
 	}
 	if err := config.ValidateWith(c.config); err != nil {

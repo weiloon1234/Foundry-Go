@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import contracts
 from contracts import (DeployError, HOST_ROOTS, MAX_JSON, atomic_json, atomic_write, check_path, normalize_storage_endpoint,
-                       identity, parse_json, read_json, validate_profile, storage_bindings, bind_storage,
+                       identity, keeps_real_data, parse_json, read_json, shared_backup_access, validate_profile,
+                       storage_bindings, bind_storage,
                        runtime_storage, reserve_runtime_storage, select_runtime_storage,
                        validate_project, validate_registry, valid_timestamp, instance_paths)
 from topology import selected_units, instance_units
@@ -510,6 +511,61 @@ class StorageBindingTests(unittest.TestCase):
         changed["disks"]["uploads"]["cloud"]["endpoint"] = "https://other-endpoint.example.invalid"
         with self.assertRaises(DeployError):
             bind_storage(value, second, changed)
+
+    def backup_repository(self, **changes):
+        return {"endpoint": "https://backup.example.invalid", "region": "auto", "bucket": "backups",
+                "access_key_id": "backup-access", "secret_access_key": "backup-secret", **changes}
+
+    def test_each_way_from_the_application_to_the_backups_is_named(self):
+        storage = storage_fixture("tenant/")
+        self.assertEqual([], shared_backup_access(self.backup_repository(), storage))
+        storage["credentials"]["unused"] = {"mode": "static", "access_key": "backup-access", "secret_key": "canary-secret"}
+        both = self.backup_repository(endpoint="https://account.example.invalid", bucket="shared-bucket")
+        for value in (storage, {name: json.dumps(collection) for name, collection in storage.items()}):
+            with self.subTest(text=isinstance(value["disks"], str)):
+                found = shared_backup_access(both, value)
+                self.assertEqual(["backup_bucket_shared", "backup_key_shared"], [code for code, _ in found])
+                self.assertIn("Disk uploads ", found[0][1])
+                self.assertIn("Storage credentials unused ", found[1][1])
+                self.assertFalse(any(secret in detail for _, detail in found for secret in ("backup-access", "canary", "shared-bucket")))
+
+    def test_a_bucket_is_the_same_behind_each_way_to_write_its_endpoint(self):
+        for application, backups, same in (
+                ("https://account.example.invalid", "https://account.example.invalid:443/", True),
+                ("https://account.example.invalid:9000", "https://account.example.invalid:9001", False),
+                ("https://s3.eu-central-1.amazonaws.com", "https://s3.dualstack.eu-central-1.amazonaws.com", True),
+                ("https://s3.amazonaws.com", "https://s3.eu-central-1.amazonaws.com", True),
+                ("https://s3.amazonaws.com", "https://notamazonaws.com", False),
+                ("https://s3.eu-central-1.amazonaws.com", "https://account.example.invalid", False)):
+            with self.subTest(application=application, backups=backups):
+                storage = storage_fixture()
+                storage["disks"]["uploads"]["cloud"]["endpoint"] = application
+                found = shared_backup_access(self.backup_repository(endpoint=backups, bucket="shared-bucket"), storage)
+                self.assertEqual(["backup_bucket_shared"] if same else [], [code for code, _ in found])
+
+    def test_an_endpoint_without_a_possible_port_is_refused(self):
+        for port in ("99999", "0", "port"):
+            with self.subTest(port=port):
+                storage = storage_fixture()
+                storage["disks"]["uploads"]["cloud"]["endpoint"] = "https://account.example.invalid:" + port
+                with self.assertRaises(DeployError) as caught:
+                    shared_backup_access(self.backup_repository(bucket="shared-bucket"), storage)
+                self.assertEqual("storage_binding_invalid", caught.exception.code)
+
+    def test_an_instance_shares_the_backups_of_every_other_one_on_its_server(self):
+        value, first, second = self.entries()
+        for entry in (first, second):
+            entry["environment"], entry["profile"]["runtime_environment"] = "staging", "testing"
+        self.assertFalse(keeps_real_data(value, first))
+        self.assertFalse(keeps_real_data(None, first))
+        second["profile"]["runtime_environment"] = "production"
+        self.assertTrue(keeps_real_data(value, first))
+        self.assertFalse(keeps_real_data(None, first))
+        second["profile"]["runtime_environment"] = "testing"
+        for environment, runtime, real in (("local", "development", False), ("staging", "staging", True), ("production", "testing", True)):
+            with self.subTest(environment=environment, runtime=runtime):
+                first["environment"], first["profile"]["runtime_environment"] = environment, runtime
+                self.assertEqual(real, keeps_real_data(None, first))
 
     def test_same_instance_aliases_require_identical_definitions(self):
         storage = storage_fixture("tenant/")

@@ -62,6 +62,28 @@ class EdgeTests(unittest.TestCase):
         for variable in re.findall(r"^(?:map|geo) \$\S+ \$(\S+) \{$", text, re.M):
             self.assertLessEqual(len(variable), 46, variable)
 
+    def test_a_standard_site_has_a_page_of_its_own_while_nginx_cannot_reach_the_application(self):
+        _, profile, entry = fixture()
+        text = _template(TOOLS, "nginx-https.conf", entry)
+        application = text.split("    location / {\n", 2)[2].split("    }\n", 1)[0]
+        page = text.split("location @foundry_restarting {\n", 1)[1].split("    }\n", 1)[0]
+        self.assertIn("error_page 502 = @foundry_restarting;\n", application)
+        # An answer of the application, also its own 502, passes only while nginx does not intercept it.
+        self.assertNotIn("proxy_intercept_errors", text)
+        for line in ("add_header Retry-After 5 always;", 'add_header Cache-Control "no-store" always;',
+                     'add_header Strict-Transport-Security "max-age=31536000" always;', "types { }", "return 503 '"):
+            self.assertIn(line, page)
+        self.assertNotIn("$", page, "nginx would replace a variable in the page")
+
+    def test_the_site_of_a_feature_instance_keeps_its_text(self):
+        _, profile, entry = fixture()
+        standard = _template(TOOLS, "nginx-https.conf", entry)
+        profile["schema"] = 3
+        page = (TOOLS / "server/templates/nginx-restarting.conf").read_text()
+        feature = _template(TOOLS, "nginx-https.conf", entry)
+        self.assertNotIn("foundry_restarting", feature)
+        self.assertEqual(feature, standard.replace("        error_page 502 = @foundry_restarting;\n", "").replace(page, ""))
+
     def test_data_validation_and_warning(self):
         value = json.loads((TOOLS / "lib/cloudflare-ranges.json").read_text())
         with tempfile.TemporaryDirectory() as tmp:

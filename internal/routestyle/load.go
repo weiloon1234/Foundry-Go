@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/weiloon1234/Foundry-Go/internal/diagnostic"
+	"github.com/weiloon1234/Foundry-Go/internal/funcalias"
 	"github.com/weiloon1234/Foundry-Go/internal/generate"
 )
 
@@ -76,7 +77,7 @@ type Analysis struct {
 	Context          context.Context
 	Info             *types.Info
 	Files            *token.FileSet
-	aliases          map[types.Object][]ast.Expr
+	aliases          funcalias.Index
 	stages           map[*types.Package]map[*types.TypeName]bool
 	HTTPDependencies map[string]bool
 	Declarations     map[string]generate.TransportDeclaration
@@ -84,7 +85,7 @@ type Analysis struct {
 }
 
 func NewAnalysis(info *types.Info, files *token.FileSet) *Analysis {
-	return &Analysis{Context: context.Background(), stages: make(map[*types.Package]map[*types.TypeName]bool), Info: info, Files: files, aliases: make(map[types.Object][]ast.Expr), Declarations: make(map[string]generate.TransportDeclaration)}
+	return &Analysis{Context: context.Background(), stages: make(map[*types.Package]map[*types.TypeName]bool), Info: info, Files: files, aliases: make(funcalias.Index), Declarations: make(map[string]generate.TransportDeclaration)}
 }
 func (a *Analysis) Index(file *ast.File) {
 	if a.Context.Err() != nil {
@@ -93,76 +94,10 @@ func (a *Analysis) Index(file *ast.File) {
 	for _, d := range generate.TransportDeclarations(a.Info, a.Files, file) {
 		a.Declarations[d.Key] = d
 	}
-	ast.Inspect(file, func(n ast.Node) bool {
-		if a.Context.Err() != nil {
-			return false
-		}
-		switch n := n.(type) {
-		case *ast.ValueSpec:
-			if len(n.Names) == len(n.Values) {
-				for i, id := range n.Names {
-					a.aliases[a.Info.ObjectOf(id)] = append(a.aliases[a.Info.ObjectOf(id)], n.Values[i])
-				}
-			}
-		case *ast.AssignStmt:
-			if len(n.Lhs) == len(n.Rhs) {
-				for i, left := range n.Lhs {
-					if id, ok := left.(*ast.Ident); ok {
-						a.aliases[a.Info.ObjectOf(id)] = append(a.aliases[a.Info.ObjectOf(id)], n.Rhs[i])
-					}
-				}
-			}
-		}
-		return true
-	})
+	a.aliases.Add(a.Context, a.Info, file)
 }
 
-// Function resolves direct references and aliases whose assignments all select
-// the same function. Ambiguous function values are not guessed.
+// Function is the function that expr names, see funcalias.Index.
 func (a *Analysis) Function(expr ast.Expr) *types.Func {
-	return a.function(expr, make(map[types.Object]bool))
-}
-func (a *Analysis) function(expr ast.Expr, seen map[types.Object]bool) *types.Func {
-	if a.Context.Err() != nil {
-		return nil
-	}
-	switch e := expr.(type) {
-	case *ast.CallExpr:
-		if len(e.Args) == 1 && a.Info.Types[e.Fun].IsType() {
-			if typ := a.Info.TypeOf(e); typ != nil {
-				if _, ok := typ.Underlying().(*types.Signature); ok {
-					return a.function(e.Args[0], seen)
-				}
-			}
-		}
-	case *ast.ParenExpr:
-		return a.function(e.X, seen)
-	case *ast.IndexExpr:
-		return a.function(e.X, seen)
-	case *ast.IndexListExpr:
-		return a.function(e.X, seen)
-	case *ast.SelectorExpr:
-		fn, _ := a.Info.ObjectOf(e.Sel).(*types.Func)
-		return fn
-	case *ast.Ident:
-		object := a.Info.ObjectOf(e)
-		if fn, ok := object.(*types.Func); ok {
-			return fn
-		}
-		if object == nil || seen[object] {
-			return nil
-		}
-		seen[object] = true
-		defer delete(seen, object)
-		var fn *types.Func
-		for _, value := range a.aliases[object] {
-			next := a.function(value, seen)
-			if next == nil || (fn != nil && fn != next) {
-				return nil
-			}
-			fn = next
-		}
-		return fn
-	}
-	return nil
+	return a.aliases.Function(a.Context, a.Info, expr)
 }

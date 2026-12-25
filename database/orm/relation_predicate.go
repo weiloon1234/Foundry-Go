@@ -2,6 +2,7 @@ package orm
 
 import (
 	"database/sql/driver"
+	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	"reflect"
 
@@ -18,7 +19,7 @@ type ExistenceRelation[M, N any] interface {
 // Has matches parents with related rows satisfying the target predicates and
 // related scopes, without eager loading. Example: Users.Query().Where(orm.Has(UserLinks.Orders)).
 func Has[M, N any](r ExistenceRelation[M, N], ps ...Predicate[N]) Predicate[M] {
-	if nilInterface(r) {
+	if ormcore.NilDescriptor(r) {
 		return Predicate[M]{err: invalid("nil relation descriptor")}
 	}
 	plan, err := relationPredicatePlan(r.relationPlan(nil), reflect.TypeFor[M](), reflect.TypeFor[N]())

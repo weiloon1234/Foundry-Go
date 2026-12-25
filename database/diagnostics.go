@@ -46,6 +46,10 @@ func (e *Error) captureDiagnostic(internal bool) {
 	if knownCode(e.detail.Code) {
 		attributes = append(attributes, fault.Attribute{Key: "database_code", Value: string(e.detail.Code)})
 	}
+	// Most mistakes in a statement share the code query_failed; the condition tells them apart.
+	if state := diagnosticState(e.detail.SQLState); state != "" {
+		attributes = append(attributes, fault.Attribute{Key: "database_sqlstate", Value: state}, fault.Attribute{Key: "database_condition", Value: sqlstate.Condition(state)})
+	}
 	// Operations belong to the framework execution owner. Public constructors and
 	// adapter metadata are not diagnostic authorities.
 	if internal {

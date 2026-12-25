@@ -207,7 +207,7 @@ func TestPasswordLoginRehashValidatesCASResultAndPreservesFailures(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"updated", "lost", "changed", "identity", "hash", "disabled", "error"} {
+	for _, mode := range []string{"updated", "lost", "lost-disabled", "changed", "identity", "hash", "disabled", "error"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			b := loginBinding(original)
@@ -224,6 +224,8 @@ func TestPasswordLoginRehashValidatesCASResultAndPreservesFailures(t *testing.T)
 				if mode == "changed" {
 					current.Digest = replaced
 				}
+				// The account was disabled between the two lookups.
+				current.Enabled = mode != "lost-disabled"
 				return value.Set(current), nil
 			}
 			writes := 0
@@ -234,7 +236,7 @@ func TestPasswordLoginRehashValidatesCASResultAndPreservesFailures(t *testing.T)
 				}
 				s.Digest = next
 				switch mode {
-				case "lost", "changed":
+				case "lost", "lost-disabled", "changed":
 					return value.Optional[passwordSubject]{}, nil
 				case "identity":
 					s.ID++
@@ -265,7 +267,7 @@ func TestPasswordLoginRehashValidatesCASResultAndPreservesFailures(t *testing.T)
 				if err != nil || result.Subject().Digest != winner || lookups != 2 {
 					t.Fatal("lost rehash rejected a correct password", err)
 				}
-			case "changed", "disabled":
+			case "lost-disabled", "changed", "disabled":
 				if !errors.Is(err, auth.Unauthenticated) {
 					t.Fatal("stale or disabled model accepted", err)
 				}

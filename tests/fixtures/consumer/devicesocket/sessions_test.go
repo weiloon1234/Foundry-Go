@@ -338,6 +338,10 @@ func TestSessionExpiresAtGrantCutoff(t *testing.T) {
 		p, _ := f.login()
 		time.Sleep(time.Second)
 		f.denial(p, wire.SessionExpired, 1008)
+		synctest.Wait()
+		if end := f.w.LastEnd("worker"); end != plain.Expired {
+			t.Fatalf("the worker's row says %q", end)
+		}
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"debug/buildinfo"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weiloon1234/Foundry-Go/cli"
 	"github.com/weiloon1234/Foundry-Go/fault"
 )
 
@@ -370,6 +372,44 @@ func TestServerExitReporting(t *testing.T) {
 	close(done)
 	if server.running() {
 		t.Fatal("exited server is still reported as running")
+	}
+}
+
+type failingOutput chan struct{}
+
+func (o failingOutput) Write([]byte) (int, error) {
+	o <- struct{}{}
+	return 0, errors.New("the disk is full")
+}
+
+// Only a closed pipe ends the loop. A status log that cannot be written must not
+// stop a healthy server.
+func TestRunContinuesAfterAnotherFailedWrite(t *testing.T) {
+	for _, separate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("StatusWriter=%t", separate), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			failing := make(failingOutput, 16)
+			opts, streams := Options{Root: t.TempDir()}, cli.Streams{In: strings.NewReader(""), Out: io.Discard, Err: failing}
+			if separate {
+				opts.StatusWriter, streams.Err = failing, io.Discard
+			}
+			done := make(chan error, 1)
+			go func() { done <- Run(ctx, opts, streams) }()
+			// The greeting comes first. The failed build of the empty project is
+			// reported only when the loop goes on.
+			for range 2 {
+				select {
+				case <-failing:
+				case err := <-done:
+					t.Fatalf("Run ended after a failed write: %v", err)
+				}
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run = %v, want the end of its context", err)
+			}
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/lifecore"
+	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 	"github.com/weiloon1234/Foundry-Go/internal/querycore"
 	"slices"
 	"unsafe"
@@ -12,7 +13,7 @@ import (
 
 // atomicModels keeps candidate publication and outcome classification at the transaction boundary.
 func atomicModels[R any](ctx context.Context, writer database.Transactor, run func(*database.Tx) (R, error)) (R, error) {
-	if nilInterface(writer) {
+	if ormcore.NilDescriptor(writer) {
 		return *new(R), invalid("nil transactor")
 	}
 	var result R

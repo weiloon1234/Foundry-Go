@@ -36,7 +36,8 @@ type ConnectionSettingsConfigKeySet struct {
 	// SlowQueryThreshold selects slow_query_threshold. Set accepts time.Duration.
 	//
 	// SlowQueryThreshold logs statements at least this slow through the
-	// application logger, without SQL text or arguments; zero disables it.
+	// application logger, without SQL text or arguments; zero takes
+	// DatabaseSettings.SlowQueryThreshold.
 	//
 	SlowQueryThreshold config.Key[ConnectionSettings, time.Duration]
 	// StickyReadWindow selects sticky_read_window. Set accepts time.Duration.

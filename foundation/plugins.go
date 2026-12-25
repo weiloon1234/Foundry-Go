@@ -7,6 +7,7 @@ import (
 
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
+	"github.com/weiloon1234/Foundry-Go/internal/nilvalue"
 	"github.com/weiloon1234/Foundry-Go/internal/safeerror"
 	pluginmanifest "github.com/weiloon1234/Foundry-Go/plugin/manifest"
 )
@@ -73,7 +74,7 @@ func (b *Builder) RegisterPlugin(plugins ...Plugin) *Builder {
 			b.err = safeerror.NewFault(fault.Closed, "builder has already been built")
 			break
 		}
-		if nilValue(extension) {
+		if nilvalue.Is(extension) {
 			b.err = safeerror.NewFault(fault.Invalid, "nil plugin")
 			break
 		}

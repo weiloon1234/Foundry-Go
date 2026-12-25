@@ -26,6 +26,8 @@ func TestLocalesReportsUnsupportedAndRequiredEntries(t *testing.T) {
 		"unsupported keys in order":             {i18n.OptionalLocales, translated{"fr": "x", "de": "y", "en": "z"}, "/title/de foundry.supported_locale,/title/fr foundry.supported_locale"},
 		"default locale required":               {i18n.DefaultLocale, translated{"ms": "Helo"}, "/title/en foundry.required"},
 		"empty required text":                   {i18n.DefaultLocale, translated{"en": ""}, "/title/en foundry.required"},
+		"blank required text":                   {i18n.DefaultLocale, translated{"en": "\u200b"}, "/title/en foundry.required"},
+		"text with NUL is not missing":          {i18n.DefaultLocale, translated{"en": "a\x00b"}, ""},
 		"every locale required":                 {i18n.AllLocales, translated{"en": "Hello"}, "/title/ms foundry.required"},
 		"complete":                              {i18n.AllLocales, translated{"en": "Hello", "ms": "Helo"}, ""},
 	} {

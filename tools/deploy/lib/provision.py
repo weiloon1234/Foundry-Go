@@ -24,9 +24,11 @@ from edge import edge_findings, edge_template, nginx_variable
 import firewall
 import external_listeners
 import uploads
+import capacity
 import packages
 import postgres
 import redis_acl
+import reserved_ports
 import certificates
 import backup
 import upgrades
@@ -271,9 +273,13 @@ def _provision_environment(host, registry, entry, credentials):
 
 
 
-def _template(tools_dir, name, entry, *, postgres_unit=""):
-    """Render one owned template; caller supplies the registered Foundry cluster unit."""
+def _template(tools_dir, name, entry, *, postgres_unit="", memory=None):
+    """Render one owned template; caller supplies the registered Foundry cluster unit and the host memory in MiB."""
     content = (Path(tools_dir) / "server" / "templates" / name).read_text()
+    if memory is None:
+        content = content.replace("Environment=GOMEMLIMIT=@MEMORY_LIMIT@MiB\n", "")
+    else:
+        content = content.replace("@MEMORY_LIMIT@", str(capacity.http(memory)))
     replacements = {"@MARKER@": _marker(entry), "@SERVICE@": entry["name"], "@DOMAIN@": entry["profile"]["domain"], "@PORT@": str(entry["allocations"]["http_port"])}
     replacements.update(edge_template(entry, Path(tools_dir) / "lib"))
     replacements["@CERTIFICATE_ROOT@"] = certificates.CONFIG_DIR
@@ -288,6 +294,13 @@ def _template(tools_dir, name, entry, *, postgres_unit=""):
         admission, locations = uploads.nginx(entry, proxy, (Path(tools_dir) / "server/templates/nginx-upload.conf").read_text().rstrip())
         content = content.replace("@UPLOAD_ADMISSION@", admission).replace("@UPLOAD_LOCATIONS@", locations)
     content = content.replace("@PROXY@", proxy.replace("@PROXY_READ_TIMEOUT@", "120s"))
+    if "@RESTARTING@" in content:
+        # A feature instance closes its site for a release. Its installed site may only be replaced
+        # when it equals an earlier rendering, so its text stays as it is.
+        feature = is_feature(entry) or entry["profile"].get("schema") == 3
+        page = "" if feature else (Path(tools_dir) / "server/templates/nginx-restarting.conf").read_text()
+        content = (content.replace("@RESTARTING@\n", "" if feature else "        error_page 502 = @foundry_restarting;\n")
+                   .replace("@RESTARTING_PAGE@\n", page))
     replacements["@UPLOAD_WRITE_PATHS@"] = uploads.service_paths(entry)
     if "@UPGRADE_MAP@" in content:
         content = content.replace("@UPGRADE_MAP@", (Path(tools_dir) / "server/templates/nginx-upgrade.conf").read_text().rstrip())
@@ -316,9 +329,10 @@ def _install_unit(host, registry, entry, tools_dir, *, http_only=False):
     units = instance_units(entry)
     if http_only:
         units = selected_units(entry, "http")
+    memory = capacity.memory_mib(host)
     for role, name in units.items():
         unit = host.paths.p(f"/etc/systemd/system/{name}")
-        content = _template(tools_dir, f"foundry-{role.role}@.service", entry, postgres_unit=postgres_unit)
+        content = _template(tools_dir, f"foundry-{role.role}@.service", entry, postgres_unit=postgres_unit, memory=memory)
         changed = _owned_write(host, unit, content) or changed
     if changed:
         host.run(["systemctl", "daemon-reload"])
@@ -445,6 +459,13 @@ def bootstrap_plan(host, project, profile, tools_dir=None, *, topology):
         closed = None
     if closed:
         findings.append({"kind": "warning", "code": firewall.HTTPS_CLOSED, "detail": closed})
+    pools = capacity.connections(candidate)
+    if pools and pools["possible"] > pools["accepted"]:
+        findings.append({"kind": "warning", "code": "database_connections", "detail":
+                         f"The http, worker and scheduler roles of all instances on this server can open {pools['possible']} database "
+                         f"connections with the default pool size, and PostgreSQL accepts {pools['accepted']}. Under load it can refuse "
+                         "connections. ACTION=capacity can raise the number when earlier tools sized this server or it has more memory now. "
+                         "It is refused while a feature instance is on the server. Otherwise place fewer instances on this server."})
     if feature:
         import feature_network
         if existing and "deployment_selection" in existing:
@@ -491,9 +512,11 @@ def _ready_configuration(host, registry, entry, tools_dir):
         return "certificate" in entry["provisioning"]["completed_steps"] and bootstrap_ready(
             host, entry, tools_dir, registry["tools"]["bundle_sha256"])
     unit = registry["shared"].get("postgresql", {}).get("unit", "")
+    memory = capacity.memory_mib(host)
     for role, name in instance_units(entry).items():
         path = host.paths.p(f"/etc/systemd/system/{name}")
-        if not path.exists() or path.read_text() != _template(tools_dir, f"foundry-{role.role}@.service", entry, postgres_unit=unit):
+        if not path.exists() or path.read_text() != _template(tools_dir, f"foundry-{role.role}@.service", entry,
+                                                              postgres_unit=unit, memory=memory):
             return False
     site = host.paths.p(f"/etc/nginx/sites-available/{PREFIX}-{entry['name']}.conf")
     enabled = host.paths.p(f"/etc/nginx/sites-enabled/{PREFIX}-{entry['name']}.conf")
@@ -609,6 +632,7 @@ def bootstrap_apply(host, project, profile, tools_dir, plan_token=None, *, topol
                     packages.install_missing(host, missing_packages)
                 postgres.prepare(host, registry)
                 redis_acl.prepare(host, registry)
+                reserved_ports.install(host, registry)
                 _prepare_instance(host, registry, entry)
                 uploads.provision(host, entry)
                 credentials = initialize_bootstrap_secrets(host, entry, private_secrets if private_secrets is not None else getattr(host, "secrets", {}))
