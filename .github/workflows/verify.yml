@@ -94,7 +94,8 @@ jobs:
                 # verify checks both.
                 tools/deploy/*.md|tests/fixtures/deploy-acceptance/*.md) ;;
                 tests/fixtures/deploy-acceptance/*_foundry.gen.go|tests/fixtures/deploy-acceptance/*/.foundry-gen.json) ;;
-                tools/deploy/*|tests/fixtures/deploy-acceptance/*|.github/workflows/verify.yml) deploy=true ;;
+                tools/deploy/*|tests/fixtures/deploy-acceptance/*) deploy=true ;;
+                .github/workflows/verify.yml|.github/actions/near-ubuntu-packages/*) deploy=true ;;
                 # What the deployment tools ask the application, the toolchain of the release
                 # and the command that starts the container acceptance.
                 deployment/*_test.go) ;;

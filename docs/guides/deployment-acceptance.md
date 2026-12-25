@@ -13,9 +13,9 @@ Framework CI covers native amd64 in the
 each with `--fresh`, `--foreign --upgrade`, and `--fresh --feature-preview`,
 with fail-fast disabled and a 60-minute timeout per cell. The
 matrix runs on the weekly schedule, on manual dispatches, and on pushes that change
-`tools/deploy/`, `tests/fixtures/deploy-acceptance/`, `.github/workflows/verify.yml`, the
-application's side of the tools (`deployment/` and the start check in `cli` and
-`internal/lifecycle`), `go.mod` or the `Makefile`.
+`tools/deploy/`, `tests/fixtures/deploy-acceptance/`, `.github/workflows/verify.yml`,
+`.github/actions/near-ubuntu-packages/`, the application's side of the tools (`deployment/`
+and the start check in `cli` and `internal/lifecycle`), `go.mod` or the `Makefile`.
 Markdown and the fixture's generated files do not count. A push to a `release/*` branch,
 a new or forced branch push, and a push whose changed files cannot be determined run it
 too. Pull requests skip these longer service runs.
@@ -25,8 +25,8 @@ maintainer-run check.
 
 Images and hosts under test keep the package sources of Ubuntu. In CI,
 `.github/actions/near-ubuntu-packages` sends those downloads through nginx on the runner, which
-takes them from the fastest mirror inside GitHub's data centres and falls back to the next one and
-to Ubuntu's own servers.
+takes them from the fastest of eight mirrors inside GitHub's data centres and falls back to the next
+one and to Ubuntu's own servers.
 
 CI invokes the Makefile entry point with a log directory that does not exist:
 

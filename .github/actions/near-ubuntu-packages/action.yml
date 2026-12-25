@@ -8,6 +8,9 @@ runs:
     # (eight machines, 832 downloads, 2026-12-24). The mirrors hold the same signed files under both names, but
     # each of them refuses, stalls or crawls now and then (0.09 MB/s in one of 56 jobs). So a job measures them
     # all and takes the fastest, and nginx gets what that one does not deliver from the next one or from Ubuntu.
+    # Only the mirrors of busy regions are in the list, not azure.archive.ubuntu.com, which can lead to any region:
+    # packages come out of a cache there, but the index does not. The mirror of West Central US sent the index with
+    # 30 MB/s and the packages with 0.15, until the job reached its limit (one of 140 jobs, 2026-12-25).
     # This step only saves time: whatever goes wrong here, the packages come from those servers as before.
     - name: Send package downloads to the fastest near mirror
       shell: bash
@@ -21,8 +24,7 @@ runs:
         # Prints the speed and the address of each near mirror that delivers, the fastest first.
         rank() {
           local address name speed
-          for name in azure.archive.ubuntu.com \
-            cloud-mirror-lb.{eastus,eastus2,centralus,northcentralus,southcentralus,westus,westus2,westus3}.cloudapp.azure.com; do
+          for name in cloud-mirror-lb.{eastus,eastus2,centralus,northcentralus,southcentralus,westus,westus2,westus3}.cloudapp.azure.com; do
             getent ahostsv4 "$name" | awk '{ print $1 }'
           done | sort -u | {
             while read -r address; do
