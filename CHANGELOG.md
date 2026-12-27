@@ -26,6 +26,7 @@ Smaller programs. The results are the same.
 Corrections:
 
 - A process that was killed during an upload left the unfinished file in the staging directory of a local disk, where it counted against the staging limits until the application called `Prune`. The store removes such files at its start, and before it refuses a write for lack of staging room. A file that a writer in any process still holds is never touched. See [the local store](docs/guides/storage.md#local-managed-store).
+- The context of a WebSocket operation ends before its answer goes out. A fast client could have the answer while a handler that kept the context could still use it.
 
 Library updates: aws-sdk-go-v2 1.51.1 with `config` 1.34.2, `credentials` 1.22.2 and `service/s3` 1.119.2, smithy-go 1.31.2, go-redis 9.24.1, websocket 1.8.17, gav1d and vpx 0.4.1, phonenumbers 2.1.2, goldmark 1.8.8, `golang.org/x/crypto` 0.62.0, `x/image` 0.49.0, `x/net` 0.65.0 and `x/text` 0.45.0.
 
