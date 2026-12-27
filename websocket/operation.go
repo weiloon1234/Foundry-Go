@@ -96,6 +96,8 @@ func (c *connectionState) process(request Request) {
 	response.ID = request.ID
 	response.Channel = request.Channel
 	response.Room = request.Room
+	// Whoever sees the answer can rely on it that the operation is over.
+	cancel()
 	c.respond(response)
 }
 

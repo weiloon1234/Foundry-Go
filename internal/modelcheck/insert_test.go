@@ -223,6 +223,12 @@ var insertCases = []struct{ name, body, want string }{
 	{"row before panic", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\npanic(len(rows))\n}\norm.InsertMany(ctx, db, E.Table, rows)", "ok"},
 	{"row before an exit", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\nos.Exit(len(rows))\n}\norm.InsertMany(ctx, db, E.Table, rows)", "ok"},
 	{"row before a fatal log", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\nlog.Default().Fatal(len(rows))\n}\norm.InsertMany(ctx, db, E.Table, rows)", "ok"},
+	{"rows read twice", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nall := [][]orm.Assignment[Employee]{}\nall = append(all, rows...)\nrows = append(rows, «L»{«N»})\nall = append(all, rows...)\norm.InsertMany(ctx, db, E.Table, all)", "Salary and HiredAt"},
+	{"rows read before a row is added", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nall := append([][]orm.Assignment[Employee]{}, rows...)\nrows = append(rows, «L»{«N»})\n_ = len(rows)\norm.InsertMany(ctx, db, E.Table, all)", "ok"},
+	{"rows of the call and of a later statement", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nmore := [][]orm.Assignment[Employee]{«L»{«N»}}\norm.InsertMany(ctx, db, E.Table, append(rows, more...))\nrows = append(rows, more...)\n_ = len(rows)", "Salary and HiredAt"},
+	{"rows that hold each other", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nmore := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nfor flag {\nrows = append(rows, more...)\nmore = append(more, rows...)\nmore = append(more, «L»{«N», «S»})\n}\norm.InsertMany(ctx, db, E.Table, rows)", "HiredAt"},
+	{"row before an exit that is given", "exit := func(exit func(int)) {\nif flag {\nexit = os.Exit\n}\nleave := exit\nrows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\nleave(1)\n}\norm.InsertMany(ctx, db, E.Table, rows)\n}\nexit(nil)", "Salary and HiredAt"},
+	{"row before an exit under another name", "leave := (func(int))(os.Exit)\nrows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\nleave(1)\n}\norm.InsertMany(ctx, db, E.Table, rows)", "ok"},
 	{"row before a function named panic", "panic := func(int) {}\nrows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\npanic(len(rows))\n}\norm.InsertMany(ctx, db, E.Table, rows)", "Salary and HiredAt"},
 	{"row before a switch that returns", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\nswitch len(rows) {\ncase 1:\nreturn\ndefault:\nreturn\n}\n}\norm.InsertMany(ctx, db, E.Table, rows)", "ok"},
 	{"row in the other branch", "rows := [][]orm.Assignment[Employee]{«L»{«N», «S», «H»}}\nif flag {\nrows = append(rows, «L»{«N»})\n} else if len(given) == 0 {\norm.InsertMany(ctx, db, E.Table, rows)\n}", "ok"},
@@ -400,7 +406,7 @@ func TestInsertModelAgreesWithRuntime(t *testing.T) {
 		// sets assigns each required field.
 		fields, sets []string
 	}{
-		{"Employee", "ID", []string{"Name", "Salary", "HiredAt"}, []string{`orm.Set(Employees.Name, "a")`, `orm.Set(Employees.Salary, 1)`, `orm.Set(Employees.HiredAt, time.Now())`}},
+		{"Employee", "ID", []string{"Name", "Salary", "HiredAt"}, []string{`orm.Set(Employees.Name, "a")`, `orm.Set(Employees.Salary, 1)`, `orm.Set(Employees.HiredAt, time.Unix(0, 0))`}},
 		{"Country", "Code", []string{"Code", "Title"}, []string{`orm.Set(Countries.Key(), "MY")`, `orm.Set(Countries.Title, "x")`}},
 		{"Counter", "ID", []string{"ID", "Total"}, []string{`orm.Set(Counters.ID, 1)`, `orm.Set(Counters.Total, 1)`}},
 		{"Account", "ID", []string{"ID"}, []string{`orm.Set(Accounts.ID, "x")`}},

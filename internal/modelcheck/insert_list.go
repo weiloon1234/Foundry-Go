@@ -181,22 +181,22 @@ func (r *listReader) ends(statement ast.Stmt) bool {
 		return false
 	}
 	fn := r.a.Function(call.Fun)
-	return r.builtin(call) == "panic" || fn != nil && fn.Pkg() != nil && endings[fn.Pkg().Path()+"."+fn.Name()]
+	return r.builtin(call) == "panic" || fn != nil && fn.Pkg() != nil && endings[fn.Pkg().Path()+"."+fn.Name()] && r.fixed(call.Fun)
 }
 
-// fixed reports a function expression that always calls what it names: a variable
-// that is written again could hold another function.
+// fixed reports a function expression that always calls what it names: a parameter,
+// or a variable that is written again, could hold another function.
 func (r *listReader) fixed(function ast.Expr) bool {
-	ident, ok := unparen(function).(*ast.Ident)
-	if !ok {
-		return true
+	switch e := unparen(function).(type) {
+	case *ast.CallExpr:
+		return r.fixed(e.Args[0]) // a conversion
+	case *ast.Ident:
+		if object, variable := r.a.Info.ObjectOf(e).(*types.Var); variable {
+			value, ok := r.onlyValue(object)
+			return ok && r.fixed(value)
+		}
 	}
-	object, variable := r.a.Info.ObjectOf(ident).(*types.Var)
-	if !variable {
-		return true
-	}
-	_, ok = r.onlyValue(object)
-	return ok
+	return true
 }
 
 // lists reads the single list of a call, or each of its rows.
@@ -494,11 +494,21 @@ func (r *listReader) target(expr ast.Expr) (types.Object, bool) {
 	return object, object != nil
 }
 
+// rowRead is one read of a rows variable. The rows that it can hold there are not
+// those of a later read. Rows that are not of the call are read on their own.
+type rowRead struct {
+	object types.Object
+	read   ast.Node
+	others bool
+}
+
 // rowSet collects the expressions that become rows of one call.
 type rowSet struct {
 	rows  []ast.Expr
 	added map[ast.Expr]bool
-	seen  map[types.Object]bool
+	seen  map[rowRead]bool
+	// other says that the rows are not those of the call.
+	other bool
 	// appended says a literal or an append holds a row; indexes are the i of
 	// each rows[i] = row.
 	appended bool
@@ -506,7 +516,7 @@ type rowSet struct {
 }
 
 func newRowSet() *rowSet {
-	return &rowSet{seen: make(map[types.Object]bool), added: make(map[ast.Expr]bool)}
+	return &rowSet{seen: make(map[rowRead]bool), added: make(map[ast.Expr]bool)}
 }
 
 // distinct reports that no rows[i] = row can replace the row of another: there is
@@ -527,7 +537,7 @@ func distinct(indexes []constant.Value) bool {
 
 // others collects rows that are not those of the call.
 func (s *rowSet) others() *rowSet {
-	return &rowSet{seen: s.seen, added: make(map[ast.Expr]bool)}
+	return &rowSet{seen: s.seen, added: make(map[ast.Expr]bool), other: true}
 }
 
 func (s *rowSet) add(row ast.Expr) {
@@ -580,17 +590,7 @@ func (r *listReader) rows(expr ast.Expr, rows *rowSet) bool {
 		case "make":
 			return true
 		case "append":
-			if !r.rows(e.Args[0], rows) {
-				return false
-			}
-			if e.Ellipsis.IsValid() {
-				return r.rows(e.Args[1], rows)
-			}
-			for _, row := range e.Args[1:] {
-				rows.add(row)
-				rows.appended = true
-			}
-			return true
+			return r.rows(e.Args[0], rows) && r.appendedRows(e, rows)
 		}
 	case *ast.Ident:
 		if r.a.Info.Types[e].IsNil() {
@@ -601,6 +601,18 @@ func (r *listReader) rows(expr ast.Expr, rows *rowSet) bool {
 	return false
 }
 
+// appendedRows reads the rows that an append adds.
+func (r *listReader) appendedRows(call *ast.CallExpr, rows *rowSet) bool {
+	if call.Ellipsis.IsValid() {
+		return r.rows(call.Args[1], rows)
+	}
+	for _, row := range call.Args[1:] {
+		rows.add(row)
+		rows.appended = true
+	}
+	return true
+}
+
 // rowVariable collects the rows that a local rows variable can hold where read
 // reads it; without a read it only looks at how the variable is used. A variable
 // that is replaced, or a row that is changed in place, makes it unreadable: a row
@@ -609,10 +621,11 @@ func (r *listReader) rowVariable(object types.Object, read ast.Node, rows *rowSe
 	if object == nil || !r.body.local(object) {
 		return false
 	}
-	if rows.seen[object] {
+	visit := rowRead{object, read, rows.other}
+	if rows.seen[visit] {
 		return true
 	}
-	rows.seen[object] = true
+	rows.seen[visit] = true
 	seen := r.reaching(read, object)
 	for _, ident := range r.body.uses[object] {
 		if !r.rowUse(ident, object, seen, rows) {
@@ -636,13 +649,13 @@ func (r *listReader) rowUse(ident *ast.Ident, object types.Object, seen reach, r
 		if i < 0 || len(p.Lhs) != len(p.Rhs) || r.body.writtenByClosure(ident, object) || seen.unknown(p) {
 			return false
 		}
-		if r.a.Info.Defs[ident] != object && !r.grows(p.Rhs[i], object) {
-			return false
-		}
 		if !seen.writes[p] {
 			rows = rows.others()
 		}
-		return r.rows(p.Rhs[i], rows)
+		if call := r.grows(p.Rhs[i], object); call != nil {
+			return r.appendedRows(call, rows) // the rows before them come from the other writes
+		}
+		return r.a.Info.Defs[ident] == object && r.rows(p.Rhs[i], rows)
 	case *ast.IndexExpr:
 		assign, row := r.indexedRow(p, ident, object)
 		if row == nil || seen.unknown(assign) {
@@ -669,14 +682,16 @@ func (r *listReader) rowUse(ident *ast.Ident, object types.Object, seen reach, r
 	return false
 }
 
-// grows reports append(object, ...).
-func (r *listReader) grows(expr ast.Expr, object types.Object) bool {
+// grows is expr when it is append(object, ...), or nil.
+func (r *listReader) grows(expr ast.Expr, object types.Object) *ast.CallExpr {
 	call, ok := unparen(expr).(*ast.CallExpr)
 	if !ok || r.builtin(call) != "append" {
-		return false
+		return nil
 	}
-	ident, ok := unparen(call.Args[0]).(*ast.Ident)
-	return ok && r.a.Info.ObjectOf(ident) == object
+	if ident, ok := unparen(call.Args[0]).(*ast.Ident); !ok || r.a.Info.ObjectOf(ident) != object {
+		return nil
+	}
+	return call
 }
 
 // indexedRow is row in rows[i] = row, the only readable use of an index, or nil.
