@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.7.0 — 2026-12-27
 
 Failures say what is wrong and where, an application gets through short outages of its database, Redis and network, and many things that every application wrote itself are part of the framework. One migration changes the indexes of the outbox. There is no new required setting.
 
