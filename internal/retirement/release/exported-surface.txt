@@ -1,4 +1,4 @@
-# Recorded at release v1.7.0.
+# Recorded at release v1.8.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -4000,6 +4000,7 @@ contract	method	Presentation.ValidateSchema	(github.com/weiloon1234/Foundry-Go/c
 contract	method	Presentation.ValidateType	(github.com/weiloon1234/Foundry-Go/contract.Type) error
 contract	method	Scalar.Description	() (github.com/weiloon1234/Foundry-Go/contract.Type, error)
 contract	method	Scalar.Validate	() error
+contract	method	Schema.LabeledEnums	() ([]github.com/weiloon1234/Foundry-Go/enum.Definition, error)
 contract	method	Schema.Normalize	() (github.com/weiloon1234/Foundry-Go/contract.Schema, error)
 contract	method	Schema.ScalarProperties	(...string) ([]github.com/weiloon1234/Foundry-Go/contract.ScalarProperty, error)
 contract	method	UnionValue.IsZero	() bool
@@ -5032,6 +5033,7 @@ database/orm	func	CursorPaginate	[$0 interface{}](context.Context, github.com/we
 database/orm	func	Decrement	[$0 interface{}, $1 github.com/weiloon1234/Foundry-Go/database/orm.NumberValue, $2 interface{}, $3 interface{}, $4 github.com/weiloon1234/Foundry-Go/database/orm.NumberColumnKind, $5 github.com/weiloon1234/Foundry-Go/database/orm.AdjustableRole](github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $2, $3, $4, $5], $1, ...github.com/weiloon1234/Foundry-Go/database/orm.Bound[$1]) github.com/weiloon1234/Foundry-Go/database/orm.Assignment[$0]
 database/orm	func	DefaultRelationLimits	() github.com/weiloon1234/Foundry-Go/internal/querycore.RelationLimits
 database/orm	func	Define	[$0 interface{}, $1 github.com/weiloon1234/Foundry-Go/database/orm.CheckedTable](string, func(github.com/weiloon1234/Foundry-Go/database/orm.Builder[$0], *$0) $1, ...github.com/weiloon1234/Foundry-Go/database/orm.Option) $1
+database/orm	func	DefineGenerated	[$0 interface{}, $1 github.com/weiloon1234/Foundry-Go/database/orm.CheckedTable](string, func(github.com/weiloon1234/Foundry-Go/database/orm.Builder[$0], *$0) $1, ...github.com/weiloon1234/Foundry-Go/database/orm.Option) $1
 database/orm	func	Delete	[$0 interface{}, $1 comparable](context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$0, $1, $1, $1, github.com/weiloon1234/Foundry-Go/database/orm.KeyKind, github.com/weiloon1234/Foundry-Go/database/orm.LookupKeyRole], $1) ($0, error)
 database/orm	func	DeleteAll	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0]) (int64, error)
 database/orm	func	DeleteEach	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], int) ([]$0, error)
