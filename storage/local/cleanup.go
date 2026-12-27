@@ -27,46 +27,10 @@ func (b *Backend) Prune(ctx context.Context, olderThan time.Time, limit int) (ui
 	}
 	var removed uint64
 	finished := safeerror.New("staging cleanup batch complete")
+	old := func(info fs.FileInfo) bool { return info.ModTime().Before(olderThan) }
 	visit := func(parent *os.Root, name string) error {
-		if !stagingName(name) {
-			return nil
-		}
-		file, err := parent.OpenFile(name, os.O_RDWR, 0)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		locked, err := tryLock(file)
-		if err != nil {
-			return err
-		}
-		if !locked {
-			return nil
-		}
-		info, err := file.Stat()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() || !info.ModTime().Before(olderThan) {
-			return nil
-		}
-		current, err := parent.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !os.SameFile(info, current) {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err = parent.Remove(name); err != nil {
+		gone, err := removeAbandoned(ctx, parent, name, old)
+		if err != nil || !gone {
 			return err
 		}
 		removed++
@@ -95,4 +59,46 @@ func (b *Backend) Prune(ctx context.Context, olderThan time.Time, limit int) (ui
 		return removed, failure(storage.Unavailable, storage.DeleteOperation, storage.NotApplicable, err)
 	}
 	return removed, nil
+}
+
+// removeAbandoned removes one staging entry that has no writer and passes the check. A
+// writer locks its entry under the admission lock and keeps the lock until publication, so
+// with the admission lock held, an entry whose lock is free belongs to nobody.
+func removeAbandoned(ctx context.Context, parent *os.Root, name string, check func(fs.FileInfo) bool) (bool, error) {
+	file, err := parent.OpenFile(name, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	locked, err := tryLock(file)
+	if err != nil || !locked {
+		return false, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || !check(info) {
+		return false, nil
+	}
+	current, err := parent.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(info, current) {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := parent.Remove(name); err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -333,6 +333,24 @@ func (t Table[S, R, A]) Description() (Description, error) {
 	return t.definition.metadata.description()
 }
 
+// clientDescription is Description with the enum labels of the named filters, which the copy in Description
+// loses. The endpoint of a table brings the enums of its row to the client; a named filter may have its own.
+func (t Table[S, R, A]) clientDescription() (Description, error) {
+	result, err := t.Description()
+	if err != nil {
+		return Description{}, err
+	}
+	for i, filter := range t.definition.metadata.info.Filters {
+		if filter.Filter.Scalar.Syntax != foundryhttp.EnumURLSyntax {
+			continue
+		}
+		if result.Filters[i].Filter, err = cloneFilterInfo(filter.Filter); err != nil {
+			return Description{}, err
+		}
+	}
+	return result, nil
+}
+
 // Registration retains a table's identity and validation for manager registration.
 //
 // Example: table.Registration()
@@ -349,7 +367,7 @@ func (t Table[S, R, A]) Registration() Registration {
 	if t.definition == nil {
 		return Registration{}
 	}
-	return Registration{identity: t.definition.identity, id: t.ID(), exports: t.definition.metadata.info.Exports, validate: t.Validate, describe: t.Description}
+	return Registration{identity: t.definition.identity, id: t.ID(), exports: t.definition.metadata.info.Exports, validate: t.Validate, describe: t.clientDescription}
 }
 
 // Registry owns the validated set of table registrations indexed by their typed identifiers.

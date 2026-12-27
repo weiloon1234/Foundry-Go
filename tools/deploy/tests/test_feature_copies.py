@@ -131,7 +131,7 @@ class FeatureCopiesTests(FeatureWiringFixture):
             self.apply_copies(request, review)
         self.assertEqual("feature_stop_unverified", raised.exception.code)
         self.assertTrue(self.host.paths.p("/etc/systemd/system/" + unit).is_file())
-        self.assertTrue(self.host.paths.p(services.ServicePaths.for_unit(removed, inventory.resolution.id).base).exists())
+        self.assertTrue(self.host.paths.p(services.runtime_base(removed, inventory.resolution.id)).exists())
         self.assertIn(unit, self.host.enabled)
 
     def test_regrow_disabled_copy_stops_excluded_running_dependent(self):
@@ -187,7 +187,7 @@ class FeatureCopiesTests(FeatureWiringFixture):
         shared_file.write_text("shared cache")
         state_files = {}
         for identity in initial.copies("relay"):
-            paths = services.ServicePaths.for_unit(identity, initial.resolution.id)
+            paths = services.ServicePaths.for_unit(identity, initial.resolution.id, initial.roles[identity.role])
             state = self.host.paths.p(paths.state) / "data" / "copy-owned"
             state.parent.mkdir(parents=True, exist_ok=True)
             state.write_text(identity.record_key)
@@ -204,8 +204,8 @@ class FeatureCopiesTests(FeatureWiringFixture):
             self.assertEqual(self.host.running[grown.units[identity]][0], processes[identity])
         self.assertTrue(set(initial.resolution.endpoints) <= set(grown.resolution.endpoints))
         removed = (grown.identity("relay", 3), grown.identity("relay", 4))
-        removed_views = {identity: self.host.paths.p(services.ServicePaths.for_unit(
-            identity, self.host.running[grown.units[identity]][1].resolution.id).base) for identity in removed}
+        removed_views = {identity: self.host.paths.p(services.runtime_base(
+            identity, self.host.running[grown.units[identity]][1].resolution.id)) for identity in removed}
         request, shrink = self.review_copies(2, "20261116T000000Z-abcdef12")
         self.assertEqual(shrink["removed_units"], ["relay@3", "relay@4"])
         self.assertEqual(shrink["unit_changes"], ["relay@3", "relay@4"])
@@ -258,7 +258,7 @@ class FeatureCopiesTests(FeatureWiringFixture):
         self.assertTrue(report.collect_report(self.host)["projects"][0]["instances"])
         self.assertIn(inventory.units[removed], self.host.enabled)
         self.assertTrue(self.host.paths.p("/etc/systemd/system/" + inventory.units[removed]).exists())
-        self.assertTrue(self.host.paths.p(services.ServicePaths.for_unit(removed, inventory.resolution.id).base).exists())
+        self.assertTrue(self.host.paths.p(services.runtime_base(removed, inventory.resolution.id)).exists())
         self.assertNotIn(["systemctl", "reset-failed", inventory.units[removed]], self.host.commands)
 
     def test_plain_stop_then_restart_enables_and_verifies_every_copy(self):
@@ -693,7 +693,7 @@ class FeatureCopiesTests(FeatureWiringFixture):
     def test_runtime_cleanup_never_follows_a_copy_symlink_into_state(self):
         _, inventory = self.deploy_copies()
         identity = inventory.identity("relay", 3)
-        paths = services.ServicePaths.for_unit(identity, str(uuid.uuid4()))
+        paths = services.ServicePaths.for_unit(identity, str(uuid.uuid4()), inventory.roles[identity.role])
         target = self.host.paths.p(paths.state) / "data" / "keep"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("persistent")

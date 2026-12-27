@@ -60,7 +60,7 @@ func isDeclarationFunction(fn *types.Func) bool {
 		return false
 	}
 	if fn.Pkg().Path() == frameworkinfo.ModulePath+"/database/orm" {
-		return fn.Name() == "Define"
+		return fn.Name() == "Define" || fn.Name() == "DefineGenerated"
 	}
 	return false
 }

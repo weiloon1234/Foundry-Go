@@ -63,7 +63,7 @@ func (c *Client) dataCall(ctx context.Context, script string, key data.Key, op s
 	for _, arg := range args {
 		values = append(values, arg)
 	}
-	reply, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	reply, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, script, []string{key.String()}, values...).Result()
 	})
 	if err != nil {
@@ -149,7 +149,7 @@ func (c *Client) DataDeleteMany(ctx context.Context, keys []data.Key) (uint64, e
 	if err := data.ValidateBatch(keys); err != nil {
 		return 0, err
 	}
-	reply, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	reply, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		if len(keys) == 0 {
 			return []any{int64(1), int64(0)}, nil
 		}

@@ -21,7 +21,6 @@ import (
 	"github.com/weiloon1234/Foundry-Go/database/codec"
 	"github.com/weiloon1234/Foundry-Go/database/orm"
 	"github.com/weiloon1234/Foundry-Go/datatable"
-	"github.com/weiloon1234/Foundry-Go/enum"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/http/pagination"
 	"github.com/weiloon1234/Foundry-Go/model"
@@ -235,10 +234,6 @@ func (f Fixture) Manifest(ctx context.Context) (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	enumeration, err := localization.Draft.EnumDescriptor().Definition()
-	if err != nil {
-		return nil, err
-	}
 	permission, err := Manage.Description()
 	if err != nil {
 		return nil, err
@@ -277,7 +272,6 @@ func (f Fixture) Manifest(ctx context.Context) (*manifest.Manifest, error) {
 		Catalog:       catalog,
 		Frontend:      frontend,
 		PublicConfig:  publicConfig,
-		Enums:         []enum.Definition{enumeration},
 		Permissions:   []auth.PermissionDescription{permission},
 		Schemas:       []contract.Schema{dynamic, labelSchema, ownerIndex, quotedFloats},
 	})

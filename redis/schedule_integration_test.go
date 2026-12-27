@@ -35,7 +35,7 @@ func TestRedisScheduleCursorOnlyAdvances(t *testing.T) {
 	if err != nil || !found || !at.Equal(later) {
 		t.Fatal("cursor moved backwards or was lost", at, found, err)
 	}
-	if ttl := client.raw.PTTL(t.Context(), scheduleCursorKey(key)).Val(); ttl <= 0 || ttl > time.Hour {
+	if ttl := driverOf(client).PTTL(t.Context(), scheduleCursorKey(key)).Val(); ttl <= 0 || ttl > time.Hour {
 		t.Fatal("cursor expiry was not refreshed", ttl)
 	}
 	if err := client.AdvanceScheduleCursor(t.Context(), key, later.Add(time.Nanosecond), time.Hour); !errors.Is(err, fault.Invalid) {

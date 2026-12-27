@@ -1,7 +1,7 @@
 {
   "version": 1,
   "files": {
-    "models_foundry.gen.go": "12db2d174926355b70f51b67fa5a4e9008b2423192fe88d2831f951908002d0f",
+    "models_foundry.gen.go": "033b7da95c4743547ddd6bff28ca53fb2131b42a2072eadb49db7ce6b5eec2a2",
     "state_foundry.gen.go": "5279373f73a8abff3cdb1da85a827af1b9f4618b4cdcab908bc826c95e12bafc"
   }
 }

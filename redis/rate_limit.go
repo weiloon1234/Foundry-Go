@@ -61,7 +61,7 @@ func (c *Client) ClearRateLimit(ctx context.Context, key ratelimit.Key) (bool, e
 	if err := ratelimit.ValidateClear(ctx, key); err != nil {
 		return false, err
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return raw.Del(ctx, key.String()).Result()
 	})
 	if err != nil {
@@ -76,7 +76,7 @@ func (c *Client) ClearRateLimit(ctx context.Context, key ratelimit.Key) (bool, e
 
 func (c *Client) rateLimit(ctx context.Context, key ratelimit.Key, limit ratelimit.Limit, cost uint32, mode string) (ratelimit.Decision, error) {
 	offset := key.WindowOffset(limit.Window).Milliseconds()
-	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, rateLimitScript, []string{key.String()}, limit.Requests, limit.Window.Milliseconds(), cost, rateLimitMetadataBytes, math.MaxUint32, ratelimit.MaxWindow.Milliseconds(), ratewindow.MaxTimestamp, offset, mode).Result()
 	})
 	if err != nil {

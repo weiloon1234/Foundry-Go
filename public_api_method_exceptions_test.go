@@ -140,6 +140,8 @@ var consumerAPIPrivateMethodExceptions = map[string]string{
 	"http.textPathCodec":           "Format Parse",
 	// Existing endpoint and cursor codec adapters.
 	"http/pagination.cursorCodec": "Format Parse",
+	// Reads the headers of coded AVIF frames through the codec's av1.Accelerator interface.
+	"imaging.avifHeadersOnly": "Decode FreeSurface NewSurface",
 	// Existing bounded io.Writer and image protocol adapters.
 	"imaging.boundedOutput": "Write",
 	"imaging.eightBitImage": "ColorModel",

@@ -45,7 +45,7 @@ def inventory_fixture():
     units = []
     for role, original in zip(parsed.roles, raw["roles"]):
         name = role.common.name
-        paths = services.ServicePaths.for_unit(c.UnitIdentity(INSTANCE, name, 1), CURRENT)
+        paths = services.ServicePaths.for_unit(c.UnitIdentity(INSTANCE, name, 1), CURRENT, role)
         units.append(c.UnitSpec(c.UnitIdentity(INSTANCE, name, 1), "/opt/foundry/app/bin/" + name, DIGEST,
                                ("--config", paths.config("settings", "recreate")) if name == "relay" else (),
                                c.canonical_digest(original), c.RoleBindings(name, (), (), ()),
@@ -243,7 +243,7 @@ class ServiceInventoryTests(unittest.TestCase):
                     self.assertFalse(value.startswith('"'), name)
             self.assertTrue(directives["WorkingDirectory"].startswith("/"))
             if role.role == "relay":
-                expected = services.ServicePaths.for_unit(self.inventory.specs[role].identity, CURRENT).base
+                expected = services.runtime_base(self.inventory.specs[role].identity, CURRENT)
                 self.assertEqual(directives["WorkingDirectory"], expected)
                 self.assertTrue(directives["ReadWritePaths"].startswith('"'))
             self.assertTrue(directives["ExecStart"].startswith('"'))
@@ -259,7 +259,7 @@ class ServiceInventoryTests(unittest.TestCase):
             with self.subTest(identity=identity):
                 role = inventory.roles[identity.role]
                 inventory.roles[identity.role] = replace(role, common=replace(role.common, artifact_mounts=mounts))
-                paths = services.ServicePaths.for_unit(identity, inventory.resolution.id)
+                paths = services.ServicePaths.for_unit(identity, inventory.resolution.id, inventory.roles[identity.role])
                 views = tuple(services.BundleView(name, source, paths.bundle(mount), DIGEST, ())
                               for (name, mount), source in zip(mounts, (
                                   "/opt/foundry/artifacts/plugin", '/opt/foundry/artifacts/asset pack "quoted" %n')))
@@ -349,7 +349,7 @@ class ServiceInventoryTests(unittest.TestCase):
             self.assertEqual(read.call_args_list[0].args[0], module.PINS / INSTANCE / invocation.unit.record_key / (invocation.process.invocation_id + ".json"))
             self.assertEqual(run.call_args.args, ("dispatch", c.record_document(invocation), {"launch": True}))
 
-    def test_retained_dispatch_uses_prepared_view_without_private_admission_reads(self):
+    def test_only_what_changes_the_unit_reads_the_current_selection(self):
         import feature_runtime
         invocation = helper("relay", spec=c.canonical_digest(c.record_document(self.inventory.specs[self.inventory.identity("relay")])))
         launch = {"deployment": c.record_document(self.inventory.deployment),
@@ -413,7 +413,7 @@ class ServiceInventoryTests(unittest.TestCase):
                                                           "area": "config", "path": "plugins/extension"}}
         topology = t.parse_topology(raw)
         role = topology.roles[1]
-        paths = services.ServicePaths.for_unit(c.UnitIdentity(INSTANCE, "relay", 1), CURRENT)
+        paths = services.ServicePaths.for_unit(c.UnitIdentity(INSTANCE, "relay", 1), CURRENT, role)
         payload = c.ArtifactPayload("extension", "linux-arm64", "deploy/artifacts/extension.tar.gz", OTHER,
                                    (c.PayloadMember("plugin/extension.so", DIGEST, 6, "module"),))
         roots = {"extension": ("/opt/foundry/pinned", OTHER)}
@@ -429,7 +429,7 @@ class ServiceInventoryTests(unittest.TestCase):
                                                           "area": "config", "path": "plugins/extension"}}
         topology = t.parse_topology(raw)
         role = topology.roles[1]
-        paths = services.ServicePaths.for_unit(c.UnitIdentity(INSTANCE, "relay", 1), CURRENT)
+        paths = services.ServicePaths.for_unit(c.UnitIdentity(INSTANCE, "relay", 1), CURRENT, role)
         payload = c.ArtifactPayload("extension", "linux-arm64", "deploy/artifacts/extension.tar.gz", OTHER,
                                    (c.PayloadMember("plugin/extension.so", DIGEST, 6, "module"),
                                     c.PayloadMember("plugin/data.txt", OTHER, 9, "data")))
@@ -679,7 +679,7 @@ class ServicePreparationTests(unittest.TestCase):
         self.store.record_operation(attempt("succeeded"))
         self.store.commit()
         self.role, self.spec = self.inventory.roles["relay"], self.inventory.specs[self.inventory.identity("relay")]
-        self.paths = services.ServicePaths.for_unit(self.spec.identity, CURRENT)
+        self.paths = services.ServicePaths.for_unit(self.spec.identity, CURRENT, self.role)
         self.root = self.host.paths.p("/opt/foundry/release")
         for name, data in (("relay.json", CONFIG), ("seed.txt", b"seed"), ("fixed.txt", b"fixed")):
             path = self.root / "deploy/files" / name
@@ -750,7 +750,7 @@ class ServicePreparationTests(unittest.TestCase):
         for identity in inventory.copies("relay"):
             spec = inventory.specs[identity]
             invocation = replace(helper("relay", spec=c.canonical_digest(c.record_document(spec))), unit=identity)
-            paths = services.ServicePaths.for_unit(identity, inventory.resolution.id)
+            paths = services.ServicePaths.for_unit(identity, inventory.resolution.id, inventory.roles[identity.role])
             self.store.admit(invocation)
             view = runtime_config.prepare_service(self.host, self.store, invocation, inventory.roles[identity.role], spec,
                 self.root, members, uid=os.geteuid(), gid=os.getegid())
@@ -818,7 +818,7 @@ class ServicePreparationTests(unittest.TestCase):
     def test_next_start_removes_dead_views_of_every_resolution_base_but_keeps_the_current_target(self):
         first = self.prepare()
         other = c.UnitIdentity(INSTANCE, "relay", 1)
-        old_base = self.host.paths.p(services.ServicePaths.for_unit(other, OPERATION).base) / "invocations" / ("d" * 32)
+        old_base = self.host.paths.p(services.runtime_base(other, OPERATION)) / "invocations" / ("d" * 32)
         admission.protected_directory(self.host, old_base)
         old_receipt = replace(self.invocation, process=replace(self.invocation.process, invocation_id="d" * 32))
         self.store._write(self.store._receipt(old_receipt), old_receipt)

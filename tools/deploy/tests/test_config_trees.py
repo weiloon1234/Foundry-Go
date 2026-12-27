@@ -193,7 +193,7 @@ class ConfigTreePreparationTests(unittest.TestCase):
         homes = []
         for ordinal in (1, 2):
             identity = replace(self.spec.identity, ordinal=ordinal)
-            paths = services.ServicePaths.for_unit(identity, self.invocation.resolution_id)
+            paths = services.ServicePaths.for_unit(identity, self.invocation.resolution_id, self.role)
             spec = replace(self.spec, identity=identity, arguments=("--config", paths.base + "/current/config/settings"))
             invocation = replace(self.invocation, unit=identity, unit_spec_sha256=c.canonical_digest(c.record_document(spec)))
             view = runtime_config.prepare_service(self.host, store, invocation, self.role, spec, self.root, self.members,

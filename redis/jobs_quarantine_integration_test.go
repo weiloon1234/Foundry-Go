@@ -76,11 +76,11 @@ func (f quarantineFixture) finish(t *testing.T, r jobs.Reservation, state jobs.S
 }
 func (f quarantineFixture) advance(t *testing.T, d time.Duration) {
 	t.Helper()
-	now, err := f.client.raw.HGet(t.Context(), f.keys[4], "time").Int64()
+	now, err := driverOf(f.client).HGet(t.Context(), f.keys[4], "time").Int64()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.raw.HSet(t.Context(), f.keys[4], "time", now+d.Milliseconds()).Err(); err != nil {
+	if err := driverOf(f.client).HSet(t.Context(), f.keys[4], "time", now+d.Milliseconds()).Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -94,14 +94,14 @@ func (f *quarantineFixture) lowerRetainedLimit(t *testing.T) {
 	}
 	// Start the operation under test over the limit, without evicting a healthy
 	// fixture record when it first becomes terminal.
-	if err := f.client.raw.HSet(t.Context(), f.keys[4], "config", backend.identity).Err(); err != nil {
+	if err := driverOf(f.client).HSet(t.Context(), f.keys[4], "config", backend.identity).Err(); err != nil {
 		t.Fatal(err)
 	}
 	f.backend = backend
 }
 func (f quarantineFixture) counters(t *testing.T) map[string]string {
 	t.Helper()
-	fields, err := f.client.raw.HGetAll(t.Context(), f.keys[4]).Result()
+	fields, err := driverOf(f.client).HGetAll(t.Context(), f.keys[4]).Result()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func (f quarantineFixture) counters(t *testing.T) map[string]string {
 }
 func (f quarantineFixture) stored(t *testing.T, index int, id jobs.ExecutionID) string {
 	t.Helper()
-	s, err := f.client.raw.HGet(t.Context(), f.keys[index], id.String()).Result()
+	s, err := driverOf(f.client).HGet(t.Context(), f.keys[index], id.String()).Result()
 	if err != nil && !errors.Is(err, driver.Nil) {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func (f quarantineFixture) stored(t *testing.T, index int, id jobs.ExecutionID) 
 }
 func (f quarantineFixture) put(t *testing.T, id jobs.ExecutionID, text string) {
 	t.Helper()
-	if err := f.client.raw.HSet(t.Context(), f.keys[0], id.String(), text).Err(); err != nil {
+	if err := driverOf(f.client).HSet(t.Context(), f.keys[0], id.String(), text).Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -167,19 +167,19 @@ func snapshotJobKeys(t *testing.T, client *Client, keys []string) map[string]str
 	t.Helper()
 	result := make(map[string]string)
 	for _, key := range keys {
-		kind, err := client.raw.Type(t.Context(), key).Result()
+		kind, err := driverOf(client).Type(t.Context(), key).Result()
 		if err != nil {
 			t.Fatal(err)
 		}
 		var data any
 		switch kind {
 		case "hash":
-			data, err = client.raw.HGetAll(t.Context(), key).Result()
+			data, err = driverOf(client).HGetAll(t.Context(), key).Result()
 		case "zset":
-			data, err = client.raw.ZRangeWithScores(t.Context(), key, 0, -1).Result()
+			data, err = driverOf(client).ZRangeWithScores(t.Context(), key, 0, -1).Result()
 		case "none":
 		default:
-			data, err = client.raw.Get(t.Context(), key).Result()
+			data, err = driverOf(client).Get(t.Context(), key).Result()
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -220,7 +220,7 @@ func (f quarantineFixture) edit(t *testing.T, id jobs.ExecutionID, fields map[st
 func (f quarantineFixture) at(t *testing.T, id jobs.ExecutionID, when int64) {
 	t.Helper()
 	f.edit(t, id, map[string]any{"available": when})
-	if err := f.client.raw.ZAdd(t.Context(), f.keys[1], driver.Z{Score: float64(when), Member: id.String()}).Err(); err != nil {
+	if err := driverOf(f.client).ZAdd(t.Context(), f.keys[1], driver.Z{Score: float64(when), Member: id.String()}).Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -267,15 +267,15 @@ func TestRedisQuarantineIndependentCorruptionPreservesAccounting(t *testing.T) {
 				}
 				f.put(t, bad.ID(), `{"padding":"`+strings.Repeat("x", limits.RecordBytes)+`"}`)
 			case "envelope":
-				if err := f.client.raw.HDel(t.Context(), f.keys[9], bad.ID().String()).Err(); err != nil {
+				if err := driverOf(f.client).HDel(t.Context(), f.keys[9], bad.ID().String()).Err(); err != nil {
 					t.Fatal(err)
 				}
 			case "missing":
-				if err := f.client.raw.HDel(t.Context(), f.keys[0], bad.ID().String()).Err(); err != nil {
+				if err := driverOf(f.client).HDel(t.Context(), f.keys[0], bad.ID().String()).Err(); err != nil {
 					t.Fatal(err)
 				}
 			case "score":
-				if err := f.client.raw.ZAdd(t.Context(), f.keys[1], driver.Z{Score: 0, Member: bad.ID().String()}).Err(); err != nil {
+				if err := driverOf(f.client).ZAdd(t.Context(), f.keys[1], driver.Z{Score: 0, Member: bad.ID().String()}).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -300,11 +300,11 @@ func TestRedisQuarantineIndependentCorruptionPreservesAccounting(t *testing.T) {
 				t.Fatal("quarantine time changed")
 			}
 			for _, index := range []int{1, 2, 3} {
-				if _, err := f.client.raw.ZScore(t.Context(), f.keys[index], bad.ID().String()).Result(); !errors.Is(err, driver.Nil) {
+				if _, err := driverOf(f.client).ZScore(t.Context(), f.keys[index], bad.ID().String()).Result(); !errors.Is(err, driver.Nil) {
 					t.Fatal("quarantined scheduling entry", index, err)
 				}
 			}
-			if score, err := f.client.raw.ZScore(t.Context(), f.keys[8], bad.ID().String()).Result(); err != nil || score != 0 {
+			if score, err := driverOf(f.client).ZScore(t.Context(), f.keys[8], bad.ID().String()).Result(); err != nil || score != 0 {
 				t.Fatal("lost quarantined identity", err)
 			}
 		})
@@ -425,7 +425,7 @@ func TestRedisQuarantineHistoryAndEnvelopeValidation(t *testing.T) {
 				t.Fatal(err)
 			}
 			if field == "missing-envelope" {
-				if err := f.client.raw.HDel(t.Context(), f.keys[9], e.ID().String()).Err(); err != nil {
+				if err := driverOf(f.client).HDel(t.Context(), f.keys[9], e.ID().String()).Err(); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -562,7 +562,7 @@ func TestRedisQuarantineLeaseRetentionAndMarkerIdempotence(t *testing.T) {
 				t.Fatal("quarantine altered charges")
 			}
 			for _, index := range []int{1, 2, 3} {
-				if err := f.client.raw.ZAdd(t.Context(), f.keys[index], driver.Z{Score: 1, Member: bad.ID().String()}).Err(); err != nil {
+				if err := driverOf(f.client).ZAdd(t.Context(), f.keys[index], driver.Z{Score: 1, Member: bad.ID().String()}).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -584,12 +584,12 @@ func TestRedisQuarantineMetadataSurvivesWorkflowFailureAndCursorRemoval(t *testi
 		good[i] = f.enqueue(t)
 	}
 	// Sort by the actual identity index, rather than assuming UUID creation order.
-	ids, err := f.client.raw.ZRange(t.Context(), f.keys[8], 0, -1).Result()
+	ids, err := driverOf(f.client).ZRange(t.Context(), f.keys[8], 0, -1).Result()
 	if err != nil {
 		t.Fatal(err)
 	}
 	last := ids[len(ids)-1]
-	if err := f.client.raw.HSet(t.Context(), f.keys[0], last, "private corruption").Err(); err != nil {
+	if err := driverOf(f.client).HSet(t.Context(), f.keys[0], last, "private corruption").Err(); err != nil {
 		t.Fatal(err)
 	}
 	var after jobs.ExecutionID
@@ -627,10 +627,10 @@ func TestRedisQuarantineMetadataSurvivesWorkflowFailureAndCursorRemoval(t *testi
 	a := group.Envelope().Steps()[0]
 	// A due malformed workflow lease blocks ordinary maintenance, not metadata reads.
 	f.edit(t, a.ID(), map[string]any{"state": "running", "owner": strings.Repeat("a", 64), "expiry": 1, "attempts": 0.5})
-	if err := f.client.raw.ZRem(t.Context(), f.keys[1], a.ID().String()).Err(); err != nil {
+	if err := driverOf(f.client).ZRem(t.Context(), f.keys[1], a.ID().String()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.raw.ZAdd(t.Context(), f.keys[2], driver.Z{Score: 1, Member: a.ID().String()}).Err(); err != nil {
+	if err := driverOf(f.client).ZAdd(t.Context(), f.keys[2], driver.Z{Score: 1, Member: a.ID().String()}).Err(); err != nil {
 		t.Fatal(err)
 	}
 	f.unchanged(t, func() error { _, err := f.backend.JobStats(t.Context(), f.key); return err })
@@ -803,7 +803,7 @@ func TestRedisQuarantineIndexScoreValidation(t *testing.T) {
 				f.put(t, e.ID(), "corrupt delayed record")
 			}
 			if state != "delayed" {
-				if err := f.client.raw.ZAdd(t.Context(), f.keys[index], driver.Z{Score: 1, Member: e.ID().String()}).Err(); err != nil {
+				if err := driverOf(f.client).ZAdd(t.Context(), f.keys[index], driver.Z{Score: 1, Member: e.ID().String()}).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -66,29 +66,29 @@ func TestRedisTypedHashBatchReadsAndCounters(t *testing.T) {
 	if _, err := data.IncrementField(ctx, h, "counters", "views", 1); err != nil {
 		t.Fatal(err)
 	}
-	if ttl := c.raw.PTTL(ctx, k.String()).Val(); ttl <= 0 {
+	if ttl := driverOf(c).PTTL(ctx, k.String()).Val(); ttl <= 0 {
 		t.Fatal("increment removed expiry", ttl)
 	}
-	if err := c.raw.HSet(ctx, k.String(), "big", strconv.FormatInt(math.MaxInt64, 10)).Err(); err != nil {
+	if err := driverOf(c).HSet(ctx, k.String(), "big", strconv.FormatInt(math.MaxInt64, 10)).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := data.IncrementField(ctx, h, "counters", "big", 1); !errors.Is(err, fault.Invalid) {
 		t.Fatal("overflow", err)
 	}
-	if got := c.raw.HGet(ctx, k.String(), "big").Val(); got != strconv.FormatInt(math.MaxInt64, 10) {
+	if got := driverOf(c).HGet(ctx, k.String(), "big").Val(); got != strconv.FormatInt(math.MaxInt64, 10) {
 		t.Fatal("overflow changed value", got)
 	}
 	// The hash is full (3 fields): growth is rejected, existing fields change.
 	if _, err := data.IncrementField(ctx, h, "counters", "fourth", 1); !errors.Is(err, fault.Invalid) {
 		t.Fatal("growth past bound", err)
 	}
-	if err := c.raw.HSet(ctx, k.String(), "likes", "1.5").Err(); err != nil {
+	if err := driverOf(c).HSet(ctx, k.String(), "likes", "1.5").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := data.IncrementField(ctx, h, "counters", "likes", 1); !errors.Is(err, fault.Invalid) {
 		t.Fatal("non-integer", err)
 	}
-	if got := c.raw.HGet(ctx, k.String(), "likes").Val(); got != "1.5" {
+	if got := driverOf(c).HGet(ctx, k.String(), "likes").Val(); got != "1.5" {
 		t.Fatal("non-integer mutated", got)
 	}
 	if _, err := h.GetAll(ctx, "counters"); err == nil {
@@ -169,13 +169,13 @@ func TestRedisTypedSortedSets(t *testing.T) {
 	if exists, err := z.Exists(ctx, "board"); err != nil || exists {
 		t.Fatal("empty sorted set remained", exists, err)
 	}
-	if err := c.raw.Set(ctx, k.String(), "wrong-type", time.Minute).Err(); err != nil {
+	if err := driverOf(c).Set(ctx, k.String(), "wrong-type", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := z.Add(ctx, "board", "a", 1); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if got := c.raw.Get(ctx, k.String()).Val(); got != "wrong-type" {
+	if got := driverOf(c).Get(ctx, k.String()).Val(); got != "wrong-type" {
 		t.Fatal("wrong type mutated", got)
 	}
 }
@@ -209,7 +209,7 @@ func TestRedisTypedListsAreBounded(t *testing.T) {
 	if value, found, err := l.PopBack(ctx, "queue"); err != nil || !found || value != 2 {
 		t.Fatal(value, found, err)
 	}
-	if ttl := c.raw.PTTL(ctx, k.String()).Val(); ttl <= 0 {
+	if ttl := driverOf(c).PTTL(ctx, k.String()).Val(); ttl <= 0 {
 		t.Fatal("pop removed expiry", ttl)
 	}
 	if err := l.Trim(ctx, "queue", 1, -1); err != nil {
@@ -218,7 +218,7 @@ func TestRedisTypedListsAreBounded(t *testing.T) {
 	if count, err := l.Count(ctx, "queue"); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
-	if err := c.raw.RPush(ctx, k.String(), "1.0").Err(); err != nil {
+	if err := driverOf(c).RPush(ctx, k.String(), "1.0").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.Range(ctx, "queue", 0, -1); err == nil {
@@ -227,13 +227,13 @@ func TestRedisTypedListsAreBounded(t *testing.T) {
 	if value, found, err := l.PopFront(ctx, "queue"); err != nil || !found || value != 1 {
 		t.Fatal(value, found, err)
 	}
-	if err := c.raw.RPush(ctx, k.String(), string(make([]byte, 65))).Err(); err != nil {
+	if err := driverOf(c).RPush(ctx, k.String(), string(make([]byte, 65))).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := l.PopBack(ctx, "queue"); !errors.Is(err, fault.Invalid) {
 		t.Fatal("oversized element popped", err)
 	}
-	if n := c.raw.LLen(ctx, k.String()).Val(); n != 2 {
+	if n := driverOf(c).LLen(ctx, k.String()).Val(); n != 2 {
 		t.Fatal("oversized element removed", n)
 	}
 }

@@ -41,8 +41,8 @@ const ormPackage = framework + "/database/orm"
 // run-wide set before anything is published.
 
 // persistenceGeneric reports the database/orm generics whose first type
-// parameter is, by construction, a declared persistence model: Define with its
-// Builder, and TableOf with the Table handle it returns. Other orm generics
+// parameter is, by construction, a declared persistence model: Define and
+// DefineGenerated with their Builder, and TableOf with the Table handle it returns. Other orm generics
 // (Query, Predicate, columns) are only obtained from these declarations, and
 // raw fragments such as WhereRaw[M] accept any M.
 func persistenceGeneric(object types.Object) bool {
@@ -50,7 +50,7 @@ func persistenceGeneric(object types.Object) bool {
 		return false
 	}
 	switch object.Name() {
-	case "Define", "Builder", "TableOf", "Table":
+	case "Define", "DefineGenerated", "Builder", "TableOf", "Table":
 		return true
 	}
 	return false

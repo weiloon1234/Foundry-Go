@@ -4,7 +4,7 @@
     "broker_settings_foundry.gen.go": "6d8365b376cbf01bbc7e0d88e9889d7db32ea78f5534247843d9a1c10c1678a6",
     "cache_settings_foundry.gen.go": "79f1c3e096a06c5ef13cdbbd54aca661a4cfa2d59aa58203830c93b0966cc0fd",
     "connection_settings_foundry.gen.go": "1ef0cc42eb290cffbd33486f4bcb37171898df75a3622725e6c6ec776779025b",
-    "disk_settings_foundry.gen.go": "50c7bb1206eeef29589e5eee0d297f68db146ff8ba887e6743a7a72cad3c9787",
+    "disk_settings_foundry.gen.go": "61c96775f279844b7d9c1b9236ef1a0ea5935d282c03f6c459f0e8b514edd159",
     "http_client_settings_foundry.gen.go": "eb06b1fb7df518ae1a5c830c95050bba5afc0be02be57155194a0fe12e0da46b",
     "job_connection_settings_foundry.gen.go": "d0351b4d474292bbcc3ae4983a267f59fd8f791d1a953004aa23929b3383d0d9",
     "mailer_settings_foundry.gen.go": "f2cfe5384227f497bcc35392b3a93304f33f4496f387a7382c8c812f800ac139",

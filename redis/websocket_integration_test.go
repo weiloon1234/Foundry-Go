@@ -85,9 +85,9 @@ func TestRedisWebSocketScopeWithOneExpiredKeyReadsAsAbsentAndIsRepaired(t *testi
 			ctx := t.Context()
 			one, _, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
 			f.publish(room1, historyPolicy3, `{"n":2}`)
-			websocketOK(t, f.client.raw.PExpire(ctx, f.scopeKey(room1, part), 50*time.Millisecond).Err())
+			websocketOK(t, driverOf(f.client).PExpire(ctx, f.scopeKey(room1, part), 50*time.Millisecond).Err())
 			until := time.Now().Add(5 * time.Second)
-			for f.client.raw.Exists(ctx, f.scopeKey(room1, part)).Val() != 0 {
+			for driverOf(f.client).Exists(ctx, f.scopeKey(room1, part)).Val() != 0 {
 				if time.Now().After(until) {
 					t.Fatal("the key did not expire")
 				}
@@ -157,7 +157,7 @@ func TestRedisWebSocketConcurrentAppendsKeepRevisionAndDeadlineOrder(t *testing.
 	if high-low+1 != uint64(len(requests)) {
 		t.Fatalf("revisions are not gap-free: %d..%d for %d appends", low, high, len(requests))
 	}
-	members, err := f.client.raw.ZRangeWithScores(ctx, f.scopeKey(room1, "order"), 0, -1).Result()
+	members, err := driverOf(f.client).ZRangeWithScores(ctx, f.scopeKey(room1, "order"), 0, -1).Result()
 	websocketOK(t, err)
 	if len(members) != len(requests) {
 		t.Fatalf("the scope retains %d of %d appends", len(members), len(requests))
@@ -167,7 +167,7 @@ func TestRedisWebSocketConcurrentAppendsKeepRevisionAndDeadlineOrder(t *testing.
 	shared := 0
 	for i, member := range members {
 		id := member.Member.(string)
-		deadline, err := f.client.raw.ZScore(ctx, f.scopeKey(room1, "deadlines"), id).Result()
+		deadline, err := driverOf(f.client).ZScore(ctx, f.scopeKey(room1, "deadlines"), id).Result()
 		websocketOK(t, err)
 		if i > 0 && deadline < previous {
 			t.Fatal("deadlines decrease along the revision order")
@@ -194,11 +194,11 @@ func TestRedisWebSocketRoomResumeAcrossARotationThatHadABroadcast(t *testing.T) 
 	ctx := t.Context()
 	one, _, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
 	broadcast, _, _ := f.publishWhole(historyPolicy3)
-	if f.client.raw.HExists(ctx, f.name("epoch"), "b:orders").Val() != true {
+	if driverOf(f.client).HExists(ctx, f.name("epoch"), "b:orders").Val() != true {
 		t.Fatal("the broadcast left no watermark")
 	}
 	websocketOK(t, f.variantBackend(true).WebSocketCheck(ctx, f.key))
-	if f.client.raw.Exists(ctx, f.name("epoch")).Val() != 0 {
+	if driverOf(f.client).Exists(ctx, f.name("epoch")).Val() != 0 {
 		t.Fatal("the load did not rotate")
 	}
 	if got := f.read(room1, historyPolicy3, 0, one); got.Verdict != ws.ResumeNotRetained {
@@ -208,7 +208,7 @@ func TestRedisWebSocketRoomResumeAcrossARotationThatHadABroadcast(t *testing.T) 
 		t.Fatalf("a whole-channel position of the old epoch: %+v", got)
 	}
 	two, _, _ := f.publish(room1, historyPolicy3, `{"n":2}`)
-	if f.client.raw.HExists(ctx, f.name("epoch"), "b:orders").Val() {
+	if driverOf(f.client).HExists(ctx, f.name("epoch"), "b:orders").Val() {
 		t.Fatal("a watermark of the old epoch survived the rotation")
 	}
 	if got := f.read(room1, historyPolicy3, 0, two); got.Verdict != ws.ResumeAccepted {
@@ -231,13 +231,13 @@ func TestRedisWebSocketRoomResumeAfterTheWholeChannelScopeWasEvictedByTheCap(t *
 	// Deterministic eviction order whatever the clock resolution: the whole-channel
 	// scope expires first.
 	now := time.Now()
-	websocketOK(t, f.client.raw.ZAdd(ctx, f.index("orders"),
+	websocketOK(t, driverOf(f.client).ZAdd(ctx, f.index("orders"),
 		driver.Z{Score: float64(now.Add(time.Hour).UnixMilli()), Member: wholeOrders.Hash()},
 		driver.Z{Score: float64(now.Add(2 * time.Hour).UnixMilli()), Member: room1.Hash()}).Err())
 	if _, result := f.publishCapped(room2); result.Evicted != 1 {
 		t.Fatalf("the cap evicts one scope: %+v", result)
 	}
-	if f.client.raw.Exists(ctx, f.scopeKey(wholeOrders, "order"), f.scopeKey(wholeOrders, "deadlines"), f.scopeKey(wholeOrders, "data"), f.scopeKey(wholeOrders, "info")).Val() != 0 {
+	if driverOf(f.client).Exists(ctx, f.scopeKey(wholeOrders, "order"), f.scopeKey(wholeOrders, "deadlines"), f.scopeKey(wholeOrders, "data"), f.scopeKey(wholeOrders, "info")).Val() != 0 {
 		t.Fatal("the whole-channel scope was not evicted whole")
 	}
 	if got := f.read(wholeOrders, historyPolicy3, 0, broadcast); got.Verdict != ws.ResumeNotRetained {
@@ -267,7 +267,7 @@ func TestRedisWebSocketBackendsRacingToLoadANewTextAllSucceedAndRotateConsistent
 		backends[i] = backend
 	}
 	recorder := &recordingRedis{}
-	f.client.raw.AddHook(recorder)
+	driverOf(f.client).AddHook(recorder)
 	const callers = 8
 	errs := make([]error, callers)
 	var wg sync.WaitGroup
@@ -312,7 +312,7 @@ func TestRedisWebSocketRevisionsStayExactAtTheTopOfTheRange(t *testing.T) {
 	f := newHistoryFixture(t, true)
 	ctx := t.Context()
 	f.publish(room2, historyPolicy3, `{"n":0}`) // creates metadata and the epoch
-	websocketOK(t, f.client.raw.HSet(ctx, f.name("metadata"), "revision", strconv.FormatUint(9007199254740991-3, 10)).Err())
+	websocketOK(t, driverOf(f.client).HSet(ctx, f.name("metadata"), "revision", strconv.FormatUint(9007199254740991-3, 10)).Err())
 	one, r1, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
 	two, r2, _ := f.publish(room1, historyPolicy3, `{"n":2}`)
 	three, r3, _ := f.publish(room1, historyPolicy3, `{"n":3}`)

@@ -63,7 +63,7 @@ class UnixDeclarationsTests(unittest.TestCase):
         self.assertEqual(inventory.start_order(inventory.units)[0], inventory.identity('relay'))
         self.assertEqual(len(inventory.resolution.endpoints), 1)
         self.assertEqual(inventory.profile.listeners, ())
-        paths = services.ServicePaths.for_unit(inventory.specs[inventory.identity('relay')].identity, CURRENT)
+        paths = services.ServicePaths.for_unit(inventory.specs[inventory.identity('relay')].identity, CURRENT, inventory.roles['relay'])
         endpoint = inventory.resolution.unix_endpoints[0]
         for field in ('directory', 'name', 'path'):
             argument = t.Argument.parse({'listener_socket_' + field: 'control'})

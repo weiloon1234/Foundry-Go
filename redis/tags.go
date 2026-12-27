@@ -53,7 +53,7 @@ func (c *Client) tagVersions(ctx context.Context, keys []cache.EntryKey, replace
 	if err := cache.ValidateTagKeys(keys); err != nil {
 		return nil, err
 	}
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		addresses := make([]string, len(keys))
 		mode := "0"
 		if replace {

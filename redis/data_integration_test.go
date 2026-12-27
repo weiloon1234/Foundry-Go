@@ -77,7 +77,7 @@ func TestRedisTypedHashAndSetBehavior(t *testing.T) {
 	if _, err := h.Expire(ctx, "hash", cache.For(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	before := c.raw.PTTL(ctx, hashKey.String()).Val()
+	before := driverOf(c).PTTL(ctx, hashKey.String()).Val()
 	for _, field := range []string{"second", "third"} {
 		if _, err := h.Set(ctx, "hash", field, value.Of(field)); err != nil {
 			t.Fatal(err)
@@ -89,7 +89,7 @@ func TestRedisTypedHashAndSetBehavior(t *testing.T) {
 	if count, err := h.Count(ctx, "hash"); err != nil || count != 3 {
 		t.Fatal(count, err)
 	}
-	if after := c.raw.PTTL(ctx, hashKey.String()).Val(); after <= 0 || after > before {
+	if after := driverOf(c).PTTL(ctx, hashKey.String()).Val(); after <= 0 || after > before {
 		t.Fatal("hash changed expiry", before, after)
 	}
 	for _, field := range []string{"null", "second", "third"} {
@@ -123,7 +123,7 @@ func TestRedisTypedHashAndSetBehavior(t *testing.T) {
 	if _, err := s.Expire(ctx, "set", cache.For(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	before = c.raw.PTTL(ctx, setKey.String()).Val()
+	before = driverOf(c).PTTL(ctx, setKey.String()).Val()
 	for i := range 2 {
 		if _, err := s.Add(ctx, "set", map[string]int{"i": i}); err != nil {
 			t.Fatal(err)
@@ -132,7 +132,7 @@ func TestRedisTypedHashAndSetBehavior(t *testing.T) {
 	if added, err := s.Add(ctx, "set", map[string]int{"new": 1}); added || !errors.Is(err, fault.Invalid) {
 		t.Fatal(added, err)
 	}
-	if after := c.raw.PTTL(ctx, setKey.String()).Val(); after <= 0 || after > before {
+	if after := driverOf(c).PTTL(ctx, setKey.String()).Val(); after <= 0 || after > before {
 		t.Fatal("set changed expiry", before, after)
 	}
 	if count, err := s.Count(ctx, "set"); err != nil || count != 3 {
@@ -143,7 +143,7 @@ func TestRedisTypedHashAndSetBehavior(t *testing.T) {
 			t.Fatal(yes, err)
 		}
 	}
-	if ttl := c.raw.PTTL(ctx, setKey.String()).Val(); ttl != -1 {
+	if ttl := driverOf(c).PTTL(ctx, setKey.String()).Val(); ttl != -1 {
 		t.Fatal(ttl)
 	}
 	members, err := s.Members(ctx, "set")
@@ -172,7 +172,7 @@ func TestRedisDataRejectsCorruptionBeforeMutation(t *testing.T) {
 	l := data.Limits{Entries: 2, FieldBytes: 4, ValueBytes: 4, ReplyBytes: 8}
 	h := key(data.HashKind, "hash")
 	s := key(data.SetKind, "set")
-	if err := c.raw.HSet(ctx, h.String(), "ok", "12345").Err(); err != nil {
+	if err := driverOf(c).HSet(ctx, h.String(), "ok", "12345").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := c.HashGet(ctx, h, "ok", l); !errors.Is(err, fault.Invalid) {
@@ -181,16 +181,16 @@ func TestRedisDataRejectsCorruptionBeforeMutation(t *testing.T) {
 	if _, err := c.HashDelete(ctx, h, "ok", l); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if n := c.raw.HLen(ctx, h.String()).Val(); n != 1 {
+	if n := driverOf(c).HLen(ctx, h.String()).Val(); n != 1 {
 		t.Fatal("corrupt field deleted", n)
 	}
-	if err := c.raw.SAdd(ctx, s.String(), "12345").Err(); err != nil {
+	if err := driverOf(c).SAdd(ctx, s.String(), "12345").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := c.SetMembers(ctx, s, l); got != nil || !errors.Is(err, fault.Invalid) {
 		t.Fatal(got, err)
 	}
-	if err := c.raw.SAdd(ctx, s.String(), "1", "2").Err(); err != nil {
+	if err := driverOf(c).SAdd(ctx, s.String(), "1", "2").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := c.SetRemove(ctx, s, "1", l); ok || !errors.Is(err, fault.Invalid) {
@@ -201,13 +201,13 @@ func TestRedisDataRejectsCorruptionBeforeMutation(t *testing.T) {
 	if _, err := c.HashSet(ctx, keys[0], "f", "1", l); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.raw.Set(ctx, keys[1].String(), "wrong-type", time.Minute).Err(); err != nil {
+	if err := driverOf(c).Set(ctx, keys[1].String(), "wrong-type", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := c.DataDeleteMany(ctx, keys); n != 0 || !errors.Is(err, fault.Invalid) {
 		t.Fatal(n, err)
 	}
-	if n := c.raw.Exists(ctx, keys[0].String()).Val(); n != 1 {
+	if n := driverOf(c).Exists(ctx, keys[0].String()).Val(); n != 1 {
 		t.Fatal("earlier entry deleted", n)
 	}
 	if _, err := c.DataExpire(ctx, keys[1], cache.Forever()); !errors.Is(err, fault.Invalid) {
@@ -299,7 +299,7 @@ func TestRedisDataUnknownAcknowledgementNeverRetries(t *testing.T) {
 			}
 			failure := errors.New("data acknowledgement lost")
 			var calls atomic.Int32
-			c.raw.AddHook(lostEntryAcknowledgement{script: script, calls: &calls, failure: failure})
+			driverOf(c).AddHook(lostEntryAcknowledgement{script: script, calls: &calls, failure: failure})
 			var yes bool
 			var count uint64
 			var err error
@@ -317,13 +317,13 @@ func TestRedisDataUnknownAcknowledgementNeverRetries(t *testing.T) {
 				t.Fatal(yes, count, err, calls.Load())
 			}
 			if op == "batch" {
-				if c.raw.Exists(ctx, k.String()).Val() != 0 {
+				if driverOf(c).Exists(ctx, k.String()).Val() != 0 {
 					t.Fatal("batch not applied")
 				}
-			} else if c.raw.Exists(ctx, k.String()).Val() != 1 {
+			} else if driverOf(c).Exists(ctx, k.String()).Val() != 1 {
 				t.Fatal("write not applied")
 			}
-			if op == "expire" && c.raw.PTTL(ctx, k.String()).Val() <= 0 {
+			if op == "expire" && driverOf(c).PTTL(ctx, k.String()).Val() <= 0 {
 				t.Fatal("expiry not applied")
 			}
 		})
@@ -363,7 +363,7 @@ func TestRedisTypedDataRejectsStoredJSONAndHonorsFullBounds(t *testing.T) {
 	}
 	k := key(data.HashKind, "json")
 	for _, stored := range []string{`1.0`, `"wrong"`, `null`} {
-		if err := c.raw.HSet(ctx, k.String(), "field", stored).Err(); err != nil {
+		if err := driverOf(c).HSet(ctx, k.String(), "field", stored).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if got, hit, err := h.Get(ctx, "json", "field"); got != 0 || hit || err == nil {
@@ -376,7 +376,7 @@ func TestRedisTypedDataRejectsStoredJSONAndHonorsFullBounds(t *testing.T) {
 	for i := range members {
 		members[i] = strconv.Itoa(i)
 	}
-	if err := c.raw.SAdd(ctx, setKey.String(), members...).Err(); err != nil {
+	if err := driverOf(c).SAdd(ctx, setKey.String(), members...).Err(); err != nil {
 		t.Fatal(err)
 	}
 	got, err := c.SetMembers(ctx, setKey, l)

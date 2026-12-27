@@ -84,7 +84,7 @@ func TestRedisRawRustParityAndNativeEntryOperations(t *testing.T) {
 		if changed, err := keys.Expire(ctx, logical, cache.For(time.Minute)); err != nil || !changed {
 			t.Fatal(changed, err)
 		}
-		ttl := c.raw.PTTL(ctx, key(logical).String()).Val()
+		ttl := driverOf(c).PTTL(ctx, key(logical).String()).Val()
 		if ttl <= 0 || ttl > time.Minute {
 			t.Fatal(ttl)
 		}
@@ -162,7 +162,7 @@ func TestRedisRawPipelineServerErrorsDoNotClaimRollbackOrPublishResults(t *testi
 				}
 			}
 			for _, k := range []raw.Key{first, last} {
-				if yes := c.raw.Exists(ctx, k.String()).Val(); yes != 1 {
+				if yes := driverOf(c).Exists(ctx, k.String()).Val(); yes != 1 {
 					t.Fatal("successful command incorrectly rolled back", yes)
 				}
 			}
@@ -211,7 +211,7 @@ func TestRedisRawUnknownAcknowledgementHasOneAttempt(t *testing.T) {
 			failure := errors.New("acknowledgement lost")
 			var calls atomic.Int32
 			if mode == "expiry" {
-				if err := c.raw.Set(ctx, k.String(), "1", time.Minute).Err(); err != nil {
+				if err := driverOf(c).Set(ctx, k.String(), "1", time.Minute).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -220,7 +220,7 @@ func TestRedisRawUnknownAcknowledgementHasOneAttempt(t *testing.T) {
 				hook.command = "eval"
 			}
 			hook.pipeline = mode == "pipeline" || mode == "transaction"
-			c.raw.AddHook(hook)
+			driverOf(c).AddHook(hook)
 			cmd := raw.NewCommand("INCRBY", raw.DecodeInt64()).Key(k).Arg(raw.Int64(1))
 			var result int64
 			var err error
@@ -253,10 +253,10 @@ func TestRedisRawUnknownAcknowledgementHasOneAttempt(t *testing.T) {
 			if result != 0 || !errors.Is(err, failure) || calls.Load() != 1 {
 				t.Fatal(result, err, calls.Load())
 			}
-			if value := c.raw.Get(ctx, k.String()).Val(); value != "1" {
+			if value := driverOf(c).Get(ctx, k.String()).Val(); value != "1" {
 				t.Fatal("write retried or did not apply", value)
 			}
-			if mode == "expiry" && c.raw.PTTL(ctx, k.String()).Val() != -1 {
+			if mode == "expiry" && driverOf(c).PTTL(ctx, k.String()).Val() != -1 {
 				t.Fatal("expiry did not apply")
 			}
 		})
@@ -324,13 +324,13 @@ func TestRedisRawNamespaceValidationPreservesOtherOwnedNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	track(outside.String())
-	if err := c.raw.Set(ctx, outside.String(), "preserved", time.Minute).Err(); err != nil {
+	if err := driverOf(c).Set(ctx, outside.String(), "preserved", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := raw.NewCommand("DEL", raw.DecodeInt64()).Key(inside).Key(outside).Run(ctx, store); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if got := c.raw.Get(ctx, outside.String()).Val(); got != "preserved" {
+	if got := driverOf(c).Get(ctx, outside.String()).Val(); got != "preserved" {
 		t.Fatal(got)
 	}
 }

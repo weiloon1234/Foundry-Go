@@ -35,9 +35,9 @@ type Selection struct {
 }
 
 // Project returns the manifest restricted to selection: the selected operations,
-// raw routes and channels, the types they reach, the tables and notifications
-// that belong to them, the public schema roots, and application-wide locales,
-// enums, permissions and public browser settings. Errors retain built-ins plus
+// raw routes and channels, the types they reach, the tables, enums and
+// notifications that belong to them, the public schema roots, and application-wide
+// locales, permissions and public browser settings. Errors retain built-ins plus
 // the application definitions referenced by selected operations, so a projected
 // client's ErrorCode set can shrink. Every Routes, Channels and Paths entry must
 // select something, a Guards entry must name a guard the manifest uses, and the
@@ -88,7 +88,7 @@ func (m *Manifest) Project(selection Selection) (*Manifest, error) {
 		byID, byPath := routes.selects(string(route.ID)), paths.selects(route.Path)
 		return byID || byPath
 	}
-	result := Document{Version: document.Version, Roots: document.Roots, ErrorType: document.ErrorType, Locales: document.Locales, Enums: document.Enums, Permissions: document.Permissions, PublicConfig: document.PublicConfig}
+	result := Document{Version: document.Version, Roots: document.Roots, ErrorType: document.ErrorType, Locales: document.Locales, Permissions: document.Permissions, PublicConfig: document.PublicConfig}
 	selectedErrors := make(map[foundryhttp.ErrorCode]bool)
 	for _, definition := range foundryhttp.ErrorDefinitions() {
 		selectedErrors[definition.Code] = true
@@ -246,6 +246,12 @@ func (m *Manifest) Project(selection Selection) (*Manifest, error) {
 	for _, typ := range document.Types {
 		if reached[typ.ID] {
 			result.Types = append(result.Types, typ)
+		}
+	}
+	for _, definition := range document.Enums {
+		// An enum that no type uses belongs to the whole application.
+		if _, used := types[enumID(definition)]; !used || reached[enumID(definition)] {
+			result.Enums = append(result.Enums, definition)
 		}
 	}
 	return freeze(result)

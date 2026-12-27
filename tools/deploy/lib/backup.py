@@ -121,7 +121,7 @@ def service_coverage(inventory):
         if len(inventory.copies(name)) > 1:
             scope["ordinal"] = identity.ordinal
             state.update(ordinal=identity.ordinal,
-                         persistent_state_paths=[services.ServicePaths.for_unit(identity, inventory.resolution.id).state])
+                         persistent_state_paths=[services.ServicePaths.for_unit(identity, inventory.resolution.id, role).state])
         if role.state.kind == "local-unprotected":
             findings.append({"code": "service_state_unprotected", **scope})
         elif role.state.kind == "external":

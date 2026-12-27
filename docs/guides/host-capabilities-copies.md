@@ -200,7 +200,7 @@ password={{secret.PASSWORD_FILE}}
 `recreate` renders the copy's current value on each start. Private snapshots keep
 root ownership, instance-group access, mode 0640, and no-follow reads.
 Copy-scoped secrets give each copy its own value. Like role secrets, they are
-readable by every role of the instance because roles share one account. Rendered
+readable by every role that runs under the instance account. Rendered
 baselines and recreated configs do not isolate secret values between roles either.
 Secret bytes stay out of argv, unit files, descriptors, public plans, and framework
 diagnostics. Applications remain responsible for their own logging.

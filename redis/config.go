@@ -149,7 +149,7 @@ func (c Config) snapshot() Config {
 	}
 	return c
 }
-func (c Config) options() *driver.Options {
+func driverOptions(c Config) *driver.Options {
 	var transport *tls.Config
 	if c.TLS == VerifyTLS {
 		transport = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -168,7 +168,9 @@ func (c Config) options() *driver.Options {
 		PoolTimeout: c.PoolTimeout, PoolSize: c.MaxConnections, MaxActiveConns: c.MaxConnections,
 		MaxIdleConns: c.MaxConnections, MaxConcurrentDials: c.MaxConnections,
 		ConnMaxIdleTime: c.MaxIdleTime, ConnMaxLifetime: c.MaxLifetime,
-		DisableIdentity: true, MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled}}
+		// The driver's separate pipeline pool is not bounded by MaxActiveConns.
+		PipelinePoolSize: -1,
+		DisableIdentity:  true, MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled}}
 	if transport != nil {
 		options.Dialer = tlsDialer(transport, c.ConnectTimeout)
 	}

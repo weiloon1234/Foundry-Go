@@ -69,7 +69,7 @@ func collectLabels(document Document) labelUses {
 	}
 	for _, enumeration := range document.Enums {
 		for _, item := range enumeration.Cases {
-			uses.Add(item.LabelKey, "enum "+enumeration.PackagePath+"."+enumeration.Name+" case "+item.Name)
+			uses.Add(item.LabelKey, "enum "+string(enumID(enumeration))+" case "+item.Name)
 		}
 	}
 	for _, permission := range document.Permissions {

@@ -21,7 +21,8 @@ import (
 type FileID string
 
 // FileInfo never exposes an absolute server path. The IDs of a Sink expire when
-// its process restarts, and the ID of an active file expires on clear or rotation.
+// its process restarts, and the ID of the active file expires when it is cleared.
+// After a rotation only ReadFile accepts the old ID and reads the archive.
 type FileInfo struct {
 	ID       FileID    `json:"id"`
 	Name     string    `json:"name"`
@@ -35,7 +36,7 @@ type FileInfo struct {
 // the middle of a record. Data is owned by the caller and must be treated as text.
 type FileRead struct {
 	// ID selects the log file generation to read, as listed by Files. An ID that is not 64 bytes
-	// long is invalid, and one that matches no current generation fails as a conflict.
+	// long is invalid, and one that matches no file any more fails as a conflict.
 	ID FileID
 	// Offset is the byte position to start at. -1 starts at the newest Limit bytes; a position past the
 	// end of the file fails as a conflict, and a value below -1 is invalid.
@@ -189,6 +190,17 @@ func (f *rotatingFile) findFile(id FileID) (FileInfo, error) {
 	return FileInfo{}, expiredFile()
 }
 
+// readable is findFile for a reader: an ID that the active file had before a
+// rotation names the archive that the file became.
+func (f *rotatingFile) readable(id FileID) (FileInfo, error) {
+	for _, rotated := range f.rotated {
+		if rotated.id == id {
+			return f.fileInfo(rotated.archive)
+		}
+	}
+	return f.findFile(id)
+}
+
 func (id FileID) validate() error {
 	if len(id) != 64 {
 		return safeerror.NewFault(fault.Invalid, "invalid log file identity")
@@ -231,17 +243,21 @@ func (r FileRead) from(file io.ReaderAt, info FileInfo) (FileChunk, error) {
 }
 
 // ReadFile reads a bounded file chunk; offset -1 reads the tail and an offset beyond the file
-// returns a conflict fault.
+// returns a conflict fault. When the active file was rotated since it was listed, its old ID
+// reads the archive that it became, and FileChunk.File names that archive.
 func (s *Sink) ReadFile(ctx context.Context, request FileRead) (chunk FileChunk, err error) {
 	if err := request.validate(); err != nil {
 		return chunk, err
 	}
 	err = s.withFile(ctx, func(f *rotatingFile) error {
-		info, err := f.findFile(request.ID)
-		if err != nil {
-			return err
+		var file *os.File
+		info, err := f.readable(request.ID)
+		if err == nil {
+			file, err = regularLogFile(f.root, info.Name, os.O_RDONLY)
 		}
-		file, err := regularLogFile(f.root, info.Name, os.O_RDONLY)
+		if errors.Is(err, os.ErrNotExist) {
+			return expiredFile() // Retention removed the archive.
+		}
 		if err != nil {
 			return err
 		}

@@ -74,6 +74,9 @@ func Define[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, 
 	var zero T
 	return zero
 }
+func DefineGenerated[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, opts ...Option) T {
+	return Define(name, declare, opts...)
+}
 `, nil)
 
 	info := &types.Info{
@@ -91,11 +94,16 @@ func Define[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, 
 }
 
 func TestDirectCall(t *testing.T) {
+	t.Run("Define", func(t *testing.T) { testDirectCall(t, "Define") })
+	t.Run("DefineGenerated", func(t *testing.T) { testDirectCall(t, "DefineGenerated") })
+}
+
+func testDirectCall(t *testing.T, define string) {
 	body := `package sample
 import "github.com/weiloon1234/Foundry-Go/database/orm"
 type User struct{ ID int64 }
 type UserTable struct{ orm.Table[User, int64] }
-var Users = orm.Define("users", func(b orm.Builder[User], u *User) UserTable { return UserTable{} })
+var Users = orm.` + define + `("users", func(b orm.Builder[User], u *User) UserTable { return UserTable{} })
 `
 	a, file := testAnalysis(t, body)
 	diagnostics := a.CheckPackage([]*ast.File{file})

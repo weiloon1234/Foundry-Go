@@ -1,11 +1,11 @@
 {
   "version": 1,
   "files": {
-    "account_foundry.gen.go": "e0bad0866b9a5101c97961e8087168e06cb0a3053a387a8952843fda9ebd6a7d",
-    "archive_foundry.gen.go": "e009fa74a1f7dc9b86f944dde077b6b1e4a0cfd3dbe4b343eba477504d32cb76",
-    "article_foundry.gen.go": "11cc6b8540ab83c8d9656d2d3fd3bc11564c5584df0a5345341156860dac496e",
-    "event_foundry.gen.go": "3345b604ac6352c4303fc34969856fa8ffd91de48ee51a43d5ecde1268513ede",
-    "product_foundry.gen.go": "a89c91d3bc795ad7862c96a1d4e013d6e29b91d7cf2b4fbda9dbfe82dce4b9e7",
-    "widget_model_foundry.gen.go": "b2af30d3d4f161baba20d442fcc542d723903930f48db6badac72535684ea17a"
+    "account_foundry.gen.go": "c275ca301dc946f3fd78fe76c49f9797b8ce2934ef44f5a3c14ff59bb0bc26f3",
+    "archive_foundry.gen.go": "37cbd9f05606c737b6c68e604efec522dad0c9f4fea8893c5672f033001b8907",
+    "article_foundry.gen.go": "079cd6f67da9d9a840e6d5fb61578a1f6f8b3c80398003fad9f78971527a898f",
+    "event_foundry.gen.go": "2fa34c3545369513342bd074cd970d6f13ad284f4a2ef62cbf083dfea7df8a51",
+    "product_foundry.gen.go": "f17411682cb1401fae09879a50392572272c7b3471f85d85edf27ba979caceb2",
+    "widget_model_foundry.gen.go": "ffaddd84cf3d4fd8b84cf8a2f659ca14d8aed0cf6e88887f8807f26c7032dfda"
   }
 }

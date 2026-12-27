@@ -4,6 +4,6 @@
   "description": "Native SDK compiler and bundle acceptance; core SDKs have no runtime dependencies.",
   "devDependencies": {
     "esbuild": "0.28.2",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

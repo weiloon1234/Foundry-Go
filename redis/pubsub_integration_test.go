@@ -189,7 +189,7 @@ func TestPubSubAppliedPublicationWithLostAcknowledgement(t *testing.T) {
 	}
 	t.Cleanup(func() { s.Close(context.Background()) })
 	hook := &lostPublicationAcknowledgement{failure: errors.New("lost acknowledgement")}
-	c.raw.AddHook(hook)
+	driverOf(c).AddHook(hook)
 	if count, err := c.Publish(t.Context(), a, []byte("applied")); count != 0 || !errors.Is(err, hook.failure) || hook.calls.Load() != 1 {
 		t.Fatal(count, err, hook.calls.Load())
 	}

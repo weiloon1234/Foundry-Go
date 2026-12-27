@@ -33,7 +33,10 @@ type Client struct {
 	// ready publishes raw: Start writes raw under mu before storing ready, and
 	// operations read raw only after observing ready (or after draining).
 	ready atomic.Bool
-	raw   *driver.Client
+	// raw is a *driver.Client that driverOf reads. No field or method of an exported
+	// type names a driver type that leads to that client: each package that imports
+	// this one would compile thousands of functions of the driver again.
+	raw any
 
 	mu            sync.Mutex
 	logger        *slog.Logger
@@ -138,7 +141,7 @@ func (c *Client) Start(ctx context.Context) error {
 	c.started = true
 	c.mu.Unlock()
 	defer c.leave()
-	raw := driver.NewClient(c.config.options())
+	raw := driver.NewClient(driverOptions(c.config))
 	starting, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c.mu.Lock()
@@ -173,14 +176,20 @@ func (c *Client) Start(ctx context.Context) error {
 
 // Ping verifies the running client under the same operation bounds as features.
 func (c *Client) Ping(ctx context.Context) error {
-	_, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) { return nil, raw.Ping(ctx).Err() })
+	_, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) { return nil, raw.Ping(ctx).Err() })
 	return err
+}
+
+// driverOf returns the driver's client, or nil before Start and after a failed one.
+func driverOf(c *Client) *driver.Client {
+	raw, _ := c.raw.(*driver.Client)
+	return raw
 }
 
 // execute admits one bounded command. A full MaxOperations bound queues in FIFO
 // order for at most admission.Wait(OperationTimeout) and then returns
 // fault.Overloaded; Close stops waiting callers with fault.Closed.
-func (c *Client) execute(ctx context.Context, operation func(context.Context, *driver.Client) (any, error)) (any, error) {
+func execute(ctx context.Context, c *Client, operation func(context.Context, *driver.Client) (any, error)) (any, error) {
 	if err := c.valid(ctx); err != nil {
 		return nil, err
 	}
@@ -205,7 +214,7 @@ func (c *Client) execute(ctx context.Context, operation func(context.Context, *d
 	if err := operationCtx.Err(); err != nil {
 		return nil, err
 	}
-	value, err := operation(operationCtx, c.raw)
+	value, err := operation(operationCtx, driverOf(c))
 	return value, classify(operationCtx, err)
 }
 
@@ -233,7 +242,7 @@ func (c *Client) Close(ctx context.Context) error {
 		go func() {
 			<-c.drained
 			c.mu.Lock()
-			raw := c.raw
+			raw := driverOf(c)
 			c.mu.Unlock()
 			var err error
 			if raw != nil {
@@ -289,7 +298,7 @@ func (c *Client) Stats() Stats {
 	}
 	c.mu.Lock()
 	value := Stats{Operations: int(c.operations.Load()), Subscriptions: len(c.subscriptions), Ready: c.ready.Load() && !c.closing, Closing: c.closing}
-	raw := c.raw
+	raw := driverOf(c)
 	c.mu.Unlock()
 	if raw != nil {
 		pool := raw.PoolStats()

@@ -67,17 +67,29 @@ func TestFileReaderReadsAnotherProcessWithoutDisturbingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("fourth\n")
-	if _, err := reader.ReadFile(ctx, FileRead{ID: active, Offset: 6, Limit: 7}); !errors.Is(err, fault.Conflict) {
-		t.Fatal("a position in the rotated file was read from the new one", err)
-	}
 	files, err = reader.Files(ctx)
 	if err != nil || len(files) != 2 || !files[0].Active || files[1].Active || !strings.HasPrefix(files[1].Name, "default-worker.jsonl.foundry-") {
 		t.Fatal(files, err)
+	}
+	// A page that listed the file before the rotation still reads it to its end.
+	if chunk, err := openReader(t, path).ReadFile(ctx, FileRead{ID: active, Offset: 13, Limit: 100}); err != nil || string(chunk.Data) != "third\n" || chunk.More || chunk.File != files[1] {
+		t.Fatal("a position in the rotated file was lost or read from the new one", string(chunk.Data), chunk.File, err)
 	}
 	for i, want := range []string{"fourth\n", "first\nsecond\nthird\n"} {
 		if chunk, err := reader.ReadFile(ctx, FileRead{ID: files[i].ID, Limit: 100}); err != nil || string(chunk.Data) != want || chunk.File != files[i] {
 			t.Fatal(string(chunk.Data), err)
 		}
+	}
+
+	if owned, err = sink.Files(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.ClearFile(ctx, owned[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	write("fifth\n")
+	if _, err := reader.ReadFile(ctx, FileRead{ID: files[0].ID, Limit: 100}); !errors.Is(err, fault.Conflict) {
+		t.Fatal("a cleared file is still readable", err)
 	}
 }
 

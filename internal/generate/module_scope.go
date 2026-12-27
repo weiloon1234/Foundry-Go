@@ -44,18 +44,12 @@ func loadModuleScope(ctx context.Context, dir string) (moduleScope, error) {
 			return scope, nil
 		}
 	}
-	cmd := exec.CommandContext(ctx, "go", "mod", "edit", "-json", filepath.Join(scope.root, "go.mod"))
-	cmd.Dir = scope.root
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return scope, ctx.Err()
-		}
-		return scope, fmt.Errorf("read module file %s: %w: %s", filepath.Join(scope.root, "go.mod"), err, strings.TrimSpace(stderr.String()))
+	output, err := goOutput(ctx, scope.root, "mod", "edit", "-json", filepath.Join(scope.root, "go.mod"))
+	if err != nil {
+		return scope, fmt.Errorf("read module file %s: %w", filepath.Join(scope.root, "go.mod"), err)
 	}
 	var file moduleFileJSON
-	if err := json.Unmarshal(stdout.Bytes(), &file); err != nil {
+	if err := json.Unmarshal(output, &file); err != nil {
 		return scope, fmt.Errorf("decode module file %s: %w", filepath.Join(scope.root, "go.mod"), err)
 	}
 	scope.path = file.Module.Path
@@ -70,6 +64,30 @@ func loadModuleScope(ctx context.Context, dir string) (moduleScope, error) {
 		return scope, err
 	}
 	return scope, nil
+}
+
+// mainModules returns the pattern of every package of the module that dir is in,
+// and of each other module of its workspace.
+func mainModules(ctx context.Context, dir string) ([]string, error) {
+	output, err := goOutput(ctx, dir, "list", "-m", "-f", "{{.Path}}/...")
+	if err != nil {
+		return nil, fmt.Errorf("list the modules of the workspace: %w", err)
+	}
+	return strings.Fields(string(output)), nil
+}
+
+func goOutput(ctx context.Context, dir string, arguments ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "go", arguments...)
+	cmd.Dir = dir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
 }
 
 // ignored mirrors go.mod ignore semantics: "./x" is relative to the module root;

@@ -1,10 +1,10 @@
 package http
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
-	"html/template"
+	"html"
+	"io"
 	stdhttp "net/http"
 )
 
@@ -17,7 +17,9 @@ main { width: 100%; max-width: 32rem; }
 h1 { margin: .5rem 0; font-size: clamp(1.75rem, 6vw, 2.5rem); line-height: 1.2; }
 p { overflow-wrap: anywhere; }`
 
-const maintenancePageSource = `<!doctype html>
+// The page is assembled without html/template: that package calls methods by name, which
+// makes the linker keep every exported method of every type in an application's binary.
+const maintenancePageStart = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -31,23 +33,24 @@ const maintenancePageSource = `<!doctype html>
 <main>
 <div class="status">503</div>
 <h1>Down for maintenance</h1>
-<p>{{if .}}{{.}}{{else}}This site is temporarily unavailable for scheduled maintenance. Please check back soon.{{end}}</p>
+<p>`
+
+const maintenancePageText = "This site is temporarily unavailable for scheduled maintenance. Please check back soon."
+
+const maintenancePageEnd = `</p>
 </main>
 </body>
 </html>
 `
-
-var maintenancePageTemplate = template.Must(template.New("maintenance").Parse(maintenancePageSource))
 
 var maintenancePageCSP = func() string {
 	hash := sha256.Sum256([]byte(maintenancePageStyle))
 	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }()
 
-func writeMaintenancePage(w stdhttp.ResponseWriter, r *stdhttp.Request, message string) error {
-	var body bytes.Buffer
-	if err := maintenancePageTemplate.Execute(&body, message); err != nil {
-		return err
+func writeMaintenancePage(w stdhttp.ResponseWriter, r *stdhttp.Request, message string) {
+	if message == "" {
+		message = maintenancePageText
 	}
 	header := w.Header()
 	clearResponseRepresentation(header)
@@ -57,7 +60,6 @@ func writeMaintenancePage(w stdhttp.ResponseWriter, r *stdhttp.Request, message 
 	header.Set("Content-Security-Policy", maintenancePageCSP)
 	w.WriteHeader(stdhttp.StatusServiceUnavailable)
 	if r.Method != stdhttp.MethodHead {
-		_, _ = w.Write(body.Bytes())
+		_, _ = io.WriteString(w, maintenancePageStart+html.EscapeString(message)+maintenancePageEnd)
 	}
-	return nil
 }

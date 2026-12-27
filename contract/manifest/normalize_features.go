@@ -24,9 +24,9 @@ func normalizeFeatures(d *Document, types typeIndex) error {
 	if len(d.Enums) > MaxOperations || len(d.Permissions) > MaxOperations || len(d.Notifications) > MaxOperations || len(d.Tables) > MaxOperations {
 		return invalid("feature catalogue is too large")
 	}
-	enums := make(map[string]bool)
+	enums := make(map[contract.TypeID]bool)
 	for i, definition := range d.Enums {
-		id := definition.PackagePath + "." + definition.Name
+		id := enumID(definition)
 		if enums[id] {
 			return invalid("duplicate enum definition")
 		}
@@ -35,7 +35,7 @@ func normalizeFeatures(d *Document, types typeIndex) error {
 		if err != nil {
 			return err
 		}
-		if typ, found := types[contract.TypeID(id)]; found {
+		if typ, found := types[id]; found {
 			values := make([]string, 0, len(normalized.Cases))
 			for _, c := range normalized.Cases {
 				values = append(values, string(c.Value))
@@ -53,7 +53,7 @@ func normalizeFeatures(d *Document, types typeIndex) error {
 		d.Enums[i] = normalized
 	}
 	slices.SortFunc(d.Enums, func(a, b enum.Definition) int {
-		return strings.Compare(a.PackagePath+"."+a.Name, b.PackagePath+"."+b.Name)
+		return cmp.Compare(enumID(a), enumID(b))
 	})
 	permissions := make(map[auth.PermissionName]bool)
 	for _, p := range d.Permissions {

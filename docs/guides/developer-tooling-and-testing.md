@@ -1089,6 +1089,7 @@ mismatch:
 | `route-helper-missing` | `flat-routes#generated-helpers` |  |
 | `model-table` | `model-declarations#recipe-declare-table` |  |
 | `query-discarded` | `model-queries#recipe-read-models` |  |
+| `insert-incomplete` | `model-writes#recipe-write-models` |  |
 | `label-untranslated` | `developer-tooling-and-testing#contract-labels` |  |
 | `enum-list` | `migrations-and-seeding#recipe-enum-lists` |  |
 | `migration-unregistered` | `migrations-and-seeding#recipe-register-migration` |  |

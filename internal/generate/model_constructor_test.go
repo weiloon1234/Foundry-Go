@@ -105,7 +105,8 @@ func TestModelConstructorCompleteness(t *testing.T) {
 				continue
 			}
 			count++
-			if !used[fn.Name.Name] {
+			// Generated code calls DefineGenerated; Define is for declarations written by hand.
+			if !used[fn.Name.Name] && fn.Name.Name != "Define" {
 				t.Errorf("exported ORM declaration constructor %s has no exercised generator spelling; add its declaration and golden", fn.Name.Name)
 			}
 		}

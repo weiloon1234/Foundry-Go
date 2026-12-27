@@ -55,6 +55,7 @@ func TestModelGuideDeclarationSpelling(t *testing.T) {
 		"type UserTable = orm.Table[User, int]",
 		"type UserTable struct { *orm.Table[User, int] }",
 		"var Users = orm.Define(\"users\", bindUser)",
+		"var Users = orm.DefineGenerated(\"users\", bindUser)",
 		"var userIdentity = orm.IdentityOf(Users.Table, Users.Key())",
 		"func (u User) FoundryIdentity() (model.Identity, error) { return userIdentity.ReferenceOf(u).Identity() }",
 		"import table \"github.com/weiloon1234/Foundry-Go/database/orm\"\ntype UserTable struct { table.Table[User, int] }",

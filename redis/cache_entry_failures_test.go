@@ -93,11 +93,11 @@ func TestEntryLostAcknowledgementsDoNotReturnSuccessOrRetry(t *testing.T) {
 				}
 				failure := errors.New("entry acknowledgement lost")
 				var calls atomic.Int32
-				c.raw.AddHook(lostEntryAcknowledgement{script: script, calls: &calls, failure: failure})
+				driverOf(c).AddHook(lostEntryAcknowledgement{script: script, calls: &calls, failure: failure})
 				// Hooks added first are outermost. The lost-ack hook must observe
 				// this unforwarded NOSCRIPT and the real EVAL fallback separately.
 				cold := &coldScriptCache{script: script}
-				c.raw.AddHook(cold)
+				driverOf(c).AddHook(cold)
 				var result bool
 				var count uint64
 				switch operation {
@@ -123,10 +123,10 @@ func TestEntryLostAcknowledgementsDoNotReturnSuccessOrRetry(t *testing.T) {
 				if result || count != 0 || !errors.Is(err, failure) || calls.Load() != 1 || cold.misses.Load() != 1 {
 					t.Fatal(result, count, err, calls.Load(), cold.misses.Load())
 				}
-				if operation == "expire" && c.raw.PTTL(t.Context(), physical).Val() != -1 {
+				if operation == "expire" && driverOf(c).PTTL(t.Context(), physical).Val() != -1 {
 					t.Fatal("applied expiry was rolled back")
 				}
-				if operation == "batch" && c.raw.Exists(t.Context(), physical).Val() != 0 {
+				if operation == "batch" && driverOf(c).Exists(t.Context(), physical).Val() != 0 {
 					t.Fatal("applied batch was rolled back")
 				}
 			})

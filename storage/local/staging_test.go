@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -113,7 +115,7 @@ func TestStagingAdmissionPreservesSmallWritesAndActualLifetime(t *testing.T) {
 	}
 }
 
-func TestStagingFailedCleanupRetainsBytesUntilPrune(t *testing.T) {
+func TestStagingFailedCleanupRetainsBytesUntilItCanBeRemoved(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permission fault requires an unprivileged filesystem owner")
 	}
@@ -134,27 +136,77 @@ func TestStagingFailedCleanupRetainsBytesUntilPrune(t *testing.T) {
 		}
 		return 0, io.ErrUnexpectedEOF
 	}), storage.PutOptions{})
-	if chmodErr := os.Chmod(path, 0700); chmodErr != nil {
-		t.Fatal(chmodErr)
-	}
 	var detail *storage.Error
 	if err == nil || !errors.As(err, &detail) || !detail.Cleanup().IsSet() {
 		t.Fatal("missing cleanup failure", err)
 	}
-	if _, err := backend.Put(stagingBusyContext(t), stagingKey(t, "blocked"), strings.NewReader("next"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) {
-		t.Fatal("failed cleanup released its bytes", err)
+	if _, err := backend.Put(t.Context(), stagingKey(t, "blocked"), strings.NewReader("next"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatal("an entry that cannot be removed released its bytes or hid the reason", err)
 	}
-	if n, err := backend.Prune(t.Context(), time.Now(), MaxPrune); err != nil || n != 1 {
-		t.Fatal("cleanup did not recover reservation", n, err)
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := backend.Put(t.Context(), stagingKey(t, "recovered"), strings.NewReader("next"), storage.PutOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	if names := stagingEntries(t, config.Root); len(names) != 0 {
+		t.Fatal("the failed cleanup was not repeated", names)
+	}
 }
 
-func TestStagingRestartAccountsForInterruptedRecords(t *testing.T) {
+// A store without staging limits has no admission that could remove the entry later.
+func TestStagingStartRemovesInterruptedRecords(t *testing.T) {
+	for _, limits := range []StagingLimits{{}, {MaxActive: 1, MaxBytes: 8, SmallObjectBytes: 2}} {
+		config := DefaultConfig(t.TempDir())
+		config.MaxObjectBytes = 8
+		config.Staging = limits
+		backend, err := Open(t.Context(), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, name, _, err := backend.createStaging(t.Context(), storage.PutOptions{}, storage.PutOperation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reserved, ok := stagingReservation(name); !ok || (reserved == -1) != (limits == StagingLimits{}) {
+			t.Fatal("staging limits did not decide the reservation", name)
+		}
+		if _, err := file.WriteString("orphaned"); err != nil {
+			t.Fatal(err)
+		}
+		peer, err := Open(t.Context(), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if names := stagingEntries(t, config.Root); !slices.Equal(names, []string{name}) {
+			t.Fatal("start removed the entry of a living writer", names)
+		}
+		if err := errors.Join(file.Close(), peer.Close(), backend.Close()); err != nil {
+			t.Fatal(err)
+		}
+		backend, err = Open(t.Context(), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if names := stagingEntries(t, config.Root); len(names) != 0 {
+			t.Fatal("start kept interrupted staging", names)
+		}
+		if _, err := backend.Put(t.Context(), stagingKey(t, "recovered"), strings.NewReader("next"), storage.PutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := backend.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStagingStartToleratesAnEntryThatCannotBeRemoved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission fault requires an unprivileged filesystem owner")
+	}
 	config := DefaultConfig(t.TempDir())
 	config.MaxObjectBytes = 8
+	config.Staging = StagingLimits{MaxActive: 1, MaxBytes: 8, SmallObjectBytes: 2}
 	backend, err := Open(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
@@ -163,33 +215,24 @@ func TestStagingRestartAccountsForInterruptedRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reserved, ok := stagingReservation(name); !ok || reserved != -1 {
-		t.Fatal("disabled staging limits did not produce an unreserved file", name)
-	}
-	if _, err := file.WriteString("orphaned"); err != nil {
+	if err := errors.Join(file.Close(), backend.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Close(); err != nil {
+	path := filepath.Join(config.Root, stagingDirectory)
+	if err := os.Chmod(path, 0500); err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.Close(); err != nil {
-		t.Fatal(err)
-	}
-	config.Staging = StagingLimits{MaxActive: 1, MaxBytes: 8, SmallObjectBytes: 2}
-
+	defer os.Chmod(path, 0700)
 	backend, err = Open(t.Context(), config)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("a leftover kept the store from starting", err)
 	}
 	defer backend.Close()
-	if _, err := backend.Put(stagingBusyContext(t), stagingKey(t, "blocked"), strings.NewReader("next"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) {
-		t.Fatal("restart forgot interrupted staging", err)
+	if names := stagingEntries(t, config.Root); !slices.Equal(names, []string{name}) {
+		t.Fatal("unexpected staging", names)
 	}
-	if n, err := backend.Prune(t.Context(), time.Now(), MaxPrune); err != nil || n != 1 {
-		t.Fatal(n, err)
-	}
-	if _, err := backend.Put(t.Context(), stagingKey(t, "recovered"), strings.NewReader("next"), storage.PutOptions{}); err != nil {
-		t.Fatal(err)
+	if _, err := backend.Put(t.Context(), stagingKey(t, "blocked"), strings.NewReader("next"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatal("the blocked write did not report the reason", err)
 	}
 }
 
@@ -230,32 +273,27 @@ func TestStagingRecoveryIgnoresPublishedListingCeiling(t *testing.T) {
 				t.Fatal("published objects exceeded listing ceiling during recovery", err)
 			}
 			defer backend.Close()
-			ctx := t.Context()
-			if orphan {
-				ctx = stagingBusyContext(t)
+			if names := stagingEntries(t, config.Root); len(names) != 0 {
+				t.Fatal("recovery kept unreserved staging", names)
 			}
-			_, err = backend.Put(ctx, stagingKey(t, "after-restart"), strings.NewReader("next"), storage.PutOptions{})
-			if orphan {
-				if !errors.Is(err, fault.Overloaded) {
-					t.Fatal("recovery omitted unreserved staging", err)
-				}
-			} else if err != nil {
+			if _, err = backend.Put(t.Context(), stagingKey(t, "after-restart"), strings.NewReader("next"), storage.PutOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			var want uint64
-			if orphan {
-				want = 1
+			if err := os.WriteFile(filepath.Join(config.Root, stagingDirectory, tempPrefix+strings.Repeat("c", 32)), []byte("orphaned"), 0600); err != nil {
+				t.Fatal(err)
 			}
-			if removed, err := backend.Prune(t.Context(), time.Now(), MaxPrune); err != nil || removed != want {
+			if removed, err := backend.Prune(t.Context(), time.Now().Add(-time.Hour), MaxPrune); err != nil || removed != 0 {
+				t.Fatal("pruning ignored its age limit", removed, err)
+			}
+			if removed, err := backend.Prune(t.Context(), time.Now(), MaxPrune); err != nil || removed != 1 {
 				t.Fatal("pruning scanned published shards or missed staging", removed, err)
 			}
-
 		})
 	}
 }
 
 func TestStagingRecoveryReconcilesOtherOwners(t *testing.T) {
-	for _, outcome := range []string{"publish", "abort", "prune", "replace"} {
+	for _, outcome := range []string{"publish", "abort", "prune", "admission"} {
 		t.Run(outcome, func(t *testing.T) {
 			config := DefaultConfig(t.TempDir())
 			config.MaxObjectBytes = 8
@@ -322,46 +360,48 @@ func TestStagingRecoveryReconcilesOtherOwners(t *testing.T) {
 				}
 				return
 			}
-			directory := filepath.Join(config.Root, stagingDirectory)
-			if err := os.MkdirAll(directory, 0700); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(directory, tempPrefix+strings.Repeat("a", 32))
-			if err := os.WriteFile(path, []byte("orphaned"), 0600); err != nil {
-				t.Fatal(err)
-			}
-
 			peer, err := Open(t.Context(), config)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer peer.Close()
-			if _, err := peer.Put(stagingBusyContext(t), stagingKey(t, "blocked"), strings.NewReader("next"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) {
-				t.Fatal("recovery did not account before admission", err)
+			// The entry appears after both started, as when a third process is killed.
+			path := filepath.Join(config.Root, stagingDirectory, tempPrefix+strings.Repeat("a", 32))
+			if err := os.WriteFile(path, []byte("orphaned"), 0600); err != nil {
+				t.Fatal(err)
 			}
 			if outcome == "prune" {
-				if n, err := writer.Prune(t.Context(), time.Now(), MaxPrune); err != nil || n != 1 {
+				if n, err := peer.Prune(t.Context(), time.Now(), MaxPrune); err != nil || n != 1 {
 					t.Fatal(n, err)
 				}
-			} else {
-				replacement := path + "-replacement"
-				if err := os.WriteFile(replacement, []byte("new"), 0600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Rename(replacement, path); err != nil {
-					t.Fatal(err)
-				}
-				// The new inode still consumes three bytes, but must not inherit the old
-				// inode's eight-byte charge or disappear merely because its name is reused.
-				if _, err := peer.Put(stagingBusyContext(t), stagingKey(t, "still-blocked"), strings.NewReader("next"), storage.PutOptions{}); !errors.Is(err, fault.Overloaded) {
-					t.Fatal("replacement was not charged", err)
-				}
+			} else if _, err := peer.Put(t.Context(), stagingKey(t, "small"), strings.NewReader("ok"), storage.PutOptions{Size: value.Set[int64](2)}); err != nil {
+				t.Fatal(err)
+			} else if names := stagingEntries(t, config.Root); len(names) != 1 {
+				t.Fatal("a write outside the budget scanned staging", names)
 			}
-			if _, err := peer.Put(t.Context(), stagingKey(t, "recovered"), strings.NewReader("next"), storage.PutOptions{Size: value.Set[int64](4)}); err != nil {
-				t.Fatal("foreign removal/replacement retained stale bytes", err)
+			if _, err := writer.Put(t.Context(), stagingKey(t, "recovered"), strings.NewReader("next"), storage.PutOptions{Size: value.Set[int64](4)}); err != nil {
+				t.Fatal("the entry of a dead writer retained its bytes", err)
+			}
+			if names := stagingEntries(t, config.Root); len(names) != 0 {
+				t.Fatal("admission kept the entry of a dead writer", names)
 			}
 		})
 	}
+}
+
+func stagingEntries(t *testing.T, root string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, stagingDirectory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if stagingName(entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
 }
 
 func stagingBusyContext(t *testing.T) context.Context {

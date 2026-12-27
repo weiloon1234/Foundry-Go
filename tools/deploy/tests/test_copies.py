@@ -36,7 +36,7 @@ def numbered_inventory(count=3):
     for identity, role in t.expand_placement(original.topology, INSTANCE, placed.placement).items():
         spec = replace(original.specs[original.identity(identity.role)], identity=identity)
         if isinstance(role, t.ExecutableRole):
-            paths = services.ServicePaths.for_unit(identity, resolution.id)
+            paths = services.ServicePaths.for_unit(identity, resolution.id, role)
             spec = replace(spec, arguments=tuple(services.resolve_argument(argument, role, spec, resolution, paths, (), {})
                                                for argument in role.arguments))
         specs.append(spec)
@@ -93,7 +93,7 @@ class CopyFoundationTests(unittest.TestCase):
         for identity in copies:
             self.assertIn(inventory.units[identity], content)
             rendered = services.render_unit(inventory, identity, entry, "a" * 64)
-            self.assertIn(services.ServicePaths.for_unit(identity, inventory.resolution.id).base, rendered)
+            self.assertIn(services.runtime_base(identity, inventory.resolution.id), rendered)
             self.assertIn(f'"{identity.role}" "{identity.ordinal}"', rendered)
         starts, deadlines = [], []
         def start(identity, deadline):
@@ -347,7 +347,7 @@ class CopyFoundationTests(unittest.TestCase):
             if key.role != "relay":
                 continue
             spec = replace(inventory.specs[inventory.identity("relay")], identity=key)
-            paths = services.ServicePaths.for_unit(key, CURRENT)
+            paths = services.ServicePaths.for_unit(key, CURRENT, role)
             for argument in (*role.arguments, *(value for _, value in role.environment)):
                 self.assertEqual(services.resolve_argument(argument, role, spec, inventory.resolution, paths, (), {}), str(key.ordinal))
             rendered = runtime_config._render_service_json(b'{"copy": 0}', (("/copy", role.arguments[0]),),
@@ -365,6 +365,6 @@ class CopyFoundationTests(unittest.TestCase):
         resolution = replace(inventory.resolution, endpoints=listeners.allocate_private(INSTANCE,
             listeners.private_listeners(inventory.topology, placed), (), ()))
         spec = replace(inventory.specs[inventory.identity("relay")], identity=c.UnitIdentity(INSTANCE, "relay", 2))
-        paths = services.ServicePaths.for_unit(spec.identity, CURRENT)
+        paths = services.ServicePaths.for_unit(spec.identity, CURRENT, role)
         value = services.resolve_argument(t.Argument.parse({"listener_port": "control"}), role, spec, resolution, paths, (), {})
         self.assertEqual(value, str(next(e.port for e in resolution.endpoints if e.role == "relay" and e.ordinal == 2)))

@@ -7,7 +7,9 @@ import (
 	"github.com/weiloon1234/Foundry-Go/internal/ormcore"
 )
 
-func configureFieldMethods(d *declaration) {
+// bindModelMethods finds the model's Mutate methods by reflection and binds each one to
+// its column. It reports false when the model's method set is invalid.
+func bindModelMethods(d *declaration) bool {
 	fields := make(map[string]reflect.Type, len(d.core.columns))
 	columns := make(map[string]*columnCore, len(d.core.columns))
 	for _, c := range d.core.columns {
@@ -17,7 +19,7 @@ func configureFieldMethods(d *declaration) {
 	methods, err := modelmeta.FieldMethods(d.typ, fields)
 	if err != nil {
 		d.fail("methods", err.Error())
-		return
+		return false
 	}
 	for _, method := range methods {
 		if method.Prefix != "Mutate" {
@@ -44,6 +46,10 @@ func configureFieldMethods(d *declaration) {
 			d.fail(c.field.Name, err.Error())
 		}
 	}
+	return true
+}
+
+func configureMutators(d *declaration) {
 	for _, c := range d.core.columns {
 		if c.requiresMutator && c.mutator.Apply == nil {
 			d.fail(c.field.Name, "Input column requires a typed mutator or matching Mutate"+c.field.Name)

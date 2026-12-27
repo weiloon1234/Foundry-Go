@@ -41,7 +41,7 @@ func (c *Client) Publish(ctx context.Context, channel pubsub.Channel, data []byt
 	if err := c.validatePublication(ctx, channel, data); err != nil {
 		return 0, err
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return raw.Publish(ctx, channel.String(), data).Result()
 	})
 	if err != nil {
@@ -301,7 +301,7 @@ func (s *subscription) deliver(channel pubsub.Channel, payload []byte) {
 // so acknowledgements are matched in exactly the order commands were sent.
 type hub struct {
 	client   *Client
-	raw      *driver.PubSub
+	raw      subscriptionConnection
 	lifetime context.Context
 	cancel   context.CancelFunc
 	closing  atomic.Bool
@@ -318,6 +318,15 @@ type hub struct {
 	readDone, heartbeatDone chan struct{}
 	done                    chan struct{}
 	closeErr                error
+}
+
+// subscriptionConnection is what a hub uses of a *driver.PubSub, whose type stays hidden like Client.raw.
+type subscriptionConnection interface {
+	Subscribe(ctx context.Context, channels ...string) error
+	Unsubscribe(ctx context.Context, channels ...string) error
+	Receive(ctx context.Context) (any, error)
+	Ping(ctx context.Context, payload ...string) error
+	Close() error
 }
 
 // hubChannel tracks one exact channel on the shared connection.
@@ -341,7 +350,7 @@ func newHub(c *Client) *hub {
 	lifetime, cancel := context.WithCancel(context.Background())
 	h := &hub{client: c, lifetime: lifetime, cancel: cancel, streams: make(map[*subscription]struct{}), channels: make(map[string]*hubChannel), pong: make(chan uint64, 1), readDone: make(chan struct{}), heartbeatDone: make(chan struct{}), done: make(chan struct{})}
 	// Empty construction performs no I/O; the reader dials on first use.
-	h.raw = c.raw.Subscribe(lifetime)
+	h.raw = driverOf(c).Subscribe(lifetime)
 	c.enter()
 	go h.receive()
 	go h.heartbeat()

@@ -105,17 +105,17 @@ func (f *historyFixture) snapshot() map[string]string {
 	out := map[string]string{}
 	var cursor uint64
 	for {
-		keys, next, err := f.client.raw.Scan(ctx, cursor, f.prefix+"*", 200).Result()
+		keys, next, err := driverOf(f.client).Scan(ctx, cursor, f.prefix+"*", 200).Result()
 		websocketOK(f.t, err)
 		for _, key := range keys {
-			kind := f.client.raw.Type(ctx, key).Val()
+			kind := driverOf(f.client).Type(ctx, key).Val()
 			switch kind {
 			case "hash":
-				out[key] = "hash " + fmt.Sprint(f.client.raw.HGetAll(ctx, key).Val())
+				out[key] = "hash " + fmt.Sprint(driverOf(f.client).HGetAll(ctx, key).Val())
 			case "zset":
-				out[key] = "zset " + fmt.Sprint(f.client.raw.ZRangeWithScores(ctx, key, 0, -1).Val())
+				out[key] = "zset " + fmt.Sprint(driverOf(f.client).ZRangeWithScores(ctx, key, 0, -1).Val())
 			case "string":
-				out[key] = "string " + f.client.raw.Get(ctx, key).Val()
+				out[key] = "string " + driverOf(f.client).Get(ctx, key).Val()
 			default:
 				out[key] = kind
 			}
@@ -127,7 +127,7 @@ func (f *historyFixture) snapshot() map[string]string {
 }
 
 func (f *historyFixture) epoch() string {
-	return f.client.raw.HGet(f.t.Context(), f.name("epoch"), "id").Val()
+	return driverOf(f.client).HGet(f.t.Context(), f.name("epoch"), "id").Val()
 }
 
 // rawStatus runs the history script on a text of its own (a variant, so that
@@ -145,7 +145,7 @@ func (f *historyFixture) rawStatus(prefix string, request ws.PublishRequest, cha
 	data, err := json.Marshal(wire)
 	websocketOK(f.t, err)
 	args[3] = string(data)
-	reply, err := f.client.raw.Eval(f.t.Context(), prefix+program.source, []string{f.name("metadata"), f.name("connections")}, args...).Slice()
+	reply, err := driverOf(f.client).Eval(f.t.Context(), prefix+program.source, []string{f.name("metadata"), f.name("connections")}, args...).Slice()
 	websocketOK(f.t, err)
 	status, _ := reply[0].(int64)
 	return status
@@ -180,16 +180,16 @@ func TestRedisWebSocketScriptAppendsAndPublishesInOneStep(t *testing.T) {
 	if r1.PrevRevision != 0 || r2.PrevRevision != r1.Revision || r3.PrevRevision != 0 || !(r1.Revision < r2.Revision && r2.Revision < r3.Revision) || r1.Epoch != r2.Epoch || r2.Epoch != r3.Epoch {
 		t.Fatalf("positions: %+v %+v %+v", r1, r2, r3)
 	}
-	if f.client.raw.HGet(ctx, f.name("epoch"), "id").Val() != r1.Epoch || f.client.raw.HGet(ctx, f.name("epoch"), "b:orders").Val() != strconv.FormatUint(r3.Revision, 10) || f.client.raw.HLen(ctx, f.name("epoch")).Val() != 2 {
+	if driverOf(f.client).HGet(ctx, f.name("epoch"), "id").Val() != r1.Epoch || driverOf(f.client).HGet(ctx, f.name("epoch"), "b:orders").Val() != strconv.FormatUint(r3.Revision, 10) || driverOf(f.client).HLen(ctx, f.name("epoch")).Val() != 2 {
 		t.Fatal("the epoch hash holds the id and the whole-channel watermark")
 	}
-	if f.client.raw.HLen(ctx, f.name("metadata")).Val() != 5 || f.client.raw.HGet(ctx, f.name("metadata"), "layout").Val() != "2" {
+	if driverOf(f.client).HLen(ctx, f.name("metadata")).Val() != 5 || driverOf(f.client).HGet(ctx, f.name("metadata"), "layout").Val() != "2" {
 		t.Fatal("namespace metadata is not layout 2")
 	}
-	if f.client.raw.ZCard(ctx, f.scopeKey(room1, "order")).Val() != 2 || f.client.raw.ZCard(ctx, f.scopeKey(room1, "deadlines")).Val() != 2 || f.client.raw.HLen(ctx, f.scopeKey(room1, "data")).Val() != 2 || f.client.raw.HLen(ctx, f.scopeKey(room1, "info")).Val() != 4 {
+	if driverOf(f.client).ZCard(ctx, f.scopeKey(room1, "order")).Val() != 2 || driverOf(f.client).ZCard(ctx, f.scopeKey(room1, "deadlines")).Val() != 2 || driverOf(f.client).HLen(ctx, f.scopeKey(room1, "data")).Val() != 2 || driverOf(f.client).HLen(ctx, f.scopeKey(room1, "info")).Val() != 4 {
 		t.Fatal("a scope keeps four keys with equal counts")
 	}
-	if settings := f.client.raw.HGet(ctx, f.scopeKey(room1, "info"), "settings").Val(); settings != "3:4096:30000" {
+	if settings := driverOf(f.client).HGet(ctx, f.scopeKey(room1, "info"), "settings").Val(); settings != "3:4096:30000" {
 		t.Fatal("scope settings", settings)
 	}
 	fresh := f.read(room1, historyPolicy3, 3, ws.MessageID{})
@@ -269,7 +269,7 @@ func TestRedisWebSocketTrimsEachScopeOnItsOwnAndByDeadline(t *testing.T) {
 		t.Fatalf("another room evicted this room's history: %+v", got)
 	}
 	// Expiry by deadline: the oldest entry's deadline passes (a test-owned key).
-	websocketOK(t, f.client.raw.ZAdd(ctx, f.scopeKey(room1, "deadlines"), driver.Z{Score: 1, Member: e[1].String()}).Err())
+	websocketOK(t, driverOf(f.client).ZAdd(ctx, f.scopeKey(room1, "deadlines"), driver.Z{Score: 1, Member: e[1].String()}).Err())
 	if got := f.read(room1, historyPolicy3, 0, e[1]); got.Verdict != ws.ResumeNotRetained {
 		t.Fatalf("an expired position resumed: %+v", got)
 	}
@@ -280,12 +280,12 @@ func TestRedisWebSocketTrimsEachScopeOnItsOwnAndByDeadline(t *testing.T) {
 		t.Fatalf("a fresh read returned an expired entry: %+v", fresh)
 	}
 	e[4], _, _ = f.publish(room1, historyPolicy3, `{"n":4}`)
-	if f.client.raw.ZScore(ctx, f.scopeKey(room1, "order"), e[1].String()).Err() == nil || f.client.raw.ZCard(ctx, f.scopeKey(room1, "order")).Val() != 3 {
+	if driverOf(f.client).ZScore(ctx, f.scopeKey(room1, "order"), e[1].String()).Err() == nil || driverOf(f.client).ZCard(ctx, f.scopeKey(room1, "order")).Val() != 3 {
 		t.Fatal("an append did not prune the expired prefix")
 	}
 	// Every entry expired: the scope retains nothing.
 	for _, id := range e[2:] {
-		websocketOK(t, f.client.raw.ZAdd(ctx, f.scopeKey(room1, "deadlines"), driver.Z{Score: 1, Member: id.String()}).Err())
+		websocketOK(t, driverOf(f.client).ZAdd(ctx, f.scopeKey(room1, "deadlines"), driver.Z{Score: 1, Member: id.String()}).Err())
 	}
 	if got := f.read(room1, historyPolicy3, 0, e[4]); got.Verdict != ws.ResumeNotRetained || !got.Head.IsZero() {
 		t.Fatalf("a scope whose entries all expired retains nothing: %+v", got)
@@ -355,13 +355,13 @@ func TestRedisWebSocketRefusalsWriteNothing(t *testing.T) {
 		}
 	}
 	// Revision headroom and a wrong-typed metadata are refused before any write too.
-	websocketOK(t, f.client.raw.HSet(ctx, f.name("metadata"), "revision", "9007199254740991").Err())
+	websocketOK(t, driverOf(f.client).HSet(ctx, f.name("metadata"), "revision", "9007199254740991").Err())
 	before = f.snapshot()
 	if status := f.rawStatus("", fresh, func(*websocketRequest, []any) {}); status != -5 {
 		t.Fatalf("no revision headroom: status %d", status)
 	}
-	websocketOK(t, f.client.raw.Del(ctx, f.name("metadata")).Err())
-	websocketOK(t, f.client.raw.Set(ctx, f.name("metadata"), "not a hash", 0).Err())
+	websocketOK(t, driverOf(f.client).Del(ctx, f.name("metadata")).Err())
+	websocketOK(t, driverOf(f.client).Set(ctx, f.name("metadata"), "not a hash", 0).Err())
 	before = f.snapshot()
 	if status := f.rawStatus("", fresh, func(*websocketRequest, []any) {}); status != -1 {
 		t.Fatalf("wrong-typed metadata: status %d", status)
@@ -376,8 +376,8 @@ func TestRedisWebSocketRepairsDamagedScopeStateAndNeverRefusesIt(t *testing.T) {
 	t.Run("a wrong-typed data key", func(t *testing.T) {
 		f := newHistoryFixture(t, true)
 		one, _, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
-		websocketOK(t, f.client.raw.Del(ctx, f.scopeKey(room1, "data")).Err())
-		websocketOK(t, f.client.raw.Set(ctx, f.scopeKey(room1, "data"), "x", 0).Err())
+		websocketOK(t, driverOf(f.client).Del(ctx, f.scopeKey(room1, "data")).Err())
+		websocketOK(t, driverOf(f.client).Set(ctx, f.scopeKey(room1, "data"), "x", 0).Err())
 		two, result, _ := f.publish(room1, historyPolicy3, `{"n":2}`)
 		if !result.Repaired || result.PrevRevision != 0 {
 			t.Fatalf("a damaged scope is repaired and restarts its chain: %+v", result)
@@ -389,13 +389,13 @@ func TestRedisWebSocketRepairsDamagedScopeStateAndNeverRefusesIt(t *testing.T) {
 	t.Run("a wrong-typed cap index", func(t *testing.T) {
 		f := newHistoryFixture(t, true)
 		one, _, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
-		websocketOK(t, f.client.raw.Del(ctx, f.index("orders")).Err())
-		websocketOK(t, f.client.raw.Set(ctx, f.index("orders"), "x", 0).Err())
+		websocketOK(t, driverOf(f.client).Del(ctx, f.index("orders")).Err())
+		websocketOK(t, driverOf(f.client).Set(ctx, f.index("orders"), "x", 0).Err())
 		two, result, _ := f.publish(room1, historyPolicy3, `{"n":2}`)
 		if result.Repaired || result.PrevRevision == 0 {
 			t.Fatalf("a damaged index leaves the scope alone: %+v", result)
 		}
-		if f.client.raw.Type(ctx, f.index("orders")).Val() != "zset" {
+		if driverOf(f.client).Type(ctx, f.index("orders")).Val() != "zset" {
 			t.Fatal("the index was not rebuilt")
 		}
 		if got := f.read(room1, historyPolicy3, 0, one); got.Verdict != ws.ResumeAccepted || !sameIDs(ids(got.Entries), two) {
@@ -405,8 +405,8 @@ func TestRedisWebSocketRepairsDamagedScopeStateAndNeverRefusesIt(t *testing.T) {
 	t.Run("a wrong-typed epoch hash", func(t *testing.T) {
 		f := newHistoryFixture(t, true)
 		one, first, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
-		websocketOK(t, f.client.raw.Del(ctx, f.name("epoch")).Err())
-		websocketOK(t, f.client.raw.Set(ctx, f.name("epoch"), "x", 0).Err())
+		websocketOK(t, driverOf(f.client).Del(ctx, f.name("epoch")).Err())
+		websocketOK(t, driverOf(f.client).Set(ctx, f.name("epoch"), "x", 0).Err())
 		_, second, _ := f.publish(room1, historyPolicy3, `{"n":2}`)
 		if second.Epoch == first.Epoch || !second.Repaired {
 			t.Fatalf("a damaged epoch hash is replaced by a new epoch, and the old scope read as invalid: %+v %+v", first, second)
@@ -420,7 +420,7 @@ func TestRedisWebSocketRepairsDamagedScopeStateAndNeverRefusesIt(t *testing.T) {
 			f := newHistoryFixture(t, true)
 			one, _, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
 			f.publish(room1, historyPolicy3, `{"n":2}`)
-			websocketOK(t, f.client.raw.Del(ctx, f.scopeKey(room1, part)).Err())
+			websocketOK(t, driverOf(f.client).Del(ctx, f.scopeKey(room1, part)).Err())
 			if got := f.read(room1, historyPolicy3, 0, one); got.Verdict != ws.ResumeNotRetained || !got.Head.IsZero() {
 				t.Fatalf("a scope missing a key is read as absent: %+v", got)
 			}
@@ -439,7 +439,7 @@ func TestRedisWebSocketRepairsDamagedScopeStateAndNeverRefusesIt(t *testing.T) {
 	t.Run("a scope of another epoch", func(t *testing.T) {
 		f := newHistoryFixture(t, true)
 		one, _, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
-		websocketOK(t, f.client.raw.HSet(ctx, f.scopeKey(room1, "info"), "epoch", strings.Repeat("e", 32)).Err())
+		websocketOK(t, driverOf(f.client).HSet(ctx, f.scopeKey(room1, "info"), "epoch", strings.Repeat("e", 32)).Err())
 		if got := f.read(room1, historyPolicy3, 0, one); got.Verdict != ws.ResumeNotRetained {
 			t.Fatalf("a scope of another epoch is absent: %+v", got)
 		}
@@ -451,8 +451,8 @@ func TestRedisWebSocketRepairsDamagedScopeStateAndNeverRefusesIt(t *testing.T) {
 		f := newHistoryFixture(t, true)
 		one, _, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
 		two, _, _ := f.publish(room1, historyPolicy3, `{"n":2}`)
-		websocketOK(t, f.client.raw.HDel(ctx, f.scopeKey(room1, "data"), two.String()).Err())
-		websocketOK(t, f.client.raw.HSet(ctx, f.scopeKey(room1, "data"), "bogus", "x").Err())
+		websocketOK(t, driverOf(f.client).HDel(ctx, f.scopeKey(room1, "data"), two.String()).Err())
+		websocketOK(t, driverOf(f.client).HSet(ctx, f.scopeKey(room1, "data"), "bogus", "x").Err())
 		if got := f.read(room1, historyPolicy3, 0, one); got.Verdict != ws.ResumeNotRetained || len(got.Entries) != 0 || !got.Head.IsZero() {
 			t.Fatalf("a scope whose order and data disagree is invalid, never encoded: %+v", got)
 		}
@@ -480,12 +480,12 @@ func TestRedisWebSocketCreatingMetadataRotatesTheEpoch(t *testing.T) {
 	ctx := t.Context()
 	one, first, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
 	// The metadata alone is lost: the revision counter would restart.
-	websocketOK(t, f.client.raw.Del(ctx, f.name("metadata")).Err())
+	websocketOK(t, driverOf(f.client).Del(ctx, f.name("metadata")).Err())
 	read := f.read(room1, historyPolicy3, 0, ws.MessageID{})
 	if read.Epoch != "" || !read.Head.IsZero() {
 		t.Fatalf("a read that creates metadata answers from no epoch: %+v", read)
 	}
-	if f.client.raw.Exists(ctx, f.name("epoch")).Val() != 0 || f.client.raw.HLen(ctx, f.name("metadata")).Val() != 5 {
+	if driverOf(f.client).Exists(ctx, f.name("epoch")).Val() != 0 || driverOf(f.client).HLen(ctx, f.name("metadata")).Val() != 5 {
 		t.Fatal("creating metadata removes the epoch hash and writes layout 2")
 	}
 	_, second, _ := f.publish(room1, historyPolicy3, `{"n":2}`)
@@ -496,13 +496,13 @@ func TestRedisWebSocketCreatingMetadataRotatesTheEpoch(t *testing.T) {
 		t.Fatalf("a position of the old epoch resumed: %+v", got)
 	}
 	// An append that creates the metadata publishes under a new epoch.
-	websocketOK(t, f.client.raw.Del(ctx, f.name("metadata")).Err())
+	websocketOK(t, driverOf(f.client).Del(ctx, f.name("metadata")).Err())
 	_, third, _ := f.publish(room1, historyPolicy3, `{"n":3}`)
 	if third.Epoch == second.Epoch || f.epoch() != third.Epoch {
 		t.Fatalf("an append creating metadata rotates first: %+v %+v", second, third)
 	}
 	// Losing the epoch hash alone: every scope reads as absent.
-	websocketOK(t, f.client.raw.Del(ctx, f.name("epoch")).Err())
+	websocketOK(t, driverOf(f.client).Del(ctx, f.name("epoch")).Err())
 	if got := f.read(room1, historyPolicy3, 0, unknownID(t)); got.Epoch != "" || got.Verdict != ws.ResumeNotRetained {
 		t.Fatalf("without an epoch nothing is retained: %+v", got)
 	}
@@ -516,8 +516,8 @@ func TestRedisWebSocketLayout2RefusesLayout1MetadataWithoutWriting(t *testing.T)
 	ctx := t.Context()
 	bounds, err := websocketBounds(f.key.Limits())
 	websocketOK(t, err)
-	websocketOK(t, f.client.raw.HSet(ctx, f.name("metadata"), "policy", f.key.Policy(), "limits", string(bounds), "time", strconv.FormatInt(time.Now().UnixMilli(), 10), "revision", "0").Err())
-	websocketOK(t, f.client.raw.PExpire(ctx, f.name("metadata"), time.Minute).Err())
+	websocketOK(t, driverOf(f.client).HSet(ctx, f.name("metadata"), "policy", f.key.Policy(), "limits", string(bounds), "time", strconv.FormatInt(time.Now().UnixMilli(), 10), "revision", "0").Err())
+	websocketOK(t, driverOf(f.client).PExpire(ctx, f.name("metadata"), time.Minute).Err())
 	before := f.snapshot()
 	err = f.backend.WebSocketCheck(ctx, f.key)
 	if !errors.Is(err, ws.PolicyConflict) || !strings.Contains(err.Error(), "another layout") {
@@ -557,7 +557,7 @@ func TestRedisWebSocketLowerConnectionLimitIsAPolicyConflict(t *testing.T) {
 	for i := range stored {
 		stored[i] = driver.Z{Score: float64(time.Now().Add(time.Minute).UnixMilli()), Member: unknownID(t).String()}
 	}
-	websocketOK(t, f.client.raw.ZAdd(ctx, f.name("connections"), stored[:2]...).Err())
+	websocketOK(t, driverOf(f.client).ZAdd(ctx, f.name("connections"), stored[:2]...).Err())
 	lower := f.key.Limits()
 	lower.Connections, lower.ConnectionsPerSubject = 1, 1
 	key, err := ws.NewClusterKey(f.key.Namespace(), f.key.Policy(), lower, true)
@@ -566,7 +566,7 @@ func TestRedisWebSocketLowerConnectionLimitIsAPolicyConflict(t *testing.T) {
 		t.Fatalf("connections stored under a higher limit are a policy conflict: %v", err)
 	}
 	websocketOK(t, f.backend.WebSocketCheck(ctx, f.key))
-	websocketOK(t, f.client.raw.ZAdd(ctx, f.name("connections"), stored...).Err())
+	websocketOK(t, driverOf(f.client).ZAdd(ctx, f.name("connections"), stored...).Err())
 	if err = f.backend.WebSocketCheck(ctx, f.key); err == nil || errors.Is(err, ws.PolicyConflict) {
 		t.Fatalf("more connections than the stored limit is corrupt state: %v", err)
 	}
@@ -599,7 +599,7 @@ func TestRedisWebSocketReplacesAnUnusedPolicy(t *testing.T) {
 	}
 	// The process ended without closing its connection, and the lease is over.
 	lapsed := driver.Z{Score: float64(time.Now().Add(-time.Second).UnixMilli()), Member: id.String()}
-	websocketOK(t, f.client.raw.ZAdd(ctx, f.name("connections"), lapsed).Err())
+	websocketOK(t, driverOf(f.client).ZAdd(ctx, f.name("connections"), lapsed).Err())
 	// Redis notices the closed subscription a moment later.
 	for started := time.Now(); ; time.Sleep(5 * time.Millisecond) {
 		if err = f.backend.WebSocketCheck(ctx, next); err == nil {
@@ -648,11 +648,11 @@ func TestRedisWebSocketScopeCapEvictsWholeScopes(t *testing.T) {
 	// Deterministic expiry order of the index, whatever the clock resolution:
 	// the first room's scope expires first.
 	now := time.Now()
-	websocketOK(t, f.client.raw.ZAdd(ctx, f.index("orders"), driver.Z{Score: float64(now.Add(time.Hour).UnixMilli()), Member: room1.Hash()}, driver.Z{Score: float64(now.Add(2 * time.Hour).UnixMilli()), Member: room2.Hash()}).Err())
+	websocketOK(t, driverOf(f.client).ZAdd(ctx, f.index("orders"), driver.Z{Score: float64(now.Add(time.Hour).UnixMilli()), Member: room1.Hash()}, driver.Z{Score: float64(now.Add(2 * time.Hour).UnixMilli()), Member: room2.Hash()}).Err())
 	if third := publish(room3); third.Evicted != 1 {
 		t.Fatalf("the cap evicts one scope: %+v", third)
 	}
-	if f.client.raw.Exists(ctx, f.scopeKey(room1, "order"), f.scopeKey(room1, "deadlines"), f.scopeKey(room1, "data"), f.scopeKey(room1, "info")).Val() != 0 || f.client.raw.ZCard(ctx, f.index("orders")).Val() != 2 || f.client.raw.ZScore(ctx, f.index("orders"), room1.Hash()).Err() == nil {
+	if driverOf(f.client).Exists(ctx, f.scopeKey(room1, "order"), f.scopeKey(room1, "deadlines"), f.scopeKey(room1, "data"), f.scopeKey(room1, "info")).Val() != 0 || driverOf(f.client).ZCard(ctx, f.index("orders")).Val() != 2 || driverOf(f.client).ZScore(ctx, f.index("orders"), room1.Hash()).Err() == nil {
 		t.Fatal("the scope that expires first was not removed whole")
 	}
 	if got := f.read(room1, historyPolicy3, 0, first); got.Verdict != ws.ResumeNotRetained {
@@ -680,7 +680,7 @@ func TestRedisWebSocketScopeMemoryStaysWithinTheEstimate(t *testing.T) {
 	}
 	var total int64
 	for _, key := range []string{f.scopeKey(scope, "order"), f.scopeKey(scope, "deadlines"), f.scopeKey(scope, "data"), f.scopeKey(scope, "info"), f.index("audit")} {
-		usage, err := f.client.raw.MemoryUsage(ctx, key, 0).Result()
+		usage, err := driverOf(f.client).MemoryUsage(ctx, key, 0).Result()
 		websocketOK(t, err)
 		total += usage
 	}
@@ -697,9 +697,9 @@ func TestRedisWebSocketCostDoesNotGrowWithTheReplayCount(t *testing.T) {
 	}
 	f := newHistoryFixture(t, true)
 	cost := func(run func()) int64 {
-		before := commandCalls(t, f.client.raw)
+		before := commandCalls(t, driverOf(f.client))
 		run()
-		after := commandCalls(t, f.client.raw)
+		after := commandCalls(t, driverOf(f.client))
 		var delta int64
 		for name, calls := range after {
 			if name != "info" {
@@ -729,7 +729,7 @@ func TestRedisWebSocketCostDoesNotGrowWithTheReplayCount(t *testing.T) {
 
 func TestRedisWebSocketRecordsTheServerFactsTheDesignNeeds(t *testing.T) {
 	f := newHistoryFixture(t, true)
-	info, err := f.client.raw.Info(t.Context(), "server", "memory", "stats").Result()
+	info, err := driverOf(f.client).Info(t.Context(), "server", "memory", "stats").Result()
 	websocketOK(t, err)
 	var major int
 	for _, line := range strings.Split(info, "\n") {
@@ -825,7 +825,7 @@ func TestRedisWebSocketLoadRotatesTheEpochOncePerNewText(t *testing.T) {
 		t.Fatalf("before the rotation: %+v", got)
 	}
 	recorder := &recordingRedis{}
-	f.client.raw.AddHook(recorder)
+	driverOf(f.client).AddHook(recorder)
 	other := f.variantBackend(true)
 	// (b) The first call of a backend whose digest is new meets NOSCRIPT and
 	// loads through the transaction, which removes the epoch hash.
@@ -833,7 +833,7 @@ func TestRedisWebSocketLoadRotatesTheEpochOncePerNewText(t *testing.T) {
 	if names := recorder.names(); !slices.Equal(names, []string{"evalsha", "multi", "del", "eval", "exec"}) || recorder.noscripts() != 1 {
 		t.Fatalf("a new text is loaded by one transaction after one NOSCRIPT: %v", names)
 	}
-	if f.client.raw.Exists(ctx, f.name("epoch")).Val() != 0 {
+	if driverOf(f.client).Exists(ctx, f.name("epoch")).Val() != 0 {
 		t.Fatal("the load did not rotate the epoch")
 	}
 	if got := f.read(room1, historyPolicy3, 0, one); got.Verdict != ws.ResumeNotRetained {
@@ -869,11 +869,11 @@ func TestRedisWebSocketNamespacesAndGatesNeverShareACachedText(t *testing.T) {
 	_, firstEpoch, _ := f.publish(room1, historyPolicy3, `{"n":1}`)
 	second.publish(room1, historyPolicy3, `{"n":1}`)
 	recorder := &recordingRedis{}
-	second.client.raw.AddHook(recorder)
+	driverOf(second.client).AddHook(recorder)
 	// The second namespace's first call of a new text gets its own NOSCRIPT and
 	// rotates only its own epoch.
 	websocketOK(t, second.variantBackend(true).WebSocketCheck(ctx, second.key))
-	if recorder.noscripts() != 1 || second.client.raw.Exists(ctx, second.name("epoch")).Val() != 0 || second.epoch() != "" {
+	if recorder.noscripts() != 1 || driverOf(second.client).Exists(ctx, second.name("epoch")).Val() != 0 || second.epoch() != "" {
 		t.Fatalf("the second namespace's load did not rotate it: %v", recorder.names())
 	}
 	if f.epoch() != firstEpoch.Epoch {
@@ -882,7 +882,7 @@ func TestRedisWebSocketNamespacesAndGatesNeverShareACachedText(t *testing.T) {
 	// The gate: a gate-off text of the same base may be cached without letting a
 	// gate-on text skip its NOSCRIPT.
 	recorder = &recordingRedis{}
-	f.client.raw.AddHook(recorder)
+	driverOf(f.client).AddHook(recorder)
 	if err := f.variantBackend(false).WebSocketCheck(ctx, f.keyWithGate(false)); err == nil {
 		t.Fatal("a gate-off program must refuse layout-2 metadata")
 	}
@@ -921,7 +921,7 @@ type restrictedUser struct {
 func (f *historyFixture) restricted(drop []string, channels bool) *restrictedUser {
 	t := f.t
 	t.Helper()
-	admin := driver.NewClient(f.config.options())
+	admin := driver.NewClient(driverOptions(f.config))
 	t.Cleanup(func() { _ = admin.Close() })
 	name, password := "foundry-ws-"+rand.Text(), rand.Text()
 	rules := []string{"reset", "on", ">" + password, "resetkeys", "resetchannels", "-@all", "~" + f.prefix + "*"}
@@ -956,7 +956,7 @@ func (f *historyFixture) restricted(drop []string, channels bool) *restrictedUse
 	backend, err := NewWebSocketBackend(client)
 	websocketOK(t, err)
 	recorder := &recordingRedis{}
-	client.raw.AddHook(recorder)
+	driverOf(client).AddHook(recorder)
 	return &restrictedUser{name: name, admin: admin, client: client, backend: backend, recorder: recorder}
 }
 
@@ -996,7 +996,7 @@ func TestRedisWebSocketRefusedLoadCachesNothingAndRotatesNothing(t *testing.T) {
 			websocketOK(t, user.admin.ACLSetUser(ctx, user.name, "+"+denied).Err())
 			user.recorder.reset()
 			websocketOK(t, user.backend.WebSocketCheck(ctx, f.key))
-			if user.recorder.noscripts() != 1 || f.client.raw.Exists(ctx, f.name("epoch")).Val() != 0 {
+			if user.recorder.noscripts() != 1 || driverOf(f.client).Exists(ctx, f.name("epoch")).Val() != 0 {
 				t.Fatalf("the granted load did not meet NOSCRIPT and rotate: %v", user.recorder.names())
 			}
 			user.recorder.reset()
@@ -1047,7 +1047,7 @@ func TestRedisWebSocketMetadataCreatingCallWithoutDelIsARefusalBeforeAnyWrite(t 
 	// The text is cached by the server before the user calls it (SCRIPT LOAD writes no key), so the user's
 	// EVALSHA runs the script without a load that its missing DEL would refuse earlier.
 	program := installVariant(user.backend, f.key.String(), true, "no-del-"+rand.Text())
-	websocketOK(t, f.client.raw.ScriptLoad(ctx, program.source).Err())
+	websocketOK(t, driverOf(f.client).ScriptLoad(ctx, program.source).Err())
 	request := publishRequestWith(t, f.key, room1, `{"n":1}`)
 	request.Policy = historyPolicy3
 	_, err := user.backend.WebSocketPublish(ctx, f.key, request)
@@ -1066,7 +1066,7 @@ func TestRedisWebSocketMetadataCreatingCallWithoutDelIsARefusalBeforeAnyWrite(t 
 	if _, err := user.backend.WebSocketPublish(ctx, f.key, retry); err != nil {
 		t.Fatalf("the next permitted call must work: %v", err)
 	}
-	if f.client.raw.Exists(ctx, f.name("metadata")).Val() != 1 {
+	if driverOf(f.client).Exists(ctx, f.name("metadata")).Val() != 1 {
 		t.Fatal("the permitted call did not create the metadata")
 	}
 }
@@ -1077,8 +1077,8 @@ func TestRedisWebSocketNamespaceWithoutHistoryRunsTodaysScriptWithTheCurrentGran
 	bounds, err := websocketBounds(f.key.Limits())
 	websocketOK(t, err)
 	// Metadata exactly as the previous release wrote it: four fields.
-	websocketOK(t, f.client.raw.HSet(ctx, f.name("metadata"), "policy", f.key.Policy(), "limits", string(bounds), "time", strconv.FormatInt(time.Now().UnixMilli(), 10), "revision", "0").Err())
-	websocketOK(t, f.client.raw.PExpire(ctx, f.name("metadata"), time.Minute).Err())
+	websocketOK(t, driverOf(f.client).HSet(ctx, f.name("metadata"), "policy", f.key.Policy(), "limits", string(bounds), "time", strconv.FormatInt(time.Now().UnixMilli(), 10), "revision", "0").Err())
+	websocketOK(t, driverOf(f.client).PExpire(ctx, f.name("metadata"), time.Minute).Err())
 	user := f.restricted(nil, true)
 	instance, connection := websocketID[ws.Instance](t), websocketID[ws.Connection](t)
 	websocketOK(t, user.backend.WebSocketCheck(ctx, f.key))
@@ -1090,7 +1090,7 @@ func TestRedisWebSocketNamespaceWithoutHistoryRunsTodaysScriptWithTheCurrentGran
 	_, err = user.backend.WebSocketMembers(ctx, f.key, room1)
 	websocketOK(t, err)
 	websocketOK(t, user.backend.WebSocketClose(ctx, f.key, instance, connection))
-	if f.client.raw.HLen(ctx, f.name("metadata")).Val() != 4 || f.client.raw.HExists(ctx, f.name("metadata"), "layout").Val() {
+	if driverOf(f.client).HLen(ctx, f.name("metadata")).Val() != 4 || driverOf(f.client).HExists(ctx, f.name("metadata"), "layout").Val() {
 		t.Fatal("the metadata of a namespace without history changed shape")
 	}
 	for key := range f.snapshot() {
@@ -1143,7 +1143,7 @@ func TestRedisWebSocketRefusedLoadWithARefusedDiscardNeverLeavesAConnectionInsid
 		t.Fatalf("sent %v: after a refused DISCARD the adapter ends the connection with a PING on an expired deadline", names)
 	}
 	for i := 0; i <= int(f.config.MaxConnections); i++ {
-		if reply, err := user.client.raw.Ping(ctx).Result(); err != nil || reply != "PONG" {
+		if reply, err := driverOf(user.client).Ping(ctx).Result(); err != nil || reply != "PONG" {
 			t.Fatalf("call %d on the same client answered %q, %v", i, reply, err)
 		}
 	}

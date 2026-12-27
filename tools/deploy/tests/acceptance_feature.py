@@ -44,6 +44,7 @@ import firewall
 import listeners
 import network_confinement
 import services
+import acceptance_accounts as accounts
 import acceptance_copies_consumers
 import acceptance_copies_ops
 import acceptance_external as external
@@ -653,7 +654,7 @@ def assert_public_listener_binding(inventory, profile):
 
 
 def assert_secret_template(host, inventory, entry, secret):
-    paths = services.ServicePaths.for_unit(inventory.specs[inventory.identity("relay")].identity, inventory.resolution.id)
+    paths = services.ServicePaths.for_unit(inventory.specs[inventory.identity("relay")].identity, inventory.resolution.id, inventory.roles["relay"])
     config = Path(paths.config("private", "rendered-template", "relay.yaml"))
     account = pwd.getpwnam(entry["name"])
     assert config.is_file(), "Prepared secret template is missing"
@@ -766,7 +767,7 @@ def assert_unix_binding(host, inventory, entry):
 
 
 def feature_archive(source, destination, host_id, *, confined=False, copies=0, version=None,
-                    extra_files=None, pending_secret=False, external_listeners=None):
+                    extra_files=None, pending_secret=False, external_listeners=None, separate_account=False):
     with tarfile.open(source, "r:gz") as incoming:
         files = {item.name: incoming.extractfile(item).read() for item in incoming if item.isfile()}
     manifest = json.loads(files.pop("manifest.json"))
@@ -846,6 +847,8 @@ def feature_archive(source, destination, host_id, *, confined=False, copies=0, v
             "restart": {"policy": "on-failure", "delay_seconds": 5, "burst": 5},
             "limits": {"memory_bytes": 67108864, "cpu_percent": 100, "tasks": 16},
             "maintenance": "continue", "state": {"kind": "disposable"}})
+        if separate_account:
+            accounts.declare(raw["roles"][-1])
         topology = parse_topology(raw)
         invalid = copy.deepcopy(raw)
         invalid["roles"][-1].pop("network")
@@ -987,7 +990,7 @@ def assert_numbered_copies(host, inventory, entry, count):
             response = connection.getresponse()
             assert response.status == 200
             delivered = json.loads(response.read(4096))
-        paths = services.ServicePaths.for_unit(identity, inventory.resolution.id)
+        paths = services.ServicePaths.for_unit(identity, inventory.resolution.id, inventory.roles[identity.role])
         state = Path(paths.state) / "data/probe"
         assert delivered == {"ordinal": identity.ordinal, "pid": int(live["MainPID"]), "state": str(state),
                              "unix": unix.path, "shared_read_only": True, "provider_ready": True, "frame_ready": True}
@@ -1023,7 +1026,7 @@ def assert_bounded_start_records(host, project, profile, inventory):
     unit = inventory.units[identity]
     store = admission.AdmissionStore(host, profile["instance_id"])
     admitted = store.runtime / "admitted" / identity.record_key
-    base = Path(services.ServicePaths.for_unit(identity, inventory.resolution.id).base)
+    base = Path(services.runtime_base(identity, inventory.resolution.id))
 
     def restart():
         # reset-failed clears the start rate limit the fast restarts would otherwise meet; restart returns after the start hooks.
@@ -1056,7 +1059,7 @@ def assert_bounded_start_records(host, project, profile, inventory):
         contracts.atomic_json(admitted / (ident + ".json"), dead, mode=0o600)
         seeded.append(ident + ".json")
     # A dead base of a resolution nothing names: the same restart removes it, never the unit's own base.
-    dead_base = Path(services.ServicePaths.for_unit(identity, str(uuid.UUID(int=0xacc0de, version=4))).base)
+    dead_base = Path(services.runtime_base(identity, str(uuid.UUID(int=0xacc0de, version=4))))
     (dead_base / "invocations").mkdir(parents=True)
     (dead_base / "view/config").mkdir(parents=True)
     restart()
@@ -1181,14 +1184,15 @@ def assert_installed_resolutions(host, entry, inventory, remaining, *, just_rest
     for ref in set(installed.values()) | set(loaded.values()):
         record = contracts.read_json(store.durable / "generations" / ref.filename)
         assert ref.resolution in remaining and record["resolution_id"] == ref.resolution and record["unit"] == asdict(ref.unit)
-        launch = host.paths.opt(entry["name"]) / "runtime" / ref.resolution / "launch.json"
-        assert host.paths.p(record["launch_file"]) == launch
         if ref.resolution not in specs_by_resolution:
-            saved = contracts.read_json(launch)
+            saved = contracts.read_json(host.paths.opt(entry["name"]) / "runtime" / ref.resolution / "launch.json")
             assert saved["resolution"]["id"] == ref.resolution
             deployment = contracts.Deployment.parse(saved["deployment"])
-            specs_by_resolution[ref.resolution] = {spec.identity: spec for spec in deployment.units}
-        spec = specs_by_resolution[ref.resolution][ref.unit]
+            specs_by_resolution[ref.resolution] = ({role.common.name: role for role in parse_topology(saved["topology"]).roles},
+                                                   {spec.identity: spec for spec in deployment.units})
+        roles, specs = specs_by_resolution[ref.resolution]
+        assert record["launch_file"] == services.start_record(entry, ref.unit, roles[ref.unit.role], ref.resolution)
+        spec = specs[ref.unit]
         assert contracts.canonical_digest(contracts.record_document(spec)) == ref.spec, ref.unit
     site = listeners.feature_site(host, entry).read_text()
     assert any(listeners.renders_site(entry, listeners._feature_inventory(host, entry, identifier), site)
@@ -1225,7 +1229,7 @@ def assert_history_compacted(host, project, profile, entry, seeded, selected_ope
     return len(gone)
 
 
-def next_release(host, project, profile, inventory, entry, source, count, external_listeners=None):
+def next_release(host, project, profile, inventory, entry, source, count, external_listeners=None, *, separate_account):
     """Plan and activate a release newer than every retained one, with this many copies."""
     from contracts import VERSION_PATTERN
     from feature_lifecycle import load
@@ -1237,7 +1241,7 @@ def next_release(host, project, profile, inventory, entry, source, count, extern
     version = stamp + "-" + hashlib.sha256((inventory.deployment.release + str(count) + uuid.uuid4().hex).encode()).hexdigest()[:40]
     _, target, _, _ = feature_archive(source, archive, profile["host"]["host_id"],
                                       confined=True, copies=count, version=version,
-                                      external_listeners=external_listeners)
+                                      external_listeners=external_listeners, separate_account=separate_account)
     activation = request(project, profile, archive=str(archive), archive_sha256=digest(archive), operation_id=str(uuid.uuid4()))
     plan = action("release-plan", activation)
     assert plan["start_check"] == {name: "can_start" for name in plan["enabled_roles"] if name.partition("@")[0] in BUILTIN_COMMANDS}
@@ -1260,20 +1264,30 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     private_paths = check_copy_consumers(host, entry, inventory)
     original_secrets = {name: Path(path).read_bytes() for name, path in private_paths.items()}
 
-    def resize(count, declared=None):
+    def resize(count, declared=None, separate_account=None):
+        """Deploy another number of copies. separate_account can also move one program to another account."""
         nonlocal profile, inventory, entry, previous, private_paths
+        account = inventory.roles[accounts.ROLE].separate_account
+        separate_account = account if separate_account is None else separate_account
+        moved = separate_account is not account
         before_units = set(inventory.copies(COPIES_ROLE))
         after_units = {UnitIdentity(profile["instance_id"], COPIES_ROLE, ordinal) for ordinal in range(1, count + 1)}
-        added, removed = after_units - before_units, before_units - after_units
+        added, removed, survivors = after_units - before_units, before_units - after_units, before_units & after_units
         reviewed = declared != profile.get("external_listeners")
-        plan, result, profile, inventory, entry = next_release(host, project, profile, inventory, entry, source, count, declared)
+        plan, result, profile, inventory, entry = next_release(host, project, profile, inventory, entry, source, count,
+                                                               declared, separate_account=separate_account)
         assert ("external_listeners" in plan) is reviewed, "The review must name a changed declaration, and only that"
         assert set(plan["added_units"]) == set(unit_selection_names(sorted(added)))
         assert set(plan["removed_units"]) == set(unit_selection_names(sorted(removed)))
-        assert set(unit_selection_names(sorted(before_units & after_units))) <= set(plan["retained_units"])
+        if moved:  # Beside shared directories, a change of one running program restarts all of them.
+            assert plan["retained_units"] == []
+        else:
+            assert {accounts.ROLE, *unit_selection_names(sorted(survivors))} <= set(plan["retained_units"])
         current = assert_numbered_copies(host, inventory, entry, count)
-        for identity in before_units & after_units:
-            assert current[identity] == previous[identity], "Count change disturbed a surviving copy"
+        for identity in survivors:
+            lasting = ("state", "marker") if moved else previous[identity]
+            assert all(current[identity][name] == previous[identity][name] for name in lasting), \
+                "Count change disturbed a surviving copy"
         if removed:
             store = admission.AdmissionStore(host, profile["instance_id"])
             closure = admission.read_owned(host, store.runtime / "boot.json", ClosureEvidence.parse)
@@ -1298,7 +1312,8 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
     external.assert_verified()
     rollback_target = inventory.deployment.release
     restored_snapshot = previous
-    resize(2)
+    resize(2, separate_account=True)
+    accounts.check(host, inventory, entry)
     import backup
     files, metadata = backup._archive_files(host, entry)
     import runtime_config
@@ -1338,11 +1353,13 @@ def numbered_count_changes(host, project, profile, inventory, entry, source):
         assert current[identity]["state"] == prior["state"] and current[identity]["marker"] == prior["marker"]
     private_paths = check_copy_consumers(host, entry, inventory, previous_paths=private_paths)
     previous = current
+    accounts.check(host, inventory, entry, returned=True)
     # Keep the rollback proof above, then exercise regrowth to the original profile.
     resize(2)
     retained_enablement = removed_enablement(host, entry)
     for count in (original_count, original_count + 1, original_count):
-        last_deploy = resize(count)
+        last_deploy = resize(count, separate_account=True)
+    accounts.check(host, inventory, entry, returned=True)
     assert profile == original_profile, "Copies scenario did not restore the original archive profile"
     assert set(inventory.copies(COPIES_ROLE)) <= set(services.enabled_units(host, inventory.units))
     assert removed_enablement(host, entry) == retained_enablement, "Regrowth consumed removed-copy enablement history"
@@ -1686,7 +1703,8 @@ def assert_feature_release_removal(host, project, profile, inventory, entry, sou
 
     def archive_for(version, **kwargs):
         archive = shared.WORK / (version + ".tar.gz")
-        feature_archive(source, archive, profile["host"]["host_id"], confined=True, copies=copies, version=version, **kwargs)
+        feature_archive(source, archive, profile["host"]["host_id"], confined=True, copies=copies, version=version,
+                        separate_account=True, **kwargs)
         return archive
 
     def arguments(archive):
@@ -1860,7 +1878,7 @@ for name in sys.argv[1:]:
     passed("rollback to a removed release returned rollback_payload_absent")
     conflict = shared.WORK / "retention-conflict.tar.gz"
     feature_archive(source, conflict, profile["host"]["host_id"], confined=True, copies=copies, version=old(3),
-                    extra_files={"public/changed.txt": b"changed fixture"})
+                    extra_files={"public/changed.txt": b"changed fixture"}, separate_account=True)
     invoke("release-plan", arguments(conflict), error="release_conflict")
     uploaded = arguments(retired)
     plan = action("release-plan", uploaded)
@@ -2012,6 +2030,7 @@ def changes(host, args, cleanup):
     _, _, inventory, _ = load(host, entry)
     assert_public_listener_binding(inventory, profile)
     assert_confined_wildcard(host, inventory)
+    accounts.check(host, inventory, entry)
     for unit in inventory.units.values():
         assert run(["systemctl", "is-active", unit]).stdout.strip() == "active"
     endpoint = assert_unix_binding(host, inventory, entry)
@@ -2105,9 +2124,10 @@ def changes(host, args, cleanup):
     feature_lifecycle.stop_units(host, inventory, {held})
     with single_copy_hold(host, entry, inventory, held):
         cold_transaction(host, entry, inventory, held=held)
+    accounts.check(host, inventory, entry, returned=True)
     assert_cold_admission_reports(project, profile, failure)
     assert_stop(host, project, profile, topology, inventory)
-    print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3->4->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, 66 bounded real starts, maintenance continuity, an open connection to another site and stop closure")
+    print("PASS host capabilities: package, artifact, admission, templates, private/public/Unix app bindings, verified wildcard confinement, a program that moves to its own account, back and again, shared files with reader EROFS and writer ENOSPC, disposable backup exclusion, stale-socket restart, public TCP via nginx stream, numbered copies 3->4->2->4->2->3->4->3 with consumers, retained secrets/state, copy operations, backup and rollback enablement, report, restart, 66 bounded real starts, maintenance continuity, an open connection to another site and stop closure")
 
 
 def removal(host, args, cleanup):
@@ -2122,7 +2142,9 @@ def removal(host, args, cleanup):
     copies = profile["placement"][COPIES_ROLE]
     run(["sh", "-c", OPEN_CONNECTION])
     for count in (copies - 1, copies + 1, copies):
-        _, _, profile, inventory, entry = next_release(host, project, profile, inventory, entry, args.archive, count)
+        _, _, profile, inventory, entry = next_release(host, project, profile, inventory, entry, args.archive, count,
+                                                       separate_account=True)
+    accounts.check(host, inventory, entry)
     inventory, entry, check_paused_opener = assert_feature_release_removal(
         host, project, profile, inventory, entry, args.archive, activation)
     run(["sh", "-c", OPEN_CONNECTION_HELD])
@@ -2142,6 +2164,7 @@ def removal(host, args, cleanup):
     assert services.wait_ready_set(host, inventory, inventory.units, time.monotonic() + 90)
     store.require_cleanup_clear()
     assert_numbered_copies(host, inventory, entry, len(inventory.copies(COPIES_ROLE)))
+    accounts.check(host, inventory, entry, returned=True)
     assert_bounded_receipts(host, profile, inventory)
     public_observation(host, topology, profile, inventory=inventory, opened=True)
     boot, _ = services.admission_units(profile["instance_id"])

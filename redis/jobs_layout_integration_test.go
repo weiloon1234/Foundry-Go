@@ -18,7 +18,7 @@ func TestRedisJobUnsupportedLayoutsRejectWithoutWrites(t *testing.T) {
 		t.Run(layout, func(t *testing.T) {
 			f := newQuarantineFixture(t)
 			f.enqueue(t)
-			if err := f.client.raw.HSet(t.Context(), f.keys[4], "layout", layout).Err(); err != nil {
+			if err := driverOf(f.client).HSet(t.Context(), f.keys[4], "layout", layout).Err(); err != nil {
 				t.Fatal(err)
 			}
 			before := snapshotJobKeys(t, f.client, f.keys)
@@ -48,7 +48,7 @@ func TestRedisJobRejectsTerminalWorkflowMemberInIndependentIndex(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.stored(t, 0, claim.Envelope.ID())), &row); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.raw.ZAdd(t.Context(), f.keys[3], driver.Z{Score: float64(row.Finished), Member: claim.Envelope.ID().String()}).Err(); err != nil {
+	if err := driverOf(f.client).ZAdd(t.Context(), f.keys[3], driver.Z{Score: float64(row.Finished), Member: claim.Envelope.ID().String()}).Err(); err != nil {
 		t.Fatal(err)
 	}
 	f.advance(t, f.backend.config.Retention+time.Second)
@@ -69,7 +69,7 @@ func TestRedisJobWorkflowRequiresCallbackFields(t *testing.T) {
 				f := newQuarantineFixture(t)
 				group := f.workflow(t, false, 1, false)
 				id := group.ID().String()
-				raw, err := f.client.raw.HGet(t.Context(), f.keys[6], id).Result()
+				raw, err := driverOf(f.client).HGet(t.Context(), f.keys[6], id).Result()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -86,7 +86,7 @@ func TestRedisJobWorkflowRequiresCallbackFields(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := f.client.raw.HSet(t.Context(), f.keys[6], id, encoded).Err(); err != nil {
+				if err := driverOf(f.client).HSet(t.Context(), f.keys[6], id, encoded).Err(); err != nil {
 					t.Fatal(err)
 				}
 				before := snapshotJobKeys(t, f.client, f.keys)

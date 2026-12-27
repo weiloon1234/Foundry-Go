@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/weiloon1234/Foundry-Go/enum"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/internal/callback"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonwire"
@@ -81,20 +82,21 @@ func compileSchemaGraph(input Schema, metadataOnly, shared bool) (*compiledSchem
 		if !declarationText(string(typ.ID)) || !account(string(typ.ID)) || !account(string(typ.Element)) || !account(string(typ.Format)) {
 			return nil, invalidSchema()
 		}
-		if typ.enumCases != nil {
+		var resolved *enum.Definition
+		if typ.enumType != nil {
 			if len(typ.Cases) != 0 {
 				return nil, invalidSchema()
 			}
-			var cases []json.RawMessage
+			var definition enum.Definition
 			err := callback.Isolated("resolve JSON enum contract", func() error {
 				var err error
-				cases, err = typ.enumCases()
+				definition, err = typ.enumType()
 				return err
 			})
 			if err != nil {
 				return nil, safeerror.WrapFault(fault.Invalid, "invalid JSON enum contract", err)
 			}
-			typ.Cases, typ.enumCases = cases, nil
+			typ.Cases, typ.enumType, resolved = enumCases(definition), nil, &definition
 		}
 		if !account(typ.Discriminator) || len(typ.Variants) > jsonwire.MaxNodes-fields {
 			return nil, invalidSchema()
@@ -155,7 +157,7 @@ func compileSchemaGraph(input Schema, metadataOnly, shared bool) (*compiledSchem
 		fields += len(typ.Cases)
 		cases := make(map[string]bool, len(typ.Cases))
 		ownedCases := make([]json.RawMessage, 0, len(typ.Cases))
-		for _, literal := range typ.Cases {
+		for i, literal := range typ.Cases {
 			if !account(string(literal)) {
 				return nil, invalidSchema()
 			}
@@ -177,6 +179,12 @@ func compileSchemaGraph(input Schema, metadataOnly, shared bool) (*compiledSchem
 			}
 			cases[string(canonical)] = true
 			ownedCases = append(ownedCases, canonical)
+			if resolved != nil {
+				resolved.Cases[i].Value = canonical
+			}
+		}
+		if resolved != nil && labeled(*resolved) {
+			typ.labeledEnum = resolved
 		}
 		typ.Properties = slices.Clone(typ.Properties)
 		if typ.Key != nil {
@@ -189,6 +197,10 @@ func compileSchemaGraph(input Schema, metadataOnly, shared bool) (*compiledSchem
 		if previous, duplicate := result.types[typ.ID]; duplicate {
 			if !sameNormalizedType(previous, typ) {
 				return nil, invalidSchema()
+			}
+			if previous.labeledEnum == nil {
+				previous.labeledEnum = typ.labeledEnum
+				result.types[typ.ID] = previous
 			}
 			continue
 		}

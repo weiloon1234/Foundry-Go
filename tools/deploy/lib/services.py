@@ -20,7 +20,7 @@ import threading
 from contracts import (Deployment, RuntimeResolution, UnitIdentity, canonical_digest,
                        contract_digest, contract_path, contract_uuid, instance_paths,
                        marker, record_document, require, SERVICE_ROLES, unit_name, MAX_UNITS, DeployError)
-from topology import (ArgumentKind, BuiltinRole, ExecutableRole, PackageExecutable, parse_profile,
+from topology import (ArgumentKind, BuiltinRole, ExecutableRole, PackageExecutable, has_own_account, parse_profile,
                       parse_topology, expand_placement, role_unit_name)
 
 READINESS_INSPECTIONS = 16
@@ -362,19 +362,22 @@ class UnitInventory:
             name for name in self.start_order(self.units) if name in selected)
 
 
+def runtime_base(identity, resolution_id):
+    from dataclasses import asdict
+    UnitIdentity.parse(asdict(identity))
+    return f"/run/foundry/services/{identity.instance_id}/{contract_uuid(resolution_id)}/{identity.record_key}"
+
+
 @dataclass(frozen=True)
 class ServicePaths:
     base: str
     state: str
 
     @classmethod
-    def for_unit(cls, identity, resolution_id):
-        from dataclasses import asdict
-        UnitIdentity.parse(asdict(identity))
-        contract_uuid(resolution_id)
-        name = identity.record_key
-        return cls(f"/run/foundry/services/{identity.instance_id}/{resolution_id}/{name}",
-                   f"/var/lib/foundry/service-state/{identity.instance_id}/{name}")
+    def for_unit(cls, identity, resolution_id, role):
+        """A separate account has its own state directory. A change of the account, and its rollback, touch no existing file."""
+        state = f"/var/lib/foundry/service-state/{identity.instance_id}/{identity.record_key}"
+        return cls(runtime_base(identity, resolution_id), state + "/separate" if has_own_account(role) else state)
 
     def config(self, name, mode, path="value"):
         from contracts import contract_name
@@ -390,6 +393,9 @@ class ServicePaths:
 
     def bundle(self, mount):
         return self.base + "/view/" + mount.area + "/" + mount.path
+
+    def secret(self, variable):
+        return self.base + "/current/secrets/" + variable
 
 
 @dataclass(frozen=True)
@@ -445,6 +451,19 @@ def configuration_digest(role, members, views=(), secret_paths=None):
     return canonical_digest({"configs": [config_identity(name, config) for name, config in role.configs],
                              "bundles": [asdict(view) for view in views],
                              "secret_paths": secret_paths or {}})
+
+
+def secret_file(role, paths, secret_paths, variable):
+    """Where a role reads a declared secret. A separate account cannot open the file of the instance and gets a copy."""
+    require(variable in secret_paths, "service_secret", "Declared secret-file reference is unavailable.")
+    source = contract_path(secret_paths[variable], absolute=True)
+    return paths.secret(variable) if has_own_account(role) else source
+
+
+def start_record(entry, unit, role, resolution_id):
+    """The file that runtime-v1 reads before each action. Only the account of the instance can read the launch record."""
+    name = unit.record_key if has_own_account(role) else "launch"
+    return f'{entry["allocations"]["paths"]["application"]}/runtime/{resolution_id}/{name}.json'
 
 
 def config_environment(role, paths):
@@ -508,8 +527,7 @@ def resolve_argument(argument, role, spec, resolution, paths, views, secret_path
     if kind is ArgumentKind.BUNDLE:
         return next(view.destination for view in views if view.name == value)
     if kind is ArgumentKind.SECRET_FILE:
-        require(value in secret_paths, "service_secret", "Declared secret-file reference is unavailable.")
-        return contract_path(secret_paths[value], absolute=True)
+        return secret_file(role, paths, secret_paths, value)
     if kind is ArgumentKind.BINDING:
         for binding in (*spec.bindings.executables, *spec.bindings.bundles):
             if binding.name == value:
@@ -712,7 +730,7 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
             "service_inventory", "Unit account belongs to another instance.")
     contract_digest(bundle_sha256)
     role, spec = inventory.roles[name.role], inventory.specs[name]
-    paths = ServicePaths.for_unit(spec.identity, inventory.resolution.id)
+    paths = ServicePaths.for_unit(spec.identity, inventory.resolution.id, role)
     validate_views(role, paths, views)
     generation = UnitGeneration(spec.identity, inventory.resolution.id, bundle_sha256, canonical_digest(record_document(spec)))
     hooks = {action: generation.command(action) for action in ("admit", "prepare", "dispatch", "running", "cleanup")}
@@ -757,11 +775,13 @@ def render_unit(inventory, name, entry, bundle_sha256, *, views=(), secret_paths
     require(arguments == spec.arguments, "service_arguments", "Frozen argv differs from the selected typed arguments.")
     environment = [(key, resolve_argument(value, role, spec, inventory.resolution, paths, views, secret_paths))
                    for key, value in role.environment]
-    environment += [(key, contract_path(secret_paths[key], absolute=True)) for key, _ in role.secret_files]
+    environment += [(key, secret_file(role, paths, secret_paths, key)) for key, _ in role.secret_files]
     environment += list(config_environment(role, paths).items())
     from rehearsal_storage import environment as rehearsal_environment
     environment += list(rehearsal_environment(entry).items())
-    replacements = {"MARKER": marker(entry), "ROLE": name.role, "ACCOUNT": inventory.name,
+    import role_accounts
+    replacements = {"MARKER": marker(entry), "ROLE": name.role, "INSTANCE": inventory.name,
+                    "ACCOUNT": role_accounts.account_name(inventory.name, name, role),
                     "AFTER": f"{boot} {after}", "BASE": contract_path(paths.base, absolute=True),
                     "WRITABLE": " ".join(systemd_word(p) for p in (paths.state, paths.base + "/invocations", *socket_paths)),
                     "ADMIT": hooks["admit"], "PREPARE": hooks["prepare"], "DISPATCH": hooks["dispatch"],

@@ -85,7 +85,7 @@ func tlsProxy(t *testing.T, target Config) (*cuttingProxy, Config) {
 }
 
 func echo(ctx context.Context, client *Client, text string) error {
-	_, err := client.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) { return raw.Echo(ctx, text).Result() })
+	_, err := execute(ctx, client, func(ctx context.Context, raw *driver.Client) (any, error) { return raw.Echo(ctx, text).Result() })
 	return err
 }
 

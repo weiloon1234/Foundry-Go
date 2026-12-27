@@ -69,12 +69,12 @@ func TestRedisQuarantineDoesNotFreezeWorkflowLeaseWindow(t *testing.T) {
 	f.put(t, completion.ID(), "corrupt")
 	for _, r := range leases {
 		f.edit(t, r.Envelope.ID(), map[string]any{"expiry": 1})
-		if err := f.client.raw.ZAdd(t.Context(), f.keys[2], driver.Z{Score: 1, Member: r.Envelope.ID().String()}).Err(); err != nil {
+		if err := driverOf(f.client).ZAdd(t.Context(), f.keys[2], driver.Z{Score: 1, Member: r.Envelope.ID().String()}).Err(); err != nil {
 			t.Fatal(err)
 		}
 	}
 	f.edit(t, unrelated.ID(), map[string]any{"expiry": 2})
-	if err := f.client.raw.ZAdd(t.Context(), f.keys[2], driver.Z{Score: 2, Member: unrelated.ID().String()}).Err(); err != nil {
+	if err := driverOf(f.client).ZAdd(t.Context(), f.keys[2], driver.Z{Score: 2, Member: unrelated.ID().String()}).Err(); err != nil {
 		t.Fatal(err)
 	}
 	f.reserve(t)
@@ -182,15 +182,15 @@ func TestRedisQuarantineGroupCleanupKeepsMissingMemberOwner(t *testing.T) {
 			if missing == "corrupt" {
 				f.put(t, member.ID(), "corrupt")
 			} else {
-				if err := f.client.raw.HDel(t.Context(), f.keys[0], member.ID().String()).Err(); err != nil {
+				if err := driverOf(f.client).HDel(t.Context(), f.keys[0], member.ID().String()).Err(); err != nil {
 					t.Fatal(err)
 				}
 				if missing == "all-artifacts" {
-					if err := f.client.raw.HDel(t.Context(), f.keys[9], member.ID().String()).Err(); err != nil {
+					if err := driverOf(f.client).HDel(t.Context(), f.keys[9], member.ID().String()).Err(); err != nil {
 						t.Fatal(err)
 					}
 					for _, i := range []int{1, 2, 3, 8} {
-						if err := f.client.raw.ZRem(t.Context(), f.keys[i], member.ID().String()).Err(); err != nil {
+						if err := driverOf(f.client).ZRem(t.Context(), f.keys[i], member.ID().String()).Err(); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -198,7 +198,7 @@ func TestRedisQuarantineGroupCleanupKeepsMissingMemberOwner(t *testing.T) {
 			}
 			if missing == "forced" {
 				// Bypass the independent terminal scan to reach forced group cleanup.
-				if err := f.client.raw.ZRem(t.Context(), f.keys[3], member.ID().String()).Err(); err != nil {
+				if err := driverOf(f.client).ZRem(t.Context(), f.keys[3], member.ID().String()).Err(); err != nil {
 					t.Fatal(err)
 				}
 				// A healthy group's cancellation requires eviction of the older broken group.
@@ -208,7 +208,7 @@ func TestRedisQuarantineGroupCleanupKeepsMissingMemberOwner(t *testing.T) {
 				f.advance(t, f.backend.config.Retention+time.Second)
 				f.unchanged(t, func() error { _, err := f.backend.JobStats(t.Context(), f.key); return err })
 			}
-			if !f.client.raw.HExists(t.Context(), f.keys[6], group.ID().String()).Val() || len(f.quarantine(t).Records) != 0 {
+			if !driverOf(f.client).HExists(t.Context(), f.keys[6], group.ID().String()).Val() || len(f.quarantine(t).Records) != 0 {
 				t.Fatal("cleanup lost owner or quarantined member")
 			}
 		})
@@ -228,11 +228,11 @@ func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			last, err := f.client.raw.ZRange(t.Context(), f.keys[7], 128, 128).Result()
+			last, err := driverOf(f.client).ZRange(t.Context(), f.keys[7], 128, 128).Result()
 			if err != nil || len(last) != 1 {
 				t.Fatal(last, err)
 			}
-			text, err := f.client.raw.HGet(t.Context(), f.keys[6], last[0]).Result()
+			text, err := driverOf(f.client).HGet(t.Context(), f.keys[6], last[0]).Result()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -242,7 +242,7 @@ func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
 			if err := json.Unmarshal([]byte(text), &group); err != nil {
 				t.Fatal(err)
 			}
-			encodedEnvelope, err := f.client.raw.HGet(t.Context(), f.keys[9], group.Members[0].String()).Result()
+			encodedEnvelope, err := driverOf(f.client).HGet(t.Context(), f.keys[9], group.Members[0].String()).Result()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -276,11 +276,11 @@ func TestRedisQuarantineExpiredWorkflowDeletionBelongsToGroup(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if read != "status" && (!f.client.raw.HExists(t.Context(), f.keys[0], group.Members[0].String()).Val() || !f.client.raw.HExists(t.Context(), f.keys[6], last[0]).Val()) {
+			if read != "status" && (!driverOf(f.client).HExists(t.Context(), f.keys[0], group.Members[0].String()).Val() || !driverOf(f.client).HExists(t.Context(), f.keys[6], last[0]).Val()) {
 				t.Fatal("individual expiry deleted member")
 			}
 			stats, err := f.backend.JobStats(t.Context(), f.key)
-			if err != nil || stats.Retained != 0 || stats.Quarantined != 0 || f.counters(t)["retained_bytes"] != "0" || f.client.raw.HLen(t.Context(), f.keys[6]).Val() != 0 {
+			if err != nil || stats.Retained != 0 || stats.Quarantined != 0 || f.counters(t)["retained_bytes"] != "0" || driverOf(f.client).HLen(t.Context(), f.keys[6]).Val() != 0 {
 				t.Fatal("group charges leaked", stats, err)
 			}
 		})
@@ -316,7 +316,7 @@ func TestRedisExpiredIndependentRecordAmongManyExpiredWorkflowsDoesNotBlockNewWo
 				t.Fatalf("fresh work could not be reserved: ok=%v err=%v", ok, err)
 			}
 			f.finish(t, reservation, jobs.Succeeded)
-			if f.client.raw.HLen(t.Context(), f.keys[6]).Val() != 0 || f.client.raw.HExists(t.Context(), f.keys[0], expired.ID().String()).Val() {
+			if driverOf(f.client).HLen(t.Context(), f.keys[6]).Val() != 0 || driverOf(f.client).HExists(t.Context(), f.keys[0], expired.ID().String()).Val() {
 				t.Fatal("maintenance did not finish removing expired records")
 			}
 		})
@@ -359,12 +359,12 @@ func TestRedisQuarantineCompletedSpecialMembersFailClosed(t *testing.T) {
 			f.put(t, done.ID(), "corrupt completed special")
 			if role == "missing-completion" {
 				for _, index := range []int{0, 9} {
-					if err := f.client.raw.HDel(t.Context(), f.keys[index], done.ID().String()).Err(); err != nil {
+					if err := driverOf(f.client).HDel(t.Context(), f.keys[index], done.ID().String()).Err(); err != nil {
 						t.Fatal(err)
 					}
 				}
 				for _, index := range []int{1, 2, 3, 8} {
-					if err := f.client.raw.ZRem(t.Context(), f.keys[index], done.ID().String()).Err(); err != nil {
+					if err := driverOf(f.client).ZRem(t.Context(), f.keys[index], done.ID().String()).Err(); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -388,7 +388,7 @@ func TestRedisQuarantineCompletedSpecialMembersFailClosed(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := f.client.raw.HSet(t.Context(), f.keys[9], done.ID().String(), encoded).Err(); err != nil {
+				if err := driverOf(f.client).HSet(t.Context(), f.keys[9], done.ID().String(), encoded).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -414,11 +414,11 @@ func TestRedisQuarantineProofCoversEveryWorkflowRole(t *testing.T) {
 				case "json":
 					f.put(t, member.ID(), "unreadable")
 				case "missing":
-					if err := f.client.raw.HDel(t.Context(), f.keys[0], member.ID().String()).Err(); err != nil {
+					if err := driverOf(f.client).HDel(t.Context(), f.keys[0], member.ID().String()).Err(); err != nil {
 						t.Fatal(err)
 					}
 				case "envelope":
-					if err := f.client.raw.HDel(t.Context(), f.keys[9], member.ID().String()).Err(); err != nil {
+					if err := driverOf(f.client).HDel(t.Context(), f.keys[9], member.ID().String()).Err(); err != nil {
 						t.Fatal(err)
 					}
 				case "erased-workflow":
@@ -458,7 +458,7 @@ func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
 				if _, err := f.backend.JobReserve(t.Context(), f.key, f.owner, time.Minute); err != nil {
 					t.Fatal(err)
 				}
-				if f.client.raw.ZCard(t.Context(), f.keys[10]).Val() != 1 {
+				if driverOf(f.client).ZCard(t.Context(), f.keys[10]).Val() != 1 {
 					t.Fatal("complete proof rejected")
 				}
 			}
@@ -478,10 +478,10 @@ func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
 			f.put(t, bad.ID(), "corrupt")
 			_, err := f.backend.JobReserve(t.Context(), f.key, f.owner, time.Minute)
 			if budget > 1<<20 {
-				if !errors.Is(err, fault.Invalid) || f.client.raw.ZCard(t.Context(), f.keys[10]).Val() != 0 {
+				if !errors.Is(err, fault.Invalid) || driverOf(f.client).ZCard(t.Context(), f.keys[10]).Val() != 0 {
 					t.Fatal("incomplete proof accepted", err)
 				}
-			} else if err != nil || f.client.raw.ZCard(t.Context(), f.keys[10]).Val() != 1 {
+			} else if err != nil || driverOf(f.client).ZCard(t.Context(), f.keys[10]).Val() != 1 {
 				t.Fatal("bounded complete proof rejected", err)
 			}
 		})
@@ -491,7 +491,7 @@ func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
 			t.Parallel()
 			f := newQuarantineFixture(t)
 			g := f.workflow(t, false, 1, false)
-			raw, err := f.client.raw.HGet(t.Context(), f.keys[6], g.ID().String()).Result()
+			raw, err := driverOf(f.client).HGet(t.Context(), f.keys[6], g.ID().String()).Result()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -519,7 +519,7 @@ func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
 				}
 				raw = string(encoded)
 			}
-			if err := f.client.raw.HSet(t.Context(), f.keys[6], g.ID().String(), raw).Err(); err != nil {
+			if err := driverOf(f.client).HSet(t.Context(), f.keys[6], g.ID().String(), raw).Err(); err != nil {
 				t.Fatal(err)
 			}
 			bad := f.enqueue(t)
@@ -536,7 +536,7 @@ func TestRedisQuarantineProofBudgetsAndCatalogIntegrity(t *testing.T) {
 func padQuarantineCatalog(t *testing.T, f quarantineFixture, groups []jobs.Workflow, budget int) {
 	t.Helper()
 	for i, g := range groups {
-		raw, err := f.client.raw.HGet(t.Context(), f.keys[6], g.ID().String()).Result()
+		raw, err := driverOf(f.client).HGet(t.Context(), f.keys[6], g.ID().String()).Result()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -556,7 +556,7 @@ func padQuarantineCatalog(t *testing.T, f quarantineFixture, groups []jobs.Workf
 			t.Fatal(err)
 		}
 		budget -= len(encoded)
-		if err := f.client.raw.HSet(t.Context(), f.keys[6], g.ID().String(), encoded).Err(); err != nil {
+		if err := driverOf(f.client).HSet(t.Context(), f.keys[6], g.ID().String(), encoded).Err(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -573,7 +573,7 @@ func TestRedisQuarantineGroupIdentityReuseRemovesFinishedIndex(t *testing.T) {
 	if ok, err := f.backend.JobWorkflow(t.Context(), f.key, group.Envelope()); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if _, err := f.client.raw.ZScore(t.Context(), f.keys[7], group.ID().String()).Result(); !errors.Is(err, driver.Nil) {
+	if _, err := driverOf(f.client).ZScore(t.Context(), f.keys[7], group.ID().String()).Result(); !errors.Is(err, driver.Nil) {
 		t.Fatal("reopened group kept finished index", err)
 	}
 	stats, err := f.backend.JobStats(t.Context(), f.key)
@@ -610,7 +610,7 @@ func TestRedisQuarantineProofIncludesStagedGroupAndRollsBack(t *testing.T) {
 				}
 				next = page.Next
 			}
-			if f.client.raw.ZCard(t.Context(), f.keys[10]).Val() != 1 {
+			if driverOf(f.client).ZCard(t.Context(), f.keys[10]).Val() != 1 {
 				t.Fatal("A was not quarantined")
 			}
 			f.lowerRetainedLimit(t)
@@ -625,7 +625,7 @@ func TestRedisQuarantineProofIncludesStagedGroupAndRollsBack(t *testing.T) {
 				if ok, err := f.backend.JobWorkflow(t.Context(), f.key, group.Envelope()); err != nil || !ok {
 					t.Fatal(ok, err)
 				}
-				if f.client.raw.ZCard(t.Context(), f.keys[10]).Val() != 2 {
+				if driverOf(f.client).ZCard(t.Context(), f.keys[10]).Val() != 2 {
 					t.Fatal("complete staged proof was rejected")
 				}
 			}
@@ -640,7 +640,7 @@ func TestRedisQuarantineMarkerPreventsWorkflowAdmission(t *testing.T) {
 	if _, err := f.backend.JobEnqueue(t.Context(), f.key, pending.Envelope()); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.raw.HDel(t.Context(), f.keys[0], pending.Envelope().ID().String()).Err(); err != nil {
+	if err := driverOf(f.client).HDel(t.Context(), f.keys[0], pending.Envelope().ID().String()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	f.list(t)
@@ -649,7 +649,7 @@ func TestRedisQuarantineMarkerPreventsWorkflowAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.unchanged(t, func() error { _, err := f.backend.JobWorkflow(t.Context(), f.key, group.Envelope()); return err })
-	if f.client.raw.HLen(t.Context(), f.keys[6]).Val() != 0 {
+	if driverOf(f.client).HLen(t.Context(), f.keys[6]).Val() != 0 {
 		t.Fatal("quarantined identity admitted into group")
 	}
 }

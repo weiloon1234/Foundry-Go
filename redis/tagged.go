@@ -58,7 +58,7 @@ func (c *Client) taggedCommand(ctx context.Context, key cache.TaggedKey, op stri
 		return nil, false, err
 	}
 	addresses, args := taggedArguments(key, op, data, expiry, bound)
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, taggedCacheScript, addresses, args...).Result()
 	})
 	if err != nil {
@@ -139,7 +139,7 @@ func (c *Client) snapshotCommand(ctx context.Context, base cache.EntryKey, tags 
 		addresses = append(addresses, key.String())
 		args = append(args, string(version.Bytes()))
 	}
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, taggedCacheScript, addresses, args...).Result()
 	})
 	if err != nil {

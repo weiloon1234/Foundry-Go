@@ -58,9 +58,9 @@ func scriptedBackend(t *testing.T, reply func(name string, calls int) (any, erro
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.raw = driver.NewClient(config.options())
+	client.raw = driver.NewClient(driverOptions(config))
 	hook := &scriptedRedis{reply: reply}
-	client.raw.AddHook(hook)
+	driverOf(client).AddHook(hook)
 	client.ready.Store(true)
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	backend, err := NewWebSocketBackend(client)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 
+	"github.com/gen2brain/gav1d/av1"
 	"github.com/gen2brain/gav1d/avif"
 )
 
@@ -15,8 +16,43 @@ func decodeAVIF(data []byte, container *avifContainer) (image.Image, error) {
 		}
 		return sequence.frames[0], nil
 	}
-	return avif.Decode(bytes.NewReader(data), avif.Options{FrameSizeLimit: int(container.maxFramePixels)})
+	limit := container.maxFramePixels
+	if container.maxGridPixels > limit {
+		// The codec has one limit for a coded tile and for the image that a grid assembles.
+		if err := container.checkCodedFrames(); err != nil {
+			return nil, err
+		}
+		limit = container.maxGridPixels
+	}
+	return avif.Decode(bytes.NewReader(data), avif.Options{FrameSizeLimit: int(limit)})
 }
+
+// checkCodedFrames refuses a coded frame that is larger than the workspace was admitted for.
+// The codec reads the headers itself, so both passes see the same sizes; it decodes no pixels.
+func (c *avifContainer) checkCodedFrames() error {
+	for _, item := range c.coded {
+		decoder := av1.Decoder{FrameSizeLimit: int(c.maxFramePixels), Accel: avifHeadersOnly{}}
+		if point := c.property(item, "a1op"); len(point) > 0 {
+			decoder.OperatingPoint = int(point[0])
+		}
+		if _, err := decoder.DecodeOBUs(bytes.Join(item.parts, nil)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// avifHeadersOnly takes the place of the codec's pixel decoder and does nothing.
+type avifHeadersOnly struct{}
+
+// NewSurface returns an empty stand-in and allocates no frame.
+func (avifHeadersOnly) NewSurface(av1.AccelFormat) (any, error) { return struct{}{}, nil }
+
+// FreeSurface does nothing.
+func (avifHeadersOnly) FreeSurface(any) {}
+
+// Decode leaves the frame undecoded.
+func (avifHeadersOnly) Decode(*av1.AccelFrame) error { return nil }
 
 func decodeAVIFSequence(data []byte, container *avifContainer) (imageSequence, error) {
 	if container == nil || container.track == nil {

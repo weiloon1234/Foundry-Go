@@ -91,7 +91,8 @@ class CopiesAcceptanceTests(unittest.TestCase):
         self.assertEqual(3, len({endpoint.port for endpoint in allocated}))
         unix = [endpoint for endpoint in listeners.unix_endpoints(topology, profile) if endpoint.role == scenario.COPIES_ROLE]
         self.assertEqual([copy_socket_name('copies.sock', n) for n in range(1, 4)], [endpoint.name for endpoint in unix])
-        self.assertEqual(3, len({services.ServicePaths.for_unit(identity, profile.instance_id).state for identity in identities}))
+        role = next(role for role in topology.roles if role.common.name == scenario.COPIES_ROLE)
+        self.assertEqual(3, len({services.ServicePaths.for_unit(identity, profile.instance_id, role).state for identity in identities}))
 
     def test_release_inventory_requires_every_tree_member(self):
         archive_path, _, _, topology = self.build(0)

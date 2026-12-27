@@ -160,7 +160,7 @@ class CopiesConsumerTests(unittest.TestCase):
         store = SimpleNamespace(preparation=lambda *args, **kwargs: nullcontext(seed))
         outputs = []
         for identity, secret_paths in delivered.items():
-            paths = services.ServicePaths.for_unit(identity, resolution_id)
+            paths = services.ServicePaths.for_unit(identity, resolution_id, role)
             spec = c.UnitSpec(identity, "/opt/foundry/fixture/worker", "a" * 64,
                               ("--config", paths.config("settings", "recreate")), "a" * 64,
                               c.RoleBindings("relay", (), (), ()),

@@ -167,8 +167,8 @@ func fakeBackend(t *testing.T, server *fakeServer, operationTimeout time.Duratio
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.raw = driver.NewClient(config.options())
-	client.raw.AddHook(server)
+	client.raw = driver.NewClient(driverOptions(config))
+	driverOf(client).AddHook(server)
 	client.ready.Store(true)
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	backend, err := NewWebSocketBackend(client)
@@ -212,7 +212,7 @@ func TestAConnectionLeftInsideMultiIsNeverHandedToAnotherCaller(t *testing.T) {
 			if conns[0].closed.Load() != test.wantClosed {
 				t.Fatalf("connection closed=%v, want %v", conns[0].closed.Load(), test.wantClosed)
 			}
-			reply, err := client.raw.Ping(t.Context()).Result()
+			reply, err := driverOf(client).Ping(t.Context()).Result()
 			if err != nil || reply != "PONG" {
 				t.Fatalf("the next caller got %q, %v", reply, err)
 			}
@@ -235,7 +235,7 @@ func TestACancelledContextAfterMultiStillEndsTheTransaction(t *testing.T) {
 	if commands := server.commandsOf(conns[0]); !slices.Equal(commands[1:], []string{"multi", "del", "eval", "exec"}) {
 		t.Fatalf("sent %v", commands)
 	}
-	if reply, err := client.raw.Ping(t.Context()).Result(); err != nil || reply != "PONG" {
+	if reply, err := driverOf(client).Ping(t.Context()).Result(); err != nil || reply != "PONG" {
 		t.Fatalf("the next caller got %q, %v", reply, err)
 	}
 }

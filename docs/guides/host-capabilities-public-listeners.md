@@ -7,6 +7,10 @@ Each public listener's nginx stream server admits only loopback and the profile'
 connection after 120 seconds with no traffic (`proxy_timeout 120s`). A protocol
 with longer idle periods needs its own keepalive.
 
+By default the program behind a public port runs under the account of the instance, which can
+read the application's settings, database password and storage keys. Give a program that you did
+not write [an account of its own](host-capabilities-declarations.md#a-program-under-its-own-account).
+
 A public port of a service that Foundry does not manage is no listener of a role. Its
 profile declares it in
 [`external_listeners`](deployment-declarations.md#public-listeners-of-other-services).

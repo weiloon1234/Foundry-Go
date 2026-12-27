@@ -49,6 +49,7 @@ from packages import _activation_snapshot as actual_activation_snapshot
 import provision
 import release
 import report
+import role_accounts
 import services
 import shared_directories
 from services import probe as actual_probe
@@ -74,12 +75,11 @@ class WiringHost(Host):
     def __init__(self, root):
         super().__init__(Paths(root))
         self.clock = services.time
-        self.commands, self.started = [], []
+        self.commands, self.started, self.dispatched = [], [], {}
         self.loaded_boot = None
         self.loaded_units = {}
         self.shared_prepared = set()
-        self.account, self.nginx, self.postgres = None, False, False
-        self.account_sequence = 0
+        self.accounts, self.nginx, self.postgres = {}, False, False
         self.worker = 90
         # A test sets open_connection: a client of any site then keeps every old nginx worker alive.
         self.open_connection, self.old_workers = False, []
@@ -123,7 +123,8 @@ class WiringHost(Host):
         phase, instance, declared_role, ordinal, resolution, bundle, spec = arguments[-7:]
         generation = c.read_json(admission.AdmissionStore(self, instance).durable / "generations" / (spec + "-" + bundle + ".json"))
         assert generation["resolution_id"] == resolution and generation["unit"] == {"instance_id": instance, "role": role.role, "ordinal": role.ordinal}
-        inventory, launch = lifecycle.load_resolution(self, entry, resolution)
+        inventory, _ = lifecycle.load_resolution(self, entry, resolution)
+        launch = c.read_json(self.paths.p(generation["launch_file"]))
         self.sequence += 2
         invocation = format(self.sequence, "032x")
         process = self.proc(self.sequence, invocation)
@@ -140,6 +141,7 @@ class WiringHost(Host):
                 for action in ("admit", "prepare"):
                     c.require(feature_runtime.run(action, c.record_document(pin), launch) == 0,
                               "service_start", "Runtime helper refused the start.")
+                self.dispatched[unit] = self.dispatch(text, c.record_document(pin), launch, inventory.specs[role])
                 verified.assert_called_once_with(self, inventory.topology, inventory.specs[role].identity.instance_id, role.role,
                                                  entry["allocations"]["uid"], entry["allocations"]["gid"])
         finally:
@@ -154,6 +156,20 @@ class WiringHost(Host):
         finally:
             self.starting = None
         self.started.append(role.role)
+
+    def dispatch(self, text, pin, launch, spec):
+        """The program starts under the account of its unit file. That account opens neither the registry nor private records."""
+        account = next(line.removeprefix("User=") for line in text.splitlines() if line.startswith("User="))
+        with patch.object(feature_runtime.os, "geteuid", return_value=1000), \
+                patch.object(feature_runtime.pwd, "getpwuid", return_value=SimpleNamespace(pw_name=account)), \
+                patch.object(self, "read_registry", side_effect=PermissionError("registry")), \
+                patch.object(admission, "AdmissionStore", side_effect=PermissionError("admission")), \
+                patch.object(feature_runtime.os, "chdir") as directory, patch.object(feature_runtime.os, "execve") as execute:
+            refused = feature_runtime.run("dispatch", pin, launch)
+        c.require(not refused and execute.call_count == 1, "service_start", "Runtime helper refused the program.")
+        executable, arguments, environment = execute.call_args.args
+        assert [executable, *arguments] == [spec.executable, spec.executable, *spec.arguments]
+        return SimpleNamespace(account=account, directory=directory.call_args.args[0], environment=environment)
 
     def nginx_config(self):
         paths = [self.paths.p("/etc/nginx/nginx.conf"), self.paths.p(edge.STREAM_INCLUDE)]
@@ -258,13 +274,17 @@ class WiringHost(Host):
             self.owned_write(self.paths.p("/etc/nginx/nginx.conf"), "include /etc/nginx/modules-enabled/*.conf;\nhttp { include /etc/nginx/sites-enabled/*; }\n")
             self.owned_write(self.paths.p("/usr/sbin/nginx"), b"fixture", 0o755)
             self.owned_write(self.paths.p("/usr/lib/systemd/system/redis-server@.service"), "# distro template\n")
-        elif args[:2] == ["getent", "passwd"]:
-            output, code = (self.account, 0) if self.account else ("", 2)
+        elif args[0] == "getent":
+            rows = {name: row if args[1] == "passwd" else [name, "x", row[3], ""] for name, row in self.accounts.items()}
+            rows = [":".join(row) for name, row in rows.items() if args[2:] in ([], [name])]
+            output, code = "\n".join(rows), 0 if rows or not args[2:] else 2
+        elif args[:2] == ["id", "-G"]:
+            output = self.accounts[args[2]][3]
         elif args[0] == "useradd":
-            name = args[-1]
-            comment = args[args.index("--comment") + 1]
-            self.account = f"{name}:x:{max(1, os.getuid()) + self.account_sequence}:{max(1, os.getgid()) + self.account_sequence}:{comment}:{c.instance_paths(name)['data']}:/usr/sbin/nologin"
-            self.account_sequence += 1
+            name, options = args[-1], dict(zip(args, args[1:]))
+            assert name not in self.accounts and {"--system", "--user-group", "--no-create-home"} <= set(args)
+            uid, gid = (str(max(1, own) + len(self.accounts)) for own in (os.getuid(), os.getgid()))
+            self.accounts[name] = [name, "x", uid, gid, options["--comment"], options["--home-dir"], options["--shell"]]
         elif args[0] == "nginx":
             if "-T" in args:
                 output = self.nginx_config()
@@ -475,6 +495,11 @@ class FeatureWiringFixture(unittest.TestCase):
         runtime_os = Mock(wraps=os)
         runtime_os.geteuid.return_value = 0
         self.enterContext(patch.object(feature_runtime, "os", runtime_os))
+        account_ids = role_accounts.ids
+        def own_ids(host, entry, unit, role):
+            account_ids(host, entry, unit, role)  # An unprivileged test cannot give a file to another account.
+            return entry["allocations"]["uid"], entry["allocations"]["gid"]
+        self.enterContext(patch.object(role_accounts, "ids", side_effect=own_ids))
 
     def probe(self, host, inventory, name, deadline, *, paused=False):
         role = inventory.roles[name.role]
@@ -513,7 +538,7 @@ class FeatureWiringFixture(unittest.TestCase):
         for name in ("ufw-init", "ufw-init-functions"):
             self.host.owned_write(self.host.paths.p("/usr/lib/ufw/" + name), (ROOT / name).read_text())
 
-    def build_archive(self, *, artifact_kind="executable", artifact_version="1", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, arguments=(), environment=None, version="20261114T000000Z-abcdef12"):
+    def build_archive(self, *, artifact_kind="executable", artifact_version="1", confined=False, unix=False, public=False, proxy_protocol=False, public_binding=False, secrets=False, templates=False, independent=False, worker=False, scheduler=False, endpoint_binding=False, rehearsal_safe=False, maintenance=None, managed_dns=None, copies=1, copies_binding=False, application_content=None, arguments=(), environment=None, separate=False, state=None, version="20261114T000000Z-abcdef12"):
         binary = elf("linux-arm64")
         checksum = hashlib.sha256(binary).hexdigest()
         self.topology = parse_topology({"schema": 2, "roles": [
@@ -533,7 +558,8 @@ class FeatureWiringFixture(unittest.TestCase):
              "readiness": {"kind": "http", "listener": "api", "path": "/ready", "status": 200},
              "restart": {"policy": "on-failure", "delay_seconds": 5, "burst": 5},
              "limits": {"memory_bytes": 268435456, "cpu_percent": 100, "tasks": 64},
-             "maintenance": maintenance or ("stop" if independent else "serve"), "state": {"kind": "disposable"}},
+             **({"account": "separate"} if separate else {}),
+             "maintenance": maintenance or ("stop" if independent else "serve"), "state": state or {"kind": "disposable"}},
             *([{"name": "worker", "kind": "builtin"}] if worker else []),
             *([{"name": "scheduler", "kind": "builtin"}] if scheduler else [])],
             **({"secrets": {"relay-token": {"prompt": "Relay token"}}} if secrets else {}),
@@ -681,7 +707,7 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.request("activate", archive=str(self.archive), archive_sha256=c.digest(self.archive))
         limits = {}
         for process, inventory, name in self.host.running.values():
-            base = services.ServicePaths.for_unit(inventory.specs[name].identity, inventory.resolution.id).base
+            base = services.runtime_base(inventory.specs[name].identity, inventory.resolution.id)
             dispatch = c.read_json(self.host.paths.p(base) / "invocations" / process.invocation_id / "dispatch.json")
             limits[name.role] = dispatch["environment"].get("GOMEMLIMIT")
         # A role with an executable of its own keeps the value that its declaration sets.
@@ -1378,7 +1404,7 @@ class FeatureWiringTests(FeatureWiringFixture):
             _, entry = self.host.require_identity(self.project, self.profile)
             _, selected, inventory, launch = lifecycle.load(self.host, entry)
             self.assertEqual(selected.minimum_generation, upgrades.selection_minimum_generation())
-            paths = services.ServicePaths.for_unit(inventory.specs[inventory.identity("relay")].identity, inventory.resolution.id)
+            paths = services.ServicePaths.for_unit(inventory.specs[inventory.identity("relay")].identity, inventory.resolution.id, inventory.roles["relay"])
             path = self.host.paths.p(paths.config("private", "rendered-template", "relay.yaml"))
             self.assertEqual(json.loads(path.read_text().removeprefix("token: ")), expected)
             self.assertEqual(path.stat().st_mode & 0o777, 0o640)
@@ -1611,7 +1637,7 @@ class FeatureWiringTests(FeatureWiringFixture):
                 last = self.start_through_trampoline(unit)
             self.assertEqual([last + ".json"], sorted(path.name for path in (store.runtime / "admitted/relay").iterdir())[-1:])
             self.assertLessEqual(len(list((store.runtime / "admitted/relay").iterdir())), 2)
-            base = self.host.paths.p(services.ServicePaths.for_unit(identity, inventory.resolution.id).base)
+            base = self.host.paths.p(services.runtime_base(identity, inventory.resolution.id))
             self.assertLessEqual(len(list((base / "invocations").iterdir())), 2)
             pins = self.host.paths.p("/run/foundry/runtime-pins") / self.profile["instance_id"] / "relay"
             self.assertLessEqual(len(list(pins.iterdir())), 2)
@@ -2970,7 +2996,6 @@ class FeatureWiringTests(FeatureWiringFixture):
         self.project, self.profile, _ = fixture(project_slug="second", host_id=self.profile["host"]["host_id"])
         self.build_archive(public=True)
         self.configure_firewall()
-        self.host.account = None
         plan = provision.bootstrap_plan(self.host, self.project, self.profile, source, topology=self.topology.projection())
         self.assertTrue(provision.bootstrap_apply(self.host, self.project, self.profile, source,
                          plan_token=plan["plan_token"], topology=self.topology.projection())["ok"])

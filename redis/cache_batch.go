@@ -55,7 +55,7 @@ func (c *Client) removeCacheBatch(ctx context.Context, keys []cache.EntryKey, sn
 	if err != nil {
 		return 0, err
 	}
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		if len(keys) == 0 {
 			return []any{int64(1), int64(0)}, nil
 		}
@@ -127,7 +127,7 @@ func (c *Client) readCacheBatch(ctx context.Context, keys []cache.EntryKey, snap
 	if len(keys) == 0 {
 		return []cache.BatchValue{}, nil
 	}
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		addresses := make([]string, len(keys))
 		for i, key := range keys {
 			addresses[i] = key.String()

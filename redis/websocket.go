@@ -177,7 +177,7 @@ var loadUnknown = safeerror.NewFault(fault.Internal, "Redis WebSocket script loa
 // that rotates nothing; a namespace with history loads through the transaction
 // that also removes its epoch, so "the text is cached" implies "the epoch was
 // rotated". Any other answer of EVALSHA, error or not, is final.
-func (b *WebSocketBackend) run(ctx context.Context, client *driver.Client, program websocketProgram, keys []string, args []any) (any, error) {
+func runProgram(ctx context.Context, client *driver.Client, program websocketProgram, keys []string, args []any) (any, error) {
 	reply := client.EvalSha(ctx, program.digest, keys, args...)
 	if !scriptMissing(reply.Err()) {
 		return reply.Result()
@@ -302,8 +302,8 @@ func (b *WebSocketBackend) command(ctx context.Context, key websocket.ClusterKey
 	program := b.program(key.String(), key.History())
 	keys := []string{key.String() + ":metadata", key.String() + ":connections"}
 	args := websocketArguments(key, program, string(bounds), string(data), extra)
-	raw, err := b.client.execute(ctx, func(ctx context.Context, client *driver.Client) (any, error) {
-		return b.run(ctx, client, program, keys, args)
+	raw, err := execute(ctx, b.client, func(ctx context.Context, client *driver.Client) (any, error) {
+		return runProgram(ctx, client, program, keys, args)
 	})
 	if err != nil {
 		return websocketReply{}, err

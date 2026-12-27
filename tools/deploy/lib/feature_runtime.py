@@ -8,11 +8,12 @@ import time
 
 import admission
 from contracts import (Deployment, DeployError, HelperInvocation, RuntimeResolution, canonical_digest,
-                       check_path, digest, read_json, record_document, require, valid_error_code)
+                       check_path, digest, record_document, require, valid_error_code)
 from host import Host
+import role_accounts
 import runtime_config
 import services
-from topology import ExecutableRole, parse_profile, parse_topology
+from topology import ExecutableRole, has_own_account, parse_profile, parse_topology
 
 
 def selected(host, pin, launch, *, require_selection=True):
@@ -66,20 +67,50 @@ def _record_refusal(action, pin, code):
         pass
 
 
+def _dispatch(host, invocation):
+    """Start the program from the record that root prepared for this start. A separate account can read no other one."""
+    path = host.paths.p(services.runtime_base(invocation.unit, invocation.resolution_id)) / "invocations" / invocation.process.invocation_id
+    prepared = admission.read_owned(host, path / "dispatch.json", lambda value: value)
+    require(prepared["invocation"] == record_document(invocation),
+            "feature_runtime_preparation", "Workload has no matching prepared invocation.")
+    _in_unit(host, prepared["unit"])
+    require(os.geteuid() != 0 and pwd.getpwuid(os.geteuid()).pw_name == prepared["account"],
+            "feature_runtime_account", "Workload dispatch requires the account of its role.")
+    executable = prepared["argv"][0]
+    require(digest(check_path(host.paths.p(executable), "file")) == prepared["executable_sha256"],
+            "service_executable", "Selected executable fingerprint has drifted.")
+    os.chdir(prepared["directory"])
+    os.execve(executable, prepared["argv"], prepared["environment"])
+
+
+def _in_unit(host, unit):
+    groups = host.paths.p("/proc/self/cgroup").read_text().splitlines()
+    require(any(line.split(":", 2)[-1].endswith("/" + unit) for line in groups),
+            "feature_runtime_identity", "Runtime helper is outside the declared systemd unit.")
+
+
+def _launch_record(host, pin, launch):
+    """runtime-v1 gives a role with a separate account its descriptor. What root does needs the launch record itself."""
+    if "topology" in launch:
+        return launch
+    invocation = HelperInvocation.parse(pin)
+    entry = host.read_registry()["instances"][invocation.unit.instance_id]
+    return admission.read_owned(host, host.paths.opt(entry["name"]) / "runtime" / invocation.resolution_id / "launch.json", lambda value: value)
+
+
 def _run(action, pin, launch):
     host = Host()
+    if action == "dispatch":
+        return _dispatch(host, HelperInvocation.parse(pin))
     try:
-        invocation, entry, inventory, spec = selected(host, pin, launch,
-                                                    require_selection=action not in ("dispatch", "cleanup"))
+        launch = _launch_record(host, pin, launch)
+        invocation, entry, inventory, spec = selected(host, pin, launch, require_selection=action != "cleanup")
         boot_unit, opener = services.admission_units(spec.identity.instance_id)
-        expected_unit = {"boot": boot_unit, "open": opener}.get(action, inventory.units[spec.identity])
-        groups = host.paths.p("/proc/self/cgroup").read_text().splitlines()
+        _in_unit(host, {"boot": boot_unit, "open": opener}.get(action, inventory.units[spec.identity]))
     except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
         if action != "boot":
             raise
         raise DeployError("boot_observation_unavailable", "Cannot verify the coordinator invocation.") from error
-    require(any(line.split(":", 2)[-1].endswith("/" + expected_unit) for line in groups),
-            "feature_runtime_identity", "Runtime helper is outside the declared systemd unit.")
     if action == "boot":
         from feature_lifecycle import boot
         require(os.geteuid() == 0 and invocation.process.pid == os.getpid()
@@ -88,19 +119,9 @@ def _run(action, pin, launch):
         boot(host, invocation)
         return 0
     role = inventory.roles[spec.identity.role]
-    paths = services.ServicePaths.for_unit(spec.identity, invocation.resolution_id)
+    paths = services.ServicePaths.for_unit(spec.identity, invocation.resolution_id, role)
     view = host.paths.p(paths.base) / "invocations" / invocation.process.invocation_id
     dispatch = view / "dispatch.json"
-    if action == "dispatch":
-        require(os.geteuid() != 0 and pwd.getpwuid(os.geteuid()).pw_name == entry["name"],
-                "feature_runtime_account", "Workload dispatch requires the instance account.")
-        prepared = read_json(check_path(dispatch, "file"))
-        require(prepared["invocation"] == record_document(invocation) and prepared["argv"] == [spec.executable, *spec.arguments],
-                "feature_runtime_preparation", "Workload has no matching prepared invocation.")
-        require(digest(check_path(host.paths.p(spec.executable), "file")) == spec.executable_sha256,
-                "service_executable", "Selected executable fingerprint has drifted.")
-        os.chdir(entry["allocations"]["paths"]["data"])
-        os.execve(spec.executable, prepared["argv"], prepared["environment"])
     require(os.geteuid() == 0, "root_required", "Owned runtime preparation requires root.")
     if action == "cleanup":
         # Preview deliberately retains invocation evidence and all referenced bundles.
@@ -164,9 +185,10 @@ def _run(action, pin, launch):
     if isinstance(role, ExecutableRole):
         for path in launch["secret_paths"].get(spec.identity.record_key, {}).values():
             runtime_config._read_value_file(host, entry, path)
+        uid, gid = role_accounts.ids(host, entry, spec.identity, role)
         runtime_config.prepare_service(host, store, invocation, role, spec, release, declaration.inventory,
                                        views=views, secret_paths=launch["secret_paths"].get(spec.identity.record_key, {}),
-                                       uid=entry["allocations"]["uid"], gid=entry["allocations"]["gid"], permit_id=permit_id, entry=entry)
+                                       uid=uid, gid=gid, permit_id=permit_id, entry=entry)
     with store.preparation(invocation, permit_id=permit_id):
         import shared_directories
         shared_directories.verify(host, inventory.topology, spec.identity.instance_id, spec.identity.role,
@@ -190,12 +212,15 @@ def _run(action, pin, launch):
                 require(key not in environment and not key.startswith("FOUNDRY_"),
                         "service_environment", "Custom environment cannot override framework runtime identity.")
                 environment[key] = services.resolve_argument(value, role, spec, inventory.resolution, paths, views, secrets)
-            environment.update({key: secrets[key] for key, _ in role.secret_files})
+            environment.update({key: services.secret_file(role, paths, secrets, key) for key, _ in role.secret_files})
             environment.update(services.config_environment(role, paths))
         elif "GOMEMLIMIT" in os.environ:
             # The unit of the HTTP role sets it, and the workload sees only this closed environment.
             environment["GOMEMLIMIT"] = os.environ["GOMEMLIMIT"]
         from contracts import atomic_json
-        atomic_json(dispatch, {"invocation": record_document(invocation), "argv": [spec.executable, *spec.arguments],
+        atomic_json(dispatch, {"invocation": record_document(invocation), "unit": inventory.units[spec.identity],
+                               "account": role_accounts.account_name(entry["name"], spec.identity, role),
+                               "directory": paths.state + "/data" if has_own_account(role) else entry["allocations"]["paths"]["data"],
+                               "argv": [spec.executable, *spec.arguments], "executable_sha256": spec.executable_sha256,
                                "environment": environment}, mode=0o644)
     return 0

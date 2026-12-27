@@ -324,15 +324,17 @@ The admission lock is released before input is read. No in-memory counter grants
 extra capacity to another process.
 
 Publication renames the entry into its final object; successful cleanup removes
-it. A crash releases the writer lock, but its abandoned entry keeps its byte
-reservation until `Prune` removes it under the existing age, identity and lock
-checks. Failed cleanup likewise stays charged. Admission scans only the staging
+it. A crash releases the writer lock and leaves the entry behind. The store removes
+such entries by itself: every start does it, and so does a write that would
+otherwise be refused for lack of staging capacity. An entry that a writer still
+holds, in any process, is never touched. An entry that cannot be removed stays
+charged, and the refusal then carries the reason. Admission scans only the staging
 directory in fixed-size batches; published-object listing, walking and `MaxScan`
-exclude that directory. Startup accounting and `Prune` scan only this dedicated
+exclude that directory. Startup and `Prune` scan only this dedicated
 staging directory, independently of the published-object listing ceiling. With
 staging limits disabled, writes still use this directory but omit the reservation
-suffix from their filenames. If limits are later enabled, abandoned unreserved
-files count at their actual size; live unreserved writers charge at least the full `MaxBytes` budget.
+suffix from their filenames. If limits are later enabled, live unreserved writers
+charge at least the full `MaxBytes` budget.
 Keep each disk's `MaxActive` greater than the root's staging slot cap.
 Zero staging limits disable the shared staging budget. Named disks expose the same
 policy as `infrastructure.LocalDiskSettings.Staging`.
@@ -394,8 +396,10 @@ Historical versions are not retained. A file opened before replacement can finis
 reading that inode; subsequent pinned opens fail when the validator changes.
 
 `Prune(ctx, olderThan, limit)` removes only recognized abandoned staging files,
-skips locked active uploads and never removes published objects. Call it through
-application maintenance or an explicitly registered [scheduler](scheduler.md) task.
+skips locked active uploads and never removes published objects. The store already
+removes them at its start and before it refuses a write. Only a process that runs
+for months without staging limits needs `Prune` as well, through application
+maintenance or an explicitly registered [scheduler](scheduler.md) task.
 Listing scans bounded directory batches with a bounded selection heap. It is
 O(number of managed files) per page. `MaxScan` limits work and fails explicitly
 rather than returning an incomplete successful page; size it for the deployment.

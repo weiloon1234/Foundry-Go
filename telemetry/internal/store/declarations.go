@@ -8,6 +8,10 @@ import (
 	"github.com/weiloon1234/Foundry-Go/temporal"
 )
 
+// The generator does not support generic models, so these declarations are written by hand.
+// They call DefineGenerated because no model here has a Mutate or Access method, and the
+// lookup of Define would keep every exported method in the binary of each application.
+
 // RunTable binds Run columns without managed timestamps.
 type RunTable[R any, I, L ~string] struct {
 	orm.Table[Run[R, I, L], model.ID[Run[R, I, L]]]
@@ -21,7 +25,7 @@ type RunTable[R any, I, L ~string] struct {
 
 // Runs owns the foundry_telemetry_runs declaration.
 func Runs[R any, I, L ~string]() RunTable[R, I, L] {
-	return orm.Define("foundry_telemetry_runs", func(b orm.Builder[Run[R, I, L]], m *Run[R, I, L]) RunTable[R, I, L] {
+	return orm.DefineGenerated("foundry_telemetry_runs", func(b orm.Builder[Run[R, I, L]], m *Run[R, I, L]) RunTable[R, I, L] {
 		return RunTable[R, I, L]{Table: orm.TableOf(b, &m.ID),
 			Instance:    orm.TextOf(b, &m.Instance),
 			Release:     orm.TextOf(b, &m.Release),
@@ -45,7 +49,7 @@ type FlushTable[O, P any] struct {
 
 // Flushes owns the foundry_telemetry_flushes declaration.
 func Flushes[O, P any]() FlushTable[O, P] {
-	return orm.Define("foundry_telemetry_flushes", func(b orm.Builder[Flush[O, P]], m *Flush[O, P]) FlushTable[O, P] {
+	return orm.DefineGenerated("foundry_telemetry_flushes", func(b orm.Builder[Flush[O, P]], m *Flush[O, P]) FlushTable[O, P] {
 		return FlushTable[O, P]{Table: orm.TableOf(b, &m.ID),
 			RunID:       orm.ColumnOf(b, &m.RunID),
 			CreatedAt:   orm.TimeOf(b, &m.CreatedAt),
@@ -72,7 +76,7 @@ type MetricTable[O any] struct {
 
 // Metrics owns the foundry_telemetry_metric_buckets declaration.
 func Metrics[O any]() MetricTable[O] {
-	return orm.Define("foundry_telemetry_metric_buckets", func(b orm.Builder[Metric[O]], m *Metric[O]) MetricTable[O] {
+	return orm.DefineGenerated("foundry_telemetry_metric_buckets", func(b orm.Builder[Metric[O]], m *Metric[O]) MetricTable[O] {
 		return MetricTable[O]{Table: orm.TableOf(b, &m.Key),
 			RunID:           orm.ColumnOf(b, &m.RunID),
 			BucketAt:        orm.TimeOf(b, &m.BucketAt),
@@ -102,7 +106,7 @@ type IssueTable[D any, S, F, L ~string] struct {
 
 // Issues owns the foundry_telemetry_issues declaration.
 func Issues[D any, S TextEnum[S], F, L ~string]() IssueTable[D, S, F, L] {
-	return orm.Define("foundry_telemetry_issues", func(b orm.Builder[Issue[D, S, F, L]], m *Issue[D, S, F, L]) IssueTable[D, S, F, L] {
+	return orm.DefineGenerated("foundry_telemetry_issues", func(b orm.Builder[Issue[D, S, F, L]], m *Issue[D, S, F, L]) IssueTable[D, S, F, L] {
 		return IssueTable[D, S, F, L]{Table: orm.TableOf(b, &m.Fingerprint),
 			Source:  orm.EnumOf(b, &m.Source),
 			Code:    orm.TextOf(b, &m.Code),
@@ -127,7 +131,7 @@ type EventTable[D any, S, F ~string] struct {
 
 // Events owns the foundry_telemetry_events declaration.
 func Events[D any, S TextEnum[S], F ~string]() EventTable[D, S, F] {
-	return orm.Define("foundry_telemetry_events", func(b orm.Builder[Event[D, S, F]], m *Event[D, S, F]) EventTable[D, S, F] {
+	return orm.DefineGenerated("foundry_telemetry_events", func(b orm.Builder[Event[D, S, F]], m *Event[D, S, F]) EventTable[D, S, F] {
 		return EventTable[D, S, F]{Table: orm.TableOf(b, &m.ID),
 			Fingerprint: orm.TextOf(b, &m.Fingerprint),
 			Source:      orm.EnumOf(b, &m.Source),
@@ -151,7 +155,7 @@ type AlertTable[O any, Q, S, K ~string, E ~uint64] struct {
 
 // Alerts owns the foundry_telemetry_alerts declaration.
 func Alerts[O any, Q TextEnum[Q], S TextEnum[S], K ~string, E ~uint64]() AlertTable[O, Q, S, K, E] {
-	return orm.Define("foundry_telemetry_alerts", func(b orm.Builder[Alert[O, Q, S, K, E]], m *Alert[O, Q, S, K, E]) AlertTable[O, Q, S, K, E] {
+	return orm.DefineGenerated("foundry_telemetry_alerts", func(b orm.Builder[Alert[O, Q, S, K, E]], m *Alert[O, Q, S, K, E]) AlertTable[O, Q, S, K, E] {
 		return AlertTable[O, Q, S, K, E]{Table: orm.TableOf(b, &m.Key),
 			RunID:       orm.ColumnOf(b, &m.RunID),
 			Rule:        orm.EnumOf(b, &m.Rule),

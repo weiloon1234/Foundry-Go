@@ -39,7 +39,7 @@ least one file with a template `format`. All files share that directory environm
 an argv reference such as `{"config":"settings"}` resolves the tree directory.
 
 Each file retains its mode, rendering, size limit, and permissions. Intermediate
-directories for `recreate` files are private and writable by the instance account.
+directories for `recreate` files are private and writable by the account of the role.
 Preparation rejects symlink ancestry. A `seed-once` member uses a framework-created
 link to its persistent service-owned seed. Its edits survive starts, as with a
 single-file seed. Other files are prepared afresh from the selected release.
@@ -186,10 +186,12 @@ Declare a top-level secret for the complete authentication callback URL:
 {"secrets":{"media-auth-url":{"prompt":"Media authentication callback URL"}}}
 ```
 
-Add these fields to the media executable role:
+Add these fields to the media executable role. The daemon needs no file of the application,
+so it runs under [an account of its own](host-capabilities-declarations.md#a-program-under-its-own-account):
 
 ```json
 {
+	"account": "separate",
 	"secret_files": {"AUTH_CALLBACK_URL_FILE": "media-auth-url"},
 	"configs": {
 		"settings": {

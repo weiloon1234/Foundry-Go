@@ -177,11 +177,11 @@ func (f v100CompatFixture) finish(t *testing.T, b *JobBackend, proof jobs.Owners
 
 func (f v100CompatFixture) advance(t *testing.T, d time.Duration) {
 	t.Helper()
-	now, err := f.client.raw.HGet(t.Context(), f.keys[4], "time").Int64()
+	now, err := driverOf(f.client).HGet(t.Context(), f.keys[4], "time").Int64()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.raw.HSet(t.Context(), f.keys[4], "time", now+d.Milliseconds()).Err(); err != nil {
+	if err := driverOf(f.client).HSet(t.Context(), f.keys[4], "time", now+d.Milliseconds()).Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -265,7 +265,7 @@ func (f v100CompatFixture) assertListContains(t *testing.T, b *JobBackend, want 
 
 func (f v100CompatFixture) rawRecord(t *testing.T, id jobs.ExecutionID) string {
 	t.Helper()
-	text, err := f.client.raw.HGet(t.Context(), f.keys[0], id.String()).Result()
+	text, err := driverOf(f.client).HGet(t.Context(), f.keys[0], id.String()).Result()
 	if errors.Is(err, driver.Nil) {
 		return ""
 	}
@@ -440,7 +440,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 	_ = integrationConfig(t)
 	t.Run("pending", func(t *testing.T) {
 		f := newV100CompatFixture(t)
-		redisNow, err := f.client.raw.Time(t.Context()).Result()
+		redisNow, err := driverOf(f.client).Time(t.Context()).Result()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1309,7 +1309,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := f.client.raw.HSet(t.Context(), f.keys[0], env.ID().String(), string(mutated)).Err(); err != nil {
+			if err := driverOf(f.client).HSet(t.Context(), f.keys[0], env.ID().String(), string(mutated)).Err(); err != nil {
 				t.Fatal(err)
 			}
 
@@ -1361,7 +1361,7 @@ func TestRedisJobsV100Compatibility(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := f.client.raw.HSet(t.Context(), f.keys[0], env.ID().String(), string(mutated)).Err(); err != nil {
+			if err := driverOf(f.client).HSet(t.Context(), f.keys[0], env.ID().String(), string(mutated)).Err(); err != nil {
 				t.Fatal(err)
 			}
 

@@ -46,7 +46,7 @@ func OpenFileReader(path string) (*FileReader, error) {
 // changes when the file is rotated or cleared and when its first record arrives.
 func (r *FileReader) Files(ctx context.Context) ([]FileInfo, error) {
 	files := []FileInfo{}
-	if err := r.each(ctx, func(_ *os.File, info FileInfo) (bool, error) {
+	if err := r.each(ctx, func(_ *os.File, info FileInfo, _ FileID) (bool, error) {
 		files = append(files, info)
 		return true, nil
 	}); err != nil {
@@ -56,9 +56,11 @@ func (r *FileReader) Files(ctx context.Context) ([]FileInfo, error) {
 	return files, nil
 }
 
-// ReadFile reads a bounded chunk of a listed file; offset -1 reads the tail. It
-// returns fault.Conflict when the file was rotated, cleared or removed since it
-// was listed, or when the offset is beyond its end: list the files again.
+// ReadFile reads a bounded chunk of a listed file; offset -1 reads the tail. When
+// the active file was rotated since it was listed, its old ID reads the archive
+// that it became, and FileChunk.File names that archive. It returns fault.Conflict
+// when the file was cleared or removed since it was listed, or when the offset is
+// beyond its end: list the files again.
 func (r *FileReader) ReadFile(ctx context.Context, request FileRead) (FileChunk, error) {
 	if err := request.validate(); err != nil {
 		return FileChunk{}, err
@@ -67,8 +69,8 @@ func (r *FileReader) ReadFile(ctx context.Context, request FileRead) (FileChunk,
 		return FileChunk{}, err
 	}
 	chunk, found := FileChunk{}, false
-	err := r.each(ctx, func(file *os.File, info FileInfo) (bool, error) {
-		if info.ID != request.ID {
+	err := r.each(ctx, func(file *os.File, info FileInfo, former FileID) (bool, error) {
+		if info.ID != request.ID && former != request.ID {
 			return true, nil
 		}
 		found = true
@@ -90,33 +92,38 @@ func (r *FileReader) Close() error {
 	return r.root.Close()
 }
 
+// visitFile gets each log file with the ID that it had as the active file.
+type visitFile func(file *os.File, info FileInfo, former FileID) (more bool, err error)
+
 // each visits the active file and its archives until visit returns false. The
 // owner can rotate or remove a file at any time, so a missing one is skipped.
-func (r *FileReader) each(ctx context.Context, visit func(*os.File, FileInfo) (bool, error)) error {
+func (r *FileReader) each(ctx context.Context, visit visitFile) error {
 	if ctx == nil || r == nil || r.root == nil {
 		return safeerror.NewFault(fault.Invalid, "log file reading requires an open reader and a context")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if more, err := r.visit(r.name, visit); err != nil || !more {
+		return err
+	}
+	// Listed after the active file was opened, so a rotation in between hides no file.
 	archives, err := listArchives(r.root, r.name)
 	if err != nil {
 		return safeerror.WrapFault(fault.Internal, "cannot inspect log archives", err)
 	}
-	names := []string{r.name}
 	for _, archive := range archives {
-		names = append(names, archive.name)
-	}
-	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		more, err := r.visit(name, visit)
-		if err != nil || !more {
+		if more, err := r.visit(archive.name, visit); err != nil || !more {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *FileReader) visit(name string, visit func(*os.File, FileInfo) (bool, error)) (bool, error) {
+func (r *FileReader) visit(name string, visit visitFile) (bool, error) {
 	file, err := regularLogFile(r.root, name, os.O_RDONLY)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errLogFileChanged) {
 		return true, nil
@@ -129,28 +136,33 @@ func (r *FileReader) visit(name string, visit func(*os.File, FileInfo) (bool, er
 	if err != nil {
 		return false, safeerror.WrapFault(fault.Internal, "cannot inspect log file", err)
 	}
-	id, err := contentID(file, name)
+	first, err := firstRecord(file)
 	if err != nil {
 		return false, safeerror.WrapFault(fault.Internal, "cannot read log file", err)
 	}
-	return visit(file, FileInfo{ID: id, Name: name, Active: name == r.name, Bytes: info.Size(), Modified: info.ModTime().UTC()})
+	return visit(file, FileInfo{ID: contentID(name, first), Name: name, Active: name == r.name, Bytes: info.Size(), Modified: info.ModTime().UTC()}, contentID(r.name, first))
+}
+
+// firstRecord is empty until the first record is complete.
+func firstRecord(file io.ReaderAt) ([]byte, error) {
+	first := make([]byte, maxFirstLineBytes)
+	n, err := file.ReadAt(first, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if end := bytes.IndexByte(first[:n], '\n'); end >= 0 {
+		return first[:end], nil
+	}
+	if n < maxFirstLineBytes {
+		return nil, nil
+	}
+	return first, nil
 }
 
 // contentID depends on the name and the first record. A new active file has the
 // name of the old one and another first record, so a position in the old file is
 // never read from the new one.
-func contentID(file io.ReaderAt, name string) (FileID, error) {
-	first := make([]byte, maxFirstLineBytes)
-	n, err := file.ReadAt(first, 0)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	first = first[:n]
-	if end := bytes.IndexByte(first, '\n'); end >= 0 {
-		first = first[:end]
-	} else if n < maxFirstLineBytes {
-		first = nil // The first record is not complete yet.
-	}
+func contentID(name string, first []byte) FileID {
 	digest := sha256.Sum256(append([]byte(name+"\n"), first...))
-	return FileID(hex.EncodeToString(digest[:])), nil
+	return FileID(hex.EncodeToString(digest[:]))
 }

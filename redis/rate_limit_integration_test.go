@@ -65,8 +65,8 @@ func TestRateLimitTwoClientsAndServerClock(t *testing.T) {
 	if allowed.Load() != 15 {
 		t.Fatal(allowed.Load())
 	}
-	now := c.raw.Time(t.Context()).Val().UnixMilli()
-	expiry := c.raw.PExpireTime(t.Context(), k.String()).Val().Milliseconds()
+	now := driverOf(c).Time(t.Context()).Val().UnixMilli()
+	expiry := driverOf(c).PExpireTime(t.Context(), k.String()).Val().Milliseconds()
 	want, err := ratewindow.End(now, limit.Window.Milliseconds(), k.WindowOffset(limit.Window).Milliseconds())
 	if err != nil || expiry != want {
 		t.Fatal("expiry not aligned to the key's phase on the server clock", expiry, want, err)
@@ -85,29 +85,29 @@ func TestRateLimitCorruptMetadataIsPreserved(t *testing.T) {
 	for _, wire := range []string{"1:2:1000:2000:1", "private", strings.Repeat("x", rateLimitMetadataBytes+1), "1:0:1000:2000:1", "1:1:1000:2000:2", "1:01:1000:2000:1", "1:1:1000:2001:1", "1:1:1000:9007199254740992:1", "1:1:1000:2000:0",
 		"2:1:1000:1000:3000:1", "2:1:1000:5:3000:1", "2:1:1000:05:3005:1", "2:1:1000:5:3005", "3:1:1000:0:3000:1"} {
 		k := key(fmt.Sprintf("corrupt-%d", len(wire)) + wire[:1])
-		if err := c.raw.Set(t.Context(), k.String(), wire, time.Minute).Err(); err != nil {
+		if err := driverOf(c).Set(t.Context(), k.String(), wire, time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if d, err := c.RateLimit(t.Context(), k, ratelimit.PerSecond(1), 1); !errors.Is(err, fault.Invalid) || d.Allowed || strings.Contains(err.Error(), "private") {
 			t.Fatal(d, err)
 		}
-		if c.raw.Get(t.Context(), k.String()).Val() != wire {
+		if driverOf(c).Get(t.Context(), k.String()).Val() != wire {
 			t.Fatal("corruption overwritten")
 		}
 	}
 	k := key("list")
-	c.raw.LPush(t.Context(), k.String(), "private")
+	driverOf(c).LPush(t.Context(), k.String(), "private")
 	if _, err := c.RateLimit(t.Context(), k, ratelimit.PerSecond(1), 1); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if c.raw.LLen(t.Context(), k.String()).Val() != 1 {
+	if driverOf(c).LLen(t.Context(), k.String()).Val() != 1 {
 		t.Fatal("wrong type changed")
 	}
 	k = key("expiry")
 	if _, err := c.RateLimit(t.Context(), k, ratelimit.PerHour(1), 1); err != nil {
 		t.Fatal(err)
 	}
-	c.raw.Persist(t.Context(), k.String())
+	driverOf(c).Persist(t.Context(), k.String())
 	if _, err := c.RateLimit(t.Context(), k, ratelimit.PerHour(1), 1); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
@@ -142,20 +142,20 @@ func TestRateLimitBoundaryDenialAndPolicyReplacement(t *testing.T) {
 	c, key, _ := rateFixture(t)
 	k := key("boundary")
 	limit := ratelimit.PerSecond(2)
-	now := c.raw.Time(t.Context()).Val().UnixMilli()
+	now := driverOf(c).Time(t.Context()).Val().UnixMilli()
 	// Use the key's phased window in a future hour so Redis expiry does not race
 	// the deliberately controlled script clock.
 	hour := now - now%time.Hour.Milliseconds() + time.Hour.Milliseconds()
 	start := hour + k.WindowOffset(time.Second).Milliseconds()
 	clock := &rateClockHook{}
 	clock.millis.Store(start + 250)
-	c.raw.AddHook(clock)
+	driverOf(c).AddHook(clock)
 	d, err := c.RateLimit(t.Context(), k, limit, 2)
 	if err != nil || !d.Allowed || d.ResetAfter != 750*time.Millisecond {
 		t.Fatal(d, err)
 	}
-	before := c.raw.Get(t.Context(), k.String()).Val()
-	expiry := c.raw.PExpireTime(t.Context(), k.String()).Val()
+	before := driverOf(c).Get(t.Context(), k.String()).Val()
+	expiry := driverOf(c).PExpireTime(t.Context(), k.String()).Val()
 	clock.millis.Store(start + 999)
 	d, err = c.RateLimit(t.Context(), k, limit, 1)
 	if err != nil || d.Allowed || d.RetryAfter != time.Millisecond {
@@ -163,7 +163,7 @@ func TestRateLimitBoundaryDenialAndPolicyReplacement(t *testing.T) {
 	}
 	unchanged := func(message string) {
 		t.Helper()
-		if c.raw.Get(t.Context(), k.String()).Val() != before || c.raw.PExpireTime(t.Context(), k.String()).Val() != expiry {
+		if driverOf(c).Get(t.Context(), k.String()).Val() != before || driverOf(c).PExpireTime(t.Context(), k.String()).Val() != expiry {
 			t.Fatal(message)
 		}
 	}
@@ -187,7 +187,7 @@ func TestRateLimitBoundaryDenialAndPolicyReplacement(t *testing.T) {
 	if err != nil || !d.Allowed || d.Remaining != 0 || d.ResetAfter != 500*time.Millisecond {
 		t.Fatal(d, err)
 	}
-	if got := c.raw.Get(t.Context(), k.String()).Val(); got != fmt.Sprintf("2:3:1000:%d:%d:3", k.WindowOffset(time.Second).Milliseconds(), start+1000) {
+	if got := driverOf(c).Get(t.Context(), k.String()).Val(); got != fmt.Sprintf("2:3:1000:%d:%d:3", k.WindowOffset(time.Second).Milliseconds(), start+1000) {
 		t.Fatal("converted wire", got)
 	}
 	clock.millis.Store(start + 1000)
@@ -199,7 +199,7 @@ func TestRateLimitBoundaryDenialAndPolicyReplacement(t *testing.T) {
 func TestRateLimitClearRemovesUnreadableState(t *testing.T) {
 	c, key, _ := rateFixture(t)
 	k := key("clear-corrupt")
-	if err := c.raw.Set(t.Context(), k.String(), "private", time.Minute).Err(); err != nil {
+	if err := driverOf(c).Set(t.Context(), k.String(), "private", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.PeekRateLimit(t.Context(), k, ratelimit.PerSecond(1), 1); !errors.Is(err, fault.Invalid) {
@@ -245,7 +245,7 @@ func TestRateLimitAppliedButUnacknowledgedConsumption(t *testing.T) {
 	}
 	t.Cleanup(func() { other.Close(context.Background()) })
 	hook := &lostRateAcknowledgement{failure: errors.New("lost acknowledgement")}
-	c.raw.AddHook(hook)
+	driverOf(c).AddHook(hook)
 	k := key("unknown-consumption")
 	limit := ratelimit.PerHour(2)
 	d, err := c.RateLimit(t.Context(), k, limit, 1)
@@ -263,7 +263,7 @@ func TestRateLimitAppliedButUnacknowledgedConsumption(t *testing.T) {
 func TestRateLimitDeniedPolicyConversionKeepsLaterExpiry(t *testing.T) {
 	c, key, _ := rateFixture(t)
 	k := key("tightened")
-	now := c.raw.Time(t.Context()).Val().UnixMilli()
+	now := driverOf(c).Time(t.Context()).Val().UnixMilli()
 	// A future hour keeps real Redis expiry from racing the controlled clock. The
 	// minute window starts at the beginning of the key's hour window, so the
 	// hour ends later than the minute.
@@ -273,7 +273,7 @@ func TestRateLimitDeniedPolicyConversionKeepsLaterExpiry(t *testing.T) {
 	start := hourStart + ((offset-hourStart)%minute+minute)%minute
 	clock := &rateClockHook{}
 	clock.millis.Store(start + 1000)
-	c.raw.AddHook(clock)
+	driverOf(c).AddHook(clock)
 	if d, err := c.RateLimit(t.Context(), k, ratelimit.PerMinute(10), 10); err != nil || !d.Allowed {
 		t.Fatal(d, err)
 	}
@@ -281,7 +281,7 @@ func TestRateLimitDeniedPolicyConversionKeepsLaterExpiry(t *testing.T) {
 	if err != nil || d.Allowed || d.RetryAfter <= time.Minute {
 		t.Fatal("converted denial did not use the hour window", d, err)
 	}
-	if got := c.raw.Get(t.Context(), k.String()).Val(); !strings.HasPrefix(got, "2:10:3600000:") {
+	if got := driverOf(c).Get(t.Context(), k.String()).Val(); !strings.HasPrefix(got, "2:10:3600000:") {
 		t.Fatal("denied conversion was not persisted", got)
 	}
 	clock.millis.Store(start + 2*time.Minute.Milliseconds())

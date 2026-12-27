@@ -973,7 +973,7 @@ class ReaderTests(FeatureWiringFixture):
 
     def test_unreadable_launch_from_an_invocation_view_has_launch_reason(self):
         origin, record, _, _ = self.older_relay_invocation()
-        view = self.host.paths.p(services.ServicePaths.for_unit(record.unit, origin.resolution.id).base)
+        view = self.host.paths.p(services.runtime_base(record.unit, origin.resolution.id))
         (view / "invocations" / uuid.uuid4().hex).mkdir(parents=True)
         launch = self.host.paths.opt(self.entry["name"]) / "runtime" / origin.resolution.id / "launch.json"
         launch.write_text("{")
@@ -1232,7 +1232,7 @@ class ReaderTests(FeatureWiringFixture):
 
             receipt.unlink()
             pin.unlink()
-            views = [self.host.paths.p(services.ServicePaths.for_unit(unit, resolution).base) / "invocations" / invocation
+            views = [self.host.paths.p(services.runtime_base(unit, resolution)) / "invocations" / invocation
                      for resolution in (origin.resolution.id, self.inventory.resolution.id)]
             for view in views:
                 view.mkdir(parents=True, exist_ok=True)
@@ -1403,7 +1403,7 @@ class ReaderTests(FeatureWiringFixture):
 
     def test_invocation_view_named_by_no_other_reader_and_damage(self):
         unit = self.inventory.identity("http")
-        base = self.host.paths.p(services.ServicePaths.for_unit(unit, self.inventory.resolution.id).base)
+        base = self.host.paths.p(services.runtime_base(unit, self.inventory.resolution.id))
         leaf = base / "invocations" / ("b" * 32)
         leaf.mkdir(parents=True)
         self.assertFalse(self.collect()["release_retention"]["inventory_incomplete"])

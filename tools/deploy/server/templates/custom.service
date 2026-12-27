@@ -1,6 +1,6 @@
 # @MARKER@
 [Unit]
-Description=Foundry-Go @ACCOUNT@ @ROLE@
+Description=Foundry-Go @INSTANCE@ @ROLE@
 After=network-online.target @AFTER@
 StartLimitIntervalSec=@WINDOW@
 StartLimitBurst=@BURST@

@@ -159,7 +159,7 @@ func TestStagingRootBudgetSimultaneousAdmission(t *testing.T) {
 	}
 }
 
-func TestStagingRootBudgetSurvivesProcessCrash(t *testing.T) {
+func TestStagingCrashedProcessReleasesItsReservation(t *testing.T) {
 	const childRoot = "FOUNDRY_TEST_STAGING_CRASH_ROOT"
 	if root := os.Getenv(childRoot); root != "" {
 		backend, err := Open(t.Context(), sharedStagingConfig(root))
@@ -175,33 +175,22 @@ func TestStagingRootBudgetSurvivesProcessCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStagingRootBudgetSurvivesProcessCrash$")
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStagingCrashedProcessReleasesItsReservation$")
 	child.Env = append(os.Environ(), childRoot+"="+config.Root)
 	output, err := child.CombinedOutput()
 	var exited *exec.ExitError
 	if !errors.As(err, &exited) || exited.ExitCode() != 73 {
 		t.Fatal("child did not crash as intended", err, string(output))
 	}
-	b, err := Open(t.Context(), config)
-	if err != nil {
-		t.Fatal(err)
+	if names := stagingEntries(t, config.Root); len(names) != 1 {
+		t.Fatal("the child left no entry", names)
 	}
-	defer b.Close()
-	busy, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	_, err = b.Put(busy, stagingKey(t, "blocked"), strings.NewReader("next"), storage.PutOptions{})
-	ended := busy.Err()
-	cancel()
-	if ended != nil {
-		t.Fatal("capacity rejection waited for the caller deadline", ended)
+	// The root has room for one large write, so this one needs the reservation of the child.
+	if _, err := a.Put(t.Context(), stagingKey(t, "recovered"), strings.NewReader("next"), storage.PutOptions{}); err != nil {
+		t.Fatal("a running process kept the reservation of the crashed one", err)
 	}
-	if !errors.Is(err, fault.Overloaded) {
-		t.Fatal("crashed staging disappeared from the root budget", err)
-	}
-	if n, err := a.Prune(t.Context(), time.Now(), MaxPrune); err != nil || n != 1 {
-		t.Fatal("unlocked crash record was not reclaimed", n, err)
-	}
-	if _, err := b.Put(t.Context(), stagingKey(t, "recovered"), strings.NewReader("next"), storage.PutOptions{}); err != nil {
-		t.Fatal("foreign prune did not release the root reservation", err)
+	if names := stagingEntries(t, config.Root); len(names) != 0 {
+		t.Fatal("the entry of the crashed process stayed", names)
 	}
 }
 

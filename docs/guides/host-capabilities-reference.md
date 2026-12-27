@@ -125,6 +125,9 @@ paths under `deploy/bin/`. The build takes those files from Git, so a file that 
   bytes, with no controls or surrounding whitespace. Omission preserves older
   declarations but blocks a complete-coverage claim. Null and empty labels refuse.
   This declaration does not turn service-local state into a backup guarantee.
+- **Account:** custom executable roles may declare `account: "separate"` to run under a
+  system account of their own, which cannot open the settings, secrets and data of the
+  application. See [a program under its own account](host-capabilities-declarations.md#a-program-under-its-own-account).
 - **Recovery rehearsal:** custom executable roles may declare the strict boolean
   `recovery_rehearsal_safe`, default false. It allows planning an HTTP prerequisite
   under isolation; it neither starts unrelated roles nor authorizes public exposure.

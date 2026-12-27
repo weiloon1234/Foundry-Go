@@ -620,9 +620,32 @@ class ExecutableRole:
     state: StatePolicy
     environment: tuple[tuple[str, Argument], ...]
     recovery_rehearsal_safe: bool = False
+    separate_account: bool = False
 
 
 Role = Union[BuiltinRole, ExecutableRole]
+
+
+def has_own_account(role):
+    return isinstance(role, ExecutableRole) and role.separate_account
+
+
+def _closed_to(role, used, what):
+    require(not used, "invalid_topology", f"Role {role} has a separate account and cannot use {what}: "
+            "only the account of the instance can open it.")
+
+
+def _separate_account(role, value, bindings, listeners):
+    """Refuse, before a server is involved, what would fail when the program starts."""
+    if "account" not in value:
+        return False
+    require(value["account"] == "separate", "invalid_topology",
+            'A role runs under the account of its instance unless it declares "account": "separate".')
+    _closed_to(role, any(listener.transport == "unix" for _, listener in listeners) or any(
+        isinstance(binding, (EndpointBinding, CopiesBinding)) and binding.scheme == "unix" for _, binding in bindings), "a Unix socket")
+    _closed_to(role, any(isinstance(binding, CopiesBinding) and binding.secret is not None for _, binding in bindings),
+               "the secret file of another role")
+    return True
 
 
 def _role(value):
@@ -633,7 +656,7 @@ def _role(value):
             "unsupported_capability", "Wrappers and numbered services require a later capability.")
     common = ("packages", "requires", "bindings", "maintenance", "artifact_mounts", "network")
     custom = ("executable", "arguments", "configs", "secret_files", "listeners", "readiness", "restart", "limits", "state", "environment",
-              "recovery_rehearsal_safe")
+              "recovery_rehearsal_safe", "account")
     contract_object(value, ("name", "kind"), common + custom)
     name = contract_name(value["name"])
     require(value["kind"] in ("builtin", "executable"), "invalid_topology", "Unknown role kind.")
@@ -684,7 +707,7 @@ def _role(value):
                           tuple((_secret_file_name(k), secret_reference(v)) for k, v in sorted(secrets.items())), listeners,
                           Probe.parse(value["readiness"]), RestartPolicy.parse(value["restart"]),
                           ResourceLimits.parse(value["limits"]), StatePolicy.parse(value["state"]),
-                          env, rehearsal_safe)
+                          env, rehearsal_safe, _separate_account(name, value, shared.bindings, listeners))
 
 
 @dataclass(frozen=True)
@@ -784,8 +807,10 @@ def parse_topology(document, *, registered=False) -> Topology:
     require(all(set(directory.writers + directory.readers) <= names for _, directory in shared),
             "invalid_topology", "Shared directories must reference declared roles.")
     for role in roles:
-        require(not ({name for name, directory in shared if directory.access(role.common.name)} & dict(role.common.bindings).keys()),
+        granted = {name for name, directory in shared if directory.access(role.common.name)}
+        require(not granted & dict(role.common.bindings).keys(),
                 "invalid_topology", "Shared directory names must not collide with role binding names.")
+        _closed_to(role.common.name, granted and has_own_account(role), "a shared directory")
     artifacts = contract_map(value.get("artifacts", {}), Artifact.parse, maximum=MAX_ARTIFACTS)
     binaries = contract_map(value.get("application_executables", {}), ApplicationBinary.parse, maximum=64)
     secrets = contract_map(value.get("secrets", {}), SecretDeclaration.parse, maximum=128)

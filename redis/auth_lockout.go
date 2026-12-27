@@ -172,7 +172,7 @@ func lockoutArgs(policy lockout.Policy, op string, snapshot lockout.Snapshot, ou
 }
 
 func (c *Client) evalLockout(ctx context.Context, keys []string, args []any) (any, error) {
-	return c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	return execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, authLockoutScript, keys, args...).Result()
 	})
 }

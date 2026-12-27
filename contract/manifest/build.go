@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/weiloon1234/Foundry-Go/contract"
+	"github.com/weiloon1234/Foundry-Go/enum"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	foundryhttp "github.com/weiloon1234/Foundry-Go/http"
 	"github.com/weiloon1234/Foundry-Go/i18n"
@@ -25,12 +28,24 @@ func invalid(message string) error {
 type graph struct {
 	types map[contract.TypeID]contract.Type
 	wire  map[contract.TypeID][]byte
+	enums map[contract.TypeID][]enum.Definition // the different definitions of each enum with label keys
 	err   error
 }
 
 func (g *graph) add(schema contract.Schema) contract.TypeID {
 	if g.err != nil {
 		return ""
+	}
+	labels, err := schema.LabeledEnums()
+	if err != nil {
+		g.err = err
+		return ""
+	}
+	for _, definition := range labels {
+		id := enumID(definition)
+		if !slices.ContainsFunc(g.enums[id], func(known enum.Definition) bool { return reflect.DeepEqual(known, definition) }) {
+			g.enums[id] = append(g.enums[id], definition)
+		}
 	}
 	normalized, err := schema.Normalize()
 	if err != nil {
@@ -57,6 +72,24 @@ func (g *graph) add(schema contract.Schema) contract.TypeID {
 		g.types[typ.ID], g.wire[typ.ID] = typ, wire
 	}
 	return normalized.Root
+}
+
+func enumID(definition enum.Definition) contract.TypeID {
+	return contract.TypeID(definition.PackagePath + "." + definition.Name)
+}
+
+// addLabels adds the enums of the graph to those that Sources.Enums lists.
+func (g *graph) addLabels(listed []enum.Definition) ([]enum.Definition, error) {
+	for _, definition := range listed {
+		delete(g.enums, enumID(definition))
+	}
+	for _, id := range slices.Sorted(maps.Keys(g.enums)) {
+		if len(g.enums[id]) != 1 {
+			return nil, invalid("enum " + string(id) + " has definitions with different names or labels of its cases; list the one to export in Sources.Enums")
+		}
+		listed = append(listed, g.enums[id][0])
+	}
+	return listed, nil
 }
 
 func (g *graph) scalar(scalar *foundryhttp.URLScalarInfo) (contract.TypeID, foundryhttp.URLSyntax) {
@@ -112,7 +145,7 @@ func Build(ctx context.Context, sources Sources) (*Manifest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	g := graph{types: make(map[contract.TypeID]contract.Type), wire: make(map[contract.TypeID][]byte)}
+	g := graph{types: make(map[contract.TypeID]contract.Type), wire: make(map[contract.TypeID][]byte), enums: make(map[contract.TypeID][]enum.Definition)}
 	document := Document{Version: Version, Enums: slices.Clone(sources.Enums), Permissions: slices.Clone(sources.Permissions), Errors: foundryhttp.ErrorDefinitions()}
 	errorSchema, err := foundryhttp.ErrorResponseJSON().Description()
 	if err != nil {
@@ -233,6 +266,13 @@ func Build(ctx context.Context, sources Sources) (*Manifest, error) {
 			return nil, invalid("too many datatable contracts")
 		}
 		for _, source := range entries {
+			for _, filter := range source.Filters {
+				// The enum of a filter beside the columns need not be in another schema.
+				scalar := contract.Schema{Root: filter.Filter.Scalar.Value.ID, Types: []contract.Type{filter.Filter.Scalar.Value}}
+				if labels, _ := scalar.LabeledEnums(); len(labels) != 0 && sources.Catalog != nil {
+					g.add(scalar)
+				}
+			}
 			document.Tables = append(document.Tables, Table{ID: source.ID, Row: g.add(source.Row), Request: g.add(source.Request), Page: g.add(source.Page), Columns: source.Columns, Filters: source.Filters, DefaultSort: source.DefaultSort, Exports: source.Exports})
 		}
 	}
@@ -316,6 +356,11 @@ func Build(ctx context.Context, sources Sources) (*Manifest, error) {
 	}
 	for _, typ := range g.types {
 		document.Types = append(document.Types, typ)
+	}
+	if sources.Catalog != nil {
+		if document.Enums, err = g.addLabels(document.Enums); err != nil {
+			return nil, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

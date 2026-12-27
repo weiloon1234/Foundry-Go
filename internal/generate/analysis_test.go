@@ -277,6 +277,70 @@ func TestAnalysisFollowsGoPackageSelection(t *testing.T) {
 	}
 }
 
+// The whole application has the other modules of its workspace, but not those
+// that it only requires. The directory can be any of the module.
+func TestLoadModuleCoversTheWorkspace(t *testing.T) {
+	const module = "module example.org/app\n\ngo 1.25\n\nrequire example.org/dep v0.0.0\n\nreplace example.org/dep => ./dep\n"
+	const replace = module + "\nrequire example.org/lib v0.0.0\n\nreplace example.org/lib => ./lib\n"
+	for _, test := range []struct {
+		name, module string
+		workspace    bool
+		vendor       bool
+		want         []string
+	}{
+		{name: "a workspace", module: module, workspace: true, want: []string{"example.org/lib", "example.org/app/a", "example.org/app/b", "example.org/lib/other"}},
+		{name: "a replaced module", module: replace, want: []string{"example.org/app/a", "example.org/app/b"}},
+		{name: "a vendored module", module: replace, vendor: true, want: []string{"example.org/app/a", "example.org/app/b"}},
+		{name: "a vendored workspace", module: module, workspace: true, vendor: true, want: []string{"example.org/lib", "example.org/app/a", "example.org/app/b", "example.org/lib/other"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			files := map[string]string{
+				"go.mod":             test.module,
+				"a/a.go":             "package a\n\nimport (\n\t\"example.org/dep\"\n\t\"example.org/lib\"\n)\n\nvar N int = lib.N + dep.N\n",
+				"a/a_test.go":        "package a_test\n",
+				"b/b.go":             "package b\n",
+				"dep/go.mod":         "module example.org/dep\n\ngo 1.25\n",
+				"dep/dep.go":         "package dep\n\nconst N = 1\n",
+				"lib/go.mod":         "module example.org/lib\n\ngo 1.25\n",
+				"lib/lib.go":         "package lib\n\nconst N = 1\n",
+				"lib/other/other.go": "package other\n",
+			}
+			if test.workspace {
+				files["go.work"] = "go 1.25\n\nuse (\n\t.\n\t./lib\n)\n"
+			}
+			dir := analysisModule(t, files)
+			if test.workspace {
+				t.Setenv("GOWORK", filepath.Join(dir, "go.work"))
+			}
+			if test.vendor {
+				scope := "mod"
+				if test.workspace {
+					scope = "work"
+				}
+				if _, err := goOutput(t.Context(), dir, scope, "vendor"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "vendor", "example.org", "dep")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			packages, err := LoadModule(t.Context(), filepath.Join(dir, "b"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, pkg := range packages {
+				got = append(got, pkg.Types.Path())
+			}
+			slices.Sort(got)
+			slices.Sort(test.want)
+			if !slices.Equal(got, test.want) {
+				t.Fatalf("packages %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func requireCgo(t *testing.T) {
 	t.Helper()
 	output, err := exec.CommandContext(t.Context(), "go", "env", "CGO_ENABLED").Output()

@@ -113,6 +113,49 @@ func TestGeneratedModelDeclarations(t *testing.T){if err:=orm.Check(`+strings.Jo
 	}
 }
 
+// DefineGenerated does not look for Mutate methods, so the generated file must stop
+// compiling when the model's methods no longer match it.
+func TestModelMethodGuard(t *testing.T) {
+	t.Parallel()
+	const method = "\nfunc (Account) MutateName(v string) (string, error) { return v, nil }\n"
+	input := strings.Replace(simpleModel, "Name string", "Name string `foundry:\"input=string\"`", 1)
+	for _, tc := range []struct{ name, before, after, failure string }{
+		{"method added", simpleModel, simpleModel + method, "foundryAccountMethods"},
+		{"pointer method added", simpleModel, simpleModel + strings.Replace(method, "(Account)", "(*Account)", 1), "foundryAccountMethods"},
+		{"key method added", simpleModel, simpleModel + strings.Replace(method, "MutateName", "MutateID", 1), "foundryAccountMethods"},
+		{"method removed", input + method, input, "MutateName undefined"},
+		{"input changed", input + method, input + strings.Replace(method, "(v string)", "(v []byte)", 1), "Account{}.MutateName"},
+		{"receiver changed", input + method, input + strings.Replace(method, "(Account)", "(*Account)", 1), "pointer method MutateName"},
+		{"other method added", simpleModel, simpleModel + strings.Replace(method, "MutateName", "Normalize", 1), ""},
+		{"field with the name of a method", strings.Replace(simpleModel, "Name string", "Name string; MutateName string", 1), strings.Replace(simpleModel, "Name string", "Name string; MutateName string", 1), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := fixture(t, tc.before)
+			if _, err := generateFixture(t.Context(), Options{Dir: dir}); err != nil {
+				t.Fatal(err)
+			}
+			write(t, dir, "models.go", tc.after)
+			write(t, dir, "guard_test.go", `package sample
+import("testing";"github.com/weiloon1234/Foundry-Go/database/orm")
+func TestGuard(t *testing.T){if err:=orm.Check(Accounts);err!=nil{t.Fatal(err)}}`)
+			output, ran, err := runFixtureGo(t, dir, "test", "-count=1", "-p", "4", "-run", "^TestGuard$", ".")
+			if !ran {
+				return
+			}
+			if tc.failure == "" {
+				if err != nil {
+					t.Fatalf("matching methods: %v\n%s", err, output)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(string(output), "models_foundry.gen.go") || !strings.Contains(string(output), tc.failure) {
+				t.Fatalf("wrong compile failure: %v\n%s", err, output)
+			}
+		})
+	}
+}
+
 func TestModelTestFileRefusal(t *testing.T) {
 	t.Parallel()
 	for _, pkg := range []string{"sample", "sample_test"} {

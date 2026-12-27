@@ -75,7 +75,7 @@ func integrationAddresses(t *testing.T, configure func(*Config), features ...key
 	if err != nil {
 		t.Fatal(err)
 	}
-	track := rediscleanup.Register(t, func() *driver.Client { return driver.NewClient(c.options()) }, prefixes)
+	track := rediscleanup.Register(t, func() *driver.Client { return driver.NewClient(driverOptions(c)) }, prefixes)
 	client, err := Open(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -99,31 +99,31 @@ func TestRedisExpiryAndMutationTTL(t *testing.T) {
 	if err := c.Put(t.Context(), k, []byte("5"), cache.For(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	before := c.raw.PTTL(t.Context(), k.String()).Val()
+	before := driverOf(c).PTTL(t.Context(), k.String()).Val()
 	if ok, err := c.Add(t.Context(), k, []byte("9"), cache.Forever()); err != nil || ok {
 		t.Fatal(ok, err)
 	}
 	if got, err := c.Increment(t.Context(), k, 1, cache.Forever()); err != nil || got != 6 {
 		t.Fatal(got, err)
 	}
-	after := c.raw.PTTL(t.Context(), k.String()).Val()
+	after := driverOf(c).PTTL(t.Context(), k.String()).Val()
 	if after <= 0 || after > before {
 		t.Fatal("existing TTL changed", before, after)
 	}
 	if err := c.Put(t.Context(), k, []byte("7"), cache.Forever()); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.raw.PTTL(t.Context(), k.String()).Val(); got != -1 {
+	if got := driverOf(c).PTTL(t.Context(), k.String()).Val(); got != -1 {
 		t.Fatal("Forever is not persistent", got)
 	}
 	if err := c.Put(t.Context(), k, []byte("tiny"), cache.For(time.Nanosecond)); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.raw.PTTL(t.Context(), k.String()).Val(); got != -2 && (got < 0 || got > time.Millisecond) {
+	if got := driverOf(c).PTTL(t.Context(), k.String()).Val(); got != -2 && (got < 0 || got > time.Millisecond) {
 		t.Fatal("submillisecond expiry became persistent", got)
 	}
 	// Force expiry only for this owned address, without wall-clock polling.
-	if err := c.raw.PExpire(t.Context(), k.String(), 0).Err(); err != nil {
+	if err := driverOf(c).PExpire(t.Context(), k.String(), 0).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := c.Get(t.Context(), k); err != nil || found {
@@ -132,7 +132,7 @@ func TestRedisExpiryAndMutationTTL(t *testing.T) {
 	if got, err := c.Increment(t.Context(), k, 2, cache.For(time.Minute)); err != nil || got != 2 {
 		t.Fatal(got, err)
 	}
-	if got := c.raw.PTTL(t.Context(), k.String()).Val(); got <= 0 || got > time.Minute {
+	if got := driverOf(c).PTTL(t.Context(), k.String()).Val(); got <= 0 || got > time.Minute {
 		t.Fatal(got)
 	}
 }
@@ -140,7 +140,7 @@ func TestRedisCorruptionAndBoundsPreserveStoredData(t *testing.T) {
 	c, key := integrationClient(t, func(c *Config) { c.MaxValueBytes = 64 })
 	k := key("oversized")
 	private := strings.Repeat("private", 20)
-	if err := c.raw.Set(t.Context(), k.String(), private, time.Minute).Err(); err != nil {
+	if err := driverOf(c).Set(t.Context(), k.String(), private, time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	// Data written under a larger bound is a miss, never a failure.
@@ -150,23 +150,23 @@ func TestRedisCorruptionAndBoundsPreserveStoredData(t *testing.T) {
 	if err := c.Put(t.Context(), key("write-bound"), []byte(private), cache.Forever()); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if got := c.raw.Get(t.Context(), k.String()).Val(); got != private {
+	if got := driverOf(c).Get(t.Context(), k.String()).Val(); got != private {
 		t.Fatal("oversized stored value altered")
 	}
 	wrong := key("wrong-type")
-	if err := c.raw.LPush(t.Context(), wrong.String(), "private").Err(); err != nil {
+	if err := driverOf(c).LPush(t.Context(), wrong.String(), "private").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, hit, err := c.Get(t.Context(), wrong); err != nil || hit {
 		t.Fatal(hit, err)
 	}
-	if got := c.raw.LLen(t.Context(), wrong.String()).Val(); got != 1 {
+	if got := driverOf(c).LLen(t.Context(), wrong.String()).Val(); got != 1 {
 		t.Fatal("wrong type changed by a read")
 	}
 	if removed, err := c.Forget(t.Context(), wrong); err != nil || removed {
 		t.Fatal(removed, err)
 	}
-	if exists := c.raw.Exists(t.Context(), wrong.String()).Val(); exists != 0 {
+	if exists := driverOf(c).Exists(t.Context(), wrong.String()).Val(); exists != 0 {
 		t.Fatal("unusable entry was not forgotten")
 	}
 	if err := c.Put(t.Context(), k, []byte("small"), cache.Forever()); err != nil {

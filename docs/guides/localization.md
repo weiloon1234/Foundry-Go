@@ -480,6 +480,8 @@ const (
 Field labels belong on [DTO declarations](validation.md#recipe-field-labels).
 Keep their default-language source in the shared JSON catalog. Reuse semantic
 keys; catalog placement and which locales an application enables remain app policy.
+The generated client gets the labels of each enum that it uses
+[without a registration](client-contracts.md#recipe-enum-labels).
 
 - `//foundry:enum labels=enum.account.status` emits a label key for each actual
   constant, using its snake-case Go name. Unannotated enum output remains unchanged.

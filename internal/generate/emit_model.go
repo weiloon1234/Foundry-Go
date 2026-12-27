@@ -15,6 +15,7 @@ func emitModels(p *packageInput, declarations []modelDeclaration) ([]byte, error
 		e.reserved[d.variable] = true
 		e.reserved[d.tableType] = true
 		e.reserved["foundry"+d.name+"Fields"] = true
+		e.reserved["foundry"+d.name+"Methods"] = true
 		if d.identity {
 			e.reserved[d.identityVar] = true
 		}
@@ -66,7 +67,7 @@ func emitModels(p *packageInput, declarations []modelDeclaration) ([]byte, error
 		// Reserve locals against source types (including private models and inputs).
 		builder, model, table := e.localName("b"), e.localName("m"), e.localName("table")
 		e.line("// %s is the %s table.", d.variable, d.table)
-		e.line("var %s = %s.Define(%q, func(%s %s.Builder[%s], %s *%s) %s {", d.variable, orm, d.table, builder, orm, d.name, model, d.name, d.tableType)
+		e.line("var %s = %s.DefineGenerated(%q, func(%s %s.Builder[%s], %s *%s) %s {", d.variable, orm, d.table, builder, orm, d.name, model, d.name, d.tableType)
 		codec := ""
 		if key.tag.Codec != "" {
 			codec = fmt.Sprintf(", %s.Codec(%s())", orm, key.tag.Codec)
@@ -84,7 +85,7 @@ func emitModels(p *packageInput, declarations []modelDeclaration) ([]byte, error
 				case "primary", "primary-number", "primary-text":
 					expr = fmt.Sprintf("%s.PrimaryOf(%s, %s)", orm, builder, expr)
 				case "input":
-					expr = fmt.Sprintf("%s.InputKeyOf[%s, %s](%s, %s, %s)", orm, d.name, e.typeName(f.input), builder, expr, modelMutator(f))
+					expr = fmt.Sprintf("%s.InputKeyOf[%s, %s](%s, %s, %s)", orm, d.name, e.typeName(f.input), builder, expr, modelMutator(d, f))
 				}
 				switch f.tag.KeyRole {
 				case "number", "primary-number":
@@ -99,7 +100,7 @@ func emitModels(p *packageInput, declarations []modelDeclaration) ([]byte, error
 				}
 				expr = fmt.Sprintf("%s(%s, &%s.%s", fn, builder, model, f.field.Name())
 				if f.input != nil {
-					expr += ", " + modelMutator(f)
+					expr += ", " + modelMutator(d, f)
 				}
 				if f.tag.Codec != "" {
 					expr += fmt.Sprintf(", %s.Codec(%s())", orm, f.tag.Codec)
@@ -176,24 +177,55 @@ func emitModels(p *packageInput, declarations []modelDeclaration) ([]byte, error
 		}
 		e.line("}")
 		e.line("var _ = %s(%s{}) // Struct changed: run foundry generate.", shape, d.name)
-		for _, f := range d.fields {
-			if f.method == nil {
-				continue
-			}
-			receiver := e.typeName(f.method.Type().(*types.Signature).Recv().Type())
-			e.line("var _ func(%s, %s) (%s, error) = (%s).%s", receiver, e.typeName(f.input), e.typeName(f.stored), receiver, f.method.Name())
-		}
+		emitMethodGuard(e, d)
 		e.line("")
 	}
 	data, err := e.finish(declarations[0].position.Filename)
 	if err != nil {
 		return nil, err
 	}
-	return bytes.Replace(data, []byte(generatedHeader), []byte(generatedHeader+"\n// Directive and field comment changes are checked only by foundry generate --check."), 1), nil
+	return bytes.Replace(data, []byte(generatedHeader), []byte(generatedHeader+"\n// Directives, field comments and the names of Mutate and Access methods are checked only by foundry generate --check."), 1), nil
 }
-func modelMutator(f modelField) string {
-	if f.tag.Mutate != "" {
-		return f.tag.Mutate
+
+// modelMutator is the transform of an input field. A method is bound to a zero model,
+// which is what its receiver documents.
+func modelMutator(d modelDeclaration, f modelField) string {
+	if f.method != nil {
+		return d.name + "{}." + f.method.Name()
 	}
-	return "nil"
+	return f.tag.Mutate
+}
+
+// emitMethodGuard writes a type that stops compiling when a persisted field without an
+// input gets a Mutate method: DefineGenerated does not look for methods, so writes would
+// ignore the new method until the next generation.
+func emitMethodGuard(e *emitter, d modelDeclaration) {
+	var names []string
+	for _, f := range d.fields {
+		if f.slot || f.method != nil {
+			continue
+		}
+		if name := "Mutate" + f.field.Name(); !structField(d.shape, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	methods := "foundry" + d.name + "Methods"
+	e.line("type %s interface {", methods)
+	for _, name := range names {
+		e.line("%s()", name)
+	}
+	e.line("}")
+	e.line("var _ %s = (*struct{ %s; %s })(nil) // Mutate method added: run foundry generate.", methods, d.name, methods)
+}
+
+func structField(shape *types.Struct, name string) bool {
+	for i := range shape.NumFields() {
+		if shape.Field(i).Name() == name {
+			return true
+		}
+	}
+	return false
 }

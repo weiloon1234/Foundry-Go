@@ -11,6 +11,7 @@ import feature_network
 import listeners
 import operations
 import packages
+import role_accounts
 import runtime_config
 import services
 import start_check
@@ -167,6 +168,8 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         previous, affected = None, None
         if "deployment_selection" in entry:
             _, selection, previous, prior_launch = lifecycle.load(host, entry)
+            if not rollback:  # The release before finds its own files again.
+                role_accounts.require_kept_files(previous.topology, topology)
             if previous.profile.placement != candidate_profile.placement:
                 affected = lifecycle.changed_release_units(host, entry, previous, prior_launch, declaration,
                     target_path, roots, candidate_profile, paths)
@@ -241,6 +244,9 @@ def plan(host, project, profile, archive, checksum, operation_id, configuration=
         external = external_listeners.changes(entry["profile"], candidate_profile.projection())
         if external:
             public["external_listeners"] = external
+        accounts = role_accounts.missing(host, entry, inventory)
+        if accounts:
+            public["created_accounts"] = sorted(accounts)
         public["managed_dns"] = managed_dns
         public["plan_token"] = canonical_digest(public)
         admission.protected_directory(host, path.parent, 0o700)

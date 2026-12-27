@@ -29,7 +29,7 @@ func TestRedisSharedLeaseContract(t *testing.T) {
 	leasetest.Run(t, func(t *testing.T) leasetest.Fixture {
 		c, key := leaseFixture(t)
 		return leasetest.Fixture{Backend: c, Key: key, Expire: func(key lease.Key) {
-			if err := c.raw.PExpire(t.Context(), key.String(), 0).Err(); err != nil {
+			if err := driverOf(c).PExpire(t.Context(), key.String(), 0).Err(); err != nil {
 				t.Fatal(err)
 			}
 		}}
@@ -42,7 +42,7 @@ func TestRedisLeaseCorruptionPreservesData(t *testing.T) {
 			k := key(kind)
 			owner, _ := lease.NewOwner()
 			if kind == "hash" {
-				if err := c.raw.HSet(t.Context(), k.String(), "value", "private").Err(); err != nil {
+				if err := driverOf(c).HSet(t.Context(), k.String(), "value", "private").Err(); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -59,17 +59,17 @@ func TestRedisLeaseCorruptionPreservesData(t *testing.T) {
 				if kind == "persistent" {
 					ttl = 0
 				}
-				if err := c.raw.Set(t.Context(), k.String(), payload, ttl).Err(); err != nil {
+				if err := driverOf(c).Set(t.Context(), k.String(), payload, ttl).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			before := c.raw.Dump(t.Context(), k.String()).Val()
+			before := driverOf(c).Dump(t.Context(), k.String()).Val()
 			for _, op := range []func() (bool, error){func() (bool, error) { return c.LeaseAcquire(t.Context(), k, owner, time.Minute) }, func() (bool, error) { return c.LeaseRenew(t.Context(), k, owner, time.Minute) }, func() (bool, error) { return c.LeaseRelease(t.Context(), k, owner) }} {
 				ok, err := op()
 				if ok || !errors.Is(err, fault.Invalid) {
 					t.Fatal(ok, err)
 				}
-				if after := c.raw.Dump(t.Context(), k.String()).Val(); before != after {
+				if after := driverOf(c).Dump(t.Context(), k.String()).Val(); before != after {
 					t.Fatal("corruption was mutated")
 				}
 			}
@@ -79,7 +79,7 @@ func TestRedisLeaseCorruptionPreservesData(t *testing.T) {
 func TestRedisForceReleaseRepairsPersistentLease(t *testing.T) {
 	c, key := leaseFixture(t)
 	k := key("persistent-repair")
-	if err := c.raw.Set(t.Context(), k.String(), strings.Repeat("a", lease.OwnerBytes), 0).Err(); err != nil {
+	if err := driverOf(c).Set(t.Context(), k.String(), strings.Repeat("a", lease.OwnerBytes), 0).Err(); err != nil {
 		t.Fatal(err)
 	}
 	owner, _ := lease.NewOwner()
@@ -135,7 +135,7 @@ func TestRedisTypedLeaseAcrossClients(t *testing.T) {
 	if err := g.Renew(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if ttl := first.raw.PTTL(t.Context(), key.String()).Val(); ttl <= 0 || ttl > time.Second {
+	if ttl := driverOf(first).PTTL(t.Context(), key.String()).Val(); ttl <= 0 || ttl > time.Second {
 		t.Fatal("invalid renewal TTL", ttl)
 	}
 	if err := g.Release(t.Context()); err != nil {
@@ -150,7 +150,7 @@ func TestRedisTypedLeaseAcrossClients(t *testing.T) {
 	if !ran || err != nil {
 		t.Fatal(ran, err)
 	}
-	if present := first.raw.Exists(t.Context(), key.String()).Val(); present != 0 {
+	if present := driverOf(first).Exists(t.Context(), key.String()).Val(); present != 0 {
 		t.Fatal("scope cleanup left key")
 	}
 }
@@ -191,12 +191,12 @@ func TestRedisRestoredLeaseTokenIsSingleUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := first.raw.Get(t.Context(), key.String()).Val()
+	before := driverOf(first).Get(t.Context(), key.String()).Val()
 	restored, err := importer.Restore(t.Context(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after := first.raw.Get(t.Context(), key.String()).Val(); after == before || len(after) != lease.OwnerBytes {
+	if after := driverOf(first).Get(t.Context(), key.String()).Val(); after == before || len(after) != lease.OwnerBytes {
 		t.Fatal("restore did not rotate the owner secret")
 	}
 	for _, retry := range []lease.Leases[string]{importer, exporter} {
@@ -210,7 +210,7 @@ func TestRedisRestoredLeaseTokenIsSingleUse(t *testing.T) {
 	if err := restored.Release(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if exists := first.raw.Exists(t.Context(), key.String()).Val(); exists != 0 {
+	if exists := driverOf(first).Exists(t.Context(), key.String()).Val(); exists != 0 {
 		t.Fatal("restored guard did not release the lease")
 	}
 }

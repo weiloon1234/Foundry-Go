@@ -10,6 +10,8 @@ import (
 
 // EncryptedType recognizes the encrypted.Value contract without invoking user
 // methods. Nullable wrappers retain the restriction of their underlying value.
+// Every method is looked up by a constant name: a computed name makes the linker
+// keep every exported method of every type in the program.
 func EncryptedType(typ reflect.Type) bool {
 	nullable := reflect.TypeFor[value.Nullable[int]]()
 	for typ.PkgPath() == nullable.PkgPath() && strings.HasPrefix(typ.Name(), "Nullable[") {
@@ -19,41 +21,47 @@ func EncryptedType(typ reflect.Type) bool {
 		}
 		typ = get.Type.Out(0)
 	}
-	contract := reflect.TypeFor[encrypted.Value[encrypted.Text]]()
-	example := reflect.TypeFor[encrypted.Text]()
-	seal, ok := typ.MethodByName("Seal")
-	if !ok || seal.Type.NumOut() != 2 {
+	seal, sealed := typ.MethodByName("Seal")
+	open, opened := typ.MethodByName("Open")
+	equal, compared := typ.MethodByName("Equal")
+	if !sealed || !opened || !compared || seal.Type.NumOut() != 2 {
 		return false
 	}
-	result := seal.Type.Out(0)
-	for i := 0; i < contract.NumMethod(); i++ {
-		expected := contract.Method(i)
-		actual, ok := typ.MethodByName(expected.Name)
-		if !ok {
+	contract := reflect.TypeFor[encrypted.Value[encrypted.Text]]()
+	sealContract, _ := contract.MethodByName("Seal")
+	openContract, _ := contract.MethodByName("Open")
+	equalContract, _ := contract.MethodByName("Equal")
+	receiver := 1
+	if typ.Kind() == reflect.Interface {
+		receiver = 0
+	}
+	stored := seal.Type.Out(0)
+	return encryptedMethod(seal.Type, sealContract.Type, receiver, stored) &&
+		encryptedMethod(open.Type, openContract.Type, receiver, stored) &&
+		encryptedMethod(equal.Type, equalContract.Type, receiver, stored)
+}
+
+// encryptedMethod compares a method after its receiver parameters with a method of
+// encrypted.Value[encrypted.Text], in which encrypted.Text stands for the stored type.
+func encryptedMethod(actual, contract reflect.Type, receiver int, stored reflect.Type) bool {
+	if actual.NumIn() != contract.NumIn()+receiver || actual.NumOut() != contract.NumOut() {
+		return false
+	}
+	example := reflect.TypeFor[encrypted.Text]()
+	expected := func(t reflect.Type) reflect.Type {
+		if t == example {
+			return stored
+		}
+		return t
+	}
+	for i := range contract.NumIn() {
+		if actual.In(i+receiver) != expected(contract.In(i)) {
 			return false
 		}
-		offset := 1
-		if typ.Kind() == reflect.Interface {
-			offset = 0
-		}
-		if actual.Type.NumIn() != expected.Type.NumIn()+offset || actual.Type.NumOut() != expected.Type.NumOut() {
+	}
+	for i := range contract.NumOut() {
+		if actual.Out(i) != expected(contract.Out(i)) {
 			return false
-		}
-		replace := func(t reflect.Type) reflect.Type {
-			if t == example {
-				return result
-			}
-			return t
-		}
-		for j := 0; j < expected.Type.NumIn(); j++ {
-			if actual.Type.In(j+offset) != replace(expected.Type.In(j)) {
-				return false
-			}
-		}
-		for j := 0; j < expected.Type.NumOut(); j++ {
-			if actual.Type.Out(j) != replace(expected.Type.Out(j)) {
-				return false
-			}
 		}
 	}
 	return true

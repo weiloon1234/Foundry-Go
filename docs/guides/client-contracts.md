@@ -42,6 +42,9 @@ The other optional sources are `Notifications`, `Tables`, `Catalog`, `Locales`,
 `Frontend`, `PublicConfig`, `Enums`, `Permissions` and explicitly public
 `Schemas`. Metadata discovery does not run
 endpoint handlers, notification renderers, permission checks or table queries.
+`Enums` stays empty in most applications: `Build` finds the
+[labels of every enum](#recipe-enum-labels) that an exported type, a request
+parameter or a table filter uses.
 
 `Build` validates schema identities, references, wire shapes, access descriptors,
 operation names and feature metadata. Conflicting definitions or ambiguous
@@ -129,7 +132,7 @@ func ExportClient(ctx context.Context, source *manifest.Manifest, dir string) (t
 }
 ```
 
-Inputs: `ctx context.Context`, `router *foundryhttp.Router`, `realtime websocket.ClientDescription`, `notices *notifications.Registry`, `tables *datatable.Registry`, `catalog *i18n.Catalog`, `frontend fs.FS`, `publicConfig []manifest.PublicSetting`, `enumeration enum.Definition`, `permission auth.PermissionDescription`, `dynamic`, `labelSchema`, `ownerIndex` and `quotedFloats` (each a `contract.Schema`).
+Inputs: `ctx context.Context`, `router *foundryhttp.Router`, `realtime websocket.ClientDescription`, `notices *notifications.Registry`, `tables *datatable.Registry`, `catalog *i18n.Catalog`, `frontend fs.FS`, `publicConfig []manifest.PublicSetting`, `permission auth.PermissionDescription`, `dynamic`, `labelSchema`, `ownerIndex` and `quotedFloats` (each a `contract.Schema`).
 
 Pass every registered contract input to one build:
 
@@ -143,7 +146,6 @@ return manifest.Build(ctx, manifest.Sources{
 	Catalog:       catalog,
 	Frontend:      frontend,
 	PublicConfig:  publicConfig,
-	Enums:         []enum.Definition{enumeration},
 	Permissions:   []auth.PermissionDescription{permission},
 	Schemas:       []contract.Schema{dynamic, labelSchema, ownerIndex, quotedFloats},
 })
@@ -287,8 +289,9 @@ The embedded manifest is a projection (`manifest.Manifest.Project`) containing:
 - notifications' inbox deliveries, and realtime deliveries on selected channels;
 - built-in errors plus the application definitions referenced by selected
   operations, and their reachable details schemas;
-- the application-wide locales, enums, permissions, public browser settings and
-  explicit schemas.
+- the enums that those schemas use, and those that no schema uses;
+- the application-wide locales, permissions, public browser settings and explicit
+  schemas.
 
 Every entry describes all messages, because routes do not tell which texts a
 portal shows. At run time the client reads only the plural rule of a message, so
@@ -554,9 +557,18 @@ copy once, and each `contractMetadata()` call parses it again.
 <a id="recipe-enum-labels"></a>
 ### Enum declaration merging and label helpers
 
-Each declared enum emits a union type and a same-named constant with `cases`
+Each exported enum emits a union type and a same-named constant with `cases`
 and, when labels are declared, `labels`. Label keys come from Go enum metadata.
 Partial labels retain their partial mapping; wide integer cases stay strings.
+
+An enum with [declared labels](localization.md#recipe-feature-labels) needs no
+registration. With a `Catalog`, `manifest.Build` adds the definition of each such
+enum that the exported types, parameters and table filters use, and `cases` keeps
+the order of the Go constants. Every label then needs a translation in each
+enabled locale, like [all other labels](developer-tooling-and-testing.md#contract-labels).
+A portal entry has only the enums that it uses. List a definition in
+`Sources.Enums` for an enum that nothing exported uses, or to keep the source
+order of one without labels, whose `cases` are otherwise sorted by value.
 
 <!-- compiled-source: tests/fixtures/consumer/clientcontracts/testdata/guide-recipes.ts#enum-labels -->
 ```typescript

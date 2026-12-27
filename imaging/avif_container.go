@@ -30,7 +30,8 @@ type avifContainer struct {
 	tracks                                      []*avifTrack
 	track                                       *avifTrack
 	maxFramePixels, decodedPixels, encodedBytes int64
-	frameUnits, gridPixels                      int64
+	frameUnits, gridPixels, maxGridPixels       int64
+	coded                                       []*avifItem
 	crop                                        image.Rectangle
 	orientation                                 uint8
 }

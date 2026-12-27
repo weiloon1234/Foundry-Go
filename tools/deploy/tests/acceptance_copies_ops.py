@@ -65,7 +65,7 @@ def assert_copies_operations(host, project, profile, *, role="relay", backup_id=
         token = uuid.uuid4().hex
         try:
             for identity in (first, second):
-                state = host.paths.p(services.ServicePaths.for_unit(identity, inventory.resolution.id).state)
+                state = host.paths.p(services.ServicePaths.for_unit(identity, inventory.resolution.id, inventory.roles[identity.role]).state)
                 assert state.is_dir()
                 sentinel = state / ("ops-drill-" + token)
                 with sentinel.open("x") as output:

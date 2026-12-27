@@ -29,7 +29,7 @@ func (c *Client) PutLeased(ctx context.Context, key cache.EntryKey, data []byte,
 	if err != nil {
 		return err
 	}
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, cacheLeasedScript, []string{key.String(), proof.Key().String()}, "put", bound, string(data), expiry, string(proof.Owner().Bytes()), lease.OwnerBytes).Result()
 	})
 	if err != nil {
@@ -55,7 +55,7 @@ func (c *Client) PutTaggedLeased(ctx context.Context, key cache.TaggedKey, data 
 	addresses, args := taggedArguments(key, "put", data, expiry, bound)
 	addresses = append(addresses, proof.Key().String())
 	args = append(args, string(proof.Owner().Bytes()), lease.OwnerBytes)
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, taggedLeasedScript, addresses, args...).Result()
 	})
 	if err != nil {

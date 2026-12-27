@@ -60,6 +60,7 @@ var (
 	RouteHelperMissing = Rule{"route-helper-missing", "flat-routes", "generated-helpers", ""}
 	ModelTable         = Rule{"model-table", "model-declarations", "recipe-declare-table", ""}
 	QueryDiscarded     = Rule{"query-discarded", "model-queries", "recipe-read-models", ""}
+	InsertIncomplete   = Rule{"insert-incomplete", "model-writes", "recipe-write-models", ""}
 	RawSQL             = Rule{"raw-sql", "database-runtime", "no-raw-policy", ""}
 	GeneratedStale     = Rule{"generated-stale", "model-declarations", "recipe-stale-declarations", ""}
 	GenerateDecl       = Rule{"generate-declaration", "model-declarations", "diagnose-declarations", ""}
@@ -113,7 +114,7 @@ var (
 // guide and anchor exists and that the tooling guide lists each ID.
 func Rules() []Rule {
 	return []Rule{
-		RouteNesting, RouteHelper, RouteHelperMissing, ModelTable, QueryDiscarded, RawSQL, GeneratedStale, GenerateDecl,
+		RouteNesting, RouteHelper, RouteHelperMissing, ModelTable, QueryDiscarded, InsertIncomplete, RawSQL, GeneratedStale, GenerateDecl,
 		EnumList, MigrationUnregistered, LabelUntranslated,
 		GuidesDeclaration, AnchorInvalid, AnchorDuplicate, AnchorMissing, GuideName, GuideMissing, GuideRelease,
 		RetiredCommand, RetiredAPI, AmbiguousAPI, LedgerShape, RemovalUnledgered, RemovalOnStableLine, SignatureChangeOnStableLine, LedgerEntryLost, SurfaceStale, DocLimit, DocFile, DocComment, APIComment,

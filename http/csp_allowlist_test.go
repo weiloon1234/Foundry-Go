@@ -290,9 +290,7 @@ func TestCSPAllowlistDoesNotRelaxMaintenancePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler, err := ApplyMiddleware(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-		if err := writeMaintenancePage(w, r, ""); err != nil {
-			t.Error(err)
-		}
+		writeMaintenancePage(w, r, "")
 	}), ContentSecurityPolicy(CSPConfig{Enforce: value.Set(p)}))
 	if err != nil {
 		t.Fatal(err)

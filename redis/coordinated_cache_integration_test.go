@@ -229,7 +229,7 @@ func TestDistributedRememberRejectsSupersededPublication(t *testing.T) {
 			})
 			old := rememberAsync(t, f.values[0], func(context.Context) (string, error) { return "old", nil })
 			proof := <-entered
-			if err := f.clients[1].raw.PExpire(t.Context(), proof.Key().String(), 0).Err(); err != nil {
+			if err := driverOf(f.clients[1]).PExpire(t.Context(), proof.Key().String(), 0).Err(); err != nil {
 				t.Fatal(err)
 			}
 			value, err := f.values[1].Remember(t.Context(), "profile", cache.For(time.Minute), func(context.Context) (string, error) { return "new", nil })
@@ -404,7 +404,7 @@ func TestDistributedRememberAcknowledgementFailureIsNotSuccessOrRetry(t *testing
 			f := newCoordinatedFixture(t, true, time.Second, nil)
 			failure := errors.New("acknowledgement lost")
 			var calls atomic.Int32
-			f.clients[0].raw.AddHook(lostFillAcknowledgement{operation: operation, failure: failure, calls: &calls})
+			driverOf(f.clients[0]).AddHook(lostFillAcknowledgement{operation: operation, failure: failure, calls: &calls})
 			value, err := f.values[0].Remember(t.Context(), "profile", cache.For(time.Minute), func(context.Context) (string, error) { return "applied", nil })
 			if value != "applied" || err != nil || calls.Load() != 1 {
 				t.Fatal(value, err, calls.Load())

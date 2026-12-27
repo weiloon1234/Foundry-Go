@@ -14,6 +14,7 @@ import (
 type ModelDeclaration struct {
 	Spec  *ast.TypeSpec
 	Table string
+	args  map[string]string
 }
 
 // ModelDeclarations lists the model structs declared in files, in source order.
@@ -33,12 +34,66 @@ func ModelDeclarations(files []*ast.File) []ModelDeclaration {
 				}
 				kind, args, err := directive(comments)
 				if err == nil && kind == "model" {
-					result = append(result, ModelDeclaration{Spec: typeSpec, Table: args["table"]})
+					result = append(result, ModelDeclaration{Spec: typeSpec, Table: args["table"], args: args})
 				}
 			}
 		}
 	}
 	return result
+}
+
+// InsertModel says what an insert of a model must supply, by the rules generation uses.
+type InsertModel struct {
+	Key      string            // Go name of the primary key field
+	Hooks    bool              // the model has hooks=, and a hook can fill any field
+	Required []string          // fields that neither the ORM nor the database fills, in source order
+	Members  map[string]string // member of the generated table to field
+}
+
+// InsertModel reads the model typeName of the package. ok is false when the
+// package has no //foundry:model struct of that name that generation accepts.
+func (p *AnalysisPackage) InsertModel(typeName string) (InsertModel, bool) {
+	for _, declaration := range ModelDeclarations(p.Syntax) {
+		if declaration.Spec.Name.Name != typeName {
+			continue
+		}
+		object, ok := p.Types.Scope().Lookup(typeName).(*types.TypeName)
+		if !ok || object.IsAlias() {
+			break
+		}
+		named, ok := object.Type().(*types.Named)
+		if !ok || named.TypeParams().Len() != 0 {
+			break
+		}
+		input := &packageInput{path: p.Types.Path(), types: p.Types, fset: p.Fset, importer: p.Importer, declarationsOnly: true}
+		d, err := discoverModel(input, declaration.Spec, named, declaration.args)
+		if err != nil {
+			break
+		}
+		return insertModel(d), true
+	}
+	return InsertModel{}, false
+}
+
+func insertModel(d modelDeclaration) InsertModel {
+	result := InsertModel{Key: d.key, Hooks: d.hooks != "", Members: make(map[string]string)}
+	for _, f := range d.fields {
+		if f.member != "" {
+			result.Members[f.member] = f.field.Name()
+		}
+		managed := f.carrier == "CreatedAt" || f.carrier == "UpdatedAt"
+		if !f.slot && !f.nullable && !f.tag.DatabaseDefault && !managed && !(f.key && generatedKey(f)) {
+			result.Required = append(result.Required, f.field.Name())
+		}
+	}
+	return result
+}
+
+// generatedKey reports a key that the ORM fills when an insert omits it. Match
+// writePlan.conventionsFor in database/orm.
+func generatedKey(f modelField) bool {
+	named, ok := types.Unalias(f.stored).(*types.Named)
+	return ok && isNamed(named, framework+"/model", "ID") && (f.input == nil || types.Identical(f.input, f.field.Type()))
 }
 
 // EnumCase is one wire value of an enum type. Value is the string itself for a

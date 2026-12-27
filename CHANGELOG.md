@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+Programs that are built with the framework are more than a fifth smaller, `foundry models check` finds an insert that forgets a required column, the labels of enums reach the browser without a list written by hand, and a foreign program on a server can run under a system account of its own. There is no migration and no new required setting.
+
+What needs a look before the upgrade:
+
+- **Upgrade step.** Run `foundry generate`, export the contracts again (`contracts:export`) and build the client. `foundry upgrade` does all three. Every generated model table changes. A table that an earlier release generated still works, but the program becomes smaller only when none of them is left.
+- **Upgrade step.** The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+- **Behaviour change.** In an application with a `Catalog`, the contract export adds each enum with declared labels that an exported type, a request parameter or a table filter uses. The generated client can then have more enum constants. The manifest of a portal has only the enums that it uses. A label without a translation in one of the locales refuses the export with `[label-untranslated]`. Remove the definitions from `Sources.Enums` of `manifest.Build`, except those of enums that nothing exported uses. A test that counts the enums of the document needs a change. See [enum labels](docs/guides/client-contracts.md#recipe-enum-labels).
+- **Behaviour change.** `foundry generate` and its `--check` refuse a `Mutate<Field>` or `Access<Name>` method that does not fit its model, for example because the field is misspelled. Until now the application refused to start. A generated table names its `Mutate` methods, so after you add one the build stops until you run `foundry generate`, and such a method can no longer use the table variable of its own model: the compiler reports an initialization cycle. See [mutators](docs/guides/model-mutators.md#declaration-validation).
+- **Behaviour change.** After a rotation, `ReadFile` of the [log file controls](docs/guides/logging.md#authorized-log-file-controls) still accepts the ID that the active file had, and reads the archive that this file became. It answered `fault.Conflict`, so a page that followed the log lost the last records of the old file. `RotateFile`, `ClearFile` and `DeleteArchive` still refuse the old ID.
+- **Behaviour change.** The phone number library has newer number data, so numbers of a few countries are accepted or refused differently.
+- **Input rejection.** `foundry models check` reports an insert whose source shows that it omits a required field (`[insert-incomplete]`), because it fails each time it runs, and a row of a batch that omits one, because each insert with it fails. It reads `orm.Insert`, `InsertMany`, `InsertEach`, `CreateEach`, `Upsert` and `UpsertMany` with lists that are written at the call or built in local variables. It does not judge a list that comes from elsewhere, a model with hooks, observers or a second table declaration, or a lookup write such as `FirstOrCreate`. The last line of the command says how many inserts it compared. See [create and update](docs/guides/model-writes.md#recipe-write-models).
+
+Additions:
+
+- `"account": "separate"` gives a custom executable role of a feature instance a system account of its own. It is meant for a program of somebody else that accepts connections from outside, such as a media server. All roles of an instance ran under one account, so control over such a program also reached `app.env`, the database password, the storage keys and the uploads of the application. With its own account the program reads its configuration and copies of the secrets that it declares, and writes only to its own state directory. The release plan names a new account under `created_accounts`. A role that already runs can move to its own account when its state is `disposable`; it then starts without its earlier files. A role with a Unix socket or a shared directory cannot have one. See [a program under its own account](docs/guides/host-capabilities-declarations.md#a-program-under-its-own-account).
+- `contract.Schema.LabeledEnums` returns the definitions of the labelled enums in a schema, for an application that builds its own document from schemas.
+
+Smaller programs. The results are the same.
+
+- The program of the starter application has 101 MB instead of 131, and 28 MB instead of 35 when it is compressed. Go's linker leaves out the methods that nothing calls, but only when no code looks up a method by a name that it computes. The framework did that for the mutators of each table, for encrypted columns and in the template of the maintenance page. Go's `text/template` and `html/template` do it too, so an application that uses one of them, also through `email.NewTemplate`, keeps the old size. See [mail with and without templates](docs/guides/email.md#typed-messages-and-templates).
+
+Corrections:
+
+- A process that was killed during an upload left the unfinished file in the staging directory of a local disk, where it counted against the staging limits until the application called `Prune`. The store removes such files at its start, and before it refuses a write for lack of staging room. A file that a writer in any process still holds is never touched. See [the local store](docs/guides/storage.md#local-managed-store).
+
+Library updates: aws-sdk-go-v2 1.51.1 with `config` 1.34.2, `credentials` 1.22.2 and `service/s3` 1.119.2, smithy-go 1.31.2, go-redis 9.24.1, websocket 1.8.17, gav1d and vpx 0.4.1, phonenumbers 2.1.2, goldmark 1.8.8, `golang.org/x/crypto` 0.62.0, `x/image` 0.49.0, `x/net` 0.65.0 and `x/text` 0.45.0.
+
 ## v1.7.0 — 2026-12-27
 
 Failures say what is wrong and where, an application gets through short outages of its database, Redis and network, and many things that every application wrote itself are part of the framework. One migration changes the indexes of the outbox. There is no new required setting.

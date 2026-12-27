@@ -1,6 +1,6 @@
 // Package orm declares typed tables and runs their queries and writes.
 // Applications annotate models with //foundry:model, and the generated code
-// calls Define. For example: orders := Define("orders", func(b Builder[Order], o *Order) OrderTable { ... }).
+// calls DefineGenerated. For example: orders := DefineGenerated("orders", func(b Builder[Order], o *Order) OrderTable { ... }).
 package orm
 
 import (
@@ -37,6 +37,15 @@ type declaration struct {
 	noTimestamps  bool
 	noSoftDeletes bool
 	tableBound    bool
+	methods       methodInspection
+}
+
+// methodInspection holds the checks that enumerate a type's methods by reflection.
+// The linker keeps every exported method of every type in a program that can reach
+// one of them, so only Define references them.
+type methodInspection struct {
+	model func(*declaration) bool
+	table func(d *declaration, schema, table reflect.Type)
 }
 
 type tableCore struct {
@@ -103,10 +112,24 @@ type Option struct {
 // NoTimestamps disables CreatedAt/UpdatedAt conventions. Example: NoTimestamps().
 func NoTimestamps() Option { return Option{noTimestamps: true} }
 
-// Define binds and seals one table, collecting errors for Check. Example: Define("orders", declare).
-func Define[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, opts ...Option) (result T) {
+// Define binds and seals one table, collecting errors for Check. It finds the model's
+// Mutate methods by reflection, which makes the program's binary larger than
+// DefineGenerated does. Example: Define("orders", declare).
+func Define[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, opts ...Option) T {
+	return define(name, declare, opts, methodInspection{model: bindModelMethods, table: checkShadowedMethods})
+}
+
+// DefineGenerated is Define for the code that foundry generate writes. Generation has
+// checked the model's Mutate and Access methods and the names of the table's fields, and
+// the code passes each Mutate method to its column, so nothing is looked up here.
+// Example: DefineGenerated("orders", declare, ModelFingerprint("<generated SHA-256>")).
+func DefineGenerated[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, opts ...Option) T {
+	return define(name, declare, opts, methodInspection{})
+}
+
+func define[M any, T CheckedTable](name string, declare func(Builder[M], *M) T, opts []Option, methods methodInspection) (result T) {
 	template := new(M)
-	d := &declaration{core: &tableCore{typ: reflect.TypeFor[M](), slots: make(map[int]*slotCore), model: querycore.ModelDefinition{Table: name}}, template: unsafe.Pointer(template), typ: reflect.TypeFor[M](), fields: make(map[int]*columnCore)}
+	d := &declaration{core: &tableCore{typ: reflect.TypeFor[M](), slots: make(map[int]*slotCore), model: querycore.ModelDefinition{Table: name}}, template: unsafe.Pointer(template), typ: reflect.TypeFor[M](), fields: make(map[int]*columnCore), methods: methods}
 	d.core.observers = lifecycle.ObserverFactories[M, hookSet]
 	d.core.observed = observed[M]
 	d.core.readFactories = lifecycle.RetrievalObserverFactories[M, retrievalSet]
@@ -322,7 +345,9 @@ func seal(d *declaration) {
 		}
 	}
 	configureConventions(d)
-	configureFieldMethods(d)
+	if d.methods.model == nil || d.methods.model(d) {
+		configureMutators(d)
+	}
 	if _, err := d.core.model.ValidateColumns(true); err != nil {
 		d.errors = append(d.errors, safeerror.Prefix("orm "+d.core.model.Table, err))
 	}
@@ -464,14 +489,19 @@ func attachDeclaration(d *declaration, result reflect.Value) {
 	} else if old != d.core {
 		d.fail("Table", "returned table belongs to another declaration")
 	}
-	if result.Kind() == reflect.Struct && result.Type() != table.Type() {
-		for i := 0; i < result.NumField(); i++ {
-			f := result.Type().Field(i)
-			if !f.Anonymous {
-				if _, ok := table.Type().MethodByName(f.Name); ok {
-					d.fail(f.Name, "table field shadows a Table method; rename the capability handle")
-				}
-			}
+	if d.methods.table != nil && result.Kind() == reflect.Struct && result.Type() != table.Type() {
+		d.methods.table(d, result.Type(), table.Type())
+	}
+}
+
+func checkShadowedMethods(d *declaration, schema, table reflect.Type) {
+	for i := 0; i < schema.NumField(); i++ {
+		f := schema.Field(i)
+		if f.Anonymous {
+			continue
+		}
+		if _, ok := table.MethodByName(f.Name); ok {
+			d.fail(f.Name, "table field shadows a Table method; rename the capability handle")
 		}
 	}
 }

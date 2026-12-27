@@ -34,8 +34,8 @@ func TestConfigHasNoAmbientSettingsAndSnapshotsTLS(t *testing.T) {
 	if client.raw != nil || client.Stats().Ready || client.Stats().Open != 0 {
 		t.Fatal("Prepare acquired resources")
 	}
-	options := client.config.options()
-	if options.Addr != "127.0.0.1:6379" || options.DB != 0 || options.Password != "private-password" || options.MaxRetries != -1 || options.DialerRetries != 1 || !options.ContextTimeoutEnabled || options.MaxActiveConns != c.MaxConnections {
+	options := driverOptions(client.config)
+	if options.Addr != "127.0.0.1:6379" || options.DB != 0 || options.Password != "private-password" || options.MaxRetries != -1 || options.DialerRetries != 1 || !options.ContextTimeoutEnabled || options.MaxActiveConns != c.MaxConnections || options.PipelinePoolSize != -1 {
 		t.Fatal("configuration changed")
 	}
 	if options.Protocol != 2 {
@@ -51,7 +51,7 @@ func TestConfigHasNoAmbientSettingsAndSnapshotsTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.TLSConfig.ServerName = "changed"
-	if client.config.TLSConfig == c.TLSConfig || client.config.TLSConfig.RootCAs == c.TLSConfig.RootCAs || client.config.options().TLSConfig.ServerName != "redis.example" {
+	if client.config.TLSConfig == c.TLSConfig || client.config.TLSConfig.RootCAs == c.TLSConfig.RootCAs || driverOptions(client.config).TLSConfig.ServerName != "redis.example" {
 		t.Fatal("TLS configuration retained")
 	}
 	if err := client.Close(t.Context()); err != nil {

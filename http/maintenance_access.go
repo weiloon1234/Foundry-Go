@@ -157,9 +157,8 @@ func (d maintenanceDecision) reject(w stdhttp.ResponseWriter, r *stdhttp.Request
 	}
 	recordErrorCode(r.Context(), Unavailable)
 	if IsHTMLNavigation(r, r.URL.Path) {
-		if err := writeMaintenancePage(w, r, d.state.Message); err == nil {
-			return
-		}
+		writeMaintenancePage(w, r, d.state.Message)
+		return
 	}
 	definition, _ := Unavailable.definition()
 	payload := ErrorResponse{Status: definition.Status, Code: definition.Code, Message: definition.Message, RequestID: RequestID(r.Context())}

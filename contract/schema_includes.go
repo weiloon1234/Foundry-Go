@@ -37,7 +37,7 @@ func expandJSONTypes(input []Type, shared bool) ([]Type, error) {
 		if typ.Kind != "" || typ.Nullable || typ.NonEmpty || typ.Discriminator != "" || len(typ.Variants) != 0 || len(typ.Properties) != 0 || typ.Key != nil || typ.jsonKey != nil ||
 			typ.Element != "" || typ.Length.IsSet() || typ.Bits != 0 ||
 			typ.Signed || typ.Format != "" || typ.byteElement != "" || len(typ.Cases) != 0 ||
-			typ.enumCases != nil {
+			typ.enumType != nil {
 			return nil, invalidSchema()
 		}
 		var description Schema
@@ -54,7 +54,7 @@ func expandJSONTypes(input []Type, shared bool) ([]Type, error) {
 			return nil, invalidSchema()
 		}
 		for _, included := range description.Types {
-			if included.jsonContract != nil || included.enumCases != nil {
+			if included.jsonContract != nil || included.enumType != nil {
 				return nil, invalidSchema()
 			}
 			result = append(result, included)
@@ -68,6 +68,7 @@ func sameNormalizedType(left, right Type) bool {
 		return false
 	}
 	left.jsonKey, right.jsonKey = nil, nil
+	left.labeledEnum, right.labeledEnum = nil, nil
 	// Both values have resolved private callbacks and canonical field/case
 	// ordering. nil and allocated-empty metadata lists are equivalent.
 	if len(left.Properties) == 0 {

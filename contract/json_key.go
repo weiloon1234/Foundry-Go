@@ -104,6 +104,7 @@ func cloneJSONKeyInfo(info JSONKeyInfo) JSONKeyInfo {
 	// snapshot ownership rather than maintaining a second enum byte copier.
 	schema := compiledSchema{description: Schema{Root: info.Value.ID, Types: []Type{info.Value}}}
 	info.Value = schema.snapshot().Types[0]
+	info.Value.labeledEnum = nil // a key is no schema type of its own
 	return info
 }
 

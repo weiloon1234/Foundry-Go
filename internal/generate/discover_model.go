@@ -78,8 +78,7 @@ func discoverModel(p *packageInput, spec *ast.TypeSpec, named *types.Named, args
 	if !ok {
 		return fail("requires a struct; declare the model as a struct type")
 	}
-	reader := p.sourceDocumentation()
-	source, err := reader.structure(named)
+	help, err := p.modelHelp(named)
 	if err != nil {
 		return d, err
 	}
@@ -102,7 +101,7 @@ func discoverModel(p *packageInput, spec *ast.TypeSpec, named *types.Named, args
 		if err != nil {
 			return d, modelError(p, field.Pos(), d.name, field.Name(), err.Error())
 		}
-		f.help, err = reader.help(source, field.Name())
+		f.help, err = help(field.Name())
 		if err != nil {
 			return d, err
 		}
@@ -182,6 +181,20 @@ func discoverModel(p *packageInput, spec *ast.TypeSpec, named *types.Named, args
 		}
 	}
 	return d, nil
+}
+
+// modelHelp reads the documentation of the model's fields for the emitted table.
+// A caller that reads declarations only gets none and opens no source file.
+func (p *packageInput) modelHelp(named *types.Named) (func(field string) (fieldHelp, error), error) {
+	if p.declarationsOnly {
+		return func(string) (fieldHelp, error) { return "", nil }, nil
+	}
+	reader := p.sourceDocumentation()
+	source, err := reader.structure(named)
+	if err != nil {
+		return nil, err
+	}
+	return func(field string) (fieldHelp, error) { return reader.help(source, field) }, nil
 }
 
 func modelFunction(p *packageInput, name, option string) (*types.Func, error) {

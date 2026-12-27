@@ -1612,7 +1612,7 @@ class AdmissionStore:
 
     def _view_bases(self, unit):
         """Resolution bases as remove_copy_runtime enumerates them; other names are not views."""
-        from services import ServicePaths
+        from services import runtime_base
         root = protected_path(self.host, self.host.paths.p("/run/foundry/services/" + unit.instance_id), "directory")
         names = _entries(root)
         bases = []
@@ -1621,7 +1621,7 @@ class AdmissionStore:
                 identifier = contract_uuid(path.name)
             except DeployError:
                 continue
-            base = self.host.paths.p(ServicePaths.for_unit(unit, identifier).base)
+            base = self.host.paths.p(runtime_base(unit, identifier))
             if _mode(base) is not None:
                 bases.append((identifier, protected_path(self.host, base, "directory")))
         return bases

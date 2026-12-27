@@ -358,6 +358,12 @@ split lines, so render text safely and buffer only bounded incomplete records.
 the active descriptor and invalidates its generation; it never unlinks its name.
 Only a closed archive can be deleted. IDs expire when the process restarts.
 
+A page that reads the active file while it is rotated loses no record: `ReadFile`
+still accepts the old ID and offset and reads the archive that the file became.
+`chunk.File` then names that archive. Without `chunk.More` this file is complete:
+list the files and go on with the next newer one at offset 0. `RotateFile`,
+`ClearFile` and `DeleteArchive` refuse the old ID with `fault.Conflict`.
+
 Controls stop admission and drain accepted async records before operating.
 Pre-barrier cancellation makes no change and leaves the record queue available.
 Once native I/O starts its actual outcome must be reconciled; a caller deadline
@@ -395,7 +401,8 @@ func TailProcessLog(ctx context.Context, path string) (logging.FileChunk, error)
 
 `Files` lists the active file first, then the archives from new to old. Unlike the
 IDs of a `Sink`, these IDs are the same in every process and after a restart, so a
-page can keep one between requests. After a rotation or a clear, the old ID of the
-active file fails with `fault.Conflict`: list the files again. The process needs
+page can keep one between requests. After a rotation the old ID of the active file
+still reads that file, which is an archive now. After a clear it fails with
+`fault.Conflict`: list the files again. The process needs
 read permission on the directory and the files. Never build `path` from request
 input: let the application choose it from the processes that it knows.

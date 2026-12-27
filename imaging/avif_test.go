@@ -3,6 +3,7 @@ package imaging
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gen2brain/gav1d/av1"
 	"github.com/gen2brain/gav1d/avif"
 )
 
@@ -212,6 +214,23 @@ func TestAVIFRejectsMetadataAndResourceAbuse(t *testing.T) {
 		if _, err := avifFrameUnits([][]byte{data}, 1); err == nil {
 			t.Fatal("accepted malformed/excessive OBU", data)
 		}
+	}
+}
+
+func TestAVIFGridTileCannotCodeALargerFrame(t *testing.T) {
+	data := avifFixture(t, "grid-2x2")
+	tile := bytes.Index(data, []byte{0, 0, 0, 160, 0, 0, 0, 120})
+	if tile < 0 || !bytes.Equal(data[tile-8:tile-4], []byte("ispe")) {
+		t.Fatal("the fixture has no 160x120 tiles")
+	}
+	// The workspace is admitted for the declared size, and the frame still fits the 320x240 image.
+	binary.BigEndian.PutUint32(data[tile+4:], 119)
+	container, err := inspectAVIF(data, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeAVIF(data, container); !errors.Is(err, av1.ErrFrameTooLarge) {
+		t.Fatal("a tile coded a larger frame than it declares:", err)
 	}
 }
 

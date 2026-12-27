@@ -54,7 +54,7 @@ func (c *Client) ReadSnapshot(ctx context.Context, base cache.EntryKey, tags []c
 		addresses = append(addresses, key.String())
 		args = append(args, string(fresh[i].Bytes()))
 	}
-	value, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	value, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, taggedReadScript, addresses, args...).Result()
 	})
 	if err != nil {

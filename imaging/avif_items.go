@@ -377,6 +377,7 @@ func (c *avifContainer) accountItem(item *avifItem) error {
 	if item.kind == "av01" {
 		c.maxFramePixels = max(c.maxFramePixels, int64(item.width)*int64(item.height))
 		c.frameUnits += int64(item.units)
+		c.coded = append(c.coded, item)
 		return nil
 	}
 	if item.kind != "grid" {
@@ -387,6 +388,7 @@ func (c *avifContainer) accountItem(item *avifItem) error {
 		return err
 	}
 	c.gridPixels += int64(item.width) * int64(item.height)
+	c.maxGridPixels = max(c.maxGridPixels, int64(item.width)*int64(item.height))
 	for _, tile := range tiles {
 		if err := c.accountItem(tile); err != nil {
 			return err

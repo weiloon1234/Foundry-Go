@@ -358,8 +358,8 @@ class AdmissionTests(unittest.TestCase):
         return path
 
     def view_directory(self, number, *, resolution=CURRENT, role="http", prefix=""):
-        from services import ServicePaths
-        base = self.host.paths.p(ServicePaths.for_unit(c.UnitIdentity(INSTANCE, role, 1), resolution).base)
+        from services import runtime_base
+        base = self.host.paths.p(runtime_base(c.UnitIdentity(INSTANCE, role, 1), resolution))
         view = base / "invocations" / (prefix + self.ident(number))
         admission.protected_directory(self.host, view)
         (view / "prepared.json").write_text("{}")
@@ -570,7 +570,7 @@ class AdmissionTests(unittest.TestCase):
             self.point_current(round_ + 1, resolution=resolution)
         self.assertLessEqual(len(self.receipts()), 2)
         self.assertLessEqual(len(list(self.pin_path(1).parent.iterdir())), 2)
-        from services import ServicePaths
+        from services import runtime_base
         views = 0
         for base in self.host.paths.p("/run/foundry/services").glob(INSTANCE + "/*/http/invocations"):
             views += len(list(base.iterdir()))

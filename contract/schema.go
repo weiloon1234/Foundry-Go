@@ -5,6 +5,7 @@ package contract
 import (
 	"encoding/json"
 
+	"github.com/weiloon1234/Foundry-Go/enum"
 	"github.com/weiloon1234/Foundry-Go/internal/jsonshape"
 	"github.com/weiloon1234/Foundry-Go/value"
 )
@@ -132,7 +133,8 @@ type Type struct {
 	// Cases lists, as JSON literals, the only values a StringKind or IntegerKind accepts; empty does not restrict.
 	Cases        []json.RawMessage `json:"cases,omitempty"`
 	byteElement  TypeID            // construction-only check: base64 must not discard element rules
-	enumCases    func() ([]json.RawMessage, error)
+	enumType     func() (enum.Definition, error)
+	labeledEnum  *enum.Definition // of a resolved enum with label keys; never changed
 	jsonContract func() (Schema, error)
 	jsonKey      *jsonKeyRuntime
 }

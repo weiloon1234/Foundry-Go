@@ -54,7 +54,7 @@ func (c *Client) ExecuteRaw(ctx context.Context, request raw.Request, limits raw
 	if err := validateRawRequest(request, limits); err != nil {
 		return raw.Reply{}, err
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, client *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, client *driver.Client) (any, error) {
 		value, err := client.Do(ctx, rawArguments(request)...).Result()
 		if err != nil && !callback.ErrorIs(err, driver.Nil) {
 			return nil, err
@@ -92,7 +92,7 @@ func (c *Client) ExecuteRawBatch(ctx context.Context, requests []raw.Request, mo
 			return nil, safeerror.NewFault(fault.Invalid, "raw Redis pipeline keys must share a namespace")
 		}
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, client *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, client *driver.Client) (any, error) {
 		if len(requests) == 0 {
 			return []raw.Reply{}, nil
 		}
@@ -135,7 +135,7 @@ func (c *Client) ExpireRaw(ctx context.Context, key raw.Key, ttl cache.TTL) (boo
 	if err != nil {
 		return false, err
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, client *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, client *driver.Client) (any, error) {
 		return evalScript(ctx, client, rawExpiryScript, []string{key.String()}, expiry).Result()
 	})
 	if err != nil {

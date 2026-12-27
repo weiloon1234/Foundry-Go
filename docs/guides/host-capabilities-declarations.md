@@ -146,6 +146,54 @@ at nginx instead, use `tls: "edge"`; the profile still supplies the hostname and
 DNS-only addresses, and the existing certificate owner provisions its certificate.
 Edge TLS still requires service authentication.
 
+<a id="recipe-separate-account"></a>
+### A program under its own account
+
+Every role runs under the system account of its instance. That account can read the
+application's settings, among them the database password and the storage keys, and its data
+directory. Whoever takes control of one role through a defect can read all of this as well.
+
+A program of somebody else that accepts connections from outside, such as the relay above,
+needs none of it. Give it an account of its own in the topology:
+
+```json
+{
+  "name": "relay",
+  "kind": "executable",
+  "account": "separate"
+}
+```
+
+`"separate"` is the only value. A role without the field keeps the account of the instance.
+
+| The program | Files |
+| --- | --- |
+| Can read | Its executable and the release, its prepared configuration and binding descriptor, and a copy of each secret that its `secret_files` declare |
+| Can write | Its state directory, whose `data` folder is its working directory |
+| Cannot open | `app.env`, every other secret, the data directory and uploads of the application, and shared directories |
+
+The network is not separated. The program can still connect to the loopback ports of other
+roles, PostgreSQL and Redis; the last two ask for a password that it cannot read.
+
+The topology refuses the field on a role that needs what only the account of the instance
+opens: a [Unix socket](host-capabilities-private-listeners.md#unix-socket-listeners) that it
+provides or binds, a [shared directory](host-capabilities-shared-directories.md), or a
+`copies` binding with a secret file. A program that loads the settings of the application,
+such as a command of the application itself, cannot use the field either: it cannot open the
+`env_file` that its descriptor names.
+
+The release plan names a new account under `created_accounts`, and the deployment creates it
+before it stops anything. The account has no home directory, shell or further group, and all
+copies of the role share it. It stays on the server when the role is removed, as the files of
+the role do. If the name already belongs to an account or group of somebody else, the plan
+refuses with `service_account`.
+
+A role can move to its own account, and back, with an ordinary release. Its state directory
+is another one then, so the program starts without its earlier files, which stay on the
+server. The release plan therefore refuses the move with `service_account` unless the running
+release declares the state of the role as `disposable`. A rollback is never refused for this
+reason: the release before finds its own files again.
+
 <a id="recipe-bindings"></a>
 ## Load bindings in the application
 

@@ -4,12 +4,17 @@ package contract
 // and client export. It shares the runtime graph compiler, including reference,
 // alias-cycle, enum, resource and property checks. It does not install native
 // Go map-key codecs: metadata alone cannot create a typed runtime JSON binding.
+// Like the schema's JSON, the result has no enum labels; see LabeledEnums.
 func (s Schema) Normalize() (Schema, error) {
 	compiled, err := compileSchemaMode(s, true)
 	if err != nil {
 		return Schema{}, err
 	}
-	return compiled.snapshot(), nil
+	result := compiled.snapshot()
+	for i := range result.Types {
+		result.Types[i].labeledEnum = nil
+	}
+	return result, nil
 }
 
 func normalizeKeyMetadata(key JSONKeyInfo) (JSONKeyInfo, error) {

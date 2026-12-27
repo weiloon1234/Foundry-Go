@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import admission
 import contracts as c
-from services import ServicePaths
+from services import runtime_base
 import test_admission
 from test_host_capabilities import CURRENT, INSTANCE, OLD
 
@@ -26,7 +26,7 @@ class BaseReaperTests(test_admission.AdmissionTests):
         return c.UnitIdentity(INSTANCE, role, 1)
 
     def base(self, resolution, role="http"):
-        return self.host.paths.p(ServicePaths.for_unit(self.unit(role), resolution).base)
+        return self.host.paths.p(runtime_base(self.unit(role), resolution))
 
     def skeleton(self, resolution, role="http"):
         """A dead base: no receipt, no view of a live invocation."""

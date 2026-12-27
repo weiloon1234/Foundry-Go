@@ -58,7 +58,7 @@ func (c *Client) LeaseForceRelease(ctx context.Context, key lease.Key) (bool, er
 	if err := key.Validate(); err != nil {
 		return false, err
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return raw.Del(ctx, key.String()).Result()
 	})
 	if err != nil {
@@ -78,7 +78,7 @@ func (c *Client) leaseCommand(ctx context.Context, key lease.Key, owner lease.Ow
 		return false, err
 	}
 	args := append([]any{op, string(owner.Bytes()), positiveMilliseconds(ttl), lease.OwnerBytes}, extra...)
-	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, leaseScript, []string{key.String()}, args...).Result()
 	})
 	if err != nil {

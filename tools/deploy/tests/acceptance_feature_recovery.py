@@ -24,6 +24,7 @@ sys.path.insert(0, str(TOOLS / "lib"))
 from acceptance_support import WORK, action, guard, postgres_settings, psql, request, run
 from acceptance_backup import rclone, s3_settings
 from acceptance_recover import table_snapshot
+import acceptance_accounts as accounts
 import acceptance_feature as feature
 import acceptance_host as shared
 import acceptance_network as network
@@ -44,7 +45,7 @@ TARGET_ADDRESSES = ("203.0.113.11", "2001:db8:42::11")
 
 
 def state_archive(source, destination, state, version):
-    """Reissue the fixture with a different state policy and a fresh release ID."""
+    """Reissue the fixture with a different state policy, a program with its own account and a fresh release ID."""
     assert state in {"disposable", "local-unprotected"}
     with tarfile.open(source, "r:gz") as incoming:
         files = {item.name: (item.mode, incoming.extractfile(item).read())
@@ -61,6 +62,8 @@ def state_archive(source, destination, state, version):
     for role in declaration["topology"]["roles"]:
         if role["name"] in ("relay", feature.COPIES_ROLE):
             role["state"] = {"kind": state, **({"acknowledged": True} if state == "local-unprotected" else {})}
+        elif role["name"] == accounts.ROLE:
+            accounts.declare(role)
     topology = parse_topology(declaration["topology"])
     declaration["topology_sha256"] = topology.sha256
     for member in declaration["inventory"]:
@@ -321,6 +324,7 @@ def takeover():
                 (directory / name).chmod(0o600)
             result = prepare(host, registry, entry, journal, snapshot, *args)
             stopped_units(archived_inventory)
+            accounts.installed(archived_inventory, entry)
             assert set(services.enabled_units(host, archived_inventory.units)) == set(recovery_units(archived_inventory))
             probe_target(host, opened=False)
             prepared.append(True)

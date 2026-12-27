@@ -309,7 +309,7 @@ def copy_report_details(host, entry, observations, selected, network, problems, 
         if inventory is None or identity not in inventory.specs:
             continue
         role = inventory.roles[identity.role]
-        paths = services.ServicePaths.for_unit(identity, inventory.resolution.id)
+        paths = services.ServicePaths.for_unit(identity, inventory.resolution.id, role)
         item["persistent_state_paths"] = [paths.state]
         item["shared_directories"] = [asdict(grant) for grant in inventory.specs[identity].bindings.shared_directories]
         item["resource_limits"] = asdict(role.limits) if hasattr(role, "limits") else None

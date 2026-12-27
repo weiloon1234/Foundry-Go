@@ -336,13 +336,14 @@ class ReaderRoots:
                 records[ref.filename] = self.scan.read(path, private=True)
             record = records[ref.filename]
             unit, resolution = UnitIdentity.parse(record["unit"]), contract_uuid(record["resolution_id"])
-            proved(unit == ref.unit and record["launch_file"] == self.launch_path(resolution))
+            proved(unit == ref.unit and record["launch_file"] in self.start_records(unit, resolution))
             self.spec(resolution, unit, ref.spec)
             units.add(unit)
         return units
 
-    def launch_path(self, resolution):
-        return self.application + "/runtime/" + resolution + "/launch.json"
+    def start_records(self, unit, resolution):
+        """A role with a separate account starts from its descriptor (services.start_record)."""
+        return tuple(f"{self.application}/runtime/{resolution}/{name}.json" for name in ("launch", unit.record_key))
 
     def invocations(self, units, boot):
         pins = self.host.paths.p(admission.RUNTIME_PINS) / self.store.instance_id
@@ -383,7 +384,7 @@ class ReaderRoots:
     def unit_invocations(self, unit, pins, receipts, running, boot):
         def pin(value):
             record = HelperInvocation.parse(value["helper"])
-            proved(value["launch_file"] == self.launch_path(record.resolution_id))
+            proved(value["launch_file"] in self.start_records(record.unit, record.resolution_id))
             return record
 
         records, views, current = {}, {}, set()

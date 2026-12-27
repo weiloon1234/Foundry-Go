@@ -123,7 +123,7 @@ func handwrittenModelDeclaration(code string) bool {
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch n := node.(type) {
 		case *ast.CallExpr:
-			bad = bad || owned(n.Fun, "Define")
+			bad = bad || owned(n.Fun, "Define") || owned(n.Fun, "DefineGenerated")
 		case *ast.TypeSpec:
 			bad = bad || owned(n.Type, "Table")
 		case *ast.StructType:

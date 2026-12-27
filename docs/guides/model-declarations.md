@@ -354,6 +354,7 @@ option. A message not listed has the same shape: what is wrong, then what to cha
 
 | Mistake | Diagnostic and correction |
 | --- | --- |
+| Insert without a required field | `[insert-incomplete]` from `foundry models check`: [create and update](model-writes.md#recipe-write-models) |
 | Handwrite a table in a checked non-test package | `[model-table]` from `foundry models check`: put the `//foundry:model` directive on the struct, run `foundry generate`, and delete the handwritten table |
 | Misspell or space the directive prefix | `invalid Foundry directive spelling; use //foundry:model` |
 | Misspell the tag namespace | `unknown struct tag foudry; use foundry` |
@@ -399,7 +400,7 @@ used in queries, `orm.Set` and `orm.ChangeOf`. Each member links back to
 `Model.Field`. Go-to-definition on a table handle lands on that generated member;
 follow its model-field link to edit the handwritten declaration. Direct model-field
 access resolves to the handwritten field itself. Use `foundry generate --check` to
-detect stale directive comments and field documentation. The compile-time guard and
+detect stale directive comments and field documentation. The compile-time guards and
 runtime fingerprint do not inspect comments.
 
 Application models use the directive. `foundry models check` reports handwritten
@@ -407,7 +408,7 @@ table construction for concrete models with constant table names in non-test fil
 outside `database/orm`. Folded constant names are included. The check follows one
 helper level across all packages selected by the run (`./...` from the module root
 selects the whole module): when a function or method passes its own parameter directly to
-`orm.Define` as the table name, the corresponding call argument decides whether
+`orm.Define` or `orm.DefineGenerated` as the table name, the corresponding call argument decides whether
 the name is constant. Direct returns and uniquely assigned returned locals identify
 the relevant table when a helper declares several tables. If the returned table
 cannot be resolved, any constant candidate name still causes a report. Other

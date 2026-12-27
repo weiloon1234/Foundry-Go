@@ -36,7 +36,7 @@ func (c *Client) ScheduleCursor(ctx context.Context, key lease.Key) (time.Time, 
 	if err := key.Validate(); err != nil {
 		return time.Time{}, false, err
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		value, err := raw.Get(ctx, scheduleCursorKey(key)).Result()
 		if err == driver.Nil {
 			return "", nil
@@ -71,7 +71,7 @@ func (c *Client) AdvanceScheduleCursor(ctx context.Context, key lease.Key, at ti
 	if at.Before(time.Unix(0, 0)) || at.Nanosecond()%int(time.Millisecond) != 0 || ttl < time.Millisecond {
 		return safeerror.NewFault(fault.Invalid, "schedule cursor requires a whole-millisecond instant and positive expiry")
 	}
-	result, err := c.execute(ctx, func(ctx context.Context, raw *driver.Client) (any, error) {
+	result, err := execute(ctx, c, func(ctx context.Context, raw *driver.Client) (any, error) {
 		return evalScript(ctx, raw, scheduleCursorScript, []string{scheduleCursorKey(key)}, at.UnixMilli(), positiveMilliseconds(ttl)).Result()
 	})
 	if err != nil {

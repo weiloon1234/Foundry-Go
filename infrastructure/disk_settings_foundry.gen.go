@@ -108,8 +108,9 @@ type DiskSettingsLocalStagingConfigKeySet struct {
 	MaxActive config.Key[DiskSettings, int]
 	// MaxBytes selects local.staging.max_bytes. Set accepts int64.
 	//
-	// MaxBytes caps the payload bytes reserved in staging, including entries left by crashes until
-	// pruned; it must be at least MaxObjectBytes.
+	// MaxBytes caps the payload bytes reserved in staging; it must be at least MaxObjectBytes. The
+	// entry of a killed process counts until the next Start on the root, or until a large write
+	// would be refused: both remove it first.
 	//
 	MaxBytes config.Key[DiskSettings, int64]
 	// SmallObjectBytes selects local.staging.small_object_bytes. Set accepts int64.

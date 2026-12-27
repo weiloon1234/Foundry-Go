@@ -54,6 +54,8 @@ class FeatureCleanupTests(FeatureWiringFixture):
         deferred, phases = [], []
 
         def hooks(action, pin, launch):
+            if action == "dispatch":
+                return run(action, pin, launch)
             phases.append((pin["unit"]["role"], action))
             store = admission.AdmissionStore(self.host, self.profile["instance_id"])
             selection, resolution = store._selection()
@@ -94,14 +96,14 @@ class FeatureCleanupTests(FeatureWiringFixture):
         output = io.StringIO()
         with patch.object(feature_runtime, "selected", side_effect=c.DeployError(
                 "operation_cleanup_pending", "/private/path secret-canary")), redirect_stderr(output):
-            self.assertEqual(feature_runtime.run("running", {}, {}), 1)
+            self.assertEqual(feature_runtime.run("running", {}, {"topology": {}}), 1)
         self.assertEqual(output.getvalue(), "feature_runtime_refused: running: operation_cleanup_pending\n")
 
     def test_refusal_does_not_print_a_malformed_error_code_or_action(self):
         output = io.StringIO()
         with patch.object(feature_runtime, "selected", side_effect=c.DeployError(
                 "/private/path\nsecret-canary", "secret-canary")), redirect_stderr(output):
-            self.assertEqual(feature_runtime.run("/private/action", {}, {}), 1)
+            self.assertEqual(feature_runtime.run("/private/action", {}, {"topology": {}}), 1)
         self.assertEqual(output.getvalue(), "feature_runtime_refused: unknown: invalid_error_code\n")
 
     def test_closed_cleanup_reconcile_leaves_stopped_then_reviewed_rollback_starts(self):

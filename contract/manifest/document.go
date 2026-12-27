@@ -54,7 +54,8 @@ type Sources struct {
 	// keys, and Catalog or Locales is required.
 	Frontend fs.FS
 	// Enums adds enum case names and label keys to export; one that names a schema type must list that type's
-	// values.
+	// values. With a Catalog, Build adds each enum with label keys that an exported type or table uses, so
+	// only an enum that nothing uses is listed here.
 	Enums []enum.Definition
 	// Permissions lists the permission names and label keys to export; names must be unique.
 	Permissions []auth.PermissionDescription
@@ -95,7 +96,7 @@ type Document struct {
 	Tables []Table `json:"tables,omitempty"`
 	// Locales holds the locale set and message declarations; nil without a catalogue or frontend messages.
 	Locales *Locales `json:"locales,omitempty"`
-	// Enums holds the definitions from Sources.Enums, sorted by package path and name.
+	// Enums holds the definitions from Sources.Enums and those that Build found, sorted by package path and name.
 	Enums []enum.Definition `json:"enums,omitempty"`
 	// Permissions lists the exported permissions, sorted by name.
 	Permissions []auth.PermissionDescription `json:"permissions,omitempty"`

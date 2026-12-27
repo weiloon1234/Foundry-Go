@@ -17,6 +17,7 @@ import feature_network
 import feature_maintenance
 import packages
 import operations
+import role_accounts
 import runtime_config
 import services
 import start_check
@@ -256,7 +257,7 @@ def changed_release_units(host, entry, previous, prior_launch, declaration, rele
             changed.add(identity)
             continue
         spec = previous.specs[identity]
-        paths = services.ServicePaths.for_unit(identity, previous.resolution.id)
+        paths = services.ServicePaths.for_unit(identity, previous.resolution.id, role)
         views = services.bundle_views(role, paths, topology, profile.architecture, roots, declaration.artifacts)
         old_views = services.bundle_views(role, paths, previous.topology, previous.profile.architecture,
                                         prior_launch["artifact_roots"], prior_declaration.artifacts)
@@ -359,7 +360,7 @@ def resolve(host, entry, manifest, declaration, release_path, roots, operation_i
         if unit in retained:
             specs.append(previous.specs[unit])
             continue
-        paths = services.ServicePaths.for_unit(unit, resolution_id)
+        paths = services.ServicePaths.for_unit(unit, resolution_id, role)
         views = services.bundle_views(role, paths, topology, profile.architecture, roots, declaration.artifacts)
         executable_bindings, endpoint_bindings, bundle_bindings = [], [], []
         public_listener_bindings = []
@@ -480,7 +481,8 @@ def unit_sources(host, entry, inventory, launch, origins):
     for name, spec in inventory.specs.items():
         source, source_launch = load_resolution(host, entry, origins[name]) if name in origins else (inventory, launch)
         require(source.specs[name] == spec, "admission_retained", "Retained generation differs from its selected specification.")
-        views = services.bundle_views(source.roles[name.role], services.ServicePaths.for_unit(name, source.resolution.id),
+        role = source.roles[name.role]
+        views = services.bundle_views(role, services.ServicePaths.for_unit(name, source.resolution.id, role),
                                       source.topology, source.profile.architecture, source_launch["artifact_roots"],
                                       runtime_declaration(source_launch["declaration"]).artifacts)
         yield name, source, source_launch, views
@@ -505,6 +507,12 @@ def check_installation(host, entry, previous, inventory, launch, starting, retai
     import release
     import shared_directories
     provision._unit_checks(host, entry, inventory.units)
+    role_accounts.prepare(host, entry, inventory)
+    for name in starting:
+        role = inventory.roles[name.role]
+        if isinstance(role, ExecutableRole):
+            runtime_config.check_data_owner(host, services.ServicePaths.for_unit(name, inventory.resolution.id, role),
+                                            role_accounts.ids(host, entry, name, role)[0])
     for unit in services.admission_units(inventory.profile.instance_id):
         check_path(host.paths.p("/etc/systemd/system/" + unit), "file")
     kept = admission.AdmissionStore(host, inventory.profile.instance_id).origins(previous.resolution)
@@ -531,6 +539,7 @@ def install_units(host, registry, entry, inventory, launch, tools_dir):
     operations.install_runtime(host, tools_dir)
     store = admission.AdmissionStore(host, inventory.profile.instance_id)
     provision._unit_checks(host, entry)
+    role_accounts.prepare(host, entry, inventory)
     prepare_shared_directories(host, entry, inventory)
     memory = capacity.memory_mib(host)
     generations = {}
@@ -540,7 +549,7 @@ def install_units(host, registry, entry, inventory, launch, tools_dir):
         generation = store.durable / "generations" / reference.filename
         admission.protected_directory(host, generation.parent, 0o700)
         generations[name] = {"unit": asdict(spec.identity), "resolution_id": source.resolution.id,
-                            "launch_file": entry["allocations"]["paths"]["application"] + "/runtime/" + source.resolution.id + "/launch.json"}
+                            "launch_file": services.start_record(entry, spec.identity, source.roles[name.role], source.resolution.id)}
         atomic_json(generation, generations[name], mode=0o600)
         runtime_config.prepare_unit_paths(host, source.roles[name.role], spec, source.resolution, views=views,
                                           socket_account=(entry["allocations"]["uid"], entry["allocations"]["gid"]))
@@ -719,8 +728,7 @@ def remove_copy_runtime(host, identity):
     for resolution in resolutions:
         identifier = contract_uuid(resolution.name)
         admission.protected_path(host, resolution, "directory")
-        paths = services.ServicePaths.for_unit(identity, identifier)
-        base = admission.protected_path(host, host.paths.p(paths.base), "directory")
+        base = admission.protected_path(host, host.paths.p(services.runtime_base(identity, identifier)), "directory")
         if base.exists():
             shutil.rmtree(base)
 

@@ -16,7 +16,7 @@ func TestRedisEntryContract(t *testing.T) {
 	cachetest.RunEntries(t, func(t *testing.T) cachetest.EntryFixture {
 		client, key, track := integrationTracked(t, nil)
 		return cachetest.EntryFixture{Backend: client, Key: key, Track: track, CorruptTagged: func(key cache.EntryKey) {
-			if err := client.raw.Set(t.Context(), key.String(), "corrupt envelope", time.Minute).Err(); err != nil {
+			if err := driverOf(client).Set(t.Context(), key.String(), "corrupt envelope", time.Minute).Err(); err != nil {
 				t.Fatal(err)
 			}
 		}}
@@ -56,13 +56,13 @@ func TestRedisExpiryChangesAndCounterRetention(t *testing.T) {
 					t.Fatal(changed, err)
 				}
 			}
-			if ttl := client.raw.PTTL(t.Context(), physical).Val(); ttl != -1 {
+			if ttl := driverOf(client).PTTL(t.Context(), physical).Val(); ttl != -1 {
 				t.Fatal("persistent expiry not applied", ttl)
 			}
 			if changed, err := expire(cache.For(time.Minute)); err != nil || !changed {
 				t.Fatal(changed, err)
 			}
-			before := client.raw.PTTL(t.Context(), physical).Val()
+			before := driverOf(client).PTTL(t.Context(), physical).Val()
 			if before <= 0 || before > time.Minute {
 				t.Fatal(before)
 			}
@@ -76,13 +76,13 @@ func TestRedisExpiryChangesAndCounterRetention(t *testing.T) {
 			if err != nil || value != 42 {
 				t.Fatal(value, err)
 			}
-			if after := client.raw.PTTL(t.Context(), physical).Val(); after <= 0 || after > before {
+			if after := driverOf(client).PTTL(t.Context(), physical).Val(); after <= 0 || after > before {
 				t.Fatal("counter replaced updated expiry", before, after)
 			}
 			if changed, err := expire(cache.For(time.Nanosecond)); err != nil || !changed {
 				t.Fatal(changed, err)
 			}
-			if ttl := client.raw.PTTL(t.Context(), physical).Val(); ttl != -2 && (ttl < 0 || ttl > time.Millisecond) {
+			if ttl := driverOf(client).PTTL(t.Context(), physical).Val(); ttl != -2 && (ttl < 0 || ttl > time.Millisecond) {
 				t.Fatal("tiny expiry became persistent", ttl)
 			}
 		})
@@ -97,16 +97,16 @@ func TestRedisBatchRemovesUnusablePlainEntriesWithoutCountingThem(t *testing.T) 
 	if err := c.Put(t.Context(), keys[0], []byte("live"), cache.Forever()); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.raw.LPush(t.Context(), keys[1].String(), "wrong type").Err(); err != nil {
+	if err := driverOf(c).LPush(t.Context(), keys[1].String(), "wrong type").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if count, err := c.ForgetMany(t.Context(), keys); count != 1 || err != nil {
 		t.Fatal(count, err)
 	}
-	if exists := c.raw.Exists(t.Context(), keys[0].String(), keys[1].String()).Val(); exists != 0 {
+	if exists := driverOf(c).Exists(t.Context(), keys[0].String(), keys[1].String()).Val(); exists != 0 {
 		t.Fatal("batch left entries", exists)
 	}
-	if err := c.raw.LPush(t.Context(), keys[1].String(), "wrong type").Err(); err != nil {
+	if err := driverOf(c).LPush(t.Context(), keys[1].String(), "wrong type").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if found, err := c.Exists(t.Context(), keys[1]); err != nil || found {
@@ -129,7 +129,7 @@ func TestRedisBatchReadsPlainAndTaggedEntries(t *testing.T) {
 	if err := c.Put(t.Context(), keys[0], []byte("zero"), cache.Forever()); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.raw.LPush(t.Context(), keys[2].String(), "wrong type").Err(); err != nil {
+	if err := driverOf(c).LPush(t.Context(), keys[2].String(), "wrong type").Err(); err != nil {
 		t.Fatal(err)
 	}
 	values, err := c.GetMany(t.Context(), keys)
@@ -216,7 +216,7 @@ func TestRedisIncrementRejectsLongMalformedCounterWithoutReplacingIt(t *testing.
 			if err != nil || string(data) != stored {
 				t.Fatal("malformed counter bytes were replaced", string(data), err)
 			}
-			if ttl := client.raw.PTTL(t.Context(), physical).Val(); ttl <= 0 {
+			if ttl := driverOf(client).PTTL(t.Context(), physical).Val(); ttl <= 0 {
 				t.Fatal("malformed counter lost its finite expiry", ttl)
 			}
 		})

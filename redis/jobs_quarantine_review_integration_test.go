@@ -105,7 +105,7 @@ func TestRedisQuarantineIndividualDeletionRequiresProof(t *testing.T) {
 			}
 			f.edit(t, r.Envelope.ID(), map[string]any{"workflow": nil, "position": nil, "finished": finished})
 			if path == "retention" || path == "eviction" {
-				if err := f.client.raw.ZAdd(t.Context(), f.keys[3], driver.Z{Score: float64(finished), Member: r.Envelope.ID().String()}).Err(); err != nil {
+				if err := driverOf(f.client).ZAdd(t.Context(), f.keys[3], driver.Z{Score: float64(finished), Member: r.Envelope.ID().String()}).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -186,10 +186,10 @@ func TestRedisQuarantineRecreatedGroupUnderRetainedPressure(t *testing.T) {
 	if ok, err := f.backend.JobWorkflow(t.Context(), f.key, group.Envelope()); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if _, err := f.client.raw.ZScore(t.Context(), f.keys[7], group.ID().String()).Result(); !errors.Is(err, driver.Nil) {
+	if _, err := driverOf(f.client).ZScore(t.Context(), f.keys[7], group.ID().String()).Result(); !errors.Is(err, driver.Nil) {
 		t.Fatal("recreated group retained old finished placement", err)
 	}
-	if exists, err := f.client.raw.HExists(t.Context(), f.keys[6], newer.ID().String()).Result(); err != nil || exists {
+	if exists, err := driverOf(f.client).HExists(t.Context(), f.keys[6], newer.ID().String()).Result(); err != nil || exists {
 		t.Fatal("recreation did not evict the newer finished group", err)
 	}
 	if len(f.quarantine(t).Records) != 2 {
@@ -230,7 +230,7 @@ func TestRedisQuarantineTerminalMembersDoNotPinMaintenance(t *testing.T) {
 					members = append(members, claim.Envelope)
 				}
 			}
-			if n := f.client.raw.ZCard(t.Context(), f.keys[3]).Val(); n != 0 {
+			if n := driverOf(f.client).ZCard(t.Context(), f.keys[3]).Val(); n != 0 {
 				t.Fatal("workflow members in independent index", n)
 			}
 			independent := f.enqueue(t)
@@ -241,14 +241,14 @@ func TestRedisQuarantineTerminalMembersDoNotPinMaintenance(t *testing.T) {
 			if _, err := f.backend.JobStats(t.Context(), f.key); err != nil {
 				t.Fatal(err)
 			}
-			if f.client.raw.HExists(t.Context(), f.keys[0], independent.ID().String()).Val() {
+			if driverOf(f.client).HExists(t.Context(), f.keys[0], independent.ID().String()).Val() {
 				t.Fatal("independent retention pinned")
 			}
-			if f.client.raw.ZCard(t.Context(), f.keys[3]).Val() != 0 {
+			if driverOf(f.client).ZCard(t.Context(), f.keys[3]).Val() != 0 {
 				t.Fatal("workflow members entered independent index")
 			}
 			for _, member := range members {
-				if !f.client.raw.HExists(t.Context(), f.keys[0], member.ID().String()).Val() {
+				if !driverOf(f.client).HExists(t.Context(), f.keys[0], member.ID().String()).Val() {
 					t.Fatal("group member deleted")
 				}
 			}
@@ -265,7 +265,7 @@ func TestRedisQuarantineMaximumIntegerRoundTrip(t *testing.T) {
 	f := newQuarantineFixture(t)
 	e := f.enqueue(t)
 	f.edit(t, e.ID(), map[string]any{"created": maxJobInteger, "history": []any{map[string]any{"state": "waiting", "reason": "", "at": maxJobInteger, "attempt": 0, "retry": 0}}})
-	if err := f.client.raw.HSet(t.Context(), f.keys[4], "time", maxJobInteger-60_000).Err(); err != nil {
+	if err := driverOf(f.client).HSet(t.Context(), f.keys[4], "time", maxJobInteger-60_000).Err(); err != nil {
 		t.Fatal(err)
 	}
 	r := f.reserve(t)
@@ -279,7 +279,7 @@ func TestRedisQuarantineMaximumIntegerRoundTrip(t *testing.T) {
 	if _, err := f.backend.JobStart(t.Context(), f.key, r.Ownership); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.raw.HSet(t.Context(), f.keys[4], "time", maxJobInteger).Err(); err != nil {
+	if err := driverOf(f.client).HSet(t.Context(), f.keys[4], "time", maxJobInteger).Err(); err != nil {
 		t.Fatal(err)
 	}
 	// Expiry writes history at the boundary; cancellation then writes a terminal time.
@@ -333,7 +333,7 @@ func TestRedisQuarantineRejectsOutOfRangeNumbers(t *testing.T) {
 	if (jobReply{Stats: &jobs.QueueStats{Waiting: -1}}).validNumbers() {
 		t.Fatal("Go reply boundary admitted negative integer")
 	}
-	if f.client.raw.Exists(t.Context(), f.keys...).Val() != 0 {
+	if driverOf(f.client).Exists(t.Context(), f.keys...).Val() != 0 {
 		t.Fatal("invalid request initialized queue")
 	}
 }
@@ -354,7 +354,7 @@ func TestRedisQuarantineRollsBackBeforeWorkflowAndResponseFailure(t *testing.T) 
 			if failure == "response" {
 				// Maintenance stages quarantine; stats later validates this same
 				// affected identity's corrupt ready score before encoding its reply.
-				if err := f.client.raw.ZAdd(t.Context(), f.keys[1], driver.Z{Score: -1, Member: bad.ID().String()}).Err(); err != nil {
+				if err := driverOf(f.client).ZAdd(t.Context(), f.keys[1], driver.Z{Score: -1, Member: bad.ID().String()}).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -399,7 +399,7 @@ func TestRedisQuarantineFullReadyWindowWithStagedEntries(t *testing.T) {
 			if state != "removed" {
 				for _, e := range entries {
 					f.edit(t, e.ID(), map[string]any{"expiry": 1})
-					if err := f.client.raw.ZAdd(t.Context(), f.keys[2], driver.Z{Score: 1, Member: e.ID().String()}).Err(); err != nil {
+					if err := driverOf(f.client).ZAdd(t.Context(), f.keys[2], driver.Z{Score: 1, Member: e.ID().String()}).Err(); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -408,14 +408,14 @@ func TestRedisQuarantineFullReadyWindowWithStagedEntries(t *testing.T) {
 			at := int64(2)
 			if state == "dirty-tie" {
 				var err error
-				at, err = f.client.raw.HGet(t.Context(), f.keys[4], "time").Int64()
+				at, err = driverOf(f.client).HGet(t.Context(), f.keys[4], "time").Int64()
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			f.at(t, unseen.ID(), at)
 			for _, e := range entries {
-				if err := f.client.raw.ZAdd(t.Context(), f.keys[1], driver.Z{Score: 1, Member: e.ID().String()}).Err(); err != nil {
+				if err := driverOf(f.client).ZAdd(t.Context(), f.keys[1], driver.Z{Score: 1, Member: e.ID().String()}).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -457,7 +457,7 @@ func TestRedisQuarantineCompletedProofExtendsAcrossByteBudget(t *testing.T) {
 			f.at(t, b.ID(), 1)
 			f.finish(t, f.reserve(t), jobs.Succeeded)
 			f.lowerRetainedLimit(t)
-			if err := f.client.raw.ZAdd(t.Context(), f.keys[3], driver.Z{Score: 1, Member: a.ID().String()}).Err(); err != nil {
+			if err := driverOf(f.client).ZAdd(t.Context(), f.keys[3], driver.Z{Score: 1, Member: a.ID().String()}).Err(); err != nil {
 				t.Fatal(err)
 			}
 			f.put(t, a.ID(), "corrupt due record")
@@ -600,7 +600,7 @@ func TestRedisQuarantineAdmissionRejectsMarkerStagedInSameCall(t *testing.T) {
 			}
 			// The record itself stays valid and is due for retirement. Only its
 			// index score is corrupt, so maintenance stages a quarantine marker.
-			if err := f.client.raw.ZAdd(t.Context(), f.keys[3], driver.Z{Score: 0, Member: e.ID().String()}).Err(); err != nil {
+			if err := driverOf(f.client).ZAdd(t.Context(), f.keys[3], driver.Z{Score: 0, Member: e.ID().String()}).Err(); err != nil {
 				t.Fatal(err)
 			}
 			f.advance(t, f.backend.config.Retention+time.Second)
@@ -620,7 +620,7 @@ func TestRedisQuarantineAdmissionRejectsMarkerStagedInSameCall(t *testing.T) {
 			}
 			// With coherent placement, the same expired record can be retired
 			// and this exact admission succeeds: the marker caused rejection.
-			if err := f.client.raw.ZAdd(t.Context(), f.keys[3], driver.Z{Score: float64(row.Finished), Member: e.ID().String()}).Err(); err != nil {
+			if err := driverOf(f.client).ZAdd(t.Context(), f.keys[3], driver.Z{Score: float64(row.Finished), Member: e.ID().String()}).Err(); err != nil {
 				t.Fatal(err)
 			}
 			if inserted, err := admit(); err != nil || !inserted {

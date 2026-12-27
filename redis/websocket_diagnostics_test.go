@@ -44,7 +44,7 @@ func TestWebSocketNativeStatusDiagnosticsAcrossContainment(t *testing.T) {
 				t.Fatal(err)
 			}
 			client.raw = driver.NewClient(&driver.Options{Addr: "localhost:6379", MaxRetries: -1})
-			client.raw.AddHook(websocketDiagnosticReply{status: test.status})
+			driverOf(client).AddHook(websocketDiagnosticReply{status: test.status})
 			client.ready.Store(true)
 			defer client.Close(context.Background())
 			backend, err := NewWebSocketBackend(client)

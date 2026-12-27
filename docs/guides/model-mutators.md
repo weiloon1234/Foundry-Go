@@ -27,9 +27,11 @@ The model declaration binds input, codec and accessor types. With `input=Type`, 
 
 ## Declaration validation
 
-`Mutate<Field>` names a persisted Go field, independently of its SQL column tag. It requires a value receiver, one concrete non-null input, the field's exact scalar stored result, and `error`. A nullable stored field still uses a scalar input/result transform. Unknown fields, pointer receivers, variadic methods, interface inputs and invalid results fail startup validation.
+`Mutate<Field>` names a persisted Go field, independently of its SQL column tag. It requires a value receiver, one concrete non-null input, the field's exact scalar stored result, and `error`. A nullable stored field still uses a scalar input/result transform. `foundry generate` and its `--check` refuse unknown fields, pointer receivers, variadic methods, interface inputs and invalid results.
 
-The receiver is a zero-valued type marker. Transform the argument rather than reading receiver fields. Keep mutators pure and free of I/O; cross-field and transactional work belongs in [hooks](model-hooks.md). A field with a conventional mutator and no input tag fails generation with `Mutate<Field> requires input`. `application.WithTables` checks these contracts before acquiring resources.
+The receiver is a zero-valued type marker. Transform the argument rather than reading receiver fields. Keep mutators pure and free of I/O; cross-field and transactional work belongs in [hooks](model-hooks.md). A field with a conventional mutator and no input tag fails generation with `Mutate<Field> requires input`.
+
+The generated code passes the method to its column, so a changed signature or a removed method stops the build. A new `Mutate<Field>` method for a persisted field also stops it until you run `foundry generate`: the line in the generated file ends with `// Mutate method added: run foundry generate.` Because the table variable refers to the method, the method cannot use the table variable of its own model.
 
 ## Different input and stored types
 

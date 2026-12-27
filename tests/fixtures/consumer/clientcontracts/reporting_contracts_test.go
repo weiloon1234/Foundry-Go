@@ -100,15 +100,8 @@ func reportingContracts(t *testing.T) (*manifest.Manifest, *foundryhttp.Router) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Build adds the two enums that have labels. This one has none, so only the list gives the client its case names.
 	stateEnum, err := reporting.Active.EnumDescriptor().Definition()
-	if err != nil {
-		t.Fatal(err)
-	}
-	levelEnum, err := reporting.MemberLevel.EnumDescriptor().Definition()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wideEnum, err := reporting.WideMemberLevel.EnumDescriptor().Definition()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +112,7 @@ func reportingContracts(t *testing.T) (*manifest.Manifest, *foundryhttp.Router) 
 	source, err := manifest.Build(t.Context(), manifest.Sources{
 		HTTP:    router,
 		Tables:  manager.Registry(),
-		Enums:   []enum.Definition{stateEnum, levelEnum, wideEnum},
+		Enums:   []enum.Definition{stateEnum},
 		Catalog: catalog,
 		// The routes of a table belong to the framework, so an application cannot add a label to their fields.
 		RequireFieldLabels: true,

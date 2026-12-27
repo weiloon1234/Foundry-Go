@@ -301,7 +301,7 @@ func TestEmbeddedWebSocketScriptHasOneReaderAndNoOtherLoader(t *testing.T) {
 func TestWebSocketClientNeverRetriesAStateMutation(t *testing.T) {
 	// A retried MULTI or EXEC on another connection would break the load
 	// sequence; -1 reaches the library as zero retries.
-	if got := DefaultConfig().options().MaxRetries; got != -1 {
+	if got := driverOptions(DefaultConfig()).MaxRetries; got != -1 {
 		t.Fatalf("the Redis client is built with MaxRetries %d", got)
 	}
 }

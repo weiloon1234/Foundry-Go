@@ -36,6 +36,14 @@ func updateMember(ctx context.Context, tx *database.Tx, id int64) (hooks.Member,
 }
 ```
 
+`foundry models check` reports an insert whose source shows that it omits a required field, because it fails each time it runs:
+
+```text
+[insert-incomplete] orm.Insert of Employee: omits the required fields Salary and HiredAt, so it fails each time it runs; add orm.Set for each, or declare default=database for a field that the database fills. Foundry guide: model-writes#recipe-write-models
+```
+
+It reads `orm.Insert`, `InsertMany`, `InsertEach`, `CreateEach`, `Upsert` and `UpsertMany` outside test files, with lists written at the call or built in local variables of the same function. It compares each row of a batch on its own, also one that is added only in some runs, and says that an insert with this row fails. It does not compare a list that comes from elsewhere, rows that a deferred or stored function inserts while more are added after it, or a model with hooks, observers or a second table declaration, and the lookup writes such as `FirstOrCreate` are not read. It reads the files that `go build` would compile: when an observer stands behind a build tag, set the same `GOFLAGS`, such as `-tags=production`. The success line says how many inserts were compared.
+
 The examples use the [compiled member declaration](../../tests/fixtures/goway/models/hooks/models.go). `orm.Insert` takes the concrete table. `orm.Update` and `orm.Delete` take its query and key handle, retaining the declared key type and any tenant or authorization predicates. No match returns `database.NotFound`, discoverable through `errors.Is`.
 
 Assignments leave the caller's inputs unchanged. Omission emits no assignment: on insert PostgreSQL supplies its default or NULL; on update the stored value stays unchanged. `orm.Set(column, 0)`, `orm.Set(column, false)` and `orm.Set(column, "")` supply values. Nullable family functions such as `orm.SetNull(column)` write SQL NULL. Inside a before-write hook, `orm.WriteUnset` removes an assignment and restores omission.

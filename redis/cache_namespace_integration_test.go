@@ -84,7 +84,7 @@ func TestNamespaceInvalidationUnknownAcknowledgementDoesNotRetry(t *testing.T) {
 	}
 	var calls atomic.Int32
 	failure := errors.New("namespace acknowledgement lost")
-	f.clients[0].raw.AddHook(lostNamespaceAcknowledgement{calls: &calls, failure: failure})
+	driverOf(f.clients[0]).AddHook(lostNamespaceAcknowledgement{calls: &calls, failure: failure})
 	if err := f.stores[0].Invalidate(t.Context()); !errors.Is(err, failure) || calls.Load() != 1 {
 		t.Fatal(err, calls.Load())
 	}

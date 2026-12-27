@@ -57,7 +57,7 @@ func TestModelCommentStaleness(t *testing.T) {
 				t.Fatal(err)
 			}
 			output := generatedSnapshot(t, dir)["models_foundry.gen.go"]
-			if !strings.Contains(output, "Directive and field comment changes are checked only by foundry generate --check.") {
+			if !strings.Contains(output, "Directives, field comments and the names of Mutate and Access methods are checked only by foundry generate --check.") {
 				t.Fatal("missing limitation in generated header")
 			}
 			write(t, dir, "models.go", changed)

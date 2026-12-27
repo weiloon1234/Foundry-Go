@@ -144,6 +144,12 @@ func (s *Sender) Send(ctx context.Context, input Welcome) (email.Result, error) 
 
 `NewTemplate[T]` requires a named struct. `NewDynamicTemplate` explicitly accepts `map[string]any`; it is an escape hatch, not the normal contract. Template source is trusted application code. HTML data is escaped by `html/template`; do not inject untrusted template source or convert untrusted strings to `template.HTML`. Missing keys, evaluation failures, subject injection and output limits fail before submission. Subject/text use text templates. Rendering waits for custom methods to actually exit, including methods that ignore context. `MaxBytes` bounds the combined rendered output, not each field independently.
 
+Every template constructor makes the program about a third larger. Go's template
+packages call methods by name, so the linker then keeps every exported method of
+every type. An application that sends only short messages can build them in Go and
+escape each inserted value:
+`mailer.Message(subject, recipient).Text(text).HTML("<p>" + html.EscapeString(text) + "</p>")`.
+
 `ParseAddress` handles one mailbox and an optional display name. Mailboxes use ASCII local/domain parts; Unicode display names are encoded for MIME. SMTPUTF8 and implicit IDN conversion are outside this API. Zero addresses, CR/LF/control characters and address lists are rejected. The bounded validator intentionally accepts a narrower mailbox subset than every RFC edge case. JSON serialization of an address deliberately reveals its value for a declared job DTO; ordinary formatting and structured logging redact it. `Address.JSONContract`
 provides the shared string wire metadata for generated DTOs and contract export,
 as shown by the consumer `RecipientRequest`; runtime parsing stays in email.

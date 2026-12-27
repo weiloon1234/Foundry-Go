@@ -113,7 +113,7 @@ class FeatureRecoveryAcceptanceTests(unittest.TestCase):
         for identity in inventory.copies(feature.COPIES_ROLE):
             coverage["service_state"].append({"role": feature.COPIES_ROLE, "ordinal": identity.ordinal,
                 "kind": "disposable" if protected else "local-unprotected",
-                "persistent_state_paths": [services.ServicePaths.for_unit(identity, inventory.resolution.id).state]})
+                "persistent_state_paths": [services.ServicePaths.for_unit(identity, inventory.resolution.id, inventory.roles[identity.role]).state]})
             if not protected:
                 findings.append({"code": "service_state_unprotected", "role": feature.COPIES_ROLE, "ordinal": identity.ordinal})
         return {"status": "complete", "pgbackrest_label": "20261101-000000F",

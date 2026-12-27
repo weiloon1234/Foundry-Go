@@ -51,3 +51,19 @@ func TestModelsSuccessLineSaysWhatItCompared(t *testing.T) {
 		}
 	}
 }
+
+// The inserts follow the same rule: a clean line never claims one it could not read.
+func TestModelsSuccessLineSaysHowManyInserts(t *testing.T) {
+	const rest = " (the rest build their list out of sight or use a model with hooks, observers or a handwritten table; FirstOrCreate and the other lookup writes are not read),"
+	for _, tc := range []struct {
+		report modelcheck.Report
+		want   string
+	}{
+		{modelcheck.Report{}, "there is no model insert to compare,"},
+		{modelcheck.Report{Inserts: 9, InsertsCompared: 7}, "7 of 9 model inserts were compared with the required fields and none omits one" + rest},
+	} {
+		if got := insertSummary(tc.report); got != tc.want {
+			t.Fatalf("%+v\n got %s\nwant %s", tc.report, got, tc.want)
+		}
+	}
+}

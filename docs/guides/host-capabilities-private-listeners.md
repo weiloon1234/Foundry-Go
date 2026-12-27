@@ -51,14 +51,16 @@ and control listener separately; this binding supplies its Wayland connection.
 }
 ```
 
-Both processes run as the instance account. The framework owns
+Both processes run as the instance account; a role with
+[its own account](host-capabilities-declarations.md#a-program-under-its-own-account) cannot
+provide or bind a Unix socket. The framework owns
 `/run/foundry/services/<instance UUID>/sockets`; its protected parent prevents the
 application from replacing that directory. The directory belongs to the instance
 account with mode `0700`. Unit staging creates the mount target, and every admitted
 start creates or verifies the directory before dispatch. Only roles providing or
 binding a Unix listener receive its `ReadWritePaths` entry, including builtin
 consumers. `PrivateTmp`, `ProtectSystem` and address-family restrictions stay in
-place. Roles in an instance share an account and are not isolated from each other.
+place. Roles that share the instance account are not isolated from each other.
 
 The following references work in argv and explicit nonsecret environment entries:
 

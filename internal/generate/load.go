@@ -72,6 +72,8 @@ type packageInput struct {
 	unionTypes           map[*types.Named]*unionDeclaration
 	documentation        *sourceDocumentation
 	documentationInputs  []documentationInput
+	// declarationsOnly is set for read-only analysis, which emits nothing.
+	declarationsOnly bool
 }
 
 // A selected package can lack compiled exports on a fresh checkout. Analyze its

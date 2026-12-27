@@ -135,7 +135,7 @@ size that fits the host and the writers' memory budgets. Applications remove
 obsolete files and handle `ENOSPC`. There is no timer that races applications to
 delete files, and no fallback to an unbounded ordinary directory.
 
-All roles share the instance account. Mode bits cannot distinguish a reader from
+All roles with a grant share the instance account. Mode bits cannot distinguish a reader from
 a writer. The host parent `/run/foundry/services/<instance UUID>/shared` is a
 root-owned directory with mode `0700`, verified without following symlinks.
 Instance-account processes outside units cannot traverse it, including readiness
@@ -171,7 +171,7 @@ copied into a less privileged mount namespace. See the
 [procfs link checks](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c), and
 [systemd user namespace policy](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#PrivateUsers=).
 
-Roles still share one instance account for everything outside shared directories.
+Outside shared directories, roles that share the instance account can open each other's files.
 This policy does not give each role separate account-owned state or IPC authority.
 The privileged `+` per-start helper runs as root but still sees the unit's
 filesystem namespace, including its shared-directory mounts. It verifies that

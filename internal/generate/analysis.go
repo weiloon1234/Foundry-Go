@@ -36,6 +36,28 @@ func LoadAnalysis(ctx context.Context, dir string, patterns []string) ([]*Analys
 	return loadAnalysis(ctx, dir, patterns, true)
 }
 
+// LoadModule type-checks every package of the module that dir is in, and of the
+// other modules of its workspace, without tests, for a check that must know what
+// the whole application declares.
+func LoadModule(ctx context.Context, dir string) ([]*AnalysisPackage, error) {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := loadModuleScope(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	patterns := []string{"work"}
+	if scope.vendor {
+		// work would also select the vendored packages.
+		if patterns, err = mainModules(ctx, root); err != nil {
+			return nil, err
+		}
+	}
+	return loadAnalysis(ctx, root, patterns, false)
+}
+
 // LoadDependency loads one package the module in dir depends on, by import path
 // and without its tests, so that tooling can read declarations its own patterns
 // did not select. The tests of a dependency may need modules the consumer lacks.

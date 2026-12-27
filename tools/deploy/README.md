@@ -310,6 +310,11 @@ certbot executable directly. Hosts without journaled masks need no Redis handoff
 Each unit's privileged `ExecStartPost` verifies the selected executable and
 invocation before transferring its admission receipt from the preparation helper
 to the running MainPID. Workloads retain their service account and sandbox.
+`ExecStart` reads only the prepared `dispatch.json`, whose fields name the unit, account,
+directory, executable, arguments and environment. The account of a role with
+`"account": "separate"` (`lib/role_accounts.py`) can read no launch record: the generation
+record of its unit names the role's descriptor instead, and the root phases load
+`launch.json` themselves. `runtime_v1.py` stays unchanged.
 Reports use selected UnitSpecs and network resolution/closure records, so custom
 artifact executables are not mistaken for a different application release.
 

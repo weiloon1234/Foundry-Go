@@ -86,7 +86,7 @@ func (w *compatSweepBackend) failf(format string, args ...any) {
 }
 
 func (w *compatSweepBackend) readStorageLocked(ctx context.Context) (queueStorageSnapshot, int64, error) {
-	pipe := w.client.raw.Pipeline()
+	pipe := driverOf(w.client).Pipeline()
 	recordsCmd := pipe.HGetAll(ctx, w.keys[0])
 	workflowsCmd := pipe.HGetAll(ctx, w.keys[6])
 	envelopesCmd := pipe.HGetAll(ctx, w.keys[9])
@@ -458,7 +458,7 @@ func compatContractFixture(t *testing.T, maxRetained int, reverse bool) jobtest.
 			wrapped.opMu.Lock()
 			defer wrapped.opMu.Unlock()
 			id := reservation.Envelope.ID().String()
-			raw, err := f.client.raw.HGet(t.Context(), f.keys[0], id).Result()
+			raw, err := driverOf(f.client).HGet(t.Context(), f.keys[0], id).Result()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -471,7 +471,7 @@ func compatContractFixture(t *testing.T, maxRetained int, reverse bool) jobtest.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.client.raw.TxPipelined(t.Context(), func(pipe driver.Pipeliner) error {
+			if _, err := driverOf(f.client).TxPipelined(t.Context(), func(pipe driver.Pipeliner) error {
 				pipe.HSet(t.Context(), f.keys[0], id, data)
 				pipe.ZAdd(t.Context(), f.keys[2], driver.Z{Score: 1, Member: id})
 				return nil

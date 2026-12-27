@@ -28,21 +28,21 @@ func TestRedisTaggedExpiryAndPersistentAddress(t *testing.T) {
 	if err := c.PutTagged(t.Context(), snapshot, []byte("5"), cache.For(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	before := c.raw.PTTL(t.Context(), snapshot.DataKey().String()).Val()
+	before := driverOf(c).PTTL(t.Context(), snapshot.DataKey().String()).Val()
 	if ok, err := c.AddTagged(t.Context(), snapshot, []byte("6"), cache.Forever()); err != nil || ok {
 		t.Fatal(ok, err)
 	}
 	if got, err := c.IncrementTagged(t.Context(), snapshot, 1, cache.Forever()); err != nil || got != 6 {
 		t.Fatal(got, err)
 	}
-	after := c.raw.PTTL(t.Context(), snapshot.DataKey().String()).Val()
+	after := driverOf(c).PTTL(t.Context(), snapshot.DataKey().String()).Val()
 	if after <= 0 || after > before {
 		t.Fatal("existing tagged TTL changed", before, after)
 	}
 	if err := c.PutTagged(t.Context(), snapshot, []byte("7"), cache.Forever()); err != nil {
 		t.Fatal(err)
 	}
-	if expiry := c.raw.PTTL(t.Context(), snapshot.DataKey().String()).Val(); expiry != -1 {
+	if expiry := driverOf(c).PTTL(t.Context(), snapshot.DataKey().String()).Val(); expiry != -1 {
 		t.Fatal(expiry)
 	}
 	for range 25 {
@@ -56,7 +56,7 @@ func TestRedisTaggedExpiryAndPersistentAddress(t *testing.T) {
 		if ok, err := c.AddTagged(t.Context(), fresh, []byte("value"), cache.Forever()); err != nil || !ok {
 			t.Fatal(ok, err)
 		}
-		if size := c.raw.HLen(t.Context(), fresh.DataKey().String()).Val(); size != 2 {
+		if size := driverOf(c).HLen(t.Context(), fresh.DataKey().String()).Val(); size != 2 {
 			t.Fatal("generation fields accumulated", size)
 		}
 		snapshot = fresh
@@ -64,10 +64,10 @@ func TestRedisTaggedExpiryAndPersistentAddress(t *testing.T) {
 	if err := c.PutTagged(t.Context(), snapshot, []byte("tiny"), cache.For(time.Nanosecond)); err != nil {
 		t.Fatal(err)
 	}
-	if expiry := c.raw.PTTL(t.Context(), snapshot.DataKey().String()).Val(); expiry != -2 && (expiry < 0 || expiry > time.Millisecond) {
+	if expiry := driverOf(c).PTTL(t.Context(), snapshot.DataKey().String()).Val(); expiry != -2 && (expiry < 0 || expiry > time.Millisecond) {
 		t.Fatal(expiry)
 	}
-	if err := c.raw.PExpire(t.Context(), snapshot.DataKey().String(), 0).Err(); err != nil {
+	if err := driverOf(c).PExpire(t.Context(), snapshot.DataKey().String(), 0).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, hit, err := c.GetTagged(t.Context(), snapshot); err != nil || hit {
@@ -79,24 +79,24 @@ func TestRedisTagMetadataEnvelopeAndPayloadBounds(t *testing.T) {
 	tag := f.Key("metadata")
 	base := f.Key("payload")
 	for _, invalid := range []string{strings.Repeat("x", cache.TagVersionBytes), tagMetadataPrefix + string(make([]byte, cache.TagVersionBytes)), strings.Repeat("large-private", 1024)} {
-		if err := c.raw.Set(t.Context(), tag.String(), invalid, time.Minute).Err(); err != nil {
+		if err := driverOf(c).Set(t.Context(), tag.String(), invalid, time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := c.ResolveTags(t.Context(), []cache.EntryKey{tag}); !errors.Is(err, fault.Invalid) {
 			t.Fatal(err)
 		}
-		if got := c.raw.Get(t.Context(), tag.String()).Val(); got != invalid {
+		if got := driverOf(c).Get(t.Context(), tag.String()).Val(); got != invalid {
 			t.Fatal("corrupt metadata replaced")
 		}
 	}
-	if err := c.raw.Del(t.Context(), tag.String()).Err(); err != nil {
+	if err := driverOf(c).Del(t.Context(), tag.String()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := f.Snapshot(t, base, tag)
 	if err := c.PutTagged(t.Context(), snapshot, []byte("value"), cache.For(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.raw.HSet(t.Context(), snapshot.DataKey().String(), "value", strings.Repeat("x", 65)).Err(); err != nil {
+	if err := driverOf(c).HSet(t.Context(), snapshot.DataKey().String(), "value", strings.Repeat("x", 65)).Err(); err != nil {
 		t.Fatal(err)
 	}
 	// A current payload over this reader's bound is a miss for every read path,
@@ -113,7 +113,7 @@ func TestRedisTagMetadataEnvelopeAndPayloadBounds(t *testing.T) {
 	if found, err := c.ExistsTagged(t.Context(), snapshot); err != nil || found {
 		t.Fatal(found, err)
 	}
-	if exists := c.raw.Exists(t.Context(), snapshot.DataKey().String()).Val(); exists != 1 {
+	if exists := driverOf(c).Exists(t.Context(), snapshot.DataKey().String()).Val(); exists != 1 {
 		t.Fatal("a read deleted a payload that is only over this reader's bound")
 	}
 	larger := c.config
@@ -136,14 +136,14 @@ func TestRedisTagMetadataEnvelopeAndPayloadBounds(t *testing.T) {
 	if err := c.PutTagged(t.Context(), fresh, []byte("new"), cache.Forever()); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.raw.HSet(t.Context(), fresh.DataKey().String(), "unexpected", "x").Err(); err != nil {
+	if err := driverOf(c).HSet(t.Context(), fresh.DataKey().String(), "unexpected", "x").Err(); err != nil {
 		t.Fatal(err)
 	}
 	// A malformed envelope is replaced as a whole by the next write.
 	if err := c.PutTagged(t.Context(), fresh, []byte("overwrite"), cache.Forever()); err != nil {
 		t.Fatal(err)
 	}
-	if got, fields := c.raw.HGet(t.Context(), fresh.DataKey().String(), "value").Val(), c.raw.HLen(t.Context(), fresh.DataKey().String()).Val(); got != "overwrite" || fields != 2 {
+	if got, fields := driverOf(c).HGet(t.Context(), fresh.DataKey().String(), "value").Val(), driverOf(c).HLen(t.Context(), fresh.DataKey().String()).Val(); got != "overwrite" || fields != 2 {
 		t.Fatal("malformed layout was not replaced", got, fields)
 	}
 }
@@ -177,9 +177,9 @@ func TestRedisTaggedPermissionsFailBeforeMutation(t *testing.T) {
 			if err := c.PutTagged(t.Context(), snapshot, []byte("before"), cache.For(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
-			before := c.raw.PTTL(t.Context(), snapshot.DataKey().String()).Val()
+			before := driverOf(c).PTTL(t.Context(), snapshot.DataKey().String()).Val()
 			prefix := fmt.Sprintf("local real_redis=redis\nlocal redis=setmetatable({acl_check_cmd=function(command,...) if command=='%s' then return false end return real_redis.acl_check_cmd(command,...) end},{__index=real_redis})\n", denied)
-			c.raw.AddHook(scriptPermissionFixture{prefix: prefix})
+			driverOf(c).AddHook(scriptPermissionFixture{prefix: prefix})
 			ttl := cache.For(time.Minute)
 			if denied == "PERSIST" {
 				ttl = cache.Forever()
@@ -188,10 +188,10 @@ func TestRedisTaggedPermissionsFailBeforeMutation(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Inspect directly: the fixture keeps denying the command for later scripts.
-			if got := c.raw.HGet(t.Context(), snapshot.DataKey().String(), "value").Val(); got != "before" {
+			if got := driverOf(c).HGet(t.Context(), snapshot.DataKey().String(), "value").Val(); got != "before" {
 				t.Fatal("permission failure changed data", got)
 			}
-			if after := c.raw.PTTL(t.Context(), snapshot.DataKey().String()).Val(); after <= 0 || after > before {
+			if after := driverOf(c).PTTL(t.Context(), snapshot.DataKey().String()).Val(); after <= 0 || after > before {
 				t.Fatal("permission failure changed TTL", before, after)
 			}
 		})
@@ -200,11 +200,11 @@ func TestRedisTaggedPermissionsFailBeforeMutation(t *testing.T) {
 func TestRedisMissingTagCapabilityFailsBeforeMetadataWrite(t *testing.T) {
 	c, f := taggedFixture(t, nil)
 	key := f.Key("tag")
-	c.raw.AddHook(scriptPermissionFixture{prefix: "local real_redis=redis\nlocal redis=setmetatable({acl_check_cmd=false},{__index=real_redis})\n"})
+	driverOf(c).AddHook(scriptPermissionFixture{prefix: "local real_redis=redis\nlocal redis=setmetatable({acl_check_cmd=false},{__index=real_redis})\n"})
 	if _, err := c.ResolveTags(t.Context(), []cache.EntryKey{key}); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if exists := c.raw.Exists(t.Context(), key.String()).Val(); exists != 0 {
+	if exists := driverOf(c).Exists(t.Context(), key.String()).Val(); exists != 0 {
 		t.Fatal("unsupported feature wrote metadata")
 	}
 	// The ordinary cache capability does not depend on the tagged script feature.
@@ -232,14 +232,14 @@ func TestRedisIncrementSnapshotWrongShapeAndMetadataExpiry(t *testing.T) {
 				t.Fatal(err)
 			}
 			if denied {
-				c.raw.AddHook(scriptPermissionFixture{prefix: "local real_redis=redis\nlocal redis=setmetatable({acl_check_cmd=function(command,...) if command=='HSET' then return false end return real_redis.acl_check_cmd(command,...) end},{__index=real_redis})\n"})
+				driverOf(c).AddHook(scriptPermissionFixture{prefix: "local real_redis=redis\nlocal redis=setmetatable({acl_check_cmd=function(command,...) if command=='HSET' then return false end return real_redis.acl_check_cmd(command,...) end},{__index=real_redis})\n"})
 			}
 			got, err := c.IncrementSnapshot(t.Context(), base, keys, 2, cache.For(time.Minute))
 			if denied {
-				if !errors.Is(err, fault.Internal) || c.raw.Exists(t.Context(), tag.String()).Val() != 0 || c.raw.Get(t.Context(), address.String()).Val() != "wrong shape" {
+				if !errors.Is(err, fault.Internal) || driverOf(c).Exists(t.Context(), tag.String()).Val() != 0 || driverOf(c).Get(t.Context(), address.String()).Val() != "wrong shape" {
 					t.Fatal("refused increment mutated storage", got, err)
 				}
-			} else if err != nil || got != 2 || c.raw.PTTL(t.Context(), tag.String()).Val() <= 0 {
+			} else if err != nil || got != 2 || driverOf(c).PTTL(t.Context(), tag.String()).Val() <= 0 {
 				t.Fatal("wrong shape did not initialize a counter with expiring tag metadata", got, err)
 			}
 		})
@@ -252,7 +252,7 @@ func TestRedisIncrementTreatsZeroFingerprintAsAMiss(t *testing.T) {
 	if err := c.PutTagged(t.Context(), snapshot, []byte("123456789012345678901"), cache.For(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.raw.HSet(t.Context(), snapshot.DataKey().String(), "fingerprint", string(make([]byte, cache.TagVersionBytes))).Err(); err != nil {
+	if err := driverOf(c).HSet(t.Context(), snapshot.DataKey().String(), "fingerprint", string(make([]byte, cache.TagVersionBytes))).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := c.IncrementTagged(t.Context(), snapshot, 2, cache.For(time.Minute)); err != nil || got != 2 {
@@ -382,19 +382,19 @@ func TestRedisSnapshotReadResolvesMetadataInOneRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	commands := 0
-	c.raw.AddHook(commandCounter{&commands})
+	driverOf(c).AddHook(commandCounter{&commands})
 	key, _, hit, err := c.ReadSnapshot(t.Context(), base, tags, true)
 	if err != nil || hit || commands != 1 {
 		t.Fatal("snapshot read was not one round trip", hit, err, commands)
 	}
 	f.Track(key.DataKey())
-	if ttl := c.raw.PTTL(t.Context(), tag.String()).Val(); ttl < tagMetadataRetention-time.Hour {
+	if ttl := driverOf(c).PTTL(t.Context(), tag.String()).Val(); ttl < tagMetadataRetention-time.Hour {
 		t.Fatal("new metadata has no idle retention", ttl)
 	}
 	if err := c.PutTagged(t.Context(), key, []byte("value"), cache.For(2*tagMetadataRetention)); err != nil {
 		t.Fatal(err)
 	}
-	if ttl := c.raw.PTTL(t.Context(), tag.String()).Val(); ttl < 2*tagMetadataRetention-time.Hour {
+	if ttl := driverOf(c).PTTL(t.Context(), tag.String()).Val(); ttl < 2*tagMetadataRetention-time.Hour {
 		t.Fatal("metadata can expire before a finite entry written under it", ttl)
 	}
 	again, data, hit, err := c.ReadSnapshot(t.Context(), base, tags, true)
@@ -405,29 +405,29 @@ func TestRedisSnapshotReadResolvesMetadataInOneRoundTrip(t *testing.T) {
 		t.Fatal("existence read transferred a payload", hit, err)
 	}
 	// Metadata written without expiry by earlier releases receives one on use.
-	if err := c.raw.Persist(t.Context(), tag.String()).Err(); err != nil {
+	if err := driverOf(c).Persist(t.Context(), tag.String()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := c.ReadSnapshot(t.Context(), base, tags, false); err != nil {
 		t.Fatal(err)
 	}
-	if ttl := c.raw.PTTL(t.Context(), tag.String()).Val(); ttl <= 0 {
+	if ttl := driverOf(c).PTTL(t.Context(), tag.String()).Val(); ttl <= 0 {
 		t.Fatal("persistent metadata was not given a retention", ttl)
 	}
 	if err := c.InvalidateTags(t.Context(), tags); err != nil {
 		t.Fatal(err)
 	}
-	if ttl := c.raw.PTTL(t.Context(), tag.String()).Val(); ttl <= 0 {
+	if ttl := driverOf(c).PTTL(t.Context(), tag.String()).Val(); ttl <= 0 {
 		t.Fatal("rotated metadata lost its retention", ttl)
 	}
 	// The obsolete payload is a miss and is reclaimed by the same read.
 	if _, _, hit, err := c.ReadSnapshot(t.Context(), base, tags, true); err != nil || hit {
 		t.Fatal(hit, err)
 	}
-	if exists := c.raw.Exists(t.Context(), key.DataKey().String()).Val(); exists != 0 {
+	if exists := driverOf(c).Exists(t.Context(), key.DataKey().String()).Val(); exists != 0 {
 		t.Fatal("obsolete payload was not reclaimed")
 	}
-	if err := c.raw.Set(t.Context(), tag.String(), "corrupt", time.Minute).Err(); err != nil {
+	if err := driverOf(c).Set(t.Context(), tag.String(), "corrupt", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := c.ReadSnapshot(t.Context(), base, tags, true); !errors.Is(err, fault.Invalid) {
@@ -450,7 +450,7 @@ func TestRedisSnapshotWritesResolveMetadataInOneRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	commands := 0
-	c.raw.AddHook(commandCounter{&commands})
+	driverOf(c).AddHook(commandCounter{&commands})
 	if err := c.PutSnapshot(t.Context(), base, tags, []byte("value"), cache.For(time.Minute)); err != nil || commands != 1 {
 		t.Fatal("snapshot write was not one round trip", err, commands)
 	}
@@ -464,7 +464,7 @@ func TestRedisSnapshotWritesResolveMetadataInOneRoundTrip(t *testing.T) {
 	if changed, err := c.ExpireSnapshot(t.Context(), base, tags, cache.Forever()); err != nil || !changed {
 		t.Fatal(changed, err)
 	}
-	if ttl := c.raw.PTTL(t.Context(), address.String()).Val(); ttl != -1 {
+	if ttl := driverOf(c).PTTL(t.Context(), address.String()).Val(); ttl != -1 {
 		t.Fatal("expiry was not removed", ttl)
 	}
 	// After invalidation the old payload is obsolete: Add fills the new snapshot
@@ -492,19 +492,19 @@ func TestRedisSnapshotWritesResolveMetadataInOneRoundTrip(t *testing.T) {
 		t.Fatal(value, err)
 	}
 	// Missing metadata receives a fresh version inside the write.
-	if err := c.raw.Del(t.Context(), tag.String()).Err(); err != nil {
+	if err := driverOf(c).Del(t.Context(), tag.String()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.PutSnapshot(t.Context(), base, tags, []byte("recreated"), cache.For(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if ttl := c.raw.PTTL(t.Context(), tag.String()).Val(); ttl < tagMetadataRetention-time.Hour {
+	if ttl := driverOf(c).PTTL(t.Context(), tag.String()).Val(); ttl < tagMetadataRetention-time.Hour {
 		t.Fatal("created metadata has no idle retention", ttl)
 	}
 	if _, data, hit, err := c.ReadSnapshot(t.Context(), base, tags, true); err != nil || !hit || string(data) != "recreated" {
 		t.Fatal(string(data), hit, err)
 	}
-	if err := c.raw.Set(t.Context(), tag.String(), "corrupt", time.Minute).Err(); err != nil {
+	if err := driverOf(c).Set(t.Context(), tag.String(), "corrupt", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.PutSnapshot(t.Context(), base, tags, []byte("lost"), cache.For(time.Minute)); !errors.Is(err, fault.Invalid) {
@@ -556,7 +556,7 @@ func TestRedisTypedOperationsCostOneRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	commands := 0
-	c.raw.AddHook(commandCounter{&commands})
+	driverOf(c).AddHook(commandCounter{&commands})
 	if err := values.Put(t.Context(), "key", "value", cache.For(time.Minute)); err != nil || commands != 1 {
 		t.Fatal("typed Put was not one round trip", err, commands)
 	}

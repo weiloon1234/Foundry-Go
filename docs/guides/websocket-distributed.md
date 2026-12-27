@@ -285,6 +285,8 @@ fingerprint. Check Redis 7, the `PUBLISH` grant and the
 
 When changing the layout, channel declarations or a channel's `ReplayConfig`,
 deploy under a new realtime namespace and switch publishers together with hubs.
+The declarations name the Go type of each payload, so a renamed Go module or a payload
+type in another package changes them too, although the wire format stays the same.
 To reuse the namespace, stop every hub and publisher using the stored policy
 before starting the updated processes. Its metadata expires after the larger of
 twice the connection TTL (60 seconds at the default) and the longest replay TTL.

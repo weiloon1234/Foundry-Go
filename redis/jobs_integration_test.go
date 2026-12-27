@@ -52,7 +52,7 @@ func TestRedisScheduledInstantNeverRoundsEarly(t *testing.T) {
 				t.Fatal(err)
 			}
 			for offset := range int64(2) {
-				if err := client.raw.HSet(t.Context(), jobKeys(key)[4], "time", at.UnixMilli()+offset).Err(); err != nil {
+				if err := driverOf(client).HSet(t.Context(), jobKeys(key)[4], "time", at.UnixMilli()+offset).Err(); err != nil {
 					t.Fatal(err)
 				}
 				found, err := backend.JobReserve(t.Context(), key, owner, time.Minute)
@@ -110,11 +110,11 @@ func TestRedisRetiredWorkflowReusesFullCapacity(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	metadata := jobKeys(key)[4]
-	now, err := client.raw.HGet(t.Context(), metadata, "time").Int64()
+	now, err := driverOf(client).HGet(t.Context(), metadata, "time").Int64()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.raw.HSet(t.Context(), metadata, "time", now+config.Retention.Milliseconds()).Err(); err != nil {
+	if err := driverOf(client).HSet(t.Context(), metadata, "time", now+config.Retention.Milliseconds()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := backend.JobWorkflow(t.Context(), key, group.Envelope()); err != nil || !ok {
@@ -137,11 +137,11 @@ func TestRedisCorruptJobCountersDoNotMutateAnyQueueKey(t *testing.T) {
 			}
 			keys := jobKeys(key)
 			if field == "live" {
-				if err := client.raw.HSet(t.Context(), keys[4], field, "0.5").Err(); err != nil {
+				if err := driverOf(client).HSet(t.Context(), keys[4], field, "0.5").Err(); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				data, err := client.raw.HGet(t.Context(), keys[0], pending.Envelope().ID().String()).Bytes()
+				data, err := driverOf(client).HGet(t.Context(), keys[0], pending.Envelope().ID().String()).Bytes()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -154,7 +154,7 @@ func TestRedisCorruptJobCountersDoNotMutateAnyQueueKey(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := client.raw.HSet(t.Context(), keys[0], pending.Envelope().ID().String(), data).Err(); err != nil {
+				if err := driverOf(client).HSet(t.Context(), keys[0], pending.Envelope().ID().String(), data).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -198,16 +198,16 @@ func TestRedisSharedJobContract(t *testing.T) {
 		config.MaxRetained = maxRetained
 		client, backend, key := jobFixtureWithConfig(t, config)
 		return jobtest.Fixture{Backend: backend, Key: key, Advance: func(d time.Duration) {
-			now, err := client.raw.HGet(t.Context(), jobKeys(key)[4], "time").Int64()
+			now, err := driverOf(client).HGet(t.Context(), jobKeys(key)[4], "time").Int64()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := client.raw.HSet(t.Context(), jobKeys(key)[4], "time", now+d.Milliseconds()).Err(); err != nil {
+			if err := driverOf(client).HSet(t.Context(), jobKeys(key)[4], "time", now+d.Milliseconds()).Err(); err != nil {
 				t.Fatal(err)
 			}
 		}, Expire: func(reservation jobs.Reservation) {
 			keys := jobKeys(key)
-			raw, err := client.raw.HGet(t.Context(), keys[0], reservation.Envelope.ID().String()).Result()
+			raw, err := driverOf(client).HGet(t.Context(), keys[0], reservation.Envelope.ID().String()).Result()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -220,10 +220,10 @@ func TestRedisSharedJobContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := client.raw.HSet(t.Context(), keys[0], reservation.Envelope.ID().String(), data).Err(); err != nil {
+			if err := driverOf(client).HSet(t.Context(), keys[0], reservation.Envelope.ID().String(), data).Err(); err != nil {
 				t.Fatal(err)
 			}
-			if err := client.raw.ZAdd(t.Context(), keys[2], driver.Z{Score: 1, Member: reservation.Envelope.ID().String()}).Err(); err != nil {
+			if err := driverOf(client).ZAdd(t.Context(), keys[2], driver.Z{Score: 1, Member: reservation.Envelope.ID().String()}).Err(); err != nil {
 				t.Fatal(err)
 			}
 		}}
@@ -246,23 +246,23 @@ func TestRedisJobPolicyConflictAndCorruptionDoNotMutate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := client.raw.Dump(t.Context(), jobKeys(key)[0]).Val()
+	before := driverOf(client).Dump(t.Context(), jobKeys(key)[0]).Val()
 	// A policy mismatch is a typed operator problem: neither an overload nor an
 	// invalid job (the outbox must keep retrying such rows).
 	if _, err := conflicting.JobEnqueue(t.Context(), key, pending.Envelope()); !errors.Is(err, jobs.ErrQueuePolicy) || errors.Is(err, fault.Overloaded) || errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if client.raw.Dump(t.Context(), jobKeys(key)[0]).Val() != before {
+	if driverOf(client).Dump(t.Context(), jobKeys(key)[0]).Val() != before {
 		t.Fatal("policy conflict mutated records")
 	}
-	if err := client.raw.HSet(t.Context(), jobKeys(key)[0], pending.Envelope().ID().String(), "corrupt").Err(); err != nil {
+	if err := driverOf(client).HSet(t.Context(), jobKeys(key)[0], pending.Envelope().ID().String(), "corrupt").Err(); err != nil {
 		t.Fatal(err)
 	}
-	before = client.raw.Dump(t.Context(), jobKeys(key)[0]).Val()
+	before = driverOf(client).Dump(t.Context(), jobKeys(key)[0]).Val()
 	if _, err := backend.JobInspect(t.Context(), key, pending.Envelope().ID()); !errors.Is(err, fault.Invalid) {
 		t.Fatal(err)
 	}
-	if client.raw.Dump(t.Context(), jobKeys(key)[0]).Val() != before {
+	if driverOf(client).Dump(t.Context(), jobKeys(key)[0]).Val() != before {
 		t.Fatal("corruption was overwritten")
 	}
 }
@@ -400,10 +400,10 @@ func TestRedisJobStorageSeparatesEnvelopeAndSkipsNoopWrites(t *testing.T) {
 	keys := jobKeys(key)
 	id := pending.Envelope().ID().String()
 	var row map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(client.raw.HGet(t.Context(), keys[0], id).Val()), &row); err != nil {
+	if err := json.Unmarshal([]byte(driverOf(client).HGet(t.Context(), keys[0], id).Val()), &row); err != nil {
 		t.Fatal(err)
 	}
-	if _, embedded := row["envelope"]; embedded || client.raw.HExists(t.Context(), keys[9], id).Val() != true {
+	if _, embedded := row["envelope"]; embedded || driverOf(client).HExists(t.Context(), keys[9], id).Val() != true {
 		t.Fatal("mutable record still embeds its immutable envelope")
 	}
 	owner, err := lease.NewOwner()
@@ -415,11 +415,11 @@ func TestRedisJobStorageSeparatesEnvelopeAndSkipsNoopWrites(t *testing.T) {
 	if err != nil || !ok || reservation.Envelope.PayloadJSON() != pending.Envelope().PayloadJSON() {
 		t.Fatal("reservation did not restore the envelope", err)
 	}
-	before := client.raw.Dump(t.Context(), keys[4]).Val()
+	before := driverOf(client).Dump(t.Context(), keys[4]).Val()
 	if found, err := backend.JobReserve(t.Context(), key, owner, time.Minute); err != nil || found.IsSet() {
 		t.Fatal(err)
 	}
-	if client.raw.Dump(t.Context(), keys[4]).Val() != before {
+	if driverOf(client).Dump(t.Context(), keys[4]).Val() != before {
 		t.Fatal("empty reservation rewrote queue metadata")
 	}
 }
@@ -433,7 +433,7 @@ func TestRedisJobStorageQuarantinesEmbeddedEnvelope(t *testing.T) {
 			raw := f.stored(t, 9, envelope.ID())
 			f.edit(t, envelope.ID(), map[string]any{"envelope": raw})
 			if !separate {
-				if err := f.client.raw.HDel(t.Context(), f.keys[9], envelope.ID().String()).Err(); err != nil {
+				if err := driverOf(f.client).HDel(t.Context(), f.keys[9], envelope.ID().String()).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -489,7 +489,7 @@ func TestRedisFinishedWorkflowBytesAreRetainedNotLive(t *testing.T) {
 	metadata := jobKeys(key)[4]
 	counter := func(field string) int64 {
 		t.Helper()
-		n, err := client.raw.HGet(ctx, metadata, field).Int64()
+		n, err := driverOf(client).HGet(ctx, metadata, field).Int64()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -498,7 +498,7 @@ func TestRedisFinishedWorkflowBytesAreRetainedNotLive(t *testing.T) {
 	if counter("live") != 0 || counter("live_bytes") != 0 || counter("retained") != 1 {
 		t.Fatal("finished workflow bytes stayed live", counter("live_bytes"))
 	}
-	record, err := client.raw.HGet(ctx, jobKeys(key)[0], claim.Envelope.ID().String()).Result()
+	record, err := driverOf(client).HGet(ctx, jobKeys(key)[0], claim.Envelope.ID().String()).Result()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestRedisFinishedWorkflowBytesAreRetainedNotLive(t *testing.T) {
 	}
 	// Retiring the group releases both its record and group bytes.
 	now := counter("time")
-	if err := client.raw.HSet(ctx, metadata, "time", now+jobs.DefaultQueueConfig().Retention.Milliseconds()).Err(); err != nil {
+	if err := driverOf(client).HSet(ctx, metadata, "time", now+jobs.DefaultQueueConfig().Retention.Milliseconds()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := backend.JobWorkflow(ctx, key, group.Envelope()); err != nil || !ok {
@@ -564,7 +564,7 @@ func TestRedisWorkflowSettlesLegacyCancelledCompletion(t *testing.T) {
 	}
 
 	// The previous script wrote the same cancellation and accounting with failed=false.
-	stored, err := f.client.raw.HGet(ctx, f.keys[6], group.ID().String()).Bytes()
+	stored, err := driverOf(f.client).HGet(ctx, f.keys[6], group.ID().String()).Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +577,7 @@ func TestRedisWorkflowSettlesLegacyCancelledCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.raw.HSet(ctx, f.keys[6], group.ID().String(), stored).Err(); err != nil {
+	if err := driverOf(f.client).HSet(ctx, f.keys[6], group.ID().String(), stored).Err(); err != nil {
 		t.Fatal(err)
 	}
 	status := func() jobs.WorkflowStatus {
@@ -687,7 +687,7 @@ func TestRedisOutboxKeepsRowsPendingWhileTheQueueRefusesThem(t *testing.T) {
 	}
 	// A string where the ready index belongs is queue state the script refuses.
 	ready := jobKeys(key)[1]
-	if err := client.raw.Set(t.Context(), ready, "foreign", 0).Err(); err != nil {
+	if err := driverOf(client).Set(t.Context(), ready, "foreign", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
 	results, err := publication.PublishBatch(t.Context())
@@ -699,7 +699,7 @@ func TestRedisOutboxKeepsRowsPendingWhileTheQueueRefusesThem(t *testing.T) {
 			t.Fatal("refused publication did not stay pending", result.State, result.Failure)
 		}
 	}
-	if err := client.raw.Del(t.Context(), ready).Err(); err != nil {
+	if err := driverOf(client).Del(t.Context(), ready).Err(); err != nil {
 		t.Fatal(err)
 	}
 	source.Advance(config.RetryDelay + config.Jitter + time.Second)

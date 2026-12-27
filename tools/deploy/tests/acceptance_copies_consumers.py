@@ -67,7 +67,7 @@ def check(host, entry, inventory, *, consumer, binding_name, producer,
             role = next(role for role in inventory.topology.roles if role.common.name == identity.role)
             config = dict(role.configs)[config_name]
             assert config.mode == "recreate", "Scenario requires a recreate config"
-            destination = services.ServicePaths.for_unit(identity, inventory.resolution.id).config(config_name, config.mode, config.path)
+            destination = services.ServicePaths.for_unit(identity, inventory.resolution.id, inventory.roles[identity.role]).config(config_name, config.mode, config.path)
             rendered = Path(destination).read_bytes()
             assert values[-1] in rendered, "Recreated config did not receive this copy's value"
         unit_text = run(["systemctl", "cat", inventory.units[identity]], timeout=10).stdout.encode()

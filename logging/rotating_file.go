@@ -43,6 +43,8 @@ type rotatingFile struct {
 	// Rotation retry state is owned by the serialized writer.
 	rotateAfter    time.Time
 	rotateFailures int
+	// rotated has the newest rotations of this process, at most as many as retention keeps.
+	rotated []rotatedFile
 	// nextPrune and retryAfter (Unix nanoseconds) are shared with the cleanup
 	// worker. Writes request cleanup at or after nextPrune; rollover requests it
 	// immediately unless a failed cleanup is still inside its retry backoff.
@@ -270,6 +272,12 @@ func (f *rotatingFile) openActive(now time.Time) error {
 	return nil
 }
 
+// rotatedFile is the archive that the active file with this ID became.
+type rotatedFile struct {
+	id      FileID
+	archive string
+}
+
 func (f *rotatingFile) rotate(now time.Time) error {
 	current, statErr := f.file.Stat()
 	active, pathErr := f.root.Lstat(f.name)
@@ -293,6 +301,8 @@ func (f *rotatingFile) rotate(now time.Time) error {
 	if err := f.root.Rename(f.name, name); err != nil {
 		return safeerror.Join("operation failed", safeerror.WrapFault(fault.Internal, "cannot rotate log file", err), f.root.Remove(name))
 	}
+	f.rotated = append(f.rotated, rotatedFile{f.fileID(f.name), name})
+	f.rotated = f.rotated[max(0, len(f.rotated)-f.policy.MaxFiles):]
 	closeErr := f.file.Close()
 	f.file = nil
 	if err := safeerror.Join("operation failed", closeErr, f.openActive(now)); err != nil {

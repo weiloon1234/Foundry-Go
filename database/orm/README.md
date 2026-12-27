@@ -376,8 +376,9 @@ pivot lifecycle callbacks retain the declared model ownership.
 `orm.Check` reports invalid declarations before application resources start.
 `Mutate<Field>(Input) (Stored, error)` and `Access<Field>() (Result, error)` use
 value receivers and exact concrete types. Their suffix must name a persisted Go
-field, including after a rename. Binding happens once during generated table initialization; writes
-invoke typed functions without reflective dispatch. Mutators use a zero receiver,
+field, including after a rename; `foundry generate` checks both. The generated table
+passes each mutator to its column, and writes invoke typed functions without
+reflective dispatch. Mutators use a zero receiver,
 so use the input argument rather than receiver state. Accessors are ordinary
 explicit calls and never replace stored hydration or DTO mappings.
 
@@ -1012,6 +1013,7 @@ growth. See [query build resources](../../docs/guides/query-build-resources.md).
 | R7 | Exported symbols need documentation and a one-line example; package docs provide recipes. |
 | R8 | Test common usage footprints and generic reachability so an API addition cannot silently make every importer expensive. |
 | R9 | Do not build public generic types from embedding chains. Each type declares its own methods as thin shells over shared helpers; every embedding level recompiles each promoted method, and its pointer wrapper, per instantiation. |
+| R10 | Code that every application links must not call a method by a name that the linker cannot read: `reflect`'s `Method(i)`, `MethodByName(variable)`, `text/template` and `html/template`. One reachable call makes the linker keep every exported method of every type, about a quarter of a program. `MethodByName` with a constant name is fine. `TestProgramKeepsOnlyUsedMethods` in `tests/fixtures/deploy-acceptance` links an application and names the caller. |
 
 ## Diagnostic redaction
 
@@ -1158,7 +1160,7 @@ must pass `foundry models check` using the directive.
 
 | Generated call | Purpose |
 | --- | --- |
-| `orm.Define`, `orm.TableOf` | Construct one checked table and bind its primary field once. |
+| `orm.DefineGenerated`, `orm.TableOf` | Construct one checked table and bind its primary field once. |
 | `orm.ColumnOf`, `TextOf`, `NumberOf`, `TimeOf`, `IntervalOf`, `IDOf`, `EnumOf`, `JSONOf`, `BytesOf`, `BoolOf` and nullable variants | Bind the stored family and its codec. |
 | `orm.PasswordOf`, `NullablePasswordOf`, encrypted constructors | Retain sensitive/envelope semantics. |
 | `orm.InputColumnOf`, `InputTextOf` and other input/nullable input constructors | Bind a concrete mutation input to its stored type. |

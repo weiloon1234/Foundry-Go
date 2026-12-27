@@ -702,6 +702,11 @@ def initialize_bootstrap_secrets(host, entry, private_secrets=None):
 
 
 def _read_value_file(host, entry, value):
+    text = _value_file_text(host, entry, value)
+    return text[:-1].removesuffix("\r") if text.endswith("\n") else text
+
+
+def _value_file_text(host, entry, value):
     """Read only app-readable, root-owned files inside this instance's config."""
     require(isinstance(value, str) and value and "\x00" not in value,
             "invalid_configuration", "Configuration file reference is invalid.")
@@ -728,10 +733,9 @@ def _read_value_file(host, entry, value):
                 require(readable.returncode == 0, "configuration_ownership", "Configuration value file is not readable by the instance account.")
             data = source.read(MAX_VALUE_BYTES + 1)
         require(len(data) <= MAX_VALUE_BYTES, "invalid_configuration", "Configuration value file exceeds its byte limit.")
-        text = data.decode("utf-8")
+        return data.decode("utf-8")
     except (OSError, UnicodeError):
         raise DeployError("invalid_configuration", "Configuration value file cannot be read safely.") from None
-    return text[:-1].removesuffix("\r") if text.endswith("\n") else text
 
 
 def _candidate_values(host, entry, existing, changes, writes):
@@ -820,27 +824,31 @@ def _instance_group(host, entry, account=None):
     if account is None:
         result = host.run(["getent", "passwd", entry["name"]], check=False)
         account = result.stdout.strip().split(":") if result.returncode == 0 else []
-    fields = account
-    if (len(fields) != 7 or fields[0] != entry["name"]
+    return isolated_account(host, entry["name"], account)[1]
+
+
+def isolated_account(host, name, fields):
+    """Numeric user and group of an account that shares neither with another one. fields is its passwd entry."""
+    if (len(fields) != 7 or fields[0] != name
             or not all(value.isdigit() and int(value) > 0 for value in fields[2:4])):
-        raise DeployError("configuration_ownership", "Instance account group cannot be verified.")
-    group = host.run(["getent", "group", entry["name"]], check=False)
+        raise DeployError("configuration_ownership", "Service account group cannot be verified.")
+    group = host.run(["getent", "group", name], check=False)
     members = group.stdout.strip().split(":")
-    if (group.returncode or len(members) != 4 or members[0] != entry["name"] or members[2] != fields[3]
-            or set(filter(None, members[3].split(","))) - {entry["name"]}):
-        raise DeployError("configuration_ownership", "Instance group membership differs from the isolated service account.")
+    if (group.returncode or len(members) != 4 or members[0] != name or members[2] != fields[3]
+            or set(filter(None, members[3].split(","))) - {name}):
+        raise DeployError("configuration_ownership", "Service account group has other members.")
     # getent group omits users whose primary GID is this group. They can still
-    # read app.env, so inspect the passwd inventory as well as explicit members.
+    # read its files, so inspect the passwd inventory as well as explicit members.
     inventory = host.run(["getent", "passwd"], check=False)
     accounts = [line.split(":") for line in inventory.stdout.splitlines()]
     if (inventory.returncode or fields not in accounts
             or any(len(item) != 7 or not all(value.isdigit() for value in item[2:4]) for item in accounts)
-            or any(item[0] != entry["name"] and (item[2] == fields[2] or item[3] == fields[3]) for item in accounts)):
-        raise DeployError("configuration_ownership", "Instance UID or primary group is shared with another account or cannot be inspected.")
-    supplementary = host.run(["id", "-G", entry["name"]], check=False)
+            or any(item[0] != name and (item[2] == fields[2] or item[3] == fields[3]) for item in accounts)):
+        raise DeployError("configuration_ownership", "Service account UID or primary group is shared with another account or cannot be inspected.")
+    supplementary = host.run(["id", "-G", name], check=False)
     if supplementary.returncode or set(supplementary.stdout.split()) != {fields[3]}:
-        raise DeployError("configuration_ownership", "Instance service account has unexpected supplementary groups.")
-    return int(fields[3])
+        raise DeployError("configuration_ownership", "Service account has unexpected supplementary groups.")
+    return int(fields[2]), int(fields[3])
 
 
 def read_runtime_environment(host, entry):
@@ -1018,7 +1026,7 @@ def prepare_unit_paths(host, role, spec, resolution, *, views=(), socket_account
     from services import ServicePaths, validate_views
     require(role.common.name == spec.identity.role and role.common.name in resolution.roles,
             "service_preparation", "Unit paths must belong to a selected role.")
-    paths = ServicePaths.for_unit(spec.identity, resolution.id)
+    paths = ServicePaths.for_unit(spec.identity, resolution.id, role)
     validate_views(role, paths, views)
     for path in (paths.base, paths.base + "/invocations", paths.base + "/view/config",
                  paths.base + "/view/data", paths.state):
@@ -1029,6 +1037,14 @@ def prepare_unit_paths(host, role, spec, resolution, *, views=(), socket_account
         unix_sockets.prepare(host, role, spec.identity, *socket_account)
     prepare_bundle_views(host, views)
     return paths
+
+
+def check_data_owner(host, paths, uid):
+    """Never walk/chown existing app-writable state or follow a seed link."""
+    data = check_path(host.paths.p(paths.state) / "data", "directory")
+    require(not data.exists() or data.stat().st_uid == uid, "service_account",
+            f"{paths.state}/data does not belong to the account that runs the program. "
+            "Look at the files there, then give them to that account or move the directory away.")
 
 
 def prepare_service(host, store, invocation, role, spec, release_root, members, *,
@@ -1044,7 +1060,7 @@ def prepare_service(host, store, invocation, role, spec, release_root, members, 
                            canonical_digest, record_document)
     from admission import VIEW_ENTRY, protected_directory, read_owned
     from services import ServicePaths, configuration_digest, resolve_argument, validate_views
-    from topology import ExecutableRole
+    from topology import ExecutableRole, has_own_account
     spec = UnitSpec.parse(record_document(spec))
     require(isinstance(role, ExecutableRole) and role.common.name == spec.identity.role
             and invocation.unit == spec.identity
@@ -1052,8 +1068,8 @@ def prepare_service(host, store, invocation, role, spec, release_root, members, 
             "service_preparation", "Preparation must use the admitted frozen unit specification.")
     require(type(uid) is int and type(gid) is int and uid >= 0 and gid >= 0 and
             (host.paths.root != Path("/") or uid > 0 and gid > 0),
-            "service_account", "Service files require the unprivileged instance account.")
-    paths = ServicePaths.for_unit(spec.identity, invocation.resolution_id)
+            "service_account", "Service files require the unprivileged account of the role.")
+    paths = ServicePaths.for_unit(spec.identity, invocation.resolution_id, role)
     validate_views(role, paths, views)
     require(spec.configuration_sha256 == configuration_digest(role, members, views, secret_paths),
             "service_preparation", "Configuration sources differ from the admitted unit specification.")
@@ -1086,12 +1102,15 @@ def prepare_service(host, store, invocation, role, spec, release_root, members, 
         os.chmod(runtime, 0o700)
         state = _service_directory(host, host.paths.p(paths.state))
         seeds = _service_directory(host, state / "seeds")
-        data = check_path(state / "data", "directory")
+        check_data_owner(host, paths, uid)
+        data = state / "data"
         if not data.exists():
             protected_directory(host, data, 0o700)
             os.chown(data, uid, gid)
-        # Never walk/chown existing app-writable state or follow a seed link.
-        require(data.stat().st_uid == uid, "service_account", "Persistent data has an unexpected owner.")
+        if has_own_account(role):
+            secrets = _service_directory(host, view / "secrets")
+            for variable, _ in role.secret_files:
+                atomic_write(secrets / variable, _value_file_text(host, entry, secret_paths[variable]).encode(), mode=0o640, group=gid)
         resolve = lambda argument: resolve_argument(argument, role, spec, resolution, paths, views, secret_paths or {})
         def secret_value(name):
             require(entry is not None and entry["profile"]["instance_id"] == invocation.unit.instance_id

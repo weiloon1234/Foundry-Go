@@ -52,11 +52,11 @@ func TestLockoutTwoClientsShareCountsAndLateSuccessRejection(t *testing.T) {
 }
 func TestLockoutRedisClockExpiryAndDenialsDoNotRenew(t *testing.T) {
 	c, key := lockoutFixture(t)
-	now := c.raw.Time(t.Context()).Val().UnixMilli()
+	now := driverOf(c).Time(t.Context()).Val().UnixMilli()
 	start := now + time.Hour.Milliseconds()
 	clock := &rateClockHook{script: authLockoutScript}
 	clock.millis.Store(start)
-	c.raw.AddHook(clock)
+	driverOf(c).AddHook(clock)
 	p := lockout.Policy{MaxFailures: 2, Window: time.Minute, LockFor: 3 * time.Second}
 	k := key("expiry")
 	old := lockouttest.Begin(t, c, k, p)
@@ -66,8 +66,8 @@ func TestLockoutRedisClockExpiryAndDenialsDoNotRenew(t *testing.T) {
 	if d.RetryAfter != p.LockFor {
 		t.Fatal(d)
 	}
-	wire := c.raw.Get(t.Context(), k.String()).Val()
-	expiry := c.raw.PExpireTime(t.Context(), k.String()).Val().Milliseconds()
+	wire := driverOf(c).Get(t.Context(), k.String()).Val()
+	expiry := driverOf(c).PExpireTime(t.Context(), k.String()).Val().Milliseconds()
 	if expiry != start+3500 {
 		t.Fatal("wrong server expiry", expiry)
 	}
@@ -89,7 +89,7 @@ func TestLockoutRedisClockExpiryAndDenialsDoNotRenew(t *testing.T) {
 		decisions[2] != (lockout.Decision{Status: lockout.StatusLocked, RetryAfter: time.Second}) {
 		t.Fatal("late ceiling decision", decisions, err)
 	}
-	if c.raw.Get(t.Context(), k.String()).Val() != wire || c.raw.PExpireTime(t.Context(), k.String()).Val().Milliseconds() != expiry {
+	if driverOf(c).Get(t.Context(), k.String()).Val() != wire || driverOf(c).PExpireTime(t.Context(), k.String()).Val().Milliseconds() != expiry {
 		t.Fatal("denial renewed lockout")
 	}
 	clock.millis.Store(start + 499)
@@ -102,7 +102,7 @@ func TestLockoutRedisClockExpiryAndDenialsDoNotRenew(t *testing.T) {
 	if err != nil || decisions != [3]lockout.Decision{allowed, allowed, allowed} {
 		t.Fatal("expired ceiling decision", decisions, err)
 	}
-	if c.raw.Get(t.Context(), k.String()).Val() != wire || c.raw.PExpireTime(t.Context(), k.String()).Val().Milliseconds() != expiry {
+	if driverOf(c).Get(t.Context(), k.String()).Val() != wire || driverOf(c).PExpireTime(t.Context(), k.String()).Val().Milliseconds() != expiry {
 		t.Fatal("successful completion renewed expired ceiling")
 	}
 	fresh := lockouttest.Begin(t, c, k, p)
@@ -122,13 +122,13 @@ func TestLockoutCorruptStateFailsWithoutChangingStoredValue(t *testing.T) {
 	p := lockout.DefaultPolicy()
 	for i, wire := range []string{"private-data", strings.Repeat("x", lockoutMetadataBytes+1), "1:0:1000:1000:a:0:0:0:0:0"} {
 		k := key(fmt.Sprint("bad-", i))
-		if err := c.raw.Set(t.Context(), k.String(), wire, time.Minute).Err(); err != nil {
+		if err := driverOf(c).Set(t.Context(), k.String(), wire, time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := c.LockoutBegin(t.Context(), k, p, lockouttest.Generation(t)); !errors.Is(err, fault.Invalid) || strings.Contains(err.Error(), "private") {
 			t.Fatal(err)
 		}
-		if c.raw.Get(t.Context(), k.String()).Val() != wire {
+		if driverOf(c).Get(t.Context(), k.String()).Val() != wire {
 			t.Fatal("corruption overwritten")
 		}
 	}
@@ -136,12 +136,12 @@ func TestLockoutCorruptStateFailsWithoutChangingStoredValue(t *testing.T) {
 		k := key(mode)
 		lockouttest.Begin(t, c, k, p)
 		if mode == "list" {
-			c.raw.Del(t.Context(), k.String())
-			c.raw.LPush(t.Context(), k.String(), "private")
+			driverOf(c).Del(t.Context(), k.String())
+			driverOf(c).LPush(t.Context(), k.String(), "private")
 		} else if mode == "missing-expiry" {
-			c.raw.Persist(t.Context(), k.String())
+			driverOf(c).Persist(t.Context(), k.String())
 		} else {
-			parts := strings.Split(c.raw.Get(t.Context(), k.String()).Val(), ":")
+			parts := strings.Split(driverOf(c).Get(t.Context(), k.String()).Val(), ":")
 			switch mode {
 			case "revision":
 				parts[8] = "01"
@@ -150,13 +150,13 @@ func TestLockoutCorruptStateFailsWithoutChangingStoredValue(t *testing.T) {
 			case "counter":
 				parts[7] = "99999"
 			}
-			c.raw.SetArgs(t.Context(), k.String(), strings.Join(parts, ":"), driver.SetArgs{KeepTTL: true})
+			driverOf(c).SetArgs(t.Context(), k.String(), strings.Join(parts, ":"), driver.SetArgs{KeepTTL: true})
 		}
-		beforeType := c.raw.Type(t.Context(), k.String()).Val()
+		beforeType := driverOf(c).Type(t.Context(), k.String()).Val()
 		if _, err := c.LockoutReset(t.Context(), k, p); !errors.Is(err, fault.Invalid) {
 			t.Fatal("corrupt reset accepted", mode, err)
 		}
-		if c.raw.Type(t.Context(), k.String()).Val() != beforeType {
+		if driverOf(c).Type(t.Context(), k.String()).Val() != beforeType {
 			t.Fatal("corrupt key deleted")
 		}
 	}
@@ -190,7 +190,7 @@ func TestLockoutLostFinishAcknowledgementDoesNotRetryOrGrantAuthority(t *testing
 	k := key("lost-finish")
 	snapshot := lockouttest.Begin(t, c, k, p)
 	hook := &lostLockoutFinish{failure: errors.New("hidden successful response")}
-	c.raw.AddHook(hook)
+	driverOf(c).AddHook(hook)
 	d, err := c.LockoutFinish(t.Context(), k, p, snapshot, lockout.Failed)
 	if err == nil || d != (lockout.Decision{}) || hook.calls.Load() != 1 {
 		t.Fatal("uncertain finish retried or returned decision", d, err)
