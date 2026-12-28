@@ -17882,6 +17882,7 @@ websocket/plain	field	Limits.MaxConnections	int
 websocket/plain	field	Limits.MaxConnectionsPerIP	int
 websocket/plain	field	Limits.MaxMessageBytes	int
 websocket/plain	field	Limits.MaxQueuedBytes	int
+websocket/plain	field	Limits.MaxTerminalBytes	int
 websocket/plain	field	Limits.MaxTotalQueuedBytes	int
 websocket/plain	field	Limits.MessagesPerSecond	int
 websocket/plain	field	Limits.OutboundQueue	int
