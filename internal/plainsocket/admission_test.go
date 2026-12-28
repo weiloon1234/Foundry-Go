@@ -6,11 +6,13 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	ws "github.com/coder/websocket"
+	"github.com/weiloon1234/Foundry-Go/contract"
 	"github.com/weiloon1234/Foundry-Go/fault"
 	"github.com/weiloon1234/Foundry-Go/websocket/plain"
 )
@@ -48,12 +50,74 @@ func TestZeroByteCreditRefusesBeforeReadingPayload(t *testing.T) {
 		p.inCount++
 		p.beginAssembly(time.Now().Add(limits.AssemblyTimeout))
 		payload := &emptyPayload{}
-		err := p.assemble(payload, 0)
+		err := p.assemble(payload)
 		if err == nil || payload.reads != 0 || len(p.input) != 0 || p.inCount != 0 {
 			t.Fatal("exhausted assembly read or queued payload", payload.reads, err)
 		}
 		if p.closeCode != ws.StatusTryAgainLater || p.class != capacityExceeded {
 			t.Fatal("exhausted assembly missed the 1013 capacity refusal")
+		}
+	})
+}
+
+// readerFunc calls itself for each part of a message, while the peer waits for that part.
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
+// With Backpressure an arriving message keeps the room that it may need of its own connection, so no Send takes it
+// midway. It takes from the limits that all connections share only what arrived.
+func TestArrivingMessageKeepsTheRoomOfItsConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := plain.DefaultLimits()
+		limits.Backpressure, limits.SendBackpressure = true, true
+		limits.InboundQueue, limits.MaxMessageBytes, limits.MaxTerminalBytes = 1, 16<<10, 12<<10
+		limits.MaxQueuedBytes = 3 * limits.MaxMessageBytes
+		e := NewListener().Endpoint(limits)
+		p := startPeer(t, e)
+		c := &connection[string, string]{peer: p, out: contract.StringJSON[string](), codecLimits: JSONLimits(limits.MaxMessageBytes)}
+		idle, arrived, sent := p.charge, 0, make(chan error, 1)
+		p.inCount++
+		p.beginAssembly(time.Now().Add(limits.AssemblyTimeout))
+		p.promised = limits.MaxMessageBytes
+		err := p.assemble(readerFunc(func(b []byte) (int, error) {
+			e.listener.mu.Lock()
+			if room := limits.MaxQueuedBytes - idle - limits.MaxMessageBytes; p.available() != room {
+				t.Errorf("after %d bytes others may take %d of the connection, want %d", arrived, p.available(), room)
+			}
+			if e.bytes != idle+arrived+len(b) {
+				t.Errorf("after %d bytes the endpoint counts %d", arrived, e.bytes-idle)
+			}
+			e.listener.mu.Unlock()
+			if arrived == 0 {
+				e.listener.mu.Lock()
+				p.take(TerminalBytes(limits)) // As ExpireAfter does while it encodes its message.
+				e.listener.mu.Unlock()
+				go func() { sent <- c.Send(t.Context(), "message") }()
+				synctest.Wait()
+				select {
+				case err := <-sent:
+					t.Error("Send did not wait for the arriving message: ", err)
+				default:
+				}
+				e.listener.mu.Lock()
+				p.refund(TerminalBytes(limits))
+				e.listener.mu.Unlock()
+				if err := <-sent; err != nil {
+					t.Error(err)
+				}
+				e.listener.mu.Lock()
+				p.discardOutput()
+				e.listener.mu.Unlock()
+			}
+			if arrived >= 300 {
+				return 0, io.EOF
+			}
+			arrived += 100
+			return copy(b, strings.Repeat("x", 100)), nil
+		}))
+		if err != nil || len(p.input) != 1 || p.promised != 0 || p.charge != idle+arrived {
+			t.Fatal("the message left credit behind", err, len(p.input), p.promised, p.charge-idle)
 		}
 	})
 }

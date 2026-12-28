@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	stdhttp "net/http"
 	"slices"
@@ -239,13 +240,142 @@ func TestBackpressureStillFindsDeadPeersAndStops(t *testing.T) {
 	})
 }
 
+// Peers that start a message and never finish it hold what they sent, and not the size that the message may have:
+// otherwise a few kilobytes of each lock out every other client of the server.
+func TestUnfinishedMessagesHoldOnlyWhatArrived(t *testing.T) {
+	limits := plain.DefaultLimits()
+	limits.Backpressure = true
+	limits.MaxMessageBytes, limits.MaxTerminalBytes = 1<<20, 4<<10
+	limits.MaxQueuedBytes, limits.MaxTotalQueuedBytes = 4<<20, 4<<20
+	dial, sockets, _ := rawHost(t, limits, func(ctx context.Context, c terminalSocket) error {
+		for {
+			in, err := c.Read()
+			if err != nil {
+				return nil
+			}
+			if err := c.Send(ctx, in); err != nil {
+				return err
+			}
+		}
+	})
+	const peers, part = 8, 5000
+	for range peers {
+		w, err := dial().Writer(t.Context(), ws.MessageText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, strings.Repeat("x", part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, c := dial(), <-sockets
+	if err := p.Write(t.Context(), ws.MessageText, []byte(`{"label":"hello"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err := p.Read(t.Context()); err != nil || string(got) != `{"label":"hello"}` {
+		t.Fatalf("a client beside unfinished messages got %q: %v", got, err)
+	}
+	if _, bytes := plainsocket.Ownership(c); bytes > (peers+2)*(limits.MaxTerminalBytes+2*part) {
+		t.Fatal("unfinished messages hold ", bytes, " bytes")
+	}
+}
+
+// A client that sends its whole message before it reads the answer that waits for it still gets that answer, and
+// learns why the server ends the connection.
+func TestSharedLimitReachedMidMessageStillSendsTheCloseCode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := plain.DefaultLimits()
+		limits.Backpressure = true
+		limits.MaxMessageBytes, limits.MaxTerminalBytes = 64<<10, 4<<10
+		limits.MaxQueuedBytes, limits.MaxTotalQueuedBytes = 256<<10, 256<<10
+		dial, sockets, _ := rawHost(t, limits, untilClosed)
+		p, c := dial(), <-sockets
+		answer := strings.Repeat("a", 20<<10)
+		if err := c.Send(t.Context(), HeldDTO{answer}); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 { // These hold 180 KiB of the 256 KiB that all connections share.
+			w, err := dial().Writer(t.Context(), ws.MessageText)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(w, strings.Repeat("x", 60<<10)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		if err := p.Write(t.Context(), ws.MessageText, []byte(`{"label":"`+strings.Repeat("y", 63<<10)+`"}`)); err != nil {
+			t.Fatal("the client was cut while it sent: ", err)
+		}
+		if _, got, err := p.Read(t.Context()); err != nil || !strings.Contains(string(got), answer) {
+			t.Fatal("the client lost its answer: ", err)
+		}
+		if _, _, err := p.Read(t.Context()); ws.CloseStatus(err) != ws.StatusTryAgainLater {
+			t.Fatal("the client did not get 1013: ", err)
+		}
+	})
+}
+
+// Answers that are sent while a message arrives do not take the room of that message.
+func TestAnswersLeaveRoomForTheArrivingMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := plain.DefaultLimits()
+		limits.Backpressure = true
+		limits.InboundQueue, limits.MaxMessageBytes, limits.MaxQueuedBytes = 1, 16<<10, 48<<10
+		got := make(chan error, 1)
+		dial, sockets, _ := rawHost(t, limits, func(ctx context.Context, c terminalSocket) error {
+			_, err := c.Read()
+			got <- err
+			return untilClosed(ctx, c)
+		})
+		p, c := dial(), <-sockets
+		w, err := p.Writer(t.Context(), ws.MessageText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, `{"label":"`+strings.Repeat("x", 5000)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if err := c.Send(t.Context(), HeldDTO{strings.Repeat("a", 7<<10)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Send(t.Context(), HeldDTO{strings.Repeat("b", 15<<10)}); !errors.Is(err, fault.Overloaded) {
+			t.Fatal("a second answer took the room of the arriving message: ", err)
+		}
+		go func() {
+			for {
+				if _, _, err := p.Read(context.Background()); err != nil {
+					return
+				}
+			}
+		}()
+		if _, err := io.WriteString(w, strings.Repeat("y", 11000)+`"}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-got; err != nil {
+			t.Fatal("the message was lost: ", err)
+		}
+	})
+}
+
 // closingHost serves one socket to a client that can finish the close handshake.
 // The returned function shuts the server down.
 func closingHost(t *testing.T, limits plain.Limits, handle func(context.Context, terminalSocket) error) (*ws.Conn, terminalSocket, context.CancelFunc) {
 	t.Helper()
+	dial, sockets, cancel := rawHost(t, limits, handle)
+	return dial(), <-sockets, cancel
+}
+
+// rawHost serves clients of the transport library, which can also send a part of a message.
+func rawHost(t *testing.T, limits plain.Limits, handle func(context.Context, terminalSocket) error) (dial func() *ws.Conn, sockets <-chan terminalSocket, cancel context.CancelFunc) {
+	t.Helper()
 	desc := heldDescriptor()
 	route := h.DefineRoute(h.RouteSpec{ID: "workers.connect", Method: h.GET, Access: h.Public}, h.StaticPath("/workers"))
-	socket := make(chan terminalSocket, 1)
+	socket := make(chan terminalSocket, 16)
 	reg := h.HandlePlainWebSocket(route, guestAdmission(), limits, desc, desc, HeldDTO{"invalid"}, func(ctx context.Context, _ h.NoQuery, c terminalSocket) error { socket <- c; return handle(ctx, c) })
 	router, err := h.NewRouter(reg)
 	if err != nil {
@@ -263,12 +393,15 @@ func closingHost(t *testing.T, limits plain.Limits, handle func(context.Context,
 	if _, err := server.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
-	peer, _, err := ws.Dial(t.Context(), "ws://"+listener.Addr().String()+"/workers", &ws.DialOptions{HTTPClient: &stdhttp.Client{Transport: transport}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = peer.CloseNow() })
-	return peer, <-socket, cancel
+	return func() *ws.Conn {
+		t.Helper()
+		peer, _, err := ws.Dial(t.Context(), "ws://"+listener.Addr().String()+"/workers", &ws.DialOptions{HTTPClient: &stdhttp.Client{Transport: transport}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = peer.CloseNow() })
+		return peer
+	}, socket, cancel
 }
 
 // A close frame follows the messages sent before it, so Read delivers them,

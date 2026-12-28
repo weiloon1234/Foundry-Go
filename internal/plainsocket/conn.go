@@ -215,7 +215,7 @@ func (p *Peer) awaitSend(ctx context.Context) error {
 		for _, data := range p.output {
 			output += len(data)
 		}
-		held := max(p.charge, output)
+		held := max(p.charge+p.promised, output)
 		if p.outCount < p.limits.OutboundQueue && p.limits.MaxQueuedBytes-held >= p.limits.MaxMessageBytes {
 			return nil
 		}

@@ -164,14 +164,6 @@ func (p *Peer) readMessages(ctx context.Context) error {
 		if !p.sealed && p.inCount >= p.limits.InboundQueue {
 			p.seal(capacityExceeded, ws.StatusTryAgainLater, "", false)
 		}
-		held := 0
-		if !p.sealed && p.limits.Backpressure {
-			// Holding the whole message keeps Send from taking its credit midway.
-			if held = p.limits.MaxMessageBytes; !p.take(held) {
-				held = 0
-				p.seal(capacityExceeded, ws.StatusTryAgainLater, "", false)
-			}
-		}
 		if p.sealed {
 			p.listener.mu.Unlock()
 			if _, err := io.Copy(io.Discard, r); err != nil {
@@ -180,9 +172,13 @@ func (p *Peer) readMessages(ctx context.Context) error {
 			continue
 		}
 		p.inCount++
+		if p.limits.Backpressure {
+			// awaitInput found room for the whole message. The promise keeps Send from taking it midway.
+			p.promised = p.limits.MaxMessageBytes
+		}
 		p.beginAssembly(headerAt.Add(p.limits.AssemblyTimeout))
 		p.listener.mu.Unlock()
-		if err := p.assemble(r, held); err != nil {
+		if err := p.assemble(r); err != nil {
 			return err
 		}
 	}
@@ -219,49 +215,48 @@ func (p *Peer) awaitInput(now time.Time) time.Time {
 	return now
 }
 
-// assemble reads one message. held is credit already taken for all of it, or
-// zero to take credit as the data arrives.
-func (p *Peer) assemble(r io.Reader, held int) error {
+// assemble reads one message and takes credit as the data arrives.
+func (p *Peer) assemble(r io.Reader) error {
 	var scratch [4096]byte
 	var data []byte
 	l := p.listener
-	reserved := held > 0
 	for {
 		l.mu.Lock()
 		if p.sealed {
-			p.refund(held)
+			p.promised = 0
 			p.releaseData(data)
 			p.inCount--
 			l.mu.Unlock()
 			_, err := io.Copy(io.Discard, r)
 			return err
 		}
-		credit := min(len(scratch), p.limits.MaxMessageBytes-len(data))
-		if !reserved {
-			credit = min(credit, p.available())
-		}
+		credit := min(len(scratch), p.limits.MaxMessageBytes-len(data), p.limits.MaxQueuedBytes-p.charge, p.shared())
 		if credit == 0 && len(data) < p.limits.MaxMessageBytes {
 			p.seal(capacityExceeded, ws.StatusTryAgainLater, "", false)
+			p.promised = 0
 			p.releaseData(data)
 			p.inCount--
 			l.mu.Unlock()
+			if p.limits.Backpressure {
+				// A client that reads only after it has sent its message still gets the close code.
+				_, err := io.Copy(io.Discard, r)
+				return err
+			}
 			return busy()
 		}
-		if !reserved {
-			p.take(credit)
-		}
+		p.promised = max(0, p.promised-credit)
+		p.take(credit)
 		l.mu.Unlock()
 		n, err := r.Read(scratch[:max(1, credit)])
 		l.mu.Lock()
 		if credit == 0 && n > 0 {
 			p.seal(oversized, ws.StatusMessageTooBig, "", false)
 		} else {
-			if reserved {
-				held -= n
+			if p.limits.Backpressure {
+				p.promised += credit - n
 				p.lastInput = time.Now()
-			} else {
-				p.refund(credit - n)
 			}
+			p.refund(credit - n)
 			data = append(data, scratch[:n]...)
 			p.retained += n
 		}
@@ -272,8 +267,8 @@ func (p *Peer) assemble(r io.Reader, held int) error {
 			p.endAssembly()
 		}
 		if err != nil {
-			p.refund(held)
-			held = 0
+			p.promised = 0
+			p.refund(0) // Wakes a Send that waited for the promised credit.
 		}
 		if err == io.EOF && !p.sealed && utf8.Valid(data) {
 			p.input = append(p.input, data)

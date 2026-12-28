@@ -79,25 +79,29 @@ type Peer struct {
 	assembling                 *ownedTimer
 	assemblyUntil              time.Time
 	charge, retained           int
-	class                      closeClass
-	domain                     context.Context
-	cancel                     context.CancelFunc
-	wire                       *ws.Conn
-	expires, cutoff            time.Time
-	expiryTimer, closeTimer    *ownedTimer
-	closeCode                  ws.StatusCode
-	reason                     string
-	terminal                   []byte
-	preparingFinal             bool
-	deadlineGeneration         uint64
-	preparingExpiry            bool
-	expiryCode                 ws.StatusCode
-	expiryFinal                []byte
-	input, output              [][]byte
-	inCount, outCount          int
-	stopDecode                 context.CancelFunc
-	reading, encoding          bool
-	readable, writable         chan struct{}
+	// promised is what an arriving message may still use of the connection's own credit, with Backpressure.
+	// The shared limits count what arrived and the next read of at most 4 KiB: a peer that starts a message and
+	// never finishes it must not use them up with a few bytes.
+	promised                int
+	class                   closeClass
+	domain                  context.Context
+	cancel                  context.CancelFunc
+	wire                    *ws.Conn
+	expires, cutoff         time.Time
+	expiryTimer, closeTimer *ownedTimer
+	closeCode               ws.StatusCode
+	reason                  string
+	terminal                []byte
+	preparingFinal          bool
+	deadlineGeneration      uint64
+	preparingExpiry         bool
+	expiryCode              ws.StatusCode
+	expiryFinal             []byte
+	input, output           [][]byte
+	inCount, outCount       int
+	stopDecode              context.CancelFunc
+	reading, encoding       bool
+	readable, writable      chan struct{}
 	// resumed wakes input paused by Backpressure. lastInput is the latest
 	// progress of the reader, which the heartbeat accepts as a live peer.
 	resumed   chan struct{}
@@ -167,7 +171,12 @@ func (p *Peer) Release() {
 }
 
 func (p *Peer) available() int {
-	return min(p.limits.MaxQueuedBytes-p.charge, p.limits.MaxTotalQueuedBytes-p.Endpoint.bytes, maxListenerBytes-p.listener.bytes)
+	return min(p.limits.MaxQueuedBytes-p.charge-p.promised, p.shared())
+}
+
+// shared is the credit that all connections of the endpoint and of the listener have left.
+func (p *Peer) shared() int {
+	return min(p.limits.MaxTotalQueuedBytes-p.Endpoint.bytes, maxListenerBytes-p.listener.bytes)
 }
 
 func (p *Peer) take(n int) bool {
