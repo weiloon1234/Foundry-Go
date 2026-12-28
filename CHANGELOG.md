@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.9.0 — 2026-12-28
 
 One server can hold many more plain WebSocket connections, and the deploy tools can raise the number of connections that nginx accepts. There is no migration and no new required setting.
 

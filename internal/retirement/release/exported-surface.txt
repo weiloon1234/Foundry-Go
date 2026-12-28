@@ -1,4 +1,4 @@
-# Recorded at release v1.8.0.
+# Recorded at release v1.9.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -17883,6 +17883,7 @@ websocket/plain	field	Limits.MaxConnections	int
 websocket/plain	field	Limits.MaxConnectionsPerIP	int
 websocket/plain	field	Limits.MaxMessageBytes	int
 websocket/plain	field	Limits.MaxQueuedBytes	int
+websocket/plain	field	Limits.MaxTerminalBytes	int
 websocket/plain	field	Limits.MaxTotalQueuedBytes	int
 websocket/plain	field	Limits.MessagesPerSecond	int
 websocket/plain	field	Limits.OutboundQueue	int
