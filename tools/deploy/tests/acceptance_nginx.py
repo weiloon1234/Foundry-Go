@@ -8,13 +8,14 @@ All three acceptance_host instances must already be healthy and use this exact
 deployment tool bundle. Each round performs a real failed systemd ExecReload and
 SIGKILLs bootstrap at four reload/acknowledgement boundaries. A temporary HTTP
 header proves which configuration nginx is actually serving. Only this fixture's
-selected site and temporary nginx drop-in are changed; cleanup restores them.
+selected site, temporary nginx drop-in and connection numbers are changed; cleanup restores them.
 No application/shared-service restart, database reset, or Redis flush is used.
 """
 
 import argparse
 from contextlib import contextmanager
 import copy
+import difflib
 import fcntl
 import io
 import json
@@ -39,6 +40,7 @@ from acceptance_http import https_response
 from acceptance_support import request as host_request, run as command
 
 HEADER = "X-Foundry-Acceptance-Reload"
+NGINX = Path("/etc/nginx/nginx.conf")
 DROP_IN = Path("/etc/systemd/system/nginx.service.d/foundry-acceptance-reload.conf")
 DROP_IN_CONTENT = "# foundry disposable nginx acceptance only\n[Service]\nExecReload=\nExecReload=/usr/bin/false\n"
 BOUNDARIES = ("before-reload", "after-reload", "after-ack", "after-ready")
@@ -314,6 +316,46 @@ def exclusive_run():
         yield
 
 
+def raise_connections(host, entries, selected, baseline, project, profile):
+    """The reviewed numbers reach the running workers, and nothing but those numbers changes."""
+    original, info = NGINX.read_bytes(), NGINX.stat()
+    request = host_request(project, profile, topology=fixture_topology())
+    request["connections"] = 4096
+
+    def answer(action, **values):
+        result = command([sys.executable, str(TOOLS / "server/manage.py"), action], input=json.dumps({**request, **values}), timeout=60, check=False)
+        value = json.loads(result.stdout)
+        assert result.returncode == 0 and "error" not in value, f"{action} failed: exit={result.returncode} error={value.get('error', {}).get('code')}"
+        return value
+
+    try:
+        old = settled_workers(host)
+        plan = answer("nginx-connections-plan")
+        assert plan["current"]["worker_connections"] == 768 and not plan["noop"], "The distro configuration must start with its default number"
+        assert NGINX.read_bytes() == original and settled_workers(host) == old, "A plan changed nginx"
+        assert answer("nginx-connections-apply", plan_token=plan["plan_token"], confirm=True)["noop"] is False
+        new = settled_workers(host, previous=old)
+        for pid in new:
+            limit = re.search(r"^Max open files\s+([0-9]+)", Path(f"/proc/{pid}/limits").read_text(), re.M)
+            assert int(limit[1]) == plan["proposed"]["open_files"] >= 8192, "A new worker runs with another open-file limit"
+        lines = [line for line in difflib.ndiff(original.decode().splitlines(), NGINX.read_text().splitlines()) if line[0] in "+-"]
+        # A container can start with more open files than the new number needs. Then that line stays away.
+        files = [["worker_rlimit_nofile", f"{plan['proposed']['open_files']};"]] if plan["current"]["open_files"] < plan["proposed"]["open_files"] else []
+        assert [line.split()[1:] for line in lines] == [*files, ["worker_connections", "768;"], ["worker_connections", "4096;"]], "Another line changed"
+        current = NGINX.stat()
+        assert (current.st_mode, current.st_uid, current.st_gid) == (info.st_mode, info.st_uid, info.st_gid), "File metadata changed"
+        assert answer("nginx-connections-plan")["noop"] is True and settled_workers(host) == new, "A repeated plan proposes a change"
+        check_preserved(host, entries, selected, baseline)
+    finally:
+        # The foreign baseline of this fixture freezes the distro file.
+        if NGINX.read_bytes() != original:
+            atomic_write(NGINX, original, mode=info.st_mode & 0o7777, owner=info.st_uid, group=info.st_gid)
+            host.run(["nginx", "-t", "-q"])
+            host.run(["systemctl", "reload", "nginx"])
+    settled_workers(host, previous=new)
+    print("PASS scenario=nginx-connections workers=replaced change=reviewed cleanup=restored", flush=True)
+
+
 def run(rounds):
     host = Host()
     entries = guard(host)
@@ -391,6 +433,7 @@ def run(rounds):
                 host.run(["systemctl", "reload", "nginx"])
                 wait_header(entry, None)
         check_preserved(host, entries, name, baseline)
+        raise_connections(host, entries, name, baseline, project, profile)
     print(f"PASS rounds={rounds} scenarios={rounds * (len(BOUNDARIES) + 1)} cleanup=restored secrets=unreported", flush=True)
 
 

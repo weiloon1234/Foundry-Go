@@ -170,6 +170,7 @@ func (s *Server) run(ctx context.Context, logger *slog.Logger, managed bool, shu
 				return err
 			}
 		}
+		s.plain.warnCrowded(ctx, logger)
 	}
 	connectionLimit := s.config.MaxConnections
 	if connectionLimit == 0 {

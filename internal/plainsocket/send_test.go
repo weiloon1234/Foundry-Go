@@ -297,6 +297,33 @@ func TestSendBackpressureLeavesRoomForInput(t *testing.T) {
 	}
 }
 
+// A waiting Send keeps the terminal reservation free, and no whole message when the last message is small.
+func TestWaitingSendLeavesOnlyMaxTerminalBytesForTheLastMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := narrowLimits()
+		limits.OutboundQueue, limits.MaxTerminalBytes = 16, 64
+		limits.MaxQueuedBytes += limits.MaxTerminalBytes
+		_, p, c := limitedHost(t, limits, untilClosed)
+		send := func() error {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			defer synctest.Wait()
+			return c.Send(ctx, HeldDTO{"message"})
+		}
+		// The first is being written to a peer that does not read. The second fits beside it, one input and the last message.
+		if first, second := send(), send(); first != nil || second != nil {
+			t.Fatal("a message that fits waits: ", first, second)
+		}
+		if err := send(); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("a message took the room of the input or of the last message: ", err)
+		}
+		if err := c.CloseWith(HeldDTO{"final"}, plain.NormalClosure); err != nil {
+			t.Fatal(err)
+		}
+		expectFrames(t, p, 1000, "message", "message", "final")
+	})
+}
+
 func TestSendBackpressureNeedsRoomForInputAndOutput(t *testing.T) {
 	limits := narrowLimits()
 	if err := limits.Validate(); err != nil {

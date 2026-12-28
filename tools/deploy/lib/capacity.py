@@ -145,21 +145,21 @@ def require_idle(host):
             'Resume ACTION=capacity before other mutations; its approved sizes remain pinned.')
 
 
-def _eligible(host, registry):
+def _eligible(host, registry, change='capacity'):
     import recover
     import release
     recovery = recover._load(host)
     require(not recovery or recovery.get('phase') == 'complete', 'recovery_pending',
-            'Finish the recorded recovery before changing capacity.')
-    require(not registry['tools']['upgrade_operation'], 'tools_upgrade_pending', 'Finish the tool upgrade before changing capacity.')
+            f'Finish the recorded recovery before changing {change}.')
+    require(not registry['tools']['upgrade_operation'], 'tools_upgrade_pending', f'Finish the tool upgrade before changing {change}.')
     states = {}
     for key, entry in registry['instances'].items():
         require(entry.get('recovered_from', {}).get('mode') != 'rehearsal', 'rehearsal_read_only',
-                'Rehearsals cannot change capacity; recreate the server for takeover.')
-        require(entry['provisioning']['state'] == 'ready', 'capacity_not_ready', 'Finish provisioning before changing capacity.')
+                f'Rehearsals cannot change {change}; recreate the server for takeover.')
+        require(entry['provisioning']['state'] == 'ready', 'capacity_not_ready', f'Finish provisioning before changing {change}.')
         state = host.load_state(entry)
         release.require_idle(state)
-        require(state['status'] != 'deploying', 'reconciliation_required', 'Finish the deployment before changing capacity.')
+        require(state['status'] != 'deploying', 'reconciliation_required', f'Finish the deployment before changing {change}.')
         states[key] = state
     return states
 

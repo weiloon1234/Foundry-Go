@@ -33,6 +33,8 @@ PUBLIC_PORTS = firewall.PUBLIC_PORTS
 RESOURCE_LOW_PERCENT = 10
 DISK_LOW_BYTES = 2 * 1024 ** 3
 CERTIFICATE_EXPIRING_SECONDS = 14 * 24 * 60 * 60
+SUPERSEDED_BACKUP = ("The configuration changed after the last complete backup, so a restore would bring back earlier settings. "
+                     "The next scheduled backup clears this, or run ACTION=backup-run make deploy.")
 DOMAIN = re.compile(r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\Z")
 
 
@@ -527,8 +529,9 @@ def backup_freshness(entry, problems, instance_id):
     point = bundle.get("database_point") if isinstance(bundle.get("database_point"), dict) else {}
     keys = bundle.get("key_archive") if isinstance(bundle.get("key_archive"), dict) else {}
     complete_at = string(value.get("last_complete_at"), 64)
-    components_valid = (bundle.get("status") == point.get("status") == keys.get("status") == "complete"
-                        and bundle.get("configuration_revision") == entry.get("configuration_revision"))
+    revision = bundle.get("configuration_revision")
+    components_complete = bundle.get("status") == point.get("status") == keys.get("status") == "complete"
+    components_valid = components_complete and revision == entry.get("configuration_revision")
     if components_valid:
         try:
             completed = dt.datetime.fromisoformat(point["completed_at"].replace("Z", "+00:00"))
@@ -555,14 +558,17 @@ def backup_freshness(entry, problems, instance_id):
     public_policy = {key: integer(policy.get(key)) for key in BACKUP_POLICY}
     configured = bool(value.get("destination_ref"))
     complete_id = string(value.get("last_complete_id"))
-    fresh = bool(complete_id) and components_valid and age is not None and age < BACKUP_FRESH_SECONDS if configured else None
+    recent = bool(complete_id) and age is not None and age < BACKUP_FRESH_SECONDS
+    fresh = recent and components_valid if configured else None
     outcome = value.get("last_attempt_outcome")
     allowed_outcomes = {"complete", "succeeded", "failed", "running", "unknown"}
     outcome = outcome if isinstance(outcome, str) and outcome in allowed_outcomes else None
     drill_outcome = value.get("restore_drill_outcome")
     drill_outcome = drill_outcome if isinstance(drill_outcome, str) and drill_outcome in allowed_outcomes else None
     if configured and not fresh:
-        problem(problems, "backup_stale", instance_id)
+        # Its age does not explain why a recent and complete backup is stale.
+        superseded = recent and components_complete and type(revision) is int and revision != entry.get("configuration_revision")
+        problem(problems, "backup_stale", instance_id, **({"detail": SUPERSEDED_BACKUP} if superseded else {}))
     if configured and not complete_id:
         problem(problems, "backup_missing", instance_id,
                 detail="No completed backup. Run ACTION=backup-run BACKUP_KIND=full make deploy.")

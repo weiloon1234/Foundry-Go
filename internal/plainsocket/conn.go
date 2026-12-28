@@ -211,7 +211,7 @@ func (p *Peer) awaitSend(ctx context.Context) error {
 		// Output leaves room for the terminal message and a full InboundQueue: input that finds no credit
 		// closes the connection, or with Backpressure waits and gets no turn while Send takes what becomes
 		// free. A message that is being written counts in full.
-		output := (p.outCount - len(p.output) + p.limits.InboundQueue + 1) * p.limits.MaxMessageBytes
+		output := (p.outCount-len(p.output)+p.limits.InboundQueue)*p.limits.MaxMessageBytes + TerminalBytes(p.limits)
 		for _, data := range p.output {
 			output += len(data)
 		}
@@ -259,7 +259,7 @@ func (c *connection[In, Out]) CloseWith(final Out, code plain.CloseCode) error {
 	ctx, cancel := context.WithDeadline(context.WithoutCancel(p.domain), p.cutoff)
 	defer cancel()
 	l.mu.Unlock()
-	data, err := Encode(ctx, c.out, final, c.codecLimits)
+	data, err := Encode(ctx, c.out, final, JSONLimits(TerminalBytes(p.limits)))
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p.preparingFinal = false
@@ -307,7 +307,7 @@ func (c *connection[In, Out]) ExpireAfter(after time.Duration, final Out, code p
 		}
 	}
 	generation := p.deadlineGeneration
-	credit := p.limits.MaxMessageBytes
+	credit := TerminalBytes(p.limits)
 	if p.preparingExpiry || !p.take(credit) {
 		if !extension {
 			p.seal(capacityExceeded, ws.StatusPolicyViolation, "", false)
@@ -319,7 +319,7 @@ func (c *connection[In, Out]) ExpireAfter(after time.Duration, final Out, code p
 	defer p.work.Done()
 	p.preparingExpiry = true
 	l.mu.Unlock()
-	data, err := Encode(p.domain, c.out, final, c.codecLimits)
+	data, err := Encode(p.domain, c.out, final, JSONLimits(credit))
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p.refund(credit)

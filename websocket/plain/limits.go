@@ -13,6 +13,11 @@ type Limits struct {
 	// MaxMessageBytes caps one encoded message in bytes (default 64 KiB, zero invalid).
 	// Oversized input triggers close 1009. Oversized output fails encoding.
 	MaxMessageBytes int
+	// MaxTerminalBytes caps the last message of a connection in bytes: the final message of CloseWith and
+	// ExpireAfter, and the answer to a rejected message (at most MaxMessageBytes, zero for MaxMessageBytes).
+	// Each connection reserves this many bytes of MaxQueuedBytes and MaxTotalQueuedBytes for as long as it is open,
+	// so a small value lets one server hold more idle connections. A larger final message fails encoding.
+	MaxTerminalBytes int
 	// InboundQueue caps inbound messages from assembly through decoding (default 2, zero invalid).
 	// A new text message arriving while all slots are occupied triggers close 1013, or waits with Backpressure.
 	InboundQueue int
@@ -26,7 +31,8 @@ type Limits struct {
 	// Insufficient credit causes HTTP 503 at reservation, close 1013 during assembly, or fault.Overloaded from Send.
 	MaxTotalQueuedBytes int
 	// MaxConnections caps simultaneous connections reserved by the endpoint (default 128, zero invalid).
-	// An otherwise admissible upgrade receives HTTP 503 while all slots are occupied.
+	// An otherwise admissible upgrade receives HTTP 503 while all slots are occupied. The server logs a warning when it
+	// starts and the terminal reservations of so many connections do not fit the byte budgets.
 	MaxConnections int
 	// MaxConnectionsPerIP caps simultaneous connections per client address on this endpoint (default 64, zero invalid).
 	// IPv6 addresses count per /64 network, because one subscriber usually controls all of it.
@@ -87,6 +93,7 @@ func DefaultLimits() Limits {
 // Validate checks all endpoint budgets before runtime resources are acquired.
 func (l Limits) Validate() error {
 	if l.MaxMessageBytes < 1 || l.MaxMessageBytes > 1<<20 ||
+		l.MaxTerminalBytes < 0 || l.MaxTerminalBytes > l.MaxMessageBytes ||
 		l.InboundQueue < 1 || l.InboundQueue > 64 || l.OutboundQueue < 1 || l.OutboundQueue > 256 ||
 		l.MaxQueuedBytes < 2*l.MaxMessageBytes || l.MaxQueuedBytes > 64<<20 ||
 		l.MaxTotalQueuedBytes < l.MaxQueuedBytes || l.MaxTotalQueuedBytes > 256<<20 {

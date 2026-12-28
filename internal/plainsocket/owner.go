@@ -1,6 +1,7 @@
 package plainsocket
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/netip"
@@ -26,6 +27,30 @@ type Listener struct {
 }
 
 func NewListener() *Listener { return &Listener{peers: make(map[*Peer]struct{})} }
+
+// maxListenerBytes bounds the reserved and retained bytes of all endpoints together.
+const maxListenerBytes = 256 << 20
+
+// TerminalBytes is the reservation of one open connection for its last message.
+func TerminalBytes(limits plain.Limits) int {
+	return cmp.Or(limits.MaxTerminalBytes, limits.MaxMessageBytes)
+}
+
+// Fit is the number of idle connections that a byte budget holds beside one ordinary message.
+func Fit(limits plain.Limits, budget int) int {
+	return max(0, min(budget, maxListenerBytes)-limits.MaxMessageBytes) / TerminalBytes(limits)
+}
+
+// Crowded reports whether the idle connections of all endpoints together, each at its MaxConnections or at the end
+// of its own budget, leave no room for an ordinary message within the budget of the listener.
+func Crowded(endpoints []plain.Limits) bool {
+	reserved, message := int64(0), 0
+	for _, limits := range endpoints {
+		reserved += min(int64(limits.MaxConnections)*int64(TerminalBytes(limits)), int64(limits.MaxTotalQueuedBytes))
+		message = max(message, limits.MaxMessageBytes)
+	}
+	return reserved > int64(maxListenerBytes-message)
+}
 
 type Endpoint struct {
 	listener *Listener
@@ -102,7 +127,7 @@ func (e *Endpoint) Reserve(ctx context.Context, ip netip.Addr, physical net.Conn
 		return nil
 	}
 	p := &Peer{Endpoint: e, ip: ip, physical: physical, readable: make(chan struct{}, 1), writable: make(chan struct{}, 1), resumed: make(chan struct{}, 1), sending: make(chan struct{}, 1), room: make(chan struct{}, 1)}
-	if !p.take(e.limits.MaxMessageBytes) {
+	if !p.take(TerminalBytes(e.limits)) {
 		l.refusals[Capacity]++
 		e.total.Release()
 		return nil
@@ -142,7 +167,7 @@ func (p *Peer) Release() {
 }
 
 func (p *Peer) available() int {
-	return min(p.limits.MaxQueuedBytes-p.charge, p.limits.MaxTotalQueuedBytes-p.Endpoint.bytes, (256<<20)-p.listener.bytes)
+	return min(p.limits.MaxQueuedBytes-p.charge, p.limits.MaxTotalQueuedBytes-p.Endpoint.bytes, maxListenerBytes-p.listener.bytes)
 }
 
 func (p *Peer) take(n int) bool {

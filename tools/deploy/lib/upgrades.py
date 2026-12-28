@@ -26,7 +26,7 @@ from contracts import (HOST_PATHS, MAX_JSON, DeployError, atomic_json, atomic_wr
                        is_feature, now, parse_json, read_json, require, valid_uuid,
                        TOPOLOGY_SCHEMA, FEATURE_PROFILE_SCHEMA)
 
-READ_ACTIONS = frozenset({"hello", "inspect", "status", "report", "logs", "migrate-status", "config-keys", "sync", "tools-plan", "recover-plan", "capacity-plan"})
+READ_ACTIONS = frozenset({"hello", "inspect", "status", "report", "logs", "migrate-status", "config-keys", "sync", "tools-plan", "recover-plan", "capacity-plan", "nginx-connections-plan"})
 UPGRADE_ACTIONS = frozenset({"tools-apply", "upgrade-resume"})
 REHEARSAL_FILES = frozenset({
     'local/acceptance.Dockerfile',
@@ -108,7 +108,7 @@ INSTALLED_REQUIRED_FILES = frozenset({
 }) | REHEARSAL_FILES
 # A candidate ships all of these. The first missing module or template would otherwise fail after the upgrade.
 REQUIRED_FILES = INSTALLED_REQUIRED_FILES | {
-    "lib/boot_admission.py", "lib/disposable.py", "lib/external_listeners.py", "lib/payload_inventory.py", "lib/rehearsal_storage.py",
+    "lib/boot_admission.py", "lib/disposable.py", "lib/external_listeners.py", "lib/nginx_connections.py", "lib/payload_inventory.py", "lib/rehearsal_storage.py",
     "lib/release_retention.py", "lib/release_review.py", "lib/reserved_ports.py", "lib/role_accounts.py", "lib/start_check.py",
     "lib/unix_socket_probe.py",
     "server/templates/foundry-certbot-renew.service", "server/templates/foundry-certbot-renew.timer",
@@ -484,7 +484,7 @@ def _check_feature_request(registry, request, action):
     topology = request.get("topology")
     requested = (isinstance(profile, dict) and profile.get("schema") == FEATURE_PROFILE_SCHEMA
                  or isinstance(topology, dict) and topology.get("schema") == TOPOLOGY_SCHEMA)
-    supported = {"reconcile", "inspect", "backup-configure", "backup-run", "backup-keys-rotate", "backup-recipients-rotate", "restore-drill", "recover-plan", "recover-apply", "down", "up", "rollback", "release-plan", "config-set", "bootstrap-plan", "bootstrap-apply", "activate", "restart", "stop", "status", "logs", "migrate-status", "sync", "config-keys", "report"}
+    supported = {"reconcile", "inspect", "backup-configure", "backup-run", "backup-keys-rotate", "backup-recipients-rotate", "restore-drill", "recover-plan", "recover-apply", "down", "up", "rollback", "release-plan", "config-set", "bootstrap-plan", "bootstrap-apply", "activate", "restart", "stop", "status", "logs", "migrate-status", "sync", "config-keys", "report", "nginx-connections-plan", "nginx-connections-apply"}
     if requested and action in (supported - READ_ACTIONS) | {"recover-plan"}:
         if isinstance(topology, dict) and topology.get("schema") == TOPOLOGY_SCHEMA:
             from topology import parse_topology

@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"log/slog"
+	"maps"
 	"net"
 	stdhttp "net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,6 +60,26 @@ func bindPlainSockets(handler stdhttp.Handler, grace time.Duration) (*plainBindi
 	return b, nil
 }
 
+// warnCrowded names the endpoints whose idle connections use up the byte budgets before MaxConnections is reached.
+// Near that point Send returns fault.Overloaded on every connection that shares the budget.
+func (b *plainBindings) warnCrowded(ctx context.Context, logger *slog.Logger) {
+	declarations := slices.SortedFunc(maps.Keys(b.endpoints), func(a, b *plainDeclaration) int { return strings.Compare(a.path, b.path) })
+	limits := make([]plain.Limits, len(declarations))
+	for i, d := range declarations {
+		limits[i] = d.limits
+		if fit := plainsocket.Fit(d.limits, d.limits.MaxTotalQueuedBytes); fit < d.limits.MaxConnections {
+			logger.LogAttrs(ctx, slog.LevelWarn, "a plain WebSocket endpoint runs out of bytes before it has MaxConnections; "+
+				"set MaxTerminalBytes to the size of its last messages or raise MaxTotalQueuedBytes",
+				slog.String("path", d.path), slog.Int("max_connections", d.limits.MaxConnections), slog.Int("connections_that_fit", fit),
+				slog.Int("reserved_bytes_per_connection", plainsocket.TerminalBytes(d.limits)))
+		}
+	}
+	if len(limits) > 1 && plainsocket.Crowded(limits) {
+		logger.LogAttrs(ctx, slog.LevelWarn, "the plain WebSocket endpoints of this server together run out of bytes before each has MaxConnections; "+
+			"set MaxTerminalBytes to the size of their last messages", slog.Int("endpoints", len(limits)))
+	}
+}
+
 // HandlePlainWebSocket binds a static public GET to a typed, admitted
 // connection on the serving HTTP listener. invalidMessage is encoded once.
 func HandlePlainWebSocket[H, Identity, In, Out any](route Route[NoPath], admission PlainAdmission[H, Identity], limits plain.Limits, in contract.JSON[In], out contract.JSON[Out], invalidMessage Out, handle func(context.Context, Identity, plain.Conn[In, Out]) error, options ...EndpointOption) RouteRegistration {
@@ -101,7 +124,7 @@ func HandlePlainWebSocket[H, Identity, In, Out any](route Route[NoPath], admissi
 		}
 		declarations = append(declarations, v.errors...)
 	}
-	invalid, err := plainsocket.Encode(context.Background(), out, invalidMessage, plainsocket.JSONLimits(limits.MaxMessageBytes))
+	invalid, err := plainsocket.Encode(context.Background(), out, invalidMessage, plainsocket.JSONLimits(plainsocket.TerminalBytes(limits)))
 	if err != nil {
 		return refused(safeerror.WrapFault(fault.Invalid, "invalid plain WebSocket rejection frame", err))
 	}

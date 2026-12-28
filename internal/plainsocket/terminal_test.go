@@ -468,3 +468,64 @@ func TestInvalidNewCutoffAndStaleExtensionFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestDeadlinePreparationHoldsOneLastMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := plain.DefaultLimits()
+		limits.MaxMessageBytes, limits.MaxTerminalBytes = 512, 64
+		_, p, c := limitedHost(t, limits, untilClosed)
+		gate := &barrier{make(chan struct{}), make(chan struct{})}
+		encoderBarriers.Store("new", gate)
+		defer encoderBarriers.Delete("new")
+		result := make(chan error, 1)
+		go func() { result <- c.ExpireAfter(time.Second, HeldDTO{"new"}, 4001) }()
+		<-gate.entered
+		if _, credit := plainsocket.Ownership(c); credit != 2*limits.MaxTerminalBytes {
+			t.Error("credit during the preparation", credit)
+		}
+		close(gate.release)
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if _, credit := plainsocket.Ownership(c); credit != limits.MaxTerminalBytes {
+			t.Error("credit of an idle connection", credit)
+		}
+		encoderBarriers.Delete("new")
+		expectFrames(t, p, 4001, "new")
+	})
+}
+
+// The reservation of a connection pays for its last message only, so a larger one is refused like other oversized output.
+func TestLastMessageStaysWithinMaxTerminalBytes(t *testing.T) {
+	fits, tooLarge := HeldDTO{strings.Repeat("x", 40)}, HeldDTO{strings.Repeat("x", 80)}
+	limits := plain.DefaultLimits()
+	limits.MaxMessageBytes, limits.MaxTerminalBytes = 512, 64
+	for name, test := range map[string]struct {
+		end  func(terminalSocket) error
+		want []string
+		code int
+		err  bool
+	}{
+		"final":            {func(c terminalSocket) error { return c.CloseWith(fits, plain.PolicyViolation) }, []string{fits.Label}, 1008, false},
+		"too large final":  {func(c terminalSocket) error { return c.CloseWith(tooLarge, plain.PolicyViolation) }, nil, 1011, true},
+		"expiry":           {func(c terminalSocket) error { return c.ExpireAfter(time.Second, fits, 4001) }, []string{fits.Label}, 4001, false},
+		"too large expiry": {func(c terminalSocket) error { return c.ExpireAfter(time.Second, tooLarge, 4001) }, nil, 1011, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				_, p, c := limitedHost(t, limits, untilClosed)
+				if err := c.Send(t.Context(), tooLarge); err != nil {
+					t.Fatal("an ordinary message has the limit of MaxMessageBytes", err)
+				}
+				var got HeldDTO
+				if data, err := p.ReadText(t.Context()); err != nil || json.Unmarshal(data, &got) != nil || got != tooLarge {
+					t.Fatal("ordinary message", got, err)
+				}
+				if err := test.end(c); (err != nil) != test.err {
+					t.Fatal("last message", err)
+				}
+				expectFrames(t, p, test.code, test.want...)
+			})
+		})
+	}
+}

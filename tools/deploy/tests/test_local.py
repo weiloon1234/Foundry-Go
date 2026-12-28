@@ -298,6 +298,7 @@ class LocalDeploymentTests(unittest.TestCase):
         ssh.base, ssh.profile = ["ssh", "fixture-host"], profile
         hello_gen19 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 19}}).encode(), b"")
         hello_gen20 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 20}}).encode(), b"")
+        hello_gen21 = subprocess.CompletedProcess([], 0, json.dumps({"tools": {"generation": 21}}).encode(), b"")
         argparse_reject = subprocess.CompletedProcess(
             [], 2, b"", b"usage: manage.py ... error: argument action: invalid choice: 'migrate-status'\n")
         invalid_action = subprocess.CompletedProcess(
@@ -322,12 +323,16 @@ class LocalDeploymentTests(unittest.TestCase):
                     ssh.request("migrate-status", {"profile": profile})
                 # Non-unknown-action failures must not trigger an extra hello probe.
                 self.assertEqual(1, run.call_count)
-        for label, failure, expected in (
-            ("argparse", argparse_reject, "server returned no valid JSON"),
-            ("invalid_action", invalid_action, r"invalid_action: Unknown deployment action\."),
+        # A compatible release adds an action within one generation. Only a host with newer tools is no older host.
+        upgrade = r"host_upgrade_required:.*earlier release.*migrate-status.*ACTION=tools-plan.*ACTION=tools-apply"
+        for label, failure, hello, expected in (
+            ("same_gen_argparse", argparse_reject, hello_gen20, upgrade),
+            ("same_gen_invalid_action", invalid_action, hello_gen20, upgrade),
+            ("newer_host_argparse", argparse_reject, hello_gen21, "server returned no valid JSON"),
+            ("newer_host_invalid_action", invalid_action, hello_gen21, r"invalid_action: Unknown deployment action\."),
         ):
-            with self.subTest(case="same_gen_" + label), \
-                    patch.object(cli.subprocess, "run", side_effect=[failure, hello_gen20]) as run:
+            with self.subTest(case=label), \
+                    patch.object(cli.subprocess, "run", side_effect=[failure, hello]) as run:
                 with self.assertRaisesRegex(cli.LocalError, expected):
                     ssh.request("migrate-status", {"profile": profile})
                 self.assertEqual(2, run.call_count)

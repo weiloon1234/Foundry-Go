@@ -147,6 +147,7 @@ remain in the selected module, and local state remains in the application direct
 | `ACTION=report make deploy` | Read the public host report without sudo |
 | `ACTION=sync make deploy` | Show the local profile and topology diff against the registry |
 | `ACTION=capacity make deploy` | Review and apply RAM-based PostgreSQL and Redis sizing |
+| `ACTION=nginx-connections CONNECTIONS=4096 make deploy` | Review and [raise the number of connections](deployment-host-services.md#connections-that-nginx-accepts) that nginx accepts, for every site of the server |
 | `ACTION=tools-plan make deploy` | Stage the selected framework bundle and inspect an upgrade plan |
 | `ACTION=tools-apply make deploy` | Apply the reviewed tool plan with `PLAN_TOKEN` and `OPERATION` |
 | `ACTION=upgrade-resume make deploy` | Resume that same tool operation after interruption |
@@ -485,7 +486,7 @@ values are `null`, never zero or false.
 | root report, selected instance `boot_admission.boot`, `boot_admission.open` | Exact units’ `active_state`, `result`, `invocation_id` and `exec_main_start_timestamp_monotonic` (microseconds as a decimal string). Each phase’s `last_failure` is null or contains `error_code`, UTC `failed_at` and `boot_id`. | `boot_coordinator_failed`, `boot_opener_failed` while that unit is failed |
 | root report, selected instance `boot_admission.closure` | Private closure’s `state`, `recorded_boot_id` and UTC `observed_at`. An unavailable observer can return only `boot_admission.state=unknown`. | `boot_closure_missing`, `boot_closure_stale` when the coordinator has a recorded start this boot and a role is enabled |
 | instance `certificate` | TLS handshake on 443 | `certificate_expiring` under 14 days; `certificate_invalid`, `certificate_check_unavailable`, `certificate_renewal_unverified`, `certificate_effective_renewal_unverified` |
-| instance `backup` | Backup receipts | `backup_missing`, `backup_stale`, `backup_failed`, `backup_state_invalid` |
+| instance `backup` | Backup receipts | `backup_missing`, `backup_failed`, `backup_state_invalid`; `backup_stale` when the last complete backup is too old, or when the configuration changed after it. The `detail` names the second cause, and the next backup clears it |
 | None | Root only: the storage settings of the application and of the backups | `backup_bucket_shared`, `backup_key_shared` when the application has the bucket or the access key of the [backup repository](deployment-storage.md#separate-storage-for-backups); `backup_access_unavailable` when the settings cannot be read |
 | instance `migrations` | Live application `migrate:status`, root only (5-second limit, capped by remaining report budget) | `migration_status_unavailable` (detail: `The probe exceeded its 5-second limit. Run ACTION=migrate-status to see how long the command takes.` on probe timeout; `Run ACTION=migrate-status to see why.` for every other failure) |
 | instance `maintenance` | Live application `maintenance:status`, root only (5-second limit, capped by remaining report budget) | `maintenance_probe_unavailable`; `maintenance_still_admitting` while a role that maintenance stops still runs under a down record |

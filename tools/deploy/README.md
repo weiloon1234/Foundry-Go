@@ -80,7 +80,7 @@ links are validated before deletion.
 
 Deployment actions include `validate`, `deploy`, `status`, `rollback`, `restart`,
 `stop`, `down`, `up`, `logs`, `migrate-status`, `shell`, `config`, `keys rotate`,
-`reconcile`, `report`, `sync`, `capacity`, `tools-plan`, `tools-apply`, `upgrade-resume`, `backup-configure`,
+`reconcile`, `report`, `sync`, `capacity`, `nginx-connections`, `tools-plan`, `tools-apply`, `upgrade-resume`, `backup-configure`,
 `backup-run`, `restore-drill`, `backup-keys-rotate`, `backup-recipients-rotate`,
 and `dns-token-rotate`.
 

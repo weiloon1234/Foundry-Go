@@ -17,7 +17,7 @@ import journal
 import maintenance
 import operation_selection
 
-ACTIONS = ("capacity-plan", "capacity-apply", "hello", "sync", "tools-plan", "tools-apply", "upgrade-resume", "inspect",
+ACTIONS = ("capacity-plan", "capacity-apply", "nginx-connections-plan", "nginx-connections-apply", "hello", "sync", "tools-plan", "tools-apply", "upgrade-resume", "inspect",
            "bootstrap-plan", "bootstrap-apply", "recover-plan", "recover-apply", "release-plan", "activate", "status", "rollback", "restart",
            "stop", "down", "up", "backup-keys-rotate", "backup-recipients-rotate", "dns-token-rotate", "backup-configure", "backup-run",
            "restore-drill", "logs", "migrate-status", "config-keys", "config-set", "keys-rotate", "reconcile", "report")
@@ -48,7 +48,7 @@ def execute(host, action, request):
                  "backup-keys-rotate": {"secrets"}, "backup-recipients-rotate": {"secrets"},
                  "dns-token-rotate": {"secrets"}, "backup-configure": {"secrets"}, "backup-run": {"kind"},
                  "restore-drill": {"backup_id", "target_time", "target_inclusive", "retain"},
-                 "capacity-apply": {"plan_token"}, "tools-apply": {"plan_token"}, "upgrade-resume": {"plan_token"}}
+                 "capacity-apply": {"plan_token"}, "nginx-connections-apply": {"connections", "plan_token"}, "tools-apply": {"plan_token"}, "upgrade-resume": {"plan_token"}}
     if action not in upgrades.READ_ACTIONS or action in ("logs", "migrate-status"):
         require(set(request) <= common | arguments.get(action, set()), "invalid_request", "Unknown deployment request field.")
     if action not in upgrades.READ_ACTIONS:
@@ -108,6 +108,12 @@ def execute(host, action, request):
         require(entry is not None and entry["project_id"] == project["id"], "identity_mismatch", "Unknown project/instance UUID.")
         return {"profile": entry["profile"], "topology": entry["topology"]}
     registry, entry = host.require_identity(project, profile)
+    if action in ("nginx-connections-plan", "nginx-connections-apply"):
+        import nginx_connections
+        if action == "nginx-connections-plan":
+            return nginx_connections.plan(host, request.get("connections"))
+        require(request.get("confirm") is True, "confirmation_required", "Review and confirm the change of the nginx configuration first.")
+        return nginx_connections.apply(host, request.get("connections"), request.get("plan_token"))
     if "copy" in request:
         operation_selection.units(entry, request["role"], request["copy"])
     changes = None

@@ -31,6 +31,7 @@ sys.path.insert(0, str(TOOLS_ROOT / "local"))
 from edge import edge_findings
 import journal
 import maintenance
+import nginx_connections
 import release_review
 
 from contracts import (BACKUP_POLICY, DeployError, PREFIX, RENEWAL_WARNING, SCHEMA, PROFILE_SCHEMA, LAYOUT_VERSION, VERSION_PATTERN, atomic_json, check_path, digest, identity, instance_name, instance_paths, now, parse_json, read_json, slug,
@@ -46,7 +47,7 @@ COMMANDS = {
     "release": "build a local Docker release without contacting a server",
     "rehearse": "exercise an acceptance archive in disposable local containers",
 }
-ACTIONS = ("validate", "capacity", "deploy", "status", "rollback", "restart", "stop", "down", "up", "logs", "migrate-status", "shell", "config", "keys rotate", "reconcile",
+ACTIONS = ("validate", "capacity", "nginx-connections", "deploy", "status", "rollback", "restart", "stop", "down", "up", "logs", "migrate-status", "shell", "config", "keys rotate", "reconcile",
            "report", "sync", "tools-plan", "tools-apply", "upgrade-resume", "backup-configure", "backup-run",
            "restore-drill", "backup-keys-rotate", "backup-recipients-rotate", "dns-token-rotate")
 
@@ -437,6 +438,11 @@ class SSH:
             raise LocalError(
                 f"host_upgrade_required: Host tools are generation {host_generation} and do not support "
                 f"{action} (client generation {client_generation}). Run ACTION=tools-plan then ACTION=tools-apply to upgrade the host tools.")
+        if host_generation == client_generation:
+            # A compatible release adds an action without a new generation.
+            raise LocalError(
+                f"host_upgrade_required: The host has the tools of an earlier release, which do not know {action}. "
+                "Run ACTION=tools-plan then ACTION=tools-apply to upgrade the host tools.")
 
     def request(self, action, request, tools=None):
         request = {**request, **protocol_metadata(TOOLS_ROOT)}
@@ -1205,6 +1211,17 @@ def log_parameters(action):
     return {"lines": lines, "follow": "FOLLOW" in os.environ}
 
 
+def connections_parameter(action):
+    if "CONNECTIONS" not in os.environ:
+        return nginx_connections.DEFAULT
+    if action != "nginx-connections":
+        raise LocalError("CONNECTIONS is only supported for nginx-connections")
+    value = os.environ["CONNECTIONS"]
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", value) or not nginx_connections.MINIMUM <= int(value) <= nginx_connections.MAXIMUM:
+        raise LocalError(f"CONNECTIONS must be a number from {nginx_connections.MINIMUM} to {nginx_connections.MAXIMUM}")
+    return int(value)
+
+
 def maintenance_parameters(action):
     values = {}
     for field in sorted(maintenance.FIELDS):
@@ -1254,6 +1271,7 @@ def select_deploy_action():
 def deploy(project, profile, settings):
     action = select_deploy_action()
     logs = log_parameters(action)
+    connections = connections_parameter(action)
     ordinal = copy_parameter(action)
     if action == "validate":
         raise LocalError("validate must be dispatched before loading deployment state")
@@ -1320,6 +1338,14 @@ def deploy(project, profile, settings):
             if not plan["noop"]:
                 confirm("Apply the capacity plan; the application sees a brief interruption")
             display(ssh.request("capacity-apply", {**request, "plan_token": plan["plan_token"], "confirm": True}))
+            return
+        if action == "nginx-connections":
+            request["connections"] = connections
+            plan = ssh.request("nginx-connections-plan", request)
+            display(plan)
+            if not plan["noop"]:
+                confirm("Change the nginx configuration as shown and reload nginx for every site of this server")
+                display(ssh.request("nginx-connections-apply", {**request, "plan_token": plan["plan_token"], "confirm": True}))
             return
         if action in {"tools-plan", "tools-apply", "upgrade-resume"}:
             installed = ssh.request("hello", {**request, **pin})

@@ -226,6 +226,39 @@ verifies the new invocation. If restarting keeps failing, recreate the server wi
 for it to finish and rerun. Other mutations remain blocked while a capacity
 transition is pending.
 
+### Connections that nginx accepts
+
+Each nginx worker accepts `worker_connections` connections, 768 on Ubuntu, and may open 1,024 files. A client
+whose request nginx passes on to the application uses two connections, so one worker serves about 380 clients with an open
+WebSocket, and one connection too many is dropped with `worker_connections are not enough` in
+`/var/log/nginx/error.log`. Raise the number with:
+
+```sh
+ENVIRONMENT=production ACTION=nginx-connections CONNECTIONS=4096 make deploy
+```
+
+`CONNECTIONS` is the number for each worker, from 1024 to 65536; without it the command proposes 4096. The number stands in
+`/etc/nginx/nginx.conf`, a file of the server that other sites use too, and nginx accepts it nowhere else. So the
+command shows the lines that it changes and asks before it does anything:
+
+- It sets `worker_connections` in the `events` block, and `worker_rlimit_nofile` to at least twice that number.
+  Everything else in the file stays as it is, and it never lowers a number.
+- `nginx -t` checks the new text before it replaces the file. nginx then reloads for every site of the server. Open
+  connections stay with the workers that hold them.
+- It succeeds only when the new workers run with the higher limit. After `nginx_reload_unverified` or an interruption, run
+  it again. `nginx_open_files` means that nginx loaded the numbers, but the server lets a worker open fewer files.
+- A file that it cannot read without a doubt, for example one with two `events` blocks, stays unchanged
+  (`nginx_connections_unverified`). Set the numbers by hand then.
+
+It runs on standard and [feature](host-capabilities.md) servers, and not while an operation or a recovery is
+unfinished.
+
+After a change of `nginx.conf`, by this command or by hand, `apt` asks which file to keep when an update of nginx brings
+another version of it. Automatic updates (`unattended-upgrades`) do not ask: they skip that update, also when it fixes a
+security problem, until somebody installs it with `sudo apt upgrade`.
+
+[Recovery and a move](deployment-recovery.md) set up a new server with the default number, so run the command there too.
+
 ### Database connections of all instances
 
 Each process of the `http`, `worker` and `scheduler` role opens at most 17 connections with

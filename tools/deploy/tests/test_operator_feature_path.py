@@ -144,7 +144,8 @@ class OperatorFeaturePathTests(FeatureWiringFixture):
                      "reconcile", "rollback", "restart", "stop", "down", "up", "status", "logs", "migrate-status", "report", "sync",
                      "config-keys", "config-set", "backup-configure", "backup-run", "restore-drill",
                      "backup-keys-rotate", "backup-recipients-rotate",
-                     "recover-plan", "recover-apply", "tools-plan", "tools-apply", "upgrade-resume"}
+                     "recover-plan", "recover-apply", "tools-plan", "tools-apply", "upgrade-resume",
+                     "nginx-connections-plan", "nginx-connections-apply"}
         refused = {"capacity-plan", "capacity-apply", "keys-rotate", "dns-token-rotate"}
         self.assertEqual(set(manager.ACTIONS), supported | refused)
         for prepared in (False, True):

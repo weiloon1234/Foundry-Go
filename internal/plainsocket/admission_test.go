@@ -121,3 +121,50 @@ func TestReserveCountsAnIPv6SubscriberOnce(t *testing.T) {
 		t.Fatal("a released connection still counts")
 	}
 }
+
+// Each connection used to reserve MaxMessageBytes, so an endpoint for large results was full at 256 idle devices.
+func TestTerminalReservationLeavesRoomForAFleet(t *testing.T) {
+	limits := plain.DefaultLimits()
+	limits.MaxMessageBytes, limits.MaxTerminalBytes = 1<<20, 16<<10
+	limits.MaxQueuedBytes, limits.MaxTotalQueuedBytes = 8<<20, 256<<20
+	limits.MaxConnections, limits.MaxConnectionsPerIP = 1024, 1024
+	if err := limits.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	l := NewListener()
+	e := l.Endpoint(limits)
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	admitted := make([]*Peer, 0, limits.MaxConnections)
+	for range limits.MaxConnections {
+		p := e.Reserve(t.Context(), netip.MustParseAddr("192.0.2.1"), server)
+		if p == nil {
+			t.Fatal("the byte budget refused a connection", len(admitted))
+		}
+		admitted = append(admitted, p)
+	}
+	if last := admitted[len(admitted)-1]; l.bytes != limits.MaxConnections*limits.MaxTerminalBytes || !last.take(limits.MaxMessageBytes) {
+		t.Fatal("a full endpoint has no room for one message", l.bytes)
+	}
+	for _, p := range admitted {
+		p.Release()
+	}
+	if l.bytes != 0 || e.bytes != 0 {
+		t.Fatal("released connections keep credit", l.bytes, e.bytes)
+	}
+}
+
+func TestMaxTerminalBytesIsAtMostOneMessage(t *testing.T) {
+	for value, valid := range map[int]bool{-1: false, 0: true, 1: true, 64 << 10: true, 64<<10 + 1: false} {
+		limits := plain.DefaultLimits()
+		limits.MaxTerminalBytes = value
+		if err := limits.Validate(); (err == nil) != valid || err != nil && !errors.Is(err, fault.Invalid) {
+			t.Errorf("MaxTerminalBytes %d: %v", value, err)
+		}
+	}
+	limits := plain.DefaultLimits()
+	if got := TerminalBytes(limits); got != limits.MaxMessageBytes {
+		t.Error("an unset MaxTerminalBytes reserves", got)
+	}
+}

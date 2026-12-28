@@ -276,6 +276,30 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn(SECRET, json.dumps(result))
         self.assertNotIn("destination_ref", backup)
 
+    def test_a_recent_backup_of_an_earlier_configuration_names_its_cause(self):
+        completed = (report.dt.datetime.now(report.dt.timezone.utc) - report.dt.timedelta(hours=2)).isoformat()
+        entry = self.host.registry["instances"][INSTANCE_ID]
+        entry["configuration_revision"] = 6
+        entry["backup"] = {
+            "destination_ref": "configured", "last_complete_id": "backup-1", "last_complete_at": completed, "last_attempt_outcome": "complete",
+            "database": {"status": "complete", "configuration_revision": 5, "key_archive": {"status": "complete"},
+                         "database_point": {"status": "complete", "completed_at": completed}}}
+        result = report.collect_report(self.host)
+        self.assertFalse(self.item(result)["backup"]["fresh"])
+        stale = [item for item in result["problems"] if item["code"] == "backup_stale"]
+        self.assertEqual([{"code": "backup_stale", "instance_id": INSTANCE_ID, "detail": report.SUPERSEDED_BACKUP}], stale)
+        self.assertIn("ACTION=backup-run", report.SUPERSEDED_BACKUP)
+        entry["backup"]["database"]["configuration_revision"] = 6
+        self.assertNotIn("backup_stale", [item["code"] for item in report.collect_report(self.host)["problems"]])
+        # With another cause that detail would hide the real one: the schedule stopped, or the record is incomplete.
+        old = (report.dt.datetime.now(report.dt.timezone.utc) - report.dt.timedelta(days=9)).isoformat()
+        for name, change in {"old": lambda: (entry["backup"].update(last_complete_at=old), entry["backup"]["database"].update(configuration_revision=5)),
+                             "no revision": lambda: (entry["backup"].update(last_complete_at=completed), entry["backup"]["database"].pop("configuration_revision"))}.items():
+            with self.subTest(name=name):
+                change()
+                self.assertEqual([{"code": "backup_stale", "instance_id": INSTANCE_ID}],
+                                 [item for item in report.collect_report(self.host)["problems"] if item["code"] == "backup_stale"])
+
     def test_stale_and_failed_backups_are_reported_without_repository_io(self):
         completed = report.dt.datetime.now(report.dt.timezone.utc) - report.dt.timedelta(days=2)
         self.host.registry["instances"][INSTANCE_ID]["backup"] = {

@@ -50,6 +50,7 @@ instance. `hello` returns before the client capability gate.
 | `recover-plan`, `recover-apply` | Supported with recovery material | Replacement-host recovery only | `test_feature_recovery.py`, `acceptance_feature_recovery.py` |
 | `tools-plan`, `tools-apply`, `upgrade-resume` | Prepare first | Supported by upgrade protocol | `test_feature_wiring.py` |
 | `capacity-plan`, `capacity-apply` | Refused | No feature admission transition for resizing; retain allocation, inspect `status` | `test_operator_feature_path.py` |
+| `nginx-connections-plan`, `nginx-connections-apply` | Prepare first | Supported; [changes the main nginx configuration](deployment-host-services.md#connections-that-nginx-accepts) and no instance | `test_nginx_connections.py`, `acceptance_nginx.py` |
 | `keys-rotate` | Refused | No feature keyring transition; retain keyring, use `config` for service secrets only | `test_operator_feature_path.py` |
 | `backup-keys-rotate`, `backup-recipients-rotate` | Prepare first | Supported; each one [writes a fresh recovery archive](deployment-credentials.md#credential-replacement). The first replaces the access keys for all instances of the host | `test_operator_feature_path.py`, `test_feature_recovery.py` |
 | `dns-token-rotate` | Refused | No coordinated managed-record credential rotation; inspect DNS evidence in `status`. Run on a standard instance in the same zone, it replaces the shared token for feature instances too | `test_operator_feature_path.py` |
