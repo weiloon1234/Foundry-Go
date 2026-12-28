@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import acceptance_support
 import nginx_connections
 import upgrades
 from contracts import DeployError
@@ -284,8 +285,27 @@ class NginxConnectionsTests(unittest.TestCase):
         plan = manager.execute(host, "nginx-connections-plan", request)
         self.refused("confirmation_required", manager.execute, host, "nginx-connections-apply", {**request, "plan_token": plan["plan_token"]})
         self.assertTrue(manager.execute(host, "nginx-connections-apply", {**request, "plan_token": plan["plan_token"], "confirm": True})["ok"])
+        # The acceptance test on a real server sends its requests in this form.
+        request = acceptance_support.request(self.project, self.profile, connections=8192)
+        plan = manager.execute(host, "nginx-connections-plan", request)
+        self.assertTrue(manager.execute(host, "nginx-connections-apply", {**request, "plan_token": plan["plan_token"]})["ok"])
         self.assertIn("nginx-connections-plan", upgrades.READ_ACTIONS)
         self.assertNotIn("nginx-connections-apply", upgrades.READ_ACTIONS)
+
+    def test_the_command_and_the_server_agree(self):
+        from test_local import cli
+        from test_manage import manager
+        host = self.host()
+        connection = MagicMock()
+        connection.request.side_effect = lambda action, request: manager.execute(host, action, {**request, **cli.protocol_metadata(cli.TOOLS_ROOT)})
+        with patch.dict(os.environ, {"ACTION": "nginx-connections", "CONFIRM": "yes"}), patch.object(cli, "SSH", return_value=connection), \
+                patch("sys.stdout", io.StringIO()) as output:
+            cli.deploy(self.project, self.profile, {})
+            cli.deploy(self.project, self.profile, {})
+        self.assertIn("\tworker_connections 4096;", self.text(host))
+        self.assertEqual(["nginx-connections-plan", "nginx-connections-apply", "nginx-connections-plan"],
+                         [call.args[0] for call in connection.request.call_args_list])
+        self.assertIn("nginx already accepts as many connections.", output.getvalue())
 
     def test_the_command_shows_the_plan_and_changes_nothing_without_a_yes(self):
         from test_local import cli

@@ -169,7 +169,7 @@ def _load(host):
     try:
         previous = edge._validate_reload(host)
     except (DeployError, OSError):
-        raise DeployError("nginx_reload_unverified", f"nginx refuses its configuration, so it has not loaded the numbers in {MAIN}. "
+        raise DeployError("nginx_reload_unverified", f"nginx refuses its configuration or does not run, so it has not loaded the numbers in {MAIN}. "
                           "Run nginx -t on the server and correct what it names. " + RETRY) from None
     try:
         edge._reload_workers(host, previous)

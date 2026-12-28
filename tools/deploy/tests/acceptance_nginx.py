@@ -319,8 +319,7 @@ def exclusive_run():
 def raise_connections(host, entries, selected, baseline, project, profile):
     """The reviewed numbers reach the running workers, and nothing but those numbers changes."""
     original, info = NGINX.read_bytes(), NGINX.stat()
-    request = host_request(project, profile, topology=fixture_topology())
-    request["connections"] = 4096
+    request = host_request(project, profile, connections=4096)
 
     def answer(action, **values):
         result = command([sys.executable, str(TOOLS / "server/manage.py"), action], input=json.dumps({**request, **values}), timeout=60, check=False)
