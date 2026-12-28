@@ -321,6 +321,13 @@ def _private_root(host, entry):
     return _private_directory(host, host.paths.p(instance_paths(entry["name"])["private"]) / "backups")
 
 
+def _private_temporary(root, prefix):
+    """A directory for readable secrets under the caller's lock. A killed process leaves its own, which goes first."""
+    for left in root.glob(prefix + "*"):
+        shutil.rmtree(check_path(left, "directory"))
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=root)
+
+
 def _record(host, entry, kind, receipt):
     if kind == "database":
         require(isinstance(receipt.get("fresh_at"), str) and bool(receipt["fresh_at"]),
@@ -415,7 +422,7 @@ def _rclone_config(repository):
 def _rclone(host, arguments):
     repository = _repository_settings(host)
     root = _private_directory(host, host.paths.p("/etc/foundry/backup"))
-    with tempfile.TemporaryDirectory(prefix="rclone-", dir=root) as temporary:
+    with _private_temporary(root, "rclone-") as temporary:
         config = Path(temporary) / "rclone.conf"
         host.owned_write(config, _rclone_config(repository), mode=0o600)
         return host.run(["rclone", "--config=" + str(config), "--retries=1", "--low-level-retries=1", *arguments],
@@ -516,7 +523,7 @@ def archive_keys(host: Host, entry: dict) -> dict:
             "backup_space", "Insufficient private staging space for the encrypted key archive.")
     archive_id = uuid.uuid4().hex
     key = f"keys/{entry['profile']['instance_id']}/{archive_id}.tar.age"
-    with tempfile.TemporaryDirectory(prefix="keys-", dir=root) as temporary:
+    with _private_temporary(root, "keys-") as temporary:
         plain = Path(temporary) / "keys.tar"
         encrypted = Path(temporary) / (archive_id + ".tar.age")
         with tarfile.open(plain, "w", dereference=False) as archive:
@@ -1236,6 +1243,8 @@ def rotate_keys(host, registry, entry, repository):
                     if item in configured or (host.paths.instance_config(item["name"]) / "bootstrap-secrets.json").exists()]
         path = _configuration_path(host)
         original = path.read_text()
+        if not {f"repo1-s3-key={prior['access_key_id']}", f"repo1-s3-key-secret={prior['secret_access_key']}"} <= set(original.splitlines()):
+            original = _configuration(host, cluster, prior)  # An interrupted replacement left a key that was never proven.
         try:
             _install_configuration(host, cluster, updated)
             _backrest(host, ["check"], timeout=300)

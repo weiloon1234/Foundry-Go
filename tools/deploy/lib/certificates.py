@@ -184,9 +184,15 @@ def _validate_token(token):
             "certificate_credentials", "Supply the zone-scoped token through secrets.cloudflare_dns_token on SSH stdin.")
 
 
+def _proven_token(host, entry):
+    """Holds the last proven token while rotate_token tries another one, so an interrupted rotation has a way back."""
+    return check_path(host.paths.p("/etc/foundry/cloudflare/zones") / (_zone(entry) + ".ini.proven"), "file")
+
+
 def _renewal_dry_run(host, entry):
     host.run(["certbot", "renew", "--cert-name", _lineage(entry), "--dry-run", "--run-deploy-hooks",
               "--no-random-sleep-on-renew"] + _options(), timeout=900)
+    _proven_token(host, entry).unlink(missing_ok=True)  # The installed token works, and the earlier one can be revoked.
     if _network_claim_path(host, entry).exists():
         verify_network_postcondition(host, entry)
 
@@ -243,17 +249,26 @@ def rotate_token(host, registry, entry, token):
             "certificate_zone_invalid", "The replacement token must resolve the recorded Cloudflare zone.")
     affected = [item for item in registry["instances"].values() if item["certificate"].get("zone_ref") == zone]
     path = _credentials(host, entry)
-    original = path.read_text()
     for item in affected:
         _identity_ready(host, item)
         _renewal_ready(host, item)
+    proven = _proven_token(host, entry)
+    if proven.exists():
+        try:
+            _renewal_dry_run(host, entry)
+        except (DeployError, OSError):
+            pass  # Nothing proves the token that an interrupted rotation left.
+    original = (_private(host, proven) if proven.exists() else path).read_text()
     try:
+        host.owned_write(proven, original, mode=0o600)
         host.owned_write(path, "dns_cloudflare_api_token = " + token + "\n", mode=0o600)
         for item in affected:
             _renewal_dry_run(host, item)
+        proven.unlink(missing_ok=True)
         update_bootstrap_secrets(host, affected, {"cloudflare_dns_token": token})
     except (DeployError, OSError):
         host.owned_write(path, original, mode=0o600)
+        proven.unlink(missing_ok=True)
         raise DeployError("certificate_token_rotation_failed", "DNS token verification or publication failed; the previous token was restored.") from None
     for item in affected:
         _renewal_verified(item)

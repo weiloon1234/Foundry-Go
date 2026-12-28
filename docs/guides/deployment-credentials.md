@@ -107,7 +107,9 @@ before retrying. Decryption identities remain off the production host.
 
 DNS token replacement requires a token for the instance's recorded zone. The zone
 `.ini` is shared by its instances and is replaced atomically. Renewal dry-runs use
-`--no-random-sleep-on-renew`; failure restores the previous token.
+`--no-random-sleep-on-renew`; failure restores the previous token. Repeat a
+replacement that was cut off, or run it with another token: a failure then restores
+the last token with which a dry-run passed.
 
 Replace application R2 keys with `ACTION=config`, using
 `FOUNDRY_SECRET_CONFIG_FILE` to supply `APP__SERVICES__CREDENTIALS` as a JSON string

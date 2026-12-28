@@ -23,7 +23,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from contracts import (HOST_PATHS, MAX_JSON, DeployError, atomic_json, atomic_write, check_path,
-                       is_feature, now, parse_json, read_json, require, valid_uuid,
+                       is_feature, now, parse_json, read_json, require, unfinished_write, valid_uuid,
                        TOPOLOGY_SCHEMA, FEATURE_PROFILE_SCHEMA)
 
 READ_ACTIONS = frozenset({"hello", "inspect", "status", "report", "logs", "migrate-status", "config-keys", "sync", "tools-plan", "recover-plan", "capacity-plan", "nginx-connections-plan"})
@@ -727,6 +727,9 @@ def install_tools(host, registry: dict, tools_dir: Path, allow_upgrade: bool = F
     destination = check_path(_bundle_path(host, digest), "directory")
     for directory in (host.paths.tools, host.paths.tools / "tools", destination):
         _bundle_directory(directory)
+    # A killed process leaves the file that it had not published yet. It would count as a change of the bundle.
+    for path in [path for path in destination.rglob("*") if unfinished_write(path)]:
+        check_path(path, "file").unlink()
     for path in files:
         if path.suffix == ".py":
             try:

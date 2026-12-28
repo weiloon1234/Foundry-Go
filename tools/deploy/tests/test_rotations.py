@@ -481,6 +481,39 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(before, (path.read_bytes(), self.intake(self.entry), self.intake(self.other)))
         self.assertNotIn("canary", str(caught.exception))
 
+    def test_a_failed_dns_token_keeps_the_token_that_an_interrupted_rotation_left_once_it_works(self):
+        path = certificates._credentials(self.host, self.entry)
+        first, second, third = path.read_text().split()[-1], "second-token-canary-" * 3, "third-token-canary-" * 3
+        run = self.host.run
+
+        def certbot(working):
+            def command(args, **options):
+                if args[0] == "certbot" and path.read_text().split()[-1] not in working:
+                    raise DeployError("command_failed", "The provider refuses this token.")
+                return run(args, **options)
+            return patch.object(self.host, "run", command)
+
+        def rotate(token):
+            with self.assertRaises(DeployError):
+                self.request("dns-token-rotate", "cloudflare_dns_token", token)
+
+        for renewed in (False, True):
+            with self.subTest(renewed=renewed), self.dns_context():
+                path.write_text("dns_cloudflare_api_token = " + first + "\n")
+                with patch.object(certificates, "_renewal_dry_run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    self.request("dns-token-rotate", "cloudflare_dns_token", second)
+                self.assertIn(second, path.read_text())
+                if renewed:
+                    with certbot({second}):
+                        certificates._renewal_dry_run(self.host, self.other)
+                    with certbot(set()):
+                        rotate(third)
+                else:
+                    with certbot({second}):
+                        rotate(third)
+                self.assertIn(second, path.read_text())
+                self.assertFalse(certificates._proven_token(self.host, self.entry).exists())
+
     def test_every_rotation_confirms_and_holds_host_then_affected_instance_locks(self):
         cases = (("backup-keys-rotate", "backup_s3", backup, "rotate_keys", True),
                  ("backup-recipients-rotate", "age_recipients", backup, "rotate_recipients", False),

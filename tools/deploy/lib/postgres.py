@@ -13,7 +13,7 @@ import uuid
 
 from host import Host
 from contracts import (DeployError, HOST_PATHS, POSTGRES_PORT, check_path, instance_paths,
-                       marker, read_json, require)
+                       marker, read_json, require, unfinished_write)
 import packages
 import capacity
 
@@ -625,7 +625,8 @@ def _discard_initialization(host, registry, journal):
             "postgres_partial_install", message)
     if host.paths.root == Path("/"):
         owner = pwd.getpwnam(cluster_owner()).pw_uid
-        require((not data.exists() or data.stat().st_uid == owner)
+        # A process that ended before it gave a new data directory to the account left it empty.
+        require((not data.exists() or data.stat().st_uid == owner or data.stat().st_uid == 0 and not any(data.iterdir()))
                 and (not config.exists() or config.stat().st_uid in (0, owner)),
                 "postgres_partial_install", message)
     active = host.run(["systemctl", "is-active", "--quiet", allocation["unit"]], check=False)
@@ -667,16 +668,22 @@ def _discard_initialization(host, registry, journal):
     require(not log_path.exists() or log_path.stat().st_size == 0, "postgres_partial_install", message)
     for path in config.rglob("*"):
         relative = path.relative_to(config).as_posix()
-        require((path.is_symlink() and relative == "log" and os.readlink(path) == log)
+        require((not path.is_symlink() and path.is_file() and path.parent == config and unfinished_write(path))
+                or (path.is_symlink() and relative == "log" and os.readlink(path) == log)
                 or (not path.is_symlink() and path.is_dir() and relative == "conf.d")
                 or (not path.is_symlink() and path.is_file() and relative in {
                     "postgresql.conf", "pg_hba.conf", "pg_ident.conf", "start.conf", "pg_ctl.conf",
                     "environment", "foundry-owner.json"}), "postgres_partial_install", message)
     journal["phase"] = "recreating"
     _save_cluster(host, journal)
-    # pg_dropcluster needs configuration even when initdb died before publishing
-    # it. Pin its deletion target instead of trusting a partial config's paths.
+    # pg_dropcluster needs both directories even when initdb died before publishing
+    # them, or an earlier drop died between them. Pin its deletion target instead of
+    # trusting a partial config's paths.
     _directory(host, config, owner=cluster_owner(), group=cluster_owner())
+    _directory(host, data, owner=cluster_owner(), group=cluster_owner())
+    # It removes only the files of PostgreSQL's own tools, and then the directory only if that is empty.
+    for path in [_owner_path(host, allocation), *filter(unfinished_write, config.iterdir())]:
+        path.unlink(missing_ok=True)
     host.owned_write(config / "postgresql.conf", "data_directory = " + _sql(allocation["data_path"])
                      + "\nport = " + str(allocation["port"]) + "\n", owner=cluster_owner(), group=cluster_owner())
     host.run(["pg_dropcluster", str(allocation["major"]), "foundry"], timeout=180)

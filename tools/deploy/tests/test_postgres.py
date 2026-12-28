@@ -66,10 +66,17 @@ class PostgreSQLHost(Host):
         elif args[0].endswith("/pg_controldata"):
             output = "Database cluster state:               shut down\n"
         elif args[0] == "pg_dropcluster":
-            for path in (f"/etc/postgresql/{args[1]}/foundry", f"{postgres.CLUSTER_HOME}/{args[1]}/foundry"):
-                directory = self.paths.p(path)
-                if directory.exists():
-                    shutil.rmtree(directory)
+            config, data = self.paths.p(f"/etc/postgresql/{args[1]}/foundry"), self.paths.p(f"{postgres.CLUSTER_HOME}/{args[1]}/foundry")
+            # As the real command: it needs the data directory, knows the files of pg_createcluster, and keeps a
+            # directory that has others.
+            if not data.exists():
+                raise DeployError("command_failed", str(data) + " is not accessible; please fix the directory permissions")
+            shutil.rmtree(data)
+            for name in ("pg_hba.conf", "pg_ident.conf", "postgresql.conf", "start.conf", "log", "environment", "pg_ctl.conf"):
+                (config / name).unlink(missing_ok=True)
+            for path in [*(path for path in config.glob("[!.]*") if path.is_dir()), config]:
+                if not any(path.iterdir()):
+                    path.rmdir()
         elif args[0] == "pg_createcluster":
             config = self.paths.p(f"/etc/postgresql/{args[1]}/foundry")
             data = self.paths.p(args[args.index("--datadir") + 1])

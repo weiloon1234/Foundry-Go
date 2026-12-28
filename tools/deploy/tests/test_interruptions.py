@@ -55,14 +55,14 @@ class StandardInterruptionTests(unittest.TestCase):
         self.assertEqual(self.units, self.running())
         self.assertFalse(list(self.fixture.env_file.parent.glob("app.env.next")))
 
-    def ends(self, command, versions, reached):
+    def ends(self, command, versions, reached, again=None):
         """After an interruption reconcile starts the instance again. The same command then does what is still missing."""
         def recover():
             before = len(self.host.commands)
             self.request("reconcile", confirm=True)
             self.serves(*versions)
             if not reached():
-                command()
+                (again or command)()
             self.assertTrue(reached())
             self.serves(versions[-1])
             self.assertIn(self.fixture.state()["status"], ("healthy", "rolled_back"))
@@ -91,6 +91,38 @@ class StandardInterruptionTests(unittest.TestCase):
         self.enterContext(patch.object(self.host, "run", migrate))
         self.ends(lambda: self.fixture.deploy(self.third), (self.two["version"], self.three["version"]),
                   lambda: self.live() == self.three["version"])
+
+    def test_keys_rotate(self):
+        self.fixture.encryption_configuration()
+        operation, old = str(uuid.uuid4()), self.key()
+
+        def rotate(operation=operation):
+            self.request("keys-rotate", operation_id=operation, confirm=True)
+
+        def again():
+            """The same operation once more, or a new one if that is settled without the new keys."""
+            try:
+                rotate()
+            except release.DeployError as error:
+                self.assertEqual("rotation_not_applied", error.code)
+                rotate(str(uuid.uuid4()))
+        self.ends(rotate, (self.two["version"],), lambda: self.key() != old, again)
+
+    def key(self):
+        return parse_env(self.fixture.env_file.read_text())[release.ENCRYPTION_KEYS[0]]
+
+    def test_stop(self):
+        def recover():
+            try:
+                self.request("stop")
+            except release.DeployError as error:
+                self.assertEqual("reconciliation_required", error.code)
+                self.request("reconcile", confirm=True)
+            self.assertFalse(self.running())
+            self.assertEqual("stopped", self.fixture.state()["status"])
+            self.request("restart")
+            self.serves(self.two["version"])
+        sweep(self, self.host, self.folder / "host", lambda: self.request("stop"), recover)
 
     def test_reconcile_of_a_stopped_site(self):
         snapshot = Snapshot(self.host, self.folder / "before")

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+A command of the deploy tools that is cut off, for example because the server restarts, can be finished in four more cases. There is no migration and no new setting.
+
+What needs a look before the upgrade:
+
+- **Blocked server fix.** When the process ended while `ACTION=tools-apply` copied the templates of the new tools, `ACTION=upgrade-resume` answered `tools_version_conflict` each time, and the server refused every other change. The same happened to a repeated `make bootstrap` when the first tools of a new server were copied. Both now remove the half-written file and go on. A server that is already blocked finishes with the tools that it began with, so it needs one step by hand: delete the file `.<name>.<8 characters>` in `/usr/local/lib/foundry/tools/<digest>/server/templates`, and then repeat the command from the same Foundry-Go version.
+- **Blocked server fix.** When the process ended directly after `make bootstrap` had created the PostgreSQL cluster, or while a further try removed it, each further `make bootstrap` failed. The cluster was new and had never started. It is now removed completely and created again. One that has started is never touched, as before.
+- **Upgrade step.** The deploy tools bundle changes, so run `ACTION=tools-plan` and `ACTION=tools-apply` on each server before its next deploy.
+
+Corrections:
+
+- `ACTION=backup-keys-rotate` and `ACTION=dns-token-rotate` that fail put back the last key that was proven. After an earlier attempt that was cut off they put back the key of that attempt, although nothing had proven it, and said that the previous one was restored. pgBackRest or Certbot then used a key that could be wrong. A DNS token from such an attempt counts as proven as soon as a test renewal of Certbot passes with it.
+- A backup that was cut off left a readable copy of the instance's secrets, or of the backup keys, in a directory that only root can open. The next backup removes it.
+
 ## v1.9.1 — 2026-12-28
 
 A client that starts a message and never finishes it no longer locks others out of a plain WebSocket server with a few bytes. There is no migration and no new setting.
