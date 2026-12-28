@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.9.2 — 2026-12-28
 
 A command of the deploy tools that is cut off, for example because the server restarts, can be finished in four more cases. There is no migration and no new setting.
 
