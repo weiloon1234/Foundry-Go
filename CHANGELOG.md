@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.9.1 — 2026-12-28
 
 A client that starts a message and never finishes it no longer locks others out of a plain WebSocket server with a few bytes. There is no migration and no new setting.
 
