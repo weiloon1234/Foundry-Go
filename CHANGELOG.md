@@ -14,7 +14,11 @@ Additions:
 - The server logs a warning at its start when the idle connections of a plain WebSocket endpoint do not fit its bytes before `MaxConnections` is reached, and names the endpoint and the number that fits. A second warning says when all endpoints together do not fit. The server starts as before.
 - `ACTION=nginx-connections` raises the number of connections that each nginx worker accepts (768 on Ubuntu, two for each client that nginx passes on) and the number of files that it may open. It changes only these two numbers in `/etc/nginx/nginx.conf`, shows the change before it asks, never lowers a number, and succeeds only when the new workers run with it. From then on Ubuntu's automatic updates skip an update of nginx that brings another version of this file. See [the connections of nginx](docs/guides/deployment-host-services.md#connections-that-nginx-accepts).
 - A `backup_stale` problem of the server report says so in its `detail` when the last backup is recent and only the configuration changed after it. The next backup clears it.
+
+Corrections:
+
 - A server whose deploy tools do not know an action yet answers `host_upgrade_required` and names the two commands. When only the tools of a newer release had the action, the answer was "server returned no valid JSON".
+- `App.Start`, and `Run` and `RunKernels` with it, return the reason of a failed start also when their context ends at the same moment. They returned `context.Canceled` instead now and then, for example in a process or a test that stops because the application ended; only the log had the reason.
 
 ## v1.8.0 — 2026-12-27
 

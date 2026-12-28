@@ -246,6 +246,39 @@ func TestCanceledStartupAndPreparedShutdown(t *testing.T) {
 	}
 }
 
+// endsWith is a context that ends only after the application has ended, at the moment in which Start waits for both.
+type endsWith struct {
+	context.Context
+	end func() <-chan struct{}
+}
+
+func (c endsWith) Done() <-chan struct{} { return c.end() }
+
+// A test or a process that stops because the application ended must get the reason, and not its own cancellation.
+func TestStartReportsABootFailureAlsoToACallerThatStopsAtTheSameTime(t *testing.T) {
+	failure := errors.New("boot failed")
+	for range 20 { // A choice between two ready channels is random.
+		booting, fail := make(chan struct{}), make(chan struct{})
+		app := build(t, foundation.Module{Name: "failed", OnBoot: func(context.Context, *foundation.Runtime) error {
+			close(booting)
+			<-fail
+			return failure
+		}})
+		go func() { _ = app.Start(t.Context()) }()
+		<-booting
+		ctx, cancel := context.WithCancel(t.Context())
+		err := app.Start(endsWith{ctx, func() <-chan struct{} {
+			close(fail)
+			<-app.Done()
+			cancel()
+			return ctx.Done()
+		}})
+		if !errors.Is(err, failure) {
+			t.Fatal("the failure of the start is lost: ", err)
+		}
+	}
+}
+
 func TestShutdownWaitsForBootAndKeepsPartialResourcesOwned(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once

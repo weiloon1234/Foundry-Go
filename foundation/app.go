@@ -189,13 +189,17 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	select {
 	case <-a.startDone:
-		a.mu.Lock()
-		err := a.startErr
-		a.mu.Unlock()
-		return err
 	case <-ctx.Done():
-		return ctx.Err()
+		// A caller often stops because the application ended. Then the result is there, and it names the reason.
+		select {
+		case <-a.startDone:
+		default:
+			return ctx.Err()
+		}
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.startErr
 }
 
 func (a *App) boot(logCtx context.Context) {
