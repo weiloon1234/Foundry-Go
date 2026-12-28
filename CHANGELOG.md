@@ -6,7 +6,7 @@ A client that starts a message and never finishes it no longer locks others out 
 
 What needs a look before the upgrade:
 
-- **Security fix.** A plain WebSocket endpoint with `Backpressure` counted each arriving message in full, as `MaxMessageBytes`, against the bytes that all connections share. With messages of 1 MiB, 256 connections that each sent a few kilobytes of an unfinished message kept every other client out until `AssemblyTimeout`. The shared limits now count what arrived, plus at most 4 KiB for the part that comes next. Clients that really send that much still hold it, so check who a client is in the admission step, before the upgrade. A message can therefore end with 1013 when they are used up while it arrives, as it always could without `Backpressure`. The room in the message's own connection is still kept for all of it.
+- **Security fix.** A plain WebSocket endpoint with `Backpressure` counted each arriving message in full, as `MaxMessageBytes`, against the bytes that all connections share. With messages of 1 MiB, 256 connections that each sent a few kilobytes of an unfinished message kept every other client out until `AssemblyTimeout`. The shared limits now count what arrived, plus at most 4 KiB for the part that comes next. Set `MaxTerminalBytes` too: without it each open connection still reserves a whole `MaxMessageBytes`, also when it sends nothing. A client that really sends most of a large message still holds what it sent, so check who a client is in the admission step, before the upgrade. A message can now end with 1013 when the shared limits are used up while it arrives, as it always could without `Backpressure`. The room in the message's own connection is still kept for all of it.
 
 ## v1.9.0 — 2026-12-28
 
