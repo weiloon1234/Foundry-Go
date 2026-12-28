@@ -64,6 +64,7 @@ func (c Check) Run(ctx context.Context) error {
 	}
 	record(slog.LevelInfo, Started, 0, 0, nil)
 	delay := initialDelay
+	var reason error
 	for attempt := 1; ; attempt++ {
 		record(slog.LevelDebug, Attempt, attempt, 0, nil)
 		// Without a budget the single attempt keeps its full timeout.
@@ -73,6 +74,11 @@ func (c Check) Run(ctx context.Context) error {
 		}
 		connect, cancel := context.WithTimeout(ctx, timeout)
 		err := c.Classify(connect, c.Connect(connect))
+		// The end of the budget can leave an attempt a moment that is too short to reach any
+		// server. Its deadline says nothing, so the failure before it stays the answer.
+		if err != nil && reason != nil && timeout < min(c.Timeout, initialDelay) && connect.Err() != nil && ctx.Err() == nil {
+			err = reason
+		}
 		cancel()
 		if err == nil {
 			record(slog.LevelInfo, Ready, attempt, 0, nil)
@@ -99,6 +105,7 @@ func (c Check) Run(ctx context.Context) error {
 			record(slog.LevelError, Failed, attempt, 0, err)
 			return err
 		}
+		reason = err
 		delay = min(delay*2, maximumDelay)
 	}
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Corrections:
+
+- An application that gives up its start because PostgreSQL or Redis is away always names the reason, such as "Redis is not reachable". When the last attempt began just before the end of the startup timeout, the error was now and then only "Redis operation failed" with a deadline.
+
 ## v1.9.2 — 2026-12-28
 
 A command of the deploy tools that is cut off, for example because the server restarts, can be finished in four more cases. There is no migration and no new setting.
