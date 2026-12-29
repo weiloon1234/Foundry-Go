@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.11.0 — 2026-12-30
 
 One record is locked by its key with one short call. There is no migration, and the deploy tools are the same.
 

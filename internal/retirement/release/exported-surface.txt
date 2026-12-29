@@ -1,4 +1,4 @@
-# Recorded at release v1.10.0.
+# Recorded at release v1.11.0.
 # Exported API of the framework's importable packages: every non-internal,
 # non-main package of the root module, type-checked for linux/amd64,
 # darwin/arm64 and windows/amd64 with cgo off (the union of the three).
@@ -5200,6 +5200,7 @@ database/orm	func	RegisterRetrievalObserver	[$0 interface{}](*github.com/weiloon
 database/orm	func	RelatedUnique	[$0 interface{}, $1 interface{}, $2 comparable, $3 github.com/weiloon1234/Foundry-Go/database/orm.DirectRelation[$0, $1], $4 interface{}, $5 interface{}, $6 github.com/weiloon1234/Foundry-Go/database/orm.ColumnKind, $7 github.com/weiloon1234/Foundry-Go/database/orm.ColumnRole]($3, github.com/weiloon1234/Foundry-Go/database/orm.ColumnHandle[$1, $2, $4, $5, $6, $7]) github.com/weiloon1234/Foundry-Go/database/orm.RelatedLookup[$0, $1, $2]
 database/orm	func	Require	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0]) ($0, error)
 database/orm	func	RequireKey	[$0 interface{}, $1 comparable](context.Context, github.com/weiloon1234/Foundry-Go/database.Executor, github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], $1) ($0, error)
+database/orm	func	RequireKeyLocked	[$0 interface{}, $1 comparable](context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], $1) ($0, error)
 database/orm	func	RequireLocked	[$0 interface{}](context.Context, *github.com/weiloon1234/Foundry-Go/database.Tx, github.com/weiloon1234/Foundry-Go/database/orm.LockedQuery[$0]) ($0, error)
 database/orm	func	Restore	[$0 interface{}, $1 comparable](context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, github.com/weiloon1234/Foundry-Go/database/orm.Table[$0, $1], $1) ($0, error)
 database/orm	func	RestoreEach	[$0 interface{}](context.Context, github.com/weiloon1234/Foundry-Go/database.Transactor, github.com/weiloon1234/Foundry-Go/database/orm.Query[$0], github.com/weiloon1234/Foundry-Go/database/orm.SoftDeletable[$0], int) ([]$0, error)
