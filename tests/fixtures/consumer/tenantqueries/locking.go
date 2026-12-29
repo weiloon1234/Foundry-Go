@@ -16,7 +16,7 @@ import (
 func DeleteUntaggedDocument(ctx context.Context, db *database.DB, id model.ID[Document]) error {
 	return db.Transaction(ctx, func(tx *database.Tx) error {
 		// The lock comes first. It waits for every transaction that is adding a tag to this document.
-		if _, err := orm.RequireLocked(ctx, tx, orm.Lock(Documents.Query().Where(orm.Eq(Documents.Key(), id)))); err != nil {
+		if _, err := orm.RequireKeyLocked(ctx, tx, Documents.Table, id); err != nil {
 			return err
 		}
 		// This statement starts after the wait, so its filter sees the tags that they committed.
@@ -37,7 +37,7 @@ var ErrDocumentChanged = errors.New("document changed after it was read")
 func RenameDocument(ctx context.Context, db *database.DB, id model.ID[Document], seen time.Time, title string) (Document, error) {
 	var saved Document
 	err := db.Transaction(ctx, func(tx *database.Tx) error {
-		current, err := orm.RequireLocked(ctx, tx, orm.Lock(Documents.Query().Where(orm.Eq(Documents.Key(), id))))
+		current, err := orm.RequireKeyLocked(ctx, tx, Documents.Table, id)
 		if err != nil {
 			return err
 		}

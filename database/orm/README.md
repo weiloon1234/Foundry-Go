@@ -241,7 +241,8 @@ delivery. Rows close before callbacks and the next key is captured before callba
 edits. Deleting rows behind the boundary does not shift later batches. Keep keys
 stable; iteration does not provide a snapshot across callbacks.
 
-Locked keyed reads compose `orm.RequireLocked(ctx, tx, orm.Lock(Orders.Query().Where(orm.Eq(Orders.ID, id))))`.
+`orm.RequireKeyLocked(ctx, tx, Orders.Table, id)` locks one record by its key. A locked read with another filter,
+scope or lock strength composes `orm.RequireLocked(ctx, tx, orm.Lock(visible.Where(orm.Eq(Orders.ID, id))))`.
 The executor remains `*database.Tx`; unlocked reads retain read-pool routing.
 
 ## Typed raw hydration

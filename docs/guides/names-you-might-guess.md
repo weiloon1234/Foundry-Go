@@ -71,6 +71,8 @@ emails, err := rows.ReadScalar(rows.SelectScalar(rows.From(q), expr.AsSelected(e
 total, err := rows.ReadScalar(rows.SelectScalar(rows.From(o.Query()), expr.AsSelected(expr.Sum(o.TotalCents)))).RequireFirst(ctx, db)
 // lockForUpdate
 locked, err := orm.FirstLocked(ctx, tx, orm.Lock(q))
+// lockForUpdate()->findOrFail
+lockedUser, err := orm.RequireKeyLocked(ctx, tx, u.Table, id)
 ```
 
 A model has no `save` method. A write names the columns that it sets and returns the

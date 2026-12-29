@@ -244,6 +244,13 @@ func RequireLocked[M any](ctx context.Context, tx *database.Tx, q LockedQuery[M]
 	return require[M](ctx, tx, q.state)
 }
 
+// RequireKeyLocked selects a key under an update lock or returns database.NotFound.
+// It equals RequireLocked with Lock and the key as the only filter.
+// Example: orm.RequireKeyLocked(ctx, tx, Orders.Table, id).
+func RequireKeyLocked[M any, K comparable](ctx context.Context, tx *database.Tx, t Table[M, K], key K) (M, error) {
+	return RequireLocked(ctx, tx, Lock(t.Query().Where(Eq(t.Key(), key))))
+}
+
 func firstState(q queryState) queryState {
 	if n, set := q.ast.Limit.Get(); !set || n > 1 {
 		q.ast.Limit = value.Set(1)

@@ -23,7 +23,7 @@ Use this order for a rule such as "delete it only when nothing refers to it" or 
 func DeleteUntaggedDocument(ctx context.Context, db *database.DB, id model.ID[Document]) error {
 	return db.Transaction(ctx, func(tx *database.Tx) error {
 		// The lock comes first. It waits for every transaction that is adding a tag to this document.
-		if _, err := orm.RequireLocked(ctx, tx, orm.Lock(Documents.Query().Where(orm.Eq(Documents.Key(), id)))); err != nil {
+		if _, err := orm.RequireKeyLocked(ctx, tx, Documents.Table, id); err != nil {
 			return err
 		}
 		// This statement starts after the wait, so its filter sees the tags that they committed.
@@ -58,7 +58,7 @@ var ErrDocumentChanged = errors.New("document changed after it was read")
 func RenameDocument(ctx context.Context, db *database.DB, id model.ID[Document], seen time.Time, title string) (Document, error) {
 	var saved Document
 	err := db.Transaction(ctx, func(tx *database.Tx) error {
-		current, err := orm.RequireLocked(ctx, tx, orm.Lock(Documents.Query().Where(orm.Eq(Documents.Key(), id))))
+		current, err := orm.RequireKeyLocked(ctx, tx, Documents.Table, id)
 		if err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func incrementAge(ctx context.Context, db *database.DB, visible orm.Query[models
 }
 ```
 
-`orm.Find` and `orm.RequireKey` retain the model's exact primary-key type, including natural keys. `orm.FirstLocked` returns `value.Optional[models.User]`, `orm.RequireLocked` returns a model or `database.NotFound`, and `orm.AllLocked` returns `[]models.User`. Model `First` defaults to primary-key order, honors filters/offsets, and preserves a zero limit. Declared projections and single-value selections also support locking, retaining their exact result types.
+`orm.Find`, `orm.RequireKey` and `orm.RequireKeyLocked` retain the model's exact primary-key type, including natural keys. `orm.RequireKeyLocked(ctx, tx, models.Users.Table, id)` takes the lock of `orm.Lock` and filters by the key only; a record that must also be visible to the caller, a deleted record or another lock strength needs the composed form above. `orm.FirstLocked` returns `value.Optional[models.User]`, `orm.RequireLocked` returns a model or `database.NotFound`, and `orm.AllLocked` returns `[]models.User`. Model `First` defaults to primary-key order, honors filters/offsets, and preserves a zero limit. Declared projections and single-value selections also support locking, retaining their exact result types.
 
 <a id="recipe-lock-waiting"></a>
 ## Strength and waiting

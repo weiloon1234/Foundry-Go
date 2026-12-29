@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+One record is locked by its key with one short call. There is no migration, and the deploy tools are the same.
+
+What needs a look before the upgrade:
+
+Nothing.
+
+ORM:
+
+- `orm.RequireKeyLocked(ctx, tx, models.Users.Table, id)` reads one record by its key and holds the lock of `orm.Lock` until the transaction ends, or returns `database.NotFound`. It is `orm.RequireKey` for a record that the transaction is about to change, and it equals `orm.RequireLocked(ctx, tx, orm.Lock(models.Users.Query().Where(orm.Eq(models.Users.Key(), id))))`, which stays the form for any other filter, scope or lock strength.
+
 ## v1.10.0 — 2026-12-29
 
 A route that is slow by design can stay out of the latency alert and keep its error reports. There is no migration, and the deploy tools are the same.

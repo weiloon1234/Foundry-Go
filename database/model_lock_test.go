@@ -91,3 +91,40 @@ func TestLockedFirstSharesOrderingAndCallerTransaction(t *testing.T) {
 		t.Fatal("scalar locked read accepted nil transaction", err)
 	}
 }
+
+func TestRequireKeyLockedLocksExactlyTheKey(t *testing.T) {
+	table := mutationFields.Table
+	if _, err := orm.RequireKeyLocked(t.Context(), nil, table, 7); !errors.Is(err, fault.Invalid) {
+		t.Fatal("nil lock transaction accepted", err)
+	}
+	for _, test := range []struct {
+		name  string
+		found [][]driver.Value
+	}{{"found", [][]driver.Value{{int64(7), "seven"}}}, {"missing", nil}} {
+		t.Run(test.name, func(t *testing.T) {
+			state := mutationDriver(test.found)
+			read := state.query
+			var statements []string
+			state.query = func(ctx context.Context, sql string, args []driver.NamedValue) (driver.Rows, error) {
+				statements = append(statements, sql)
+				if len(args) == 0 || args[0].Value != int64(7) {
+					t.Error("the key is not the first bound value", args)
+				}
+				return read(ctx, sql, args)
+			}
+			err := open(t, state, nil).Transaction(t.Context(), func(tx *database.Tx) error {
+				record, err := orm.RequireKeyLocked(t.Context(), tx, table, 7)
+				if err == nil && record.ID != 7 {
+					t.Error("another record was returned", record.ID)
+				}
+				return err
+			})
+			if found := test.found != nil; found != (err == nil) || !found && !errors.Is(err, database.NotFound) {
+				t.Fatal("unexpected result", err)
+			}
+			if len(statements) != 1 || !strings.Contains(statements[0], `WHERE ("records"."id" = $1) ORDER BY`) || !strings.HasSuffix(statements[0], " FOR UPDATE") {
+				t.Fatal("the read is not one statement that locks the key", statements)
+			}
+		})
+	}
+}

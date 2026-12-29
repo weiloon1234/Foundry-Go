@@ -53,6 +53,7 @@ type results struct {
 	emails      []string
 	total       value.Nullable[decimal.Decimal]
 	locked      value.Optional[models.User]
+	lockedUser  models.User
 }
 
 func reads(ctx context.Context, db database.Executor, tx *database.Tx, q orm.Query[models.User], id model.ID[models.User]) (results, error) {
@@ -80,8 +81,10 @@ func reads(ctx context.Context, db database.Executor, tx *database.Tx, q orm.Que
 	total, err := rows.ReadScalar(rows.SelectScalar(rows.From(o.Query()), expr.AsSelected(expr.Sum(o.TotalCents)))).RequireFirst(ctx, db)
 	// lockForUpdate
 	locked, err := orm.FirstLocked(ctx, tx, orm.Lock(q))
+	// lockForUpdate()->findOrFail
+	lockedUser, err := orm.RequireKeyLocked(ctx, tx, u.Table, id)
 	// doc-example:end guessed-reads
-	return results{users: users, first: first, byID: byID, one: one, user: user, count: count, exists: exists, page: page, emails: emails, total: total, locked: locked}, err
+	return results{users: users, first: first, byID: byID, one: one, user: user, count: count, exists: exists, page: page, emails: emails, total: total, locked: locked, lockedUser: lockedUser}, err
 }
 
 func writes(ctx context.Context, db database.Transactor, email string) (models.User, error) {
