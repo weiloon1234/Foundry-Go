@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.10.0 — 2026-12-29
 
 A route that is slow by design can stay out of the latency alert and keep its error reports. There is no migration, and the deploy tools are the same.
 
