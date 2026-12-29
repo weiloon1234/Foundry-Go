@@ -6,6 +6,11 @@ Corrections:
 
 - An application that gives up its start because PostgreSQL or Redis is away always names the reason, such as "Redis is not reachable". When the last attempt began just before the end of the startup timeout, the error was now and then only "Redis operation failed" with a deadline.
 
+Library updates: pgx 5.14.0, aws-sdk-go-v2 1.51.2 with `config` 1.34.3, `credentials` 1.22.3 and `service/s3` 1.119.3, smithy-go 1.32.0 and phonenumbers 2.1.3.
+
+- pgx 5.14.0 closes three security reports (GHSA-w722-7wvf-5whx, GHSA-xj8m-whmx-jxhc and GHSA-6h54-xp68-7vc5). `database/postgres` was not affected: it offers no `verify-ca` mode, sends no argument through the simple protocol and has no `CopyFrom`. An application that imports pgx itself should read them.
+- pgx 5.14.0 supports PostgreSQL 15 to 19 and no longer 14.
+
 ## v1.9.2 — 2026-12-28
 
 A command of the deploy tools that is cut off, for example because the server restarts, can be finished in four more cases. There is no migration and no new setting.
