@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+What needs a look before the upgrade:
+
+Nothing.
+
+Library updates: smithy-go 1.32.1.
+
+- It ends a data race between event streams of one AWS client. The framework uses no event stream.
+
 ## v1.9.3 — 2026-12-29
 
 The libraries are up to date, among them a PostgreSQL driver with three security fixes, and an application that gives up its start says why. There is no migration and no new setting, and the deploy tools are the same.
