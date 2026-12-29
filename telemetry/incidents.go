@@ -24,35 +24,43 @@ type sampleIdentity struct{ name, labels string }
 // Minute buckets are cumulative: another capture in the same minute is another
 // sustain/recovery observation, even when its histogram has not changed. They
 // restart at every boundary, so while the current minute holds fewer than
-// MinimumRequests the HTTP rules judge the captures of the last minute.
+// MinimumRequests the HTTP rules judge the captures of the last minute. Each
+// HTTP rule decides that from the requests it judges itself.
 func (s *storage) incidentProgress(b batch) ([]ruleProgress, []incidentDecision, error) {
 	policy := s.config.Alerts
-	var count, failed uint64
-	buckets := make([]uint64, len(observability.DurationBuckets()))
+	routes := s.collector.config.Routes
+	traffic := newTrafficTotals()
 	for _, entry := range b.buckets {
-		if entry.Interval != time.Minute || s.collector.config.Routes.excludesRoute(entry.Metric.Route) {
+		if entry.Interval != time.Minute || routes.excludesRoute(entry.Metric.Route) {
 			continue
 		}
 		m := entry.Metric
-		if len(m.Buckets) != len(buckets) || math.MaxUint64-count < m.Count {
+		if len(m.Buckets) != len(traffic.buckets) || math.MaxUint64-traffic.count < m.Count {
 			return nil, nil, corruptPayload()
 		}
-		count += m.Count
+		traffic.count += m.Count
 		if m.Result.Status >= 500 {
-			failed += m.Count
+			traffic.failed += m.Count
 		}
+		if routes.excludesLatency(m.Route) {
+			continue
+		}
+		traffic.timed += m.Count
 		for i, n := range m.Buckets {
-			if math.MaxUint64-buckets[i] < n {
+			if math.MaxUint64-traffic.buckets[i] < n {
 				return nil, nil, corruptPayload()
 			}
-			buckets[i] += n
+			traffic.buckets[i] += n
 		}
 	}
 	minimum := uint64(policy.Thresholds.MinimumRequests)
-	if count < minimum && b.recent.count >= minimum {
-		count, failed, buckets = b.recent.count, b.recent.failed, b.recent.buckets
+	if traffic.count < minimum && b.recent.count >= minimum {
+		traffic.count, traffic.failed = b.recent.count, b.recent.failed
 	}
-	estimate, err := observability.EstimateQuantile(buckets, count, .95)
+	if traffic.timed < minimum && b.recent.timed >= minimum {
+		traffic.timed, traffic.buckets = b.recent.timed, b.recent.buckets
+	}
+	estimate, err := observability.EstimateQuantile(traffic.buckets, traffic.timed, .95)
 	if err != nil {
 		return nil, nil, corruptPayload()
 	}
@@ -81,7 +89,7 @@ func (s *storage) incidentProgress(b batch) ([]ruleProgress, []incidentDecision,
 	for _, rule := range policy.Rules {
 		progress := previous[rule]
 		progress.Rule = rule
-		if (rule == RuleLatency || rule == RuleHTTPErrors) && count < minimum {
+		if rule == RuleLatency && traffic.timed < minimum || rule == RuleHTTPErrors && traffic.count < minimum {
 			progress.Bad, progress.Healthy = 0, 0
 			next = append(next, progress)
 			continue
@@ -91,7 +99,7 @@ func (s *storage) incidentProgress(b batch) ([]ruleProgress, []incidentDecision,
 		case RuleLatency:
 			bad = estimate.Available && (estimate.Overflow || estimate.Seconds >= policy.Thresholds.Latency.Seconds())
 		case RuleHTTPErrors:
-			bad = float64(failed)/float64(max(uint64(1), count)) >= policy.Thresholds.ErrorRatio
+			bad = float64(traffic.failed)/float64(max(uint64(1), traffic.count)) >= policy.Thresholds.ErrorRatio
 		case RulePoolPressure:
 			bad = b.poolUsage >= policy.Thresholds.PoolUsageRatio
 		case RuleLogFailures:

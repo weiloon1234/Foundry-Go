@@ -3,7 +3,7 @@
   "files": {
     "models_foundry.gen.go": "4c88e2d899d9539a8e073f4d2b622fdcf642b592c5e8878dba1bf87e023d0db9",
     "profile_foundry.gen.go": "ec883ecd6a9e2c30ee2f5f6542701d8a29c883be78673940d0c6718397d3d5be",
-    "settings_foundry.gen.go": "4b01a481b5e3c62cdda86bc8a3e15a04900e9cff5f76c5e4a144665f296bc76b",
+    "settings_foundry.gen.go": "d3d55411fabe4eecc674acf04348c43e3c87969b9c01487a78d00a6fb795e49c",
     "upload_input_foundry.gen.go": "e01bde54ca0def93944824c6624c26259df497ad1fa5ed01214016b840e7d5e6",
     "upload_result_foundry.gen.go": "c32fd4776bace6e2ac95a67caf4a9581eaa1491ff1ecffa0bd50944baef01faa"
   }

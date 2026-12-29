@@ -2842,7 +2842,8 @@ type SettingsFeaturesTelemetryCollectorConfigKeySet struct {
 	PendingRetention config.Key[Settings, time.Duration]
 	//
 	// Routes excludes routes and operations from backend issue collection, and excluded routes from
-	// alert evaluation and from traffic reads unless a read includes them.
+	// alert evaluation and from traffic reads unless a read includes them. It can also leave only the
+	// durations of a route that is slow by design out of the latency rule.
 	//
 	Routes SettingsFeaturesTelemetryCollectorRoutesConfigKeySet
 	//
@@ -2865,6 +2866,14 @@ type SettingsFeaturesTelemetryCollectorRoutesConfigKeySet struct {
 	// semantic identity (lowercase letters, digits, . _ -, starting with a letter or digit).
 	//
 	ExcludedPrefixes config.Key[Settings, []string]
+	// LatencyExcludedRoutes selects features.telemetry.collector.routes.latency_excluded_routes. Set accepts []http.RouteID.
+	//
+	// LatencyExcludedRoutes lists route identities that are slow by design, such as a long-polling route that waits for
+	// an event. Their durations do not count for RuleLatency, nor for TrafficSummary.P95 unless the read includes excluded
+	// routes. Their requests still count for RuleHTTPErrors, their backend issues are collected and traffic reads list
+	// them. Each entry must be a distinct semantic identity that ExcludedRoutes and ExcludedPrefixes do not already exclude.
+	//
+	LatencyExcludedRoutes config.Key[Settings, []http.RouteID]
 	// ExcludedOperations selects features.telemetry.collector.routes.excluded_operations. Set accepts []observability.Name.
 	//
 	// ExcludedOperations lists operation names whose backend issues are not collected. Each entry must be a distinct
@@ -3053,7 +3062,8 @@ type SettingsFeaturesTelemetryConfigAlertsThresholdsConfigKeySet struct {
 	//
 	// MinimumRequests is the request count a capture needs before the latency and HTTP errors rules are
 	// judged; below it those rules neither worsen nor recover. A capture judges the requests of its
-	// current minute or, while that holds fewer, of the captures of the last minute. It must be 1..1,000,000.
+	// current minute or, while that holds fewer, of the captures of the last minute. Each of the two rules
+	// counts only the requests it judges. It must be 1..1,000,000.
 	//
 	MinimumRequests config.Key[Settings, int]
 	// AuthFailures selects features.telemetry.config.alerts.thresholds.auth_failures. Set accepts int.
@@ -4516,6 +4526,9 @@ var foundrySettingsConfigKeys = sync.OnceValue(func() SettingsConfigKeySet {
 						ExcludedPrefixes: config.JSON[Settings, []string]("features.telemetry.collector.routes.excluded_prefixes", func(settings *Settings) *[]string {
 							return &settings.Features.Telemetry.Collector.Routes.ExcludedPrefixes
 						}),
+						LatencyExcludedRoutes: config.JSON[Settings, []http.RouteID]("features.telemetry.collector.routes.latency_excluded_routes", func(settings *Settings) *[]http.RouteID {
+							return &settings.Features.Telemetry.Collector.Routes.LatencyExcludedRoutes
+						}),
 						ExcludedOperations: config.JSON[Settings, []observability.Name]("features.telemetry.collector.routes.excluded_operations", func(settings *Settings) *[]observability.Name {
 							return &settings.Features.Telemetry.Collector.Routes.ExcludedOperations
 						}),
@@ -5117,6 +5130,7 @@ func SettingsConfigSchema() (*config.Schema[Settings], error) {
 		keys.Features.Telemetry.Collector.PendingRetention,
 		keys.Features.Telemetry.Collector.Routes.ExcludedRoutes,
 		keys.Features.Telemetry.Collector.Routes.ExcludedPrefixes,
+		keys.Features.Telemetry.Collector.Routes.LatencyExcludedRoutes,
 		keys.Features.Telemetry.Collector.Routes.ExcludedOperations,
 		keys.Features.Telemetry.Collector.Routes.ExcludedOperationPrefixes,
 		keys.Features.Telemetry.Collector.Browser.Enabled,

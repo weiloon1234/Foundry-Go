@@ -275,11 +275,12 @@ func TestPendingExpiryCountsCumulativeMinuteSnapshotsOnce(t *testing.T) {
 
 func TestConfigurationRoutesAndIssueSnapshotsAreOwned(t *testing.T) {
 	config := collectorConfig()
-	config.Routes = RoutePolicy{ExcludedRoutes: []http.RouteID{"excluded"}, ExcludedPrefixes: []string{"health."}, ExcludedOperations: []observability.Name{"skip"}, ExcludedOperationPrefixes: []string{"internal."}}
+	config.Routes = RoutePolicy{ExcludedRoutes: []http.RouteID{"excluded"}, ExcludedPrefixes: []string{"health."}, LatencyExcludedRoutes: []http.RouteID{"slow"}, ExcludedOperations: []observability.Name{"skip"}, ExcludedOperationPrefixes: []string{"internal."}}
 	c, _ := newCollector(t, config)
 	config.Browser.Portals[0] = "attacker"
 	config.Routes.ExcludedRoutes[0] = "changed"
 	config.Routes.ExcludedPrefixes[0] = "changed"
+	config.Routes.LatencyExcludedRoutes[0] = "changed"
 	config.Routes.ExcludedOperations[0] = "changed"
 	config.Routes.ExcludedOperationPrefixes[0] = "changed"
 	routes := []http.RouteInfo{{ID: "example.read", Path: "/example/{id}"}}
@@ -308,7 +309,7 @@ func TestConfigurationRoutesAndIssueSnapshotsAreOwned(t *testing.T) {
 	if again[0].Detail.Frames[0].File != "admin/_assets/app.js" || again[1].Detail.Frames[0].File != "server.go" || b.bucketSnapshot()[0].Path != "/example/{id}" || b.bucketSnapshot()[0].Metric.Buckets[0] == 999 {
 		t.Fatal("mutable caller/accessor data reached retained snapshot")
 	}
-	if c.config.Browser.Portals[0] != "admin" || !c.config.Routes.excludesRoute("excluded") || !c.config.Routes.excludesRoute("health.live") || !c.config.Routes.excludesOperation("skip") || !c.config.Routes.excludesOperation("internal.run") {
+	if c.config.Browser.Portals[0] != "admin" || !c.config.Routes.excludesRoute("excluded") || !c.config.Routes.excludesRoute("health.live") || !c.config.Routes.excludesLatency("slow") || !c.config.Routes.excludesOperation("skip") || !c.config.Routes.excludesOperation("internal.run") {
 		t.Fatal("caller configuration was retained")
 	}
 }
@@ -336,7 +337,7 @@ func TestRouteInventoryIsOneTimeAndAtomic(t *testing.T) {
 
 func TestBusinessBoundariesExclusionsAndRedaction(t *testing.T) {
 	config := collectorConfig()
-	config.Routes = RoutePolicy{ExcludedPrefixes: []string{"health."}, ExcludedOperations: []observability.Name{"jobs.skip"}, ExcludedOperationPrefixes: []string{"internal."}}
+	config.Routes = RoutePolicy{ExcludedPrefixes: []string{"health."}, LatencyExcludedRoutes: []http.RouteID{"example.read"}, ExcludedOperations: []observability.Name{"jobs.skip"}, ExcludedOperationPrefixes: []string{"internal."}}
 	c, _ := newCollector(t, config)
 	for _, kind := range []observability.Kind{observability.Resource, observability.Provider, observability.CLI, observability.OutboundHTTP, observability.Socket} {
 		r := backendReport()

@@ -37,7 +37,7 @@ type TrafficQuery struct {
 	// Window is the span of traffic to aggregate, ending now and limited by the retained buckets.
 	Window Window
 	// IncludeExcluded includes routes excluded by the collector's RoutePolicy. Without it they are
-	// skipped.
+	// skipped, and the summary's P95 leaves out the routes of LatencyExcludedRoutes.
 	IncludeExcluded bool
 }
 
@@ -118,7 +118,9 @@ type TrafficRow struct {
 	P50, P95, P99 observability.QuantileEstimate
 }
 
-// TrafficSummary describes the included groups; Failed counts HTTP statuses at least 500.
+// TrafficSummary describes the included groups; Failed counts HTTP statuses at least 500. P95 covers the durations
+// that the latency rule judges: it leaves out the routes of RoutePolicy.LatencyExcludedRoutes unless the query sets
+// IncludeExcluded, and it is unavailable when no other request remains.
 type TrafficSummary struct {
 	Count, Failed uint64
 	P95           observability.QuantileEstimate

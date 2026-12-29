@@ -83,13 +83,14 @@ func TestTelemetrySettingsAreDeepSnapshots(t *testing.T) {
 	s := telemetryFixtureSettings()
 	f := &s.Features.Telemetry
 	f.Kernels = []foundation.KernelKind{foundation.Worker}
-	f.Collector.Routes = telemetry.RoutePolicy{ExcludedRoutes: []http.RouteID{"excluded"}, ExcludedPrefixes: []string{"prefix."}, ExcludedOperations: []observability.Name{"operation"}, ExcludedOperationPrefixes: []string{"operation."}}
+	f.Collector.Routes = telemetry.RoutePolicy{ExcludedRoutes: []http.RouteID{"excluded"}, ExcludedPrefixes: []string{"prefix."}, LatencyExcludedRoutes: []http.RouteID{"slow"}, ExcludedOperations: []observability.Name{"operation"}, ExcludedOperationPrefixes: []string{"operation."}}
 	f.Collector.Browser = telemetry.BrowserPolicy{Enabled: true, Portals: []telemetry.Portal{"portal"}}
 	f.Config.Alerts.Rules = []telemetry.Rule{telemetry.RuleLatency}
 	b := New(s, telemetryQuiet())
 	f.Kernels[0] = foundation.CLI
 	f.Collector.Routes.ExcludedRoutes[0] = "changed"
 	f.Collector.Routes.ExcludedPrefixes[0] = "changed."
+	f.Collector.Routes.LatencyExcludedRoutes[0] = "changed"
 	f.Collector.Routes.ExcludedOperations[0] = "changed"
 	f.Collector.Routes.ExcludedOperationPrefixes[0] = "changed."
 	f.Collector.Browser.Portals[0] = "changed"
@@ -98,7 +99,7 @@ func TestTelemetrySettingsAreDeepSnapshots(t *testing.T) {
 		t.Fatal(b.state.err)
 	}
 	got := b.state.settings.Features.Telemetry
-	if got.Kernels[0] != foundation.Worker || got.Collector.Routes.ExcludedRoutes[0] != "excluded" || got.Collector.Routes.ExcludedPrefixes[0] != "prefix." || got.Collector.Routes.ExcludedOperations[0] != "operation" || got.Collector.Routes.ExcludedOperationPrefixes[0] != "operation." || got.Collector.Browser.Portals[0] != "portal" || got.Config.Alerts.Rules[0] != telemetry.RuleLatency {
+	if got.Kernels[0] != foundation.Worker || got.Collector.Routes.ExcludedRoutes[0] != "excluded" || got.Collector.Routes.ExcludedPrefixes[0] != "prefix." || got.Collector.Routes.LatencyExcludedRoutes[0] != "slow" || got.Collector.Routes.ExcludedOperations[0] != "operation" || got.Collector.Routes.ExcludedOperationPrefixes[0] != "operation." || got.Collector.Browser.Portals[0] != "portal" || got.Config.Alerts.Rules[0] != telemetry.RuleLatency {
 		t.Fatal("builder retained caller-owned telemetry settings")
 	}
 }

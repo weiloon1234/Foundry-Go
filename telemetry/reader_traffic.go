@@ -26,7 +26,8 @@ type trafficGroup struct {
 // Traffic sums cumulative histogram buckets before estimating quantiles. Windows
 // through sixty minutes use minute buckets; larger windows use hour buckets and
 // include the partial starting bucket, subject to the server retention cutoff.
-// Truncated results summarize only admitted rows and groups.
+// Truncated results summarize only admitted rows and groups. The summary's P95
+// leaves out LatencyExcludedRoutes unless the query includes excluded routes.
 func (r *Reader) Traffic(ctx context.Context, q TrafficQuery) (Traffic, error) {
 	if err := q.Window.Validate(); err != nil {
 		return Traffic{}, err
@@ -68,10 +69,15 @@ func (r *Reader) Traffic(ctx context.Context, q TrafficQuery) (Traffic, error) {
 		if err != nil {
 			return err
 		}
-		var total store.Histogram
+		var total, timed store.Histogram
 		for key, histogram := range groups {
 			if err := addReadHistogram(&total, histogram); err != nil {
 				return err
+			}
+			if q.IncludeExcluded || !r.routes.excludesLatency(key.route) {
+				if err := addReadHistogram(&timed, histogram); err != nil {
+					return err
+				}
 			}
 			row := TrafficRow{Route: key.route, RoutePath: key.path, Method: key.method, Status: key.status, Outcome: key.outcome, Count: histogram.Count, Seconds: histogram.Seconds}
 			row.P50, err = readQuantile(histogram, .5)
@@ -92,8 +98,8 @@ func (r *Reader) Traffic(ctx context.Context, q TrafficQuery) (Traffic, error) {
 			out.Items = append(out.Items, row)
 		}
 		out.Summary.Count = total.Count
-		if len(groups) > 0 {
-			out.Summary.P95, err = readQuantile(total, .95)
+		if timed.Count > 0 {
+			out.Summary.P95, err = readQuantile(timed, .95)
 			if err != nil {
 				return err
 			}

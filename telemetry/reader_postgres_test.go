@@ -330,6 +330,42 @@ func TestPostgresReaderTrafficAggregatesBeforeQuantilesAndHonorsWindows(t *testi
 	}
 }
 
+func TestPostgresReaderTrafficSummaryLeavesOutRoutesSlowByDesign(t *testing.T) {
+	r, db, schema, now := postgresReader(t, retentionConfig(), RoutePolicy{ExcludedRoutes: []http.RouteID{"excluded"}, LatencyExcludedRoutes: []http.RouteID{"orders.wait"}})
+	at := retentionAt(t, now, -time.Minute)
+	fast, slow := readerHistogram(2, .002, false), readerHistogram(3, 100, true)
+	seed := func(route http.RouteID, status int, histogram store.Histogram) {
+		t.Helper()
+		storageTransaction(t, db, schema, func(tx *database.Tx) error {
+			run, err := seedRetentionRun(t.Context(), tx, now, retentionAt(t, now, time.Hour))
+			if err != nil {
+				return err
+			}
+			return seedReaderMetric(t.Context(), tx, run, string(route), at, 60, route, status, histogram)
+		})
+	}
+	read := func(query TrafficQuery) Traffic {
+		t.Helper()
+		query.Window = Window{Minutes: 15}
+		traffic, err := r.Traffic(t.Context(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return traffic
+	}
+	seed("orders.wait", 503, slow)
+	if only := read(TrafficQuery{}); only.Summary.Count != 3 || only.Summary.Failed != 3 || only.Summary.P95.Available || len(only.Items) != 1 || !only.Items[0].P95.Overflow {
+		t.Fatalf("only a route that is slow by design: %+v", only)
+	}
+	seed("orders.read", 200, fast)
+	if both := read(TrafficQuery{}); both.Summary.Count != 5 || both.Summary.Failed != 3 || !both.Summary.P95.Available || both.Summary.P95.Overflow || len(both.Items) != 2 {
+		t.Fatalf("summary with a route that is slow by design: %+v", both)
+	}
+	if all := read(TrafficQuery{IncludeExcluded: true}); all.Summary.Count != 5 || !all.Summary.P95.Overflow {
+		t.Fatalf("summary including excluded routes: %+v", all)
+	}
+}
+
 // telemetry/read_types.go: TrafficQuery.Window is the span of traffic "ending
 // now". A bucket stamped in the future (a writer clock ahead of the database)
 // is not within a window ending now and must not inflate its totals.

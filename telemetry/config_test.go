@@ -41,6 +41,14 @@ func TestCollectorConfigRanges(t *testing.T) {
 		{"retention high", func(c *CollectorConfig) { c.PendingRetention = time.Hour + time.Nanosecond }},
 		{"duplicate routes", func(c *CollectorConfig) { c.Routes.ExcludedRoutes = []http.RouteID{"same", "same"} }},
 		{"duplicate prefixes", func(c *CollectorConfig) { c.Routes.ExcludedPrefixes = []string{"same.", "same."} }},
+		{"duplicate latency routes", func(c *CollectorConfig) { c.Routes.LatencyExcludedRoutes = []http.RouteID{"same", "same"} }},
+		{"latency route path", func(c *CollectorConfig) { c.Routes.LatencyExcludedRoutes = []http.RouteID{"/orders/wait"} }},
+		{"latency route already excluded", func(c *CollectorConfig) {
+			c.Routes.ExcludedRoutes, c.Routes.LatencyExcludedRoutes = []http.RouteID{"orders.wait"}, []http.RouteID{"orders.wait"}
+		}},
+		{"latency route already excluded by prefix", func(c *CollectorConfig) {
+			c.Routes.ExcludedPrefixes, c.Routes.LatencyExcludedRoutes = []string{"orders."}, []http.RouteID{"orders.wait"}
+		}},
 		{"duplicate operations", func(c *CollectorConfig) { c.Routes.ExcludedOperations = []observability.Name{"same", "same"} }},
 		{"duplicate operation prefixes", func(c *CollectorConfig) { c.Routes.ExcludedOperationPrefixes = []string{"same.", "same."} }},
 		{"path exclusion", func(c *CollectorConfig) { c.Routes.ExcludedPrefixes = []string{"/private"} }},

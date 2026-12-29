@@ -2,9 +2,16 @@
 
 ## Unreleased
 
+A route that is slow by design can stay out of the latency alert and keep its error reports. There is no migration, and the deploy tools are the same.
+
 What needs a look before the upgrade:
 
 Nothing.
+
+Telemetry:
+
+- `telemetry.RoutePolicy` has a new optional list, `LatencyExcludedRoutes`, for routes that are slow by design, such as a long-polling route that waits for an event. Only their durations are left out: of the latency rule, and of the P95 in `TrafficSummary` unless the read includes excluded routes. Their failures still count for the HTTP errors rule, their backend issues are collected, and a traffic read lists them. Until now a route could not be left out of the latency rule alone: `ExcludedRoutes` and `ExcludedPrefixes` also drop its error reports.
+- An application that has such a route in `ExcludedRoutes` for that reason can move it to the new list. A route in both places is refused at `Build`. The configuration key is `features.telemetry.collector.routes.latency_excluded_routes`.
 
 Library updates: smithy-go 1.32.1.
 

@@ -47,10 +47,11 @@ const (
 	// RuleLatency is bad when the estimated 95th-percentile latency of the non-excluded requests in a capture's
 	// minute buckets reaches Thresholds.Latency. While those number fewer than Thresholds.MinimumRequests, the
 	// requests of the captures less than a minute old are judged instead; with too few there too, it is not judged.
+	// It leaves out the routes of RoutePolicy.LatencyExcludedRoutes, which are slow by design.
 	RuleLatency Rule = "latency"
 	// RuleHTTPErrors is bad when the share of non-excluded requests in a capture's minute buckets answered with
-	// status 500 or above reaches Thresholds.ErrorRatio. It judges the same requests as RuleLatency and, like it,
-	// is not judged when they number fewer than Thresholds.MinimumRequests.
+	// status 500 or above reaches Thresholds.ErrorRatio. It judges the requests of RuleLatency and those of
+	// RoutePolicy.LatencyExcludedRoutes, and chooses and counts them in the same way.
 	RuleHTTPErrors Rule = "http_errors"
 	// RulePoolPressure is bad when the share of the telemetry database's pool connections in use reaches
 	// Thresholds.PoolUsageRatio, taking the higher of the primary and read pools.

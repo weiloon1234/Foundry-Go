@@ -15,7 +15,8 @@ import (
 
 // RoutePolicy excludes backend issues and identifies traffic excluded from later
 // alert/read aggregation. HTTP metrics and security classification still run.
-// Prefixes match declared identities, never raw request paths.
+// LatencyExcludedRoutes leaves out only the durations of a route. Prefixes match
+// declared identities, never raw request paths.
 type RoutePolicy struct {
 	// ExcludedRoutes lists route identities whose requests are excluded. Each entry must be a distinct
 	// semantic identity.
@@ -23,6 +24,11 @@ type RoutePolicy struct {
 	// ExcludedPrefixes excludes every route whose identity starts with one of these strings. Each entry must be a distinct
 	// semantic identity (lowercase letters, digits, . _ -, starting with a letter or digit).
 	ExcludedPrefixes []string
+	// LatencyExcludedRoutes lists route identities that are slow by design, such as a long-polling route that waits for
+	// an event. Their durations do not count for RuleLatency, nor for TrafficSummary.P95 unless the read includes excluded
+	// routes. Their requests still count for RuleHTTPErrors, their backend issues are collected and traffic reads list
+	// them. Each entry must be a distinct semantic identity that ExcludedRoutes and ExcludedPrefixes do not already exclude.
+	LatencyExcludedRoutes []http.RouteID
 	// ExcludedOperations lists operation names whose backend issues are not collected. Each entry must be a distinct
 	// semantic identity. An operation named telemetry or starting with telemetry. is always excluded.
 	ExcludedOperations []observability.Name
@@ -63,7 +69,8 @@ type CollectorConfig struct {
 	// expired. It must be one minute to one hour.
 	PendingRetention time.Duration
 	// Routes excludes routes and operations from backend issue collection, and excluded routes from
-	// alert evaluation and from traffic reads unless a read includes them.
+	// alert evaluation and from traffic reads unless a read includes them. It can also leave only the
+	// durations of a route that is slow by design out of the latency rule.
 	Routes RoutePolicy
 	// Browser configures anonymous browser error intake.
 	Browser BrowserPolicy
@@ -84,7 +91,8 @@ type Thresholds struct {
 	PoolUsageRatio float64
 	// MinimumRequests is the request count a capture needs before the latency and HTTP errors rules are
 	// judged; below it those rules neither worsen nor recover. A capture judges the requests of its
-	// current minute or, while that holds fewer, of the captures of the last minute. It must be 1..1,000,000.
+	// current minute or, while that holds fewer, of the captures of the last minute. Each of the two rules
+	// counts only the requests it judges. It must be 1..1,000,000.
 	MinimumRequests int
 	// AuthFailures is the number of authentication_failed and rate_limited security issues in one
 	// capture at or over which the authentication burst rule is bad. It must be 1..4096 and at most
@@ -200,10 +208,14 @@ type Config struct {
 
 func invalid(message string) error { return safeerror.NewFault(fault.Invalid, message) }
 
-// Validate checks distinct bounded route/operation exclusions.
+// Validate checks distinct bounded route/operation exclusions, and that no route of
+// LatencyExcludedRoutes is already excluded as a whole.
 func (p RoutePolicy) Validate() error {
-	if !distinctNames(p.ExcludedRoutes) || !distinctNames(p.ExcludedPrefixes) || !distinctNames(p.ExcludedOperations) || !distinctNames(p.ExcludedOperationPrefixes) {
+	if !distinctNames(p.ExcludedRoutes) || !distinctNames(p.ExcludedPrefixes) || !distinctNames(p.LatencyExcludedRoutes) || !distinctNames(p.ExcludedOperations) || !distinctNames(p.ExcludedOperationPrefixes) {
 		return invalid("telemetry exclusions require distinct semantic identities")
+	}
+	if slices.ContainsFunc(p.LatencyExcludedRoutes, p.excludesRoute) {
+		return invalid("telemetry LatencyExcludedRoutes names a route that ExcludedRoutes or ExcludedPrefixes already excludes, which also drops its error reports; keep it in one place")
 	}
 	return nil
 }
@@ -372,6 +384,11 @@ func (p RoutePolicy) excludesRoute(route http.RouteID) bool {
 	return false
 }
 
+// excludesLatency reports whether route is slow by design, so its durations do not count.
+func (p RoutePolicy) excludesLatency(route http.RouteID) bool {
+	return slices.Contains(p.LatencyExcludedRoutes, route)
+}
+
 func (p RoutePolicy) excludesOperation(name observability.Name) bool {
 	if name == "telemetry" || strings.HasPrefix(string(name), "telemetry.") || slices.Contains(p.ExcludedOperations, name) {
 		return true
@@ -387,6 +404,7 @@ func (p RoutePolicy) excludesOperation(name observability.Name) bool {
 func (c CollectorConfig) clone() CollectorConfig {
 	c.Routes.ExcludedRoutes = slices.Clone(c.Routes.ExcludedRoutes)
 	c.Routes.ExcludedPrefixes = slices.Clone(c.Routes.ExcludedPrefixes)
+	c.Routes.LatencyExcludedRoutes = slices.Clone(c.Routes.LatencyExcludedRoutes)
 	c.Routes.ExcludedOperations = slices.Clone(c.Routes.ExcludedOperations)
 	c.Routes.ExcludedOperationPrefixes = slices.Clone(c.Routes.ExcludedOperationPrefixes)
 	c.Browser.Portals = slices.Clone(c.Browser.Portals)

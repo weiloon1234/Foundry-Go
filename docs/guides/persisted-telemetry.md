@@ -161,6 +161,16 @@ request paths. Excluded routes still produce traffic and security observations,
 but collect no backend issues and are omitted from ordinary traffic summaries and
 HTTP incident evaluation.
 
+A route that is slow by design, such as a long-polling route that waits for an
+event, belongs in `RoutePolicy.LatencyExcludedRoutes`, not in `ExcludedRoutes`:
+`telemetry.RoutePolicy{LatencyExcludedRoutes: []http.RouteID{"orders.wait"}}`.
+Only its durations are left out, of `RuleLatency` and, unless a read sets
+`IncludeExcluded`, of the P95 in `TrafficSummary`. Its failures still count for
+`RuleHTTPErrors`, its backend issues are collected, and a traffic read lists it
+with its own percentiles.
+Validation refuses a route that `ExcludedRoutes` or `ExcludedPrefixes` already
+excludes.
+
 A security `unmatched_path` issue records a 404 for a request that matched no
 declared route or that a fallback, asset or SPA route answered. A 404 from any
 other declared route is that route's own answer and is not recorded. A probe
@@ -372,9 +382,10 @@ or rate-limit security observations respectively.
 Sustain and recovery count captures, not elapsed minutes. Repeated captures of
 the same cumulative minute histogram still count. The latency and HTTP errors
 rules judge the requests of the current minute or, while it holds fewer than the
-minimum, those of the captures less than a minute old. Too little HTTP traffic
-in both resets both progress counts of those rules without recovering an
-existing incident. Counter
+minimum, those of the captures less than a minute old. Each of the two rules
+counts the requests it judges, so requests of `LatencyExcludedRoutes` never help
+the latency rule reach the minimum. Too little HTTP traffic in both resets both
+progress counts of such a rule without recovering an existing incident. Counter
 resets do not become increases. Progress publishes only after confirmed commit,
 including receipt reconciliation.
 

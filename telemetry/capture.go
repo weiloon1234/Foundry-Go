@@ -23,9 +23,12 @@ type bucket struct {
 }
 
 // trafficTotals is the input of the latency and HTTP errors rules: the requests
-// and server errors of routes alert evaluation includes, with their durations.
+// and server errors of routes alert evaluation includes. timed and buckets hold
+// the requests, with their durations, that the latency rule judges: all of them
+// except those of LatencyExcludedRoutes.
 type trafficTotals struct {
 	count, failed uint64
+	timed         uint64
 	buckets       []uint64
 }
 
@@ -33,10 +36,11 @@ func newTrafficTotals() trafficTotals {
 	return trafficTotals{buckets: make([]uint64, len(observability.DurationBuckets()))}
 }
 
-func (t *trafficTotals) add(count, failed uint64, buckets []uint64) {
-	t.count = saturatingAdd(t.count, count)
-	t.failed = saturatingAdd(t.failed, failed)
-	for i, n := range buckets {
+func (t *trafficTotals) add(next trafficTotals) {
+	t.count = saturatingAdd(t.count, next.count)
+	t.failed = saturatingAdd(t.failed, next.failed)
+	t.timed = saturatingAdd(t.timed, next.timed)
+	for i, n := range next.buckets {
 		t.buckets[i] = saturatingAdd(t.buckets[i], n)
 	}
 }
@@ -154,11 +158,14 @@ func (c *Collector) recentTraffic(at time.Time, series []http.RequestMetric) tra
 		if c.config.Routes.excludesRoute(metric.Route) {
 			continue
 		}
-		var failed uint64
+		next := trafficTotals{count: metric.Count}
 		if metric.Result.Status >= 500 {
-			failed = metric.Count
+			next.failed = metric.Count
 		}
-		drained.add(metric.Count, failed, metric.Buckets)
+		if !c.config.Routes.excludesLatency(metric.Route) {
+			next.timed, next.buckets = metric.Count, metric.Buckets
+		}
+		drained.add(next)
 	}
 	c.recent = slices.DeleteFunc(c.recent, func(entry capturedTraffic) bool { return !entry.at.After(at.Add(-time.Minute)) })
 	if len(c.recent) >= maxRecentCaptures {
@@ -167,7 +174,7 @@ func (c *Collector) recentTraffic(at time.Time, series []http.RequestMetric) tra
 	c.recent = append(c.recent, capturedTraffic{at: at, traffic: drained})
 	total := newTrafficTotals()
 	for _, entry := range c.recent {
-		total.add(entry.traffic.count, entry.traffic.failed, entry.traffic.buckets)
+		total.add(entry.traffic)
 	}
 	return total
 }
